@@ -244,6 +244,7 @@
 			group: 'Workspace',
 			children: [
 				...(pageKey === 'development' ? [{ id: 'tools-search', label: m.nav_tools_search(), children: [{ id: 'scientific-paper-search', label: m.nav_scientific_paper_search() }] }] : []),
+				...(pageKey === 'development' ? [{ id: 'tools-image-generation', label: m.nav_tools_image_generation(), children: [{ id: 'tools-image-generation-demos', label: m.nav_tools_image_generation_demos() }] }] : []),
 				{ id: 'kb-search-lab', label: m.nav_kb_search_lab() },
 				{ id: 'flow', label: m.nav_flow() },
 				{ id: 'wpi-editor', label: m.nav_wpi_editor() },

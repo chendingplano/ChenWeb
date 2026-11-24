@@ -293,8 +293,10 @@
 		}
 	});
 	let wpiEditorVisited = $state(false);
+	let imageDemosVisited = $state(false);
 	$effect(() => {
 		if (activeMenu?.childId === 'wpi-editor') wpiEditorVisited = true;
+		if (activeMenu?.childId === 'tools-image-generation-demos') imageDemosVisited = true;
 	});
 	let sectionId = $derived(activeMenu?.itemId ?? 'dashboard');
 	let isDashboard = $derived(sectionId === 'dashboard' || !activeMenu);
@@ -329,6 +331,7 @@
 			!findingShelf.active &&
 			activeMenu?.childId !== 'sysadmin-system-monitor' &&
 			activeMenu?.childId !== 'dev-demos-customers' &&
+			activeMenu?.childId !== 'tools-image-generation-demos' &&
 			activeMenu?.childId !== 'sysadmin-question-generator' &&
 			activeMenu?.childId !== 'sysadmin-db-resolve-ambiguous' &&
 			activeMenu?.childId !== 'sysadmin-db-object-types' &&
@@ -436,6 +439,11 @@
 
 	<!-- Main content area -->
 	<div class="min-w-0 flex-1 {showFooter ? '' : 'min-h-0'}">
+		{#if imageDemosVisited}
+			<div class="h-full select-text" hidden={activeMenu?.childId !== 'tools-image-generation-demos'} inert={activeMenu?.childId !== 'tools-image-generation-demos'}>
+				<iframe src="/demos/token-bucket.html" title={m.nav_tools_image_generation_demos()} class="h-full w-full border-0"></iframe>
+			</div>
+		{/if}
 		{#each retainedPages as retained (retained.id)}
 			{#if visitedPages.includes(retained.id)}
 				<div
@@ -459,7 +467,7 @@
 				</div>
 			{/if}
 		{/each}
-		{#if retainedPages.some((entry) => entry.id === activeMenu?.childId)}
+		{#if activeMenu?.childId === 'tools-image-generation-demos' || retainedPages.some((entry) => entry.id === activeMenu?.childId)}
 			<!-- Retained page is rendered above. -->
 		{:else if activeMenu?.childId === 'dev-demos-customers'}
 			<iframe
