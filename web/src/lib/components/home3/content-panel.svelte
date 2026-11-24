@@ -441,7 +441,7 @@
 	<div class="min-w-0 flex-1 {showFooter ? '' : 'min-h-0'}">
 		{#if imageDemosVisited}
 			<div class="h-full select-text" hidden={activeMenu?.childId !== 'tools-image-generation-demos'} inert={activeMenu?.childId !== 'tools-image-generation-demos'}>
-				<iframe src="/demos/token-bucket.html" title={m.nav_tools_image_generation_demos()} class="h-full w-full border-0"></iframe>
+				<iframe src={darkMode ? '/demos/token-bucket.html' : '/demos/token-bucket-light.html'} title={m.nav_tools_image_generation_demos()} class="h-full w-full border-0"></iframe>
 			</div>
 		{/if}
 		{#each retainedPages as retained (retained.id)}
