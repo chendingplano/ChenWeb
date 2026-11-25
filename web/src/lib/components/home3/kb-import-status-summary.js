@@ -7,8 +7,11 @@ const hiddenSuccessfulOperations = new Set([
 	'chunked'
 ]);
 
-/** @param {Array<{ operation?: string; proc_status?: string; 'proc-status'?: string }> | undefined} entries */
-export function formatInputStatus(entries) {
+/**
+ * @param {Array<{ operation?: string; proc_status?: string; 'proc-status'?: string }> | undefined} entries
+ * @param {Record<string, string>} [operationLabels]
+ */
+export function formatInputStatus(entries, operationLabels = {}) {
 	const groups = new Map();
 	for (const entry of entries ?? []) {
 		const operation = entry?.operation?.trim();
@@ -19,7 +22,7 @@ export function formatInputStatus(entries) {
 			? 'Failed'
 			: status === 'success' ? 'Success' : status ? status[0].toUpperCase() + status.slice(1) : 'Unknown';
 		if (!groups.has(label)) groups.set(label, []);
-		groups.get(label).push(operation);
+		groups.get(label).push(operationLabels[operation] ?? operation);
 	}
 
 	if (groups.size === 0) return '-';

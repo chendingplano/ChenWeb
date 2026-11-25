@@ -5987,6 +5987,7 @@
 	"kb_import_select_all_records_on_this": "Select all records on this page",
 	"kb_import_user": "User",
 	"kb_import_status": "Status",
+	"kb_import_converted_pdf_queued": "Converted to PDF; queued for parsing",
 	"kb_import_process_mode": "Process Mode",
 	"kb_import_actions": "Actions",
 	"kb_import_no_records": "No records",

@@ -1472,7 +1472,7 @@
 						</tr>
 					{:else}
 						{#each records as record (record.id)}
-							{@const statusSummary = formatInputStatus(record.status)}
+							{@const statusSummary = formatInputStatus(record.status, { 'docx-rerouted': m.kb_import_converted_pdf_queued() })}
 							<tr style="border-top:1px solid {borderColor};">
 								<td class="cell" style="text-align:center;">
 									<input
