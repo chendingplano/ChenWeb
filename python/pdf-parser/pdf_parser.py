@@ -451,6 +451,23 @@ def should_drop_stage_event(exc: Exception) -> bool:
     )
 
 
+# A stage event that keeps failing is resent this many times, this many
+# seconds apart; the next failure marks its record's parse as failed.
+STAGE_EVENT_MAX_RESENDS = 3
+STAGE_EVENT_RESEND_DELAY_SECONDS = 10
+
+
+def mark_stage_event_failed(conn, rec_id: int, error: str) -> None:
+    """Record a failed parse for a stage event that ran out of resends."""
+    rec = fetch_record_by_id(conn, rec_id)
+    if rec is None:
+        return
+    record_parsed_failure(
+        conn, rec_id, rec["status"], datetime.now().strftime(TIME_FORMAT), 0,
+        f"stage event failed after {STAGE_EVENT_MAX_RESENDS} resends: {error}", "",
+    )
+
+
 def should_skip_existing_parse(raw_status: str, force: bool = False) -> bool:
     """Return True when a stage event should not start a parse.
 
@@ -1045,6 +1062,10 @@ async def run_jetstream() -> None:
     sub = await bus._js.pull_subscribe(_stage_subject(), durable=_stage_durable())
     health_task = asyncio.create_task(_run_pdf_health(stop, bus, sub, dsn, repo_dirs, backup_dir, backend_cache))
 
+    # Consecutive failures per event (JetStream stream sequence). The server's
+    # delivery count would also include the lock-busy naks below.
+    stage_failures: dict[int, int] = {}
+
     try:
         while not stop.is_set():
             try:
@@ -1061,7 +1082,10 @@ async def run_jetstream() -> None:
                 continue
             for msg in msgs:
                 payload = {}
+                rec_id = 0
                 lease_key = None
+                seq = msg.metadata.sequence.stream
+                resend = False
                 try:
                     payload = json.loads(msg.data.decode("utf-8"))
                     rec_id = int(payload.get("record_id") or 0)
@@ -1144,11 +1168,36 @@ async def run_jetstream() -> None:
                     log.error("(MID_2026040713) jetstream stage event handling failed payload=%s error=%s", payload, exc)
                     if should_drop_stage_event(exc):
                         await msg.ack()
-                    else:
+                    elif stage_failures.get(seq, 0) < STAGE_EVENT_MAX_RESENDS:
+                        stage_failures[seq] = stage_failures.get(seq, 0) + 1
+                        resend = True
                         # Without a delay JetStream redelivers at once, so a
                         # persistent failure becomes a tight error loop.
-                        await msg.nak(delay=5)
+                        await msg.nak(delay=STAGE_EVENT_RESEND_DELAY_SECONDS)
+                    else:
+                        try:
+                            if conn.closed:
+                                conn = pg_connect(dsn)
+                            else:
+                                conn.rollback()
+                            if rec_id > 0:
+                                mark_stage_event_failed(conn, rec_id, str(exc))
+                            log.error(
+                                "(MID_2026112502) record id=%s marked failed after %s resends",
+                                rec_id, STAGE_EVENT_MAX_RESENDS,
+                            )
+                            await msg.ack()
+                        except Exception as mark_exc:
+                            # Keep the event until the failure can be recorded.
+                            resend = True
+                            log.error(
+                                "(MID_2026112503) could not mark record id=%s failed, resending: %s",
+                                rec_id, mark_exc,
+                            )
+                            await msg.nak(delay=STAGE_EVENT_RESEND_DELAY_SECONDS)
                 finally:
+                    if not resend:
+                        stage_failures.pop(seq, None)
                     # A session advisory lock ends with its closed connection.
                     if lease_key is not None and not conn.closed:
                         # Clear an aborted parse transaction before releasing the session lock.

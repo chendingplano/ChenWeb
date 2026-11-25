@@ -585,127 +585,184 @@ def test_manual_parse_forwards_selected_stages(stage_request, subject, operation
         assert published[0][1].get("operation") == operations
 
 
-class TestJetStreamDatabaseReconnect:
-    """A Postgres restart must not leave the JetStream worker on a dead connection."""
+class _FakePgCursor:
+    def __init__(self, conn):
+        self.conn = conn
 
-    def test_redelivered_event_reconnects_after_server_closed_connection(self, monkeypatch, tmp_path):
-        import json
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def execute(self, sql, params=None):
         import psycopg2
 
-        class FakeCursor:
-            def __init__(self, conn):
-                self.conn = conn
+        if self.conn.closed:
+            raise psycopg2.InterfaceError("connection already closed")
+        if self.conn.dead:
+            # psycopg2 marks the connection closed after this error.
+            self.conn.closed = 2
+            raise psycopg2.OperationalError("server closed the connection unexpectedly")
 
-            def __enter__(self):
-                return self
+    def fetchone(self):
+        return (True,)
 
-            def __exit__(self, *exc):
-                return False
 
-            def execute(self, sql, params=None):
-                if self.conn.closed:
-                    raise psycopg2.InterfaceError("connection already closed")
-                if self.conn.dead:
-                    # psycopg2 marks the connection closed after this error.
-                    self.conn.closed = 2
-                    raise psycopg2.OperationalError("server closed the connection unexpectedly")
+class _FakePgConn:
+    def __init__(self, dead=False):
+        self.dead = dead
+        self.closed = 0
 
-            def fetchone(self):
-                return (True,)
+    def cursor(self):
+        return _FakePgCursor(self)
 
-        class FakeConn:
-            def __init__(self, dead):
-                self.dead = dead
-                self.closed = 0
+    def commit(self):
+        self._check_open()
 
-            def cursor(self):
-                return FakeCursor(self)
+    def rollback(self):
+        self._check_open()
 
-            def commit(self):
-                if self.closed:
-                    raise psycopg2.InterfaceError("connection already closed")
+    def close(self):
+        self.closed = 1
 
-            def rollback(self):
-                if self.closed:
-                    raise psycopg2.InterfaceError("connection already closed")
+    def _check_open(self):
+        import psycopg2
 
-            def close(self):
-                self.closed = 1
+        if self.closed:
+            raise psycopg2.InterfaceError("connection already closed")
 
-        # The startup connection was killed by a Postgres restart; the next one works.
-        conns = [FakeConn(dead=True), FakeConn(dead=False)]
-        handed_out = []
 
-        def fake_pg_connect(dsn):
-            conn = conns.pop(0)
-            handed_out.append(conn)
-            return conn
+class _FakeStageMsg:
+    def __init__(self, record_id, stream_seq):
+        import json
+        from types import SimpleNamespace
 
-        deliveries = []
+        self.data = json.dumps({"record_id": record_id, "type": "pdf", "status": "success"}).encode("utf-8")
+        self.metadata = SimpleNamespace(sequence=SimpleNamespace(stream=stream_seq))
+        self.outcome = None
 
-        class FakeMsg:
-            data = json.dumps({"record_id": 826, "type": "pdf", "status": "success"}).encode("utf-8")
+    async def ack(self):
+        self.outcome = ("ack", None)
 
-            def __init__(self):
-                self.outcome = None
+    async def nak(self, delay=None):
+        self.outcome = ("nak", delay)
 
-            async def ack(self):
-                self.outcome = ("ack", None)
 
-            async def nak(self, delay=None):
-                self.outcome = ("nak", delay)
+def _run_stage_event(monkeypatch, tmp_path, *, conns, process_record, max_deliveries=10):
+    """Run the JetStream worker on one stage event that JetStream redelivers
+    after every nak, until it is acked or max_deliveries is reached.
 
-        class FakeSub:
-            async def fetch(self, n, timeout):
-                if len(deliveries) >= 2:
-                    raise asyncio.CancelledError()
-                # JetStream redelivers the same event after a nak.
-                msg = FakeMsg()
-                deliveries.append(msg)
-                return [msg]
+    Returns (deliveries, connections handed out by pg_connect)."""
+    handed_out = []
 
-        class FakeJS:
-            async def pull_subscribe(self, subject, durable):
-                return FakeSub()
+    def fake_pg_connect(dsn):
+        conn = conns.pop(0)
+        handed_out.append(conn)
+        return conn
 
-        class FakeBus:
-            def __init__(self):
-                self._js = FakeJS()
-                self._nc = None
+    deliveries = []
 
-            async def connect(self):
-                pass
+    class FakeSub:
+        async def fetch(self, n, timeout):
+            acked = deliveries and deliveries[-1].outcome[0] == "ack"
+            if acked or len(deliveries) >= max_deliveries:
+                raise asyncio.CancelledError()
+            msg = _FakeStageMsg(826, stream_seq=578)
+            deliveries.append(msg)
+            return [msg]
 
-            async def close(self):
-                pass
+    class FakeJS:
+        async def pull_subscribe(self, subject, durable):
+            return FakeSub()
 
+    class FakeBus:
+        def __init__(self):
+            self._js = FakeJS()
+            self._nc = None
+
+        async def connect(self):
+            pass
+
+        async def close(self):
+            pass
+
+    monkeypatch.setenv("DATA_HOME_DIR", str(tmp_path / "repo"))
+    monkeypatch.setenv("PDF_BACKUP_DIR", str(tmp_path / "backup"))
+    monkeypatch.setattr(pdf_parser_module, "get_backend", lambda name, cache: None)
+    monkeypatch.setattr(pdf_parser_module, "pg_connect", fake_pg_connect)
+    monkeypatch.setattr(pdf_parser_module, "JetStreamBus", FakeBus)
+    monkeypatch.setattr(
+        pdf_parser_module,
+        "fetch_record_by_id",
+        lambda conn, rec_id: {"id": rec_id, "doc_origin": "local", "sync_marked": False, "status": "[]"},
+    )
+    monkeypatch.setattr(pdf_parser_module, "_process_record", process_record)
+    monkeypatch.setattr(pdf_parser_module, "should_publish_parsed_event", lambda rec: False)
+
+    asyncio.run(pdf_parser_module.run_jetstream())
+    return deliveries, handed_out
+
+
+class TestJetStreamStageEventFailures:
+    def test_redelivered_event_reconnects_after_server_closed_connection(self, monkeypatch, tmp_path):
         processed_with = []
 
-        def fake_process_record(conn, rec, *args, **kwargs):
+        def process_record(conn, rec, *args, **kwargs):
             processed_with.append(conn)
             return {"record_id": rec["id"], "status": "success"}
 
-        monkeypatch.setenv("DATA_HOME_DIR", str(tmp_path / "repo"))
-        monkeypatch.setenv("PDF_BACKUP_DIR", str(tmp_path / "backup"))
-        monkeypatch.setattr(pdf_parser_module, "get_backend", lambda name, cache: None)
-        monkeypatch.setattr(pdf_parser_module, "pg_connect", fake_pg_connect)
-        monkeypatch.setattr(pdf_parser_module, "JetStreamBus", FakeBus)
-        monkeypatch.setattr(
-            pdf_parser_module,
-            "fetch_record_by_id",
-            lambda conn, rec_id: {"id": rec_id, "doc_origin": "local", "sync_marked": False, "status": "[]"},
+        # The startup connection was killed by a Postgres restart; the next one works.
+        deliveries, handed_out = _run_stage_event(
+            monkeypatch, tmp_path,
+            conns=[_FakePgConn(dead=True), _FakePgConn()],
+            process_record=process_record,
         )
-        monkeypatch.setattr(pdf_parser_module, "_process_record", fake_process_record)
-        monkeypatch.setattr(pdf_parser_module, "should_publish_parsed_event", lambda rec: False)
 
-        asyncio.run(pdf_parser_module.run_jetstream())
-
-        assert len(deliveries) == 2
-        first, second = deliveries
-        # A transient failure is retried later, not redelivered in a tight loop.
-        assert first.outcome[0] == "nak"
-        assert first.outcome[1]
+        assert [d.outcome for d in deliveries] == [("nak", 10), ("ack", None)]
         # The redelivery opens a new connection and parses with it.
         assert len(handed_out) == 2
-        assert second.outcome == ("ack", None)
         assert processed_with == [handed_out[1]]
+
+    def test_event_is_resent_three_times_then_record_marked_failed(self, monkeypatch, tmp_path):
+        failures = []
+
+        def process_record(conn, rec, *args, **kwargs):
+            raise RuntimeError("parser crashed")
+
+        monkeypatch.setattr(
+            pdf_parser_module, "record_parsed_failure",
+            lambda conn, rec_id, raw_status, start_time, ms_used, error, parser_name:
+                failures.append((rec_id, error)),
+        )
+
+        deliveries, _ = _run_stage_event(
+            monkeypatch, tmp_path, conns=[_FakePgConn()], process_record=process_record,
+        )
+
+        assert [d.outcome for d in deliveries] == [
+            ("nak", 10), ("nak", 10), ("nak", 10), ("ack", None),
+        ]
+        assert len(failures) == 1
+        rec_id, error = failures[0]
+        assert rec_id == 826
+        assert "parser crashed" in error
+
+    def test_event_is_resent_when_failure_cannot_be_recorded(self, monkeypatch, tmp_path):
+        import psycopg2
+
+        def process_record(conn, rec, *args, **kwargs):
+            raise RuntimeError("parser crashed")
+
+        def record_parsed_failure(*args, **kwargs):
+            raise psycopg2.OperationalError("database is starting up")
+
+        monkeypatch.setattr(pdf_parser_module, "record_parsed_failure", record_parsed_failure)
+
+        deliveries, _ = _run_stage_event(
+            monkeypatch, tmp_path, conns=[_FakePgConn()], process_record=process_record,
+            max_deliveries=5,
+        )
+
+        # The fourth failure cannot be recorded, so the event stays queued.
+        assert [d.outcome for d in deliveries] == [("nak", 10)] * 5
