@@ -2,6 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { renderMarkdown } from './markdown';
 
 describe('renderMarkdown', () => {
+	test('renders math in prose and HTML table cells without interpreting code', () => {
+		const html = renderMarkdown('Value $55^c$ and `x^2`\n\n<table><tr><td>$-25^d$</td></tr></table>', { allowHtmlTables: true, math: true });
+		expect(html.match(/class="katex"/g)).toHaveLength(2);
+		expect(html).toContain('<code>x^2</code>');
+		expect(html).not.toContain('$55^c$');
+	});
+
 	test('renders document HTML tables with merged cells only when enabled', () => {
 		const source =
 			'<table><tr><td rowspan="2" colspan="2">工况</td><td>19</td></tr><tr><td>55</td></tr></table>';

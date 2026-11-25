@@ -2,6 +2,7 @@
 	// Read-only Markdown viewer. See markdown.ts for the safety rules and
 	// KnowledgeStore/doc-repo/modules/module-markdown-viewer.md for usage.
 	import { renderMarkdown } from './markdown';
+	import 'katex/dist/katex.min.css';
 
 	let {
 		source,
@@ -9,6 +10,7 @@
 		breaks = false,
 		allowImages = false,
 		allowHtmlTables = false,
+		math = false,
 		imageBaseUrl,
 		emptyText,
 		ariaLabel
@@ -18,13 +20,14 @@
 		breaks?: boolean;
 		allowImages?: boolean;
 		allowHtmlTables?: boolean;
+		math?: boolean;
 		imageBaseUrl?: string;
 		// Shown, dimmed, when source is blank.
 		emptyText?: string;
 		ariaLabel?: string;
 	} = $props();
 
-	const html = $derived(renderMarkdown(source, { gfm, breaks, allowImages, allowHtmlTables, imageBaseUrl }));
+	const html = $derived(renderMarkdown(source, { gfm, breaks, allowImages, allowHtmlTables, imageBaseUrl, math }));
 	const blank = $derived(!source || source.trim() === '');
 </script>
 

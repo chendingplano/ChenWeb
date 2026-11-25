@@ -1,6 +1,8 @@
 // Safe Markdown → HTML for display. See
 // KnowledgeStore/doc-repo/modules/module-markdown-viewer.md for usage.
 import { Marked } from 'marked';
+import markedKatex from 'marked-katex-extension';
+import katex from 'katex';
 
 function escapeHtml(text: string): string {
 	return text.replace(
@@ -10,6 +12,8 @@ function escapeHtml(text: string): string {
 }
 
 export interface MarkdownOptions {
+	// Render LaTeX math delimited by dollar signs. Default false.
+	math?: boolean;
 	// GitHub-flavoured Markdown (tables, task lists, strikethrough). Default true.
 	gfm?: boolean;
 	// A single newline becomes <br>. Default false.
@@ -33,7 +37,7 @@ function engine(opts: MarkdownOptions): Marked {
 	const images = opts.allowImages ?? false;
 	const tables = opts.allowHtmlTables ?? false;
 	const base = opts.imageBaseUrl;
-	const key = `${gfm}|${breaks}|${images}|${tables}|${base ?? ''}`;
+	const key = `${gfm}|${breaks}|${images}|${tables}|${opts.math ?? false}|${base ?? ''}`;
 	let m = cache.get(key);
 	if (!m) {
 		m = new Marked({
@@ -44,7 +48,7 @@ function engine(opts: MarkdownOptions): Marked {
 				html({ text }) {
 					const escaped = escapeHtml(text);
 					if (!tables) return escaped;
-					return escaped.replace(
+					const safeTable = escaped.replace(
 						/&lt;(\/?)(table|caption|thead|tbody|tfoot|tr|th|td)\b([\s\S]*?)&gt;/gi,
 						(_, closing: string, name: string, attributes: string) => {
 							const tag = name.toLowerCase();
@@ -65,6 +69,12 @@ function engine(opts: MarkdownOptions): Marked {
 							return `<${tag}${spans}>`;
 						}
 					);
+					if (!opts.math) return safeTable;
+					return safeTable.split(/(<\/?(?:table|caption|thead|tbody|tfoot|tr|th|td)\b[^>]*>)/i)
+						.map((part) => part.startsWith('<') ? part : part.replace(/\$([^$\n]+)\$/g, (match, formula: string) => {
+							const decoded = formula.replace(/&(?:amp|lt|gt|quot|#39);/g, (entity) => ({ '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#39;': "'" })[entity] ?? entity);
+							return katex.renderToString(decoded, { throwOnError: false, trust: false });
+						})).join('');
 				},
 				link({ href, title, tokens }) {
 					const body = this.parser.parseInline(tokens);
@@ -88,6 +98,7 @@ function engine(opts: MarkdownOptions): Marked {
 				}
 			}
 		});
+		if (opts.math) m.use(markedKatex({ throwOnError: false, trust: false }));
 		if (cache.size >= 32) cache.clear();
 		cache.set(key, m);
 	}

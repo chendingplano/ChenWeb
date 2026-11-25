@@ -124,6 +124,7 @@
 					<p role="status">{m.markdown_files_unavailable()}</p>
 				{:else if selected}
 					<MarkdownViewer
+						math={true}
 						{source}
 						allowImages
 						allowHtmlTables
