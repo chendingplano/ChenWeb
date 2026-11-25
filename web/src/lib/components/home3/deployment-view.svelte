@@ -481,7 +481,7 @@
 <svelte:window onkeydown={(e) => e.key === 'Escape' && dialog && ((dialog = null), (pickNotes = null))} />
 
 <div class="dep-page select-text" style={cssVars}>
-	<header class="page-head">
+	<header data-cid="p-1" class="page-head">
 		<div class="title-lockup">
 			<div class="title-icon" aria-hidden="true"><RocketIcon size={19} /></div>
 			<div>
@@ -492,30 +492,30 @@
 				</p>
 			</div>
 		</div>
-		<button type="button" class="ghost" onclick={() => { void refresh(); void loadProcesses(); }}>
+		<button data-cid="p-2" type="button" class="ghost" onclick={() => { void refresh(); void loadProcesses(); }}>
 			<RefreshCwIcon size={15} />
 			{m.dep_refresh()}
 		</button>
 	</header>
 
 	{#if unreachable || selfRestart}
-		<div class="banner warning" role="status">
+		<div data-cid="p-3" class="banner warning" role="status">
 			<LoaderCircleIcon size={17} class="dep-spin" />
 			<span>{selfRestart ? m.dep_restart_self_wait() : m.dep_server_restarting()}</span>
 		</div>
 	{/if}
 	{#if selfRestartTimedOut}
-		<div class="banner danger" role="alert"><TriangleAlertIcon size={17} /><span>{m.dep_restart_self_timeout()}</span></div>
+		<div data-cid="p-4" class="banner danger" role="alert"><TriangleAlertIcon size={17} /><span>{m.dep_restart_self_timeout()}</span></div>
 	{/if}
 	{#if loadProblem}
-		<div class="banner danger" role="alert">
+		<div data-cid="p-5" class="banner danger" role="alert">
 			<TriangleAlertIcon size={17} />
 			<div><strong>{loadProblem.text}</strong><code>{loadProblem.detail}</code></div>
 		</div>
 	{/if}
 
 	{#if loaded && !role}
-		<section class="card notice">
+		<section data-cid="p-6" class="card notice">
 			<TriangleAlertIcon size={18} />
 			<div>
 				<h2>{m.dep_role_missing_title()}</h2>
@@ -525,7 +525,7 @@
 	{/if}
 
 	{#if role}
-		<section class="card">
+		<section data-cid="p-7" class="card">
 			<div class="card-head">
 				<div>
 					<p class="eyebrow">{role === 'build' ? m.dep_build_section() : m.dep_deploy_section()}</p>
@@ -538,15 +538,15 @@
 						{/if}
 						<label class="field">
 							<span>{m.dep_description_label()}</span>
-							<input type="text" bind:value={description} placeholder={m.dep_description_placeholder()} disabled={busy} maxlength="300" />
+							<input data-cid="p-8" type="text" bind:value={description} placeholder={m.dep_description_placeholder()} disabled={busy} maxlength="300" />
 						</label>
-						<button type="button" class="primary" onclick={build} disabled={busy}>
+						<button data-cid="p-9" type="button" class="primary" onclick={build} disabled={busy}>
 							{#if starting}<LoaderCircleIcon size={15} class="dep-spin" />{:else}<HammerIcon size={15} />{/if}
 							{starting ? m.dep_starting() : m.dep_build_button()}
 						</button>
 					</div>
 				{:else}
-					<button type="button" class="primary" onclick={openDeploy} disabled={busy || checkingRelay}>
+					<button data-cid="p-10" type="button" class="primary" onclick={openDeploy} disabled={busy || checkingRelay}>
 						{#if starting || checkingRelay}<LoaderCircleIcon size={15} class="dep-spin" />{:else}<RocketIcon size={15} />{/if}
 						{checkingRelay ? m.dep_checking_relay() : starting ? m.dep_starting() : m.dep_deploy_button()}
 					</button>
@@ -554,7 +554,7 @@
 			</div>
 
 			{#if actionProblem}
-				<div class="banner danger inset" role="alert">
+				<div data-cid="p-11" class="banner danger inset" role="alert">
 					<TriangleAlertIcon size={17} />
 					<div><strong>{actionProblem.text}</strong><code>{actionProblem.detail}</code></div>
 				</div>
@@ -562,7 +562,7 @@
 
 			{#if shown}
 				{@const run = shown}
-				<div class="run-head">
+				<div data-cid="p-12" class="run-head">
 					<div class="run-title">
 						<h2>{runTitle(run)}</h2>
 						<span class="pill {run.status}">{statusLabel(run.status)}</span>
@@ -580,7 +580,7 @@
 				</div>
 
 				{#if run.status === 'failed' && run.error_message}
-					<div class="banner danger inset" role="alert">
+					<div data-cid="p-13" class="banner danger inset" role="alert">
 						<CircleXIcon size={17} />
 						<div>
 							<strong>{run.error_message === RUNNER_EXITED ? m.dep_runner_exited() : m.dep_run_failed_title()}</strong>
@@ -589,11 +589,11 @@
 					</div>
 				{/if}
 
-				<ol class="steps">
+				<ol data-cid="p-14" class="steps">
 					{#each run.steps ?? [] as step (step.seq)}
 						{@const open = isExpanded(step)}
 						<li class="step {step.status}">
-							<button type="button" class="step-row" onclick={() => toggle(step)} aria-expanded={open}
+							<button data-cid="p-15" type="button" class="step-row" onclick={() => toggle(step)} aria-expanded={open}
 								aria-label={m.dep_show_output({ step: stepLabel(run.kind, step) })}>
 								<span class="step-icon" aria-hidden="true">
 									{#if step.status === 'running'}<LoaderCircleIcon size={17} class="dep-spin" />
@@ -608,7 +608,7 @@
 								<span class="chevron" class:open aria-hidden="true"><ChevronRightIcon size={15} /></span>
 							</button>
 							{#if open}
-								<div class="step-output">
+								<div data-cid="p-16" class="step-output">
 									{#if step.output_truncated}<p class="truncated">{m.dep_output_truncated()}</p>{/if}
 									{#if step.output}
 										<pre use:follow={step.output}>{step.output}</pre>
@@ -626,10 +626,10 @@
 		</section>
 
 		{#if recent.length}
-			<section class="card">
+			<section data-cid="p-17" class="card">
 				<div class="card-head"><p class="eyebrow">{m.dep_history()}</p></div>
 				<div class="table-scroll">
-					<table>
+					<table data-cid="p-18">
 						<thead>
 							<tr>
 								<th>{m.dep_col_build()}</th>
@@ -644,7 +644,7 @@
 						<tbody>
 							{#each recent as run (run.id)}
 								<tr class:selected={shown?.id === run.id}>
-									<td><button type="button" class="link mono" onclick={() => selectRun(run)}>{run.build_number || m.dep_build_number_unknown()}</button></td>
+									<td><button data-cid="p-19" type="button" class="link mono" onclick={() => selectRun(run)}>{run.build_number || m.dep_build_number_unknown()}</button></td>
 									<td class="mono">{run.release_version || '—'}</td>
 									<td><span class="pill {run.status}">{statusLabel(run.status)}</span></td>
 									<td>{run.requested_by}</td>
@@ -660,7 +660,7 @@
 		{/if}
 	{/if}
 
-	<section class="card">
+	<section data-cid="p-20" class="card">
 		<div class="card-head">
 			<div>
 				<p class="eyebrow">{m.dep_processes()}</p>
@@ -669,7 +669,7 @@
 		</div>
 		<div class="processes">
 			{#each processes as process (process.id)}
-				<article class="process">
+				<article data-cid="p-21" class="process">
 					<div class="process-head">
 						<div class="process-title">
 							<h3>{processNames[process.id] ?? process.id}</h3>
@@ -687,7 +687,7 @@
 								<span class="muted">{m.dep_build_unreported()}</span>
 							{/if}
 							{#if process.can_restart}
-								<button type="button" class="ghost small" disabled={!!restartingId || !!active} onclick={(e) => openRestart(e, process)}>
+								<button data-cid="p-22" type="button" class="ghost small" disabled={!!restartingId || !!active} onclick={(e) => openRestart(e, process)}>
 									{#if restartingId === process.id}<LoaderCircleIcon size={14} class="dep-spin" />{:else}<RotateCwIcon size={14} />{/if}
 									{restartingId === process.id ? m.dep_restarting() : m.dep_restart()}
 								</button>
@@ -695,7 +695,7 @@
 						</div>
 					</div>
 					{#if processProblems[process.id]}
-						<div class="banner danger inset" role="alert">
+						<div data-cid="p-23" class="banner danger inset" role="alert">
 							<TriangleAlertIcon size={16} />
 							<div><strong>{processProblems[process.id].text}</strong><code>{processProblems[process.id].detail}</code></div>
 						</div>
@@ -708,13 +708,13 @@
 
 	{#if dialog}
 		{@const d = dialog}
-		<div class="dialog" class:wide={d.type === 'deploy'} bind:this={dialogEl} role="dialog" aria-modal="false" aria-labelledby="dep-dialog-title" style:left="{dialogLeft}px" style:top="{dialogTop}px">
+		<div data-cid="p-24" class="dialog" class:wide={d.type === 'deploy'} bind:this={dialogEl} role="dialog" aria-modal="false" aria-labelledby="dep-dialog-title" style:left="{dialogLeft}px" style:top="{dialogTop}px">
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="dialog-head" onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)} title={m.dep_move_dialog()}>
 				<strong id="dep-dialog-title">
 					{d.type === 'deploy' ? m.dep_confirm_deploy_title() : m.dep_confirm_restart_title({ name: processNames[d.process.id] ?? d.process.id })}
 				</strong>
-				<button type="button" class="icon-button" aria-label={m.dep_close()} onclick={() => (dialog = null)}><XIcon size={15} /></button>
+				<button data-cid="p-25" type="button" class="icon-button" aria-label={m.dep_close()} onclick={() => (dialog = null)}><XIcon size={15} /></button>
 			</div>
 			<div class="dialog-body">
 				{#if d.type === 'deploy'}
@@ -723,7 +723,7 @@
 						<span class="mono accent">{d.running || m.dep_no_release()}</span>
 						<span class="mono muted">({chenweb?.build_number || m.dep_build_number_unknown()})</span>
 					</p>
-					<div class="archive-list" role="radiogroup" aria-label={m.dep_pick_release()}>
+					<div data-cid="p-26" class="archive-list" role="radiogroup" aria-label={m.dep_pick_release()}>
 						{#each d.archives as a (a.archive_name)}
 							<label class="archive-option" class:selected={a.archive_name === d.selected}>
 								<input type="radio" name="dep-archive" value={a.archive_name} checked={a.archive_name === d.selected} onchange={() => selectArchive(a.archive_name)} />
@@ -742,11 +742,11 @@
 						{/if}
 						<div class="notes-head">
 							<strong>{pickNotes.rollback ? m.dep_notes_removed() : m.dep_notes_since()}</strong>
-							<a class="ghost small" href={pickNotes.pdf} target="_blank" rel="noopener">{m.dep_view_pdf()}</a>
+							<a data-cid="p-28" class="ghost small" href={pickNotes.pdf} target="_blank" rel="noopener">{m.dep_view_pdf()}</a>
 						</div>
 						{#if pickNotes.loading}<p class="muted"><LoaderCircleIcon size={14} class="dep-spin" /></p>{/if}
 						{#if pickNotes.error}<p class="danger-text">{pickNotes.error}</p>{/if}
-						{#if pickNotes.text}<pre class="pick-notes">{pickNotes.text}</pre>{/if}
+						{#if pickNotes.text}<pre data-cid="p-27" class="pick-notes">{pickNotes.text}</pre>{/if}
 					{:else if d.archives.find((a) => a.archive_name === d.selected)?.release_version === d.running && d.running}
 						<p class="muted">{m.dep_same_release()}</p>
 					{:else if !d.archives.find((a) => a.archive_name === d.selected)?.release_version}
@@ -760,8 +760,8 @@
 				{/if}
 			</div>
 			<div class="dialog-actions">
-				<button type="button" class="ghost" onclick={() => (dialog = null)}>{m.dep_cancel()}</button>
-				<button type="button" class="primary" disabled={d.type === 'deploy' && !d.selected}
+				<button data-cid="p-29" type="button" class="ghost" onclick={() => (dialog = null)}>{m.dep_cancel()}</button>
+				<button data-cid="p-30" type="button" class="primary" disabled={d.type === 'deploy' && !d.selected}
 					onclick={() => {
 						if (d.type === 'restart') return confirmRestart(d.process);
 						const archive = d.archives.find((a) => a.archive_name === d.selected);

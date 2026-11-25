@@ -3,6 +3,7 @@
 	import WrenchIcon from '@lucide/svelte/icons/wrench';
 	import ShieldQuestionIcon from '@lucide/svelte/icons/shield-question';
 	import type { HarnessDecision } from '$lib/services/harnessFrontendService';
+	import { splitPageContext } from '$lib/page-tabs/component-ids';
 	import {
 		answeredInput,
 		questionsOf,
@@ -66,12 +67,19 @@
 <div class="space-y-3 select-text">
 	{#each items as item (item.id)}
 		{#if item.kind === 'user'}
+			{@const parts = splitPageContext(item.text)}
 			<div class="flex justify-end">
 				<div
 					class="max-w-[78%] rounded-xl px-3 py-2 text-sm whitespace-pre-wrap"
 					style="background:{colors.accent}; color:white; border:1px solid {colors.accent};"
 				>
-					{item.text}
+					{parts.text}
+					{#if parts.context}
+						<details class="mt-1 text-xs opacity-85" data-page-context>
+							<summary class="cursor-pointer">{m.harness_dialog_page_context()}</summary>
+							<div class="mt-1 font-mono wrap-break-word">{parts.context}</div>
+						</details>
+					{/if}
 				</div>
 			</div>
 		{:else if item.kind === 'assistant'}

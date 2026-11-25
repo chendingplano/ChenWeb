@@ -27,6 +27,12 @@
 		withDecision,
 		type HarnessItem
 	} from './harness-conversation';
+	import PageTab, { type PageChange, type PageTabApi } from '$lib/page-tabs/PageTab.svelte';
+	import { OPEN_PAGE_COMMAND, parseOpenPage, type OpenPageCommand } from '$lib/page-tabs/open-page-command';
+	import { withPageContext } from '$lib/page-tabs/component-ids';
+	import { afterTurn } from '$lib/page-tabs/edit-tools';
+	import { loadPageTabs, savePageTabs, type SavedPageTab } from '$lib/page-tabs/page-tab-store';
+	import AppWindowIcon from '@lucide/svelte/icons/app-window';
 
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -51,6 +57,18 @@
 		harnessSessionId?: string;
 		items?: HarnessItem[];
 		running?: boolean;
+		// Set for a page tab (/open-page): a harness tab that also shows a page.
+		page?: PageState;
+	};
+
+	type PageState = {
+		/** The frame's first address; navigation inside it does not change this. */
+		startAddress: string;
+		/** The address the frame shows now. */
+		address: string;
+		showIds: boolean;
+		/** The last turn ran tools that may have changed the page. */
+		reloadHint: boolean;
 	};
 
 	const defaultSettings: ChatterSettings = {
@@ -189,13 +207,43 @@
 			)
 	);
 
+	// Commands the Chat page handles itself come first.
 	const slashMatches = $derived(
 		draft.startsWith('/')
-			? settings.slashCommands.filter((command) =>
+			? [OPEN_PAGE_COMMAND, ...settings.slashCommands.filter((c) => c !== OPEN_PAGE_COMMAND)].filter((command) =>
 					command.toLowerCase().includes(draft.toLowerCase())
 				)
 			: []
 	);
+
+	const harnessColors = $derived({ cardBg, surface2, borderColor, accent, accentTint, textPrimary, textSecondary, textMuted });
+	let commandNotice = $state<string | null>(null);
+	// The mounted page tabs' functions, by session ID.
+	const pageTabs = new Map<string, PageTabApi>();
+	let pageTabsRestored = false;
+	let savedPageTabsJson = '';
+
+	// Keeps page tabs across a browser reload (after the saved ones are restored).
+	$effect(() => {
+		const tabs: SavedPageTab[] = sessions.flatMap((session) =>
+			session.page && session.harness
+				? [
+						{
+							id: session.id,
+							title: session.title,
+							harness: session.harness,
+							harnessSessionId: session.harnessSessionId,
+							address: session.page.address,
+							showIds: session.page.showIds
+						}
+					]
+				: []
+		);
+		const json = JSON.stringify(tabs);
+		if (!pageTabsRestored || json === savedPageTabsJson) return;
+		savedPageTabsJson = json;
+		savePageTabs(tabs);
+	});
 
 	onMount(async () => {
 		const userId = appAuthStore.getUser()?.id;
@@ -210,6 +258,7 @@
 			} catch { /* Ignore unavailable or invalid browser storage. */ }
 		}
 		await Promise.all([loadSettings(), loadPrompts(), loadSlashCommands(), loadSessions()]);
+		await restorePageTabs();
 	});
 
 	function saveSelection() {
@@ -298,6 +347,78 @@
 		return id;
 	}
 
+	function newPageTab(harness: string, title: string, address: string, saved?: SavedPageTab): string {
+		const id = saved?.id ?? `page-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+		sessions = [
+			...sessions,
+			{
+				id,
+				title,
+				dialogs: [],
+				harness,
+				harnessSessionId: saved?.harnessSessionId,
+				items: [],
+				page: { startAddress: address, address, showIds: saved?.showIds ?? false, reloadHint: false }
+			}
+		];
+		return id;
+	}
+
+	function updatePage(id: string, change: PageChange) {
+		updateSession(id, (session) => (session.page ? { ...session, page: { ...session.page, ...change } } : session));
+	}
+
+	// `/open-page <path> [tab-name]`: handled here, never sent to the harness.
+	function openPage(command: OpenPageCommand): boolean {
+		if (command.kind === 'error') {
+			commandNotice =
+				command.error === 'other-site' ? m.chatter_01_open_page_other_site() : m.chatter_01_open_page_usage();
+			return false;
+		}
+		if (!selectedHarness) {
+			commandNotice = m.chatter_01_open_page_needs_harness();
+			return false;
+		}
+		activeSessionId = newPageTab(selectedHarness, command.title, command.address);
+		return true;
+	}
+
+	// Brings back the page tabs saved before a browser reload, with their
+	// conversations as the harness stored them.
+	async function restorePageTabs() {
+		const saved = loadPageTabs();
+		pageTabsRestored = true;
+		for (const tab of saved) {
+			newPageTab(tab.harness, tab.title, tab.address, tab);
+			if (tab.harness === selectedHarness) activeSessionId = tab.id;
+		}
+		await Promise.all(
+			saved.map(async (tab) => {
+				if (!tab.harnessSessionId) return;
+				try {
+					const messages = await getHarnessMessages(tab.harness, tab.harnessSessionId);
+					updateSession(tab.id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
+				} catch (error) {
+					addNotice(tab.id, error instanceof Error ? error.message : String(error));
+				}
+			})
+		);
+	}
+
+	// Show IDs: a clicked badge's ID goes into the message box at the cursor.
+	function insertAtCursor(text: string) {
+		const start = composer?.selectionStart ?? draft.length;
+		const end = composer?.selectionEnd ?? start;
+		const before = draft.slice(0, start);
+		const inserted = `${before && !/\s$/.test(before) ? ' ' : ''}${text} `;
+		draft = before + inserted + draft.slice(end);
+		const caret = start + inserted.length;
+		requestAnimationFrame(() => {
+			composer?.focus();
+			composer?.setSelectionRange(caret, caret);
+		});
+	}
+
 	// Keeps a tab of the selected agent active; a harness always has one.
 	function ensureActiveTab() {
 		if (visibleSessions.some((session) => session.id === activeSessionId)) return;
@@ -345,21 +466,26 @@
 		const tab = activeSession;
 		if (!tab?.harness || tab.running) return;
 		const { id, harness } = tab;
+		// A page tab adds the page and the source lines of the IDs mentioned.
+		const pageTab = tab.page ? pageTabs.get(id) : undefined;
+		const message = pageTab ? withPageContext(input, pageTab.pageContext(input)) : input;
 		updateSession(id, (session) => ({
 			...session,
 			running: true,
-			title: session.harnessSessionId || session.items?.length ? session.title : input.slice(0, 40),
-			items: [...(session.items ?? []), { kind: 'user', id: `user-${Date.now()}`, text: input }]
+			title: session.page || session.harnessSessionId || session.items?.length ? session.title : input.slice(0, 40),
+			items: [...(session.items ?? []), { kind: 'user', id: `user-${Date.now()}`, text: message }]
 		}));
 		// Send a model only when it comes from this harness's own list.
 		const model = modelChoices.some((choice) => choice.value === selectedModel)
 			? selectedModel
 			: undefined;
+		const toolNames: string[] = [];
 		try {
 			await streamHarnessTurn(
 				harness,
-				{ session_id: tab.harnessSessionId, message: input, model },
+				{ session_id: tab.harnessSessionId, message, model },
 				(event) => {
+					if (event.type === 'tool_use') toolNames.push(event.name);
 					updateSession(id, (session) => ({
 						...session,
 						harnessSessionId: event.type === 'session' ? event.sessionId : session.harnessSessionId,
@@ -377,6 +503,11 @@
 			);
 		} finally {
 			updateSession(id, (session) => ({ ...session, running: false }));
+			if (tab.page) {
+				const next = afterTurn(toolNames);
+				if (next === 'reload') pageTabs.get(id)?.reload();
+				else if (next === 'highlight') updatePage(id, { reloadHint: true });
+			}
 		}
 	}
 
@@ -538,6 +669,14 @@
 	async function sendMessage() {
 		const input = draft.trim();
 		if (!input || !activeSession) return;
+		commandNotice = null;
+
+		const command = parseOpenPage(input, location.origin);
+		if (command) {
+			// A failed command stays in the message box to be corrected.
+			if (openPage(command)) draft = '';
+			return;
+		}
 
 		if (activeSession.harness) {
 			draft = '';
@@ -648,6 +787,7 @@
 						if (!session.harness) loadDialogs(session.id);
 					}}
 				>
+					{#if session.page}<AppWindowIcon class="h-3 w-3 shrink-0" />{/if}
 					<span class="max-w-35 truncate">{session.title}</span>
 					<XIcon
 						class="h-3 w-3"
@@ -660,12 +800,34 @@
 			{/each}
 		</div>
 
-		<div class="flex-1 overflow-y-auto px-4 py-4" style="scrollbar-width:thin;">
+		<!-- Every page tab stays mounted, so its page keeps its state while another tab is shown. -->
+		{#each sessions as session (session.id)}
+			{#if session.page}
+				<div class="min-h-0 flex-1" style:display={session.id === activeSession?.id ? 'flex' : 'none'}>
+					<PageTab
+						startAddress={session.page.startAddress}
+						title={session.title}
+						items={session.items ?? []}
+						running={session.running}
+						active={session.id === activeSession?.id}
+						colors={harnessColors}
+						showIds={session.page.showIds}
+						reloadHint={session.page.reloadHint}
+						onDecide={decideHarness}
+						onInsert={insertAtCursor}
+						onPageChange={(change) => updatePage(session.id, change)}
+						onRegister={(api) => (api ? pageTabs.set(session.id, api) : pageTabs.delete(session.id))}
+					/>
+				</div>
+			{/if}
+		{/each}
+
+		<div class="flex-1 overflow-y-auto px-4 py-4" style="scrollbar-width:thin;" hidden={!!activeSession?.page}>
 			{#if activeSession?.harness && (activeSession.items?.length || activeSession.running)}
 				<HarnessDialog
 					items={activeSession.items ?? []}
 					running={activeSession.running}
-					colors={{ cardBg, surface2, borderColor, accent, accentTint, textPrimary, textSecondary, textMuted }}
+					colors={harnessColors}
 					onDecide={decideHarness}
 				/>
 			{:else if !activeSession?.harness && activeSession?.dialogs?.length}
@@ -692,6 +854,20 @@
 		</div>
 
 		<div class="relative border-t px-4 py-3" style="border-color:{borderColor};">
+			{#if commandNotice}
+				<div class="mb-2 flex items-center gap-2 text-xs" style="color:{textSecondary};" role="status" data-command-notice>
+					<span class="min-w-0 flex-1">{commandNotice}</span>
+					<button
+						type="button"
+						class="cursor-pointer rounded p-0.5"
+						title={m.chatter_01_close()}
+						aria-label={m.chatter_01_close()}
+						onclick={() => (commandNotice = null)}
+					>
+						<XIcon class="h-3 w-3" />
+					</button>
+				</div>
+			{/if}
 			<textarea
 				bind:value={draft}
 				bind:this={composer}

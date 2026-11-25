@@ -300,6 +300,12 @@
 	});
 	let sectionId = $derived(activeMenu?.itemId ?? 'dashboard');
 	let isDashboard = $derived(sectionId === 'dashboard' || !activeMenu);
+	// Chat stays mounted once opened, so its tabs, open pages and running turns
+	// survive a visit to another menu page.
+	let chatVisited = $state(false);
+	$effect(() => {
+		if (sectionId === 'chat') chatVisited = true;
+	});
 	let metricsHeaderVisible = $state(true);
 	const isMetricsView = $derived(
 		activeMenu?.childId === 'kb-metrics' || activeMenu?.childId === 'sysadmin-llm-metrics-gold'
@@ -450,6 +456,11 @@
 		{#if imageDemosVisited}
 			<div class="h-full select-text" hidden={activeMenu?.childId !== 'tools-image-generation-demos'} inert={activeMenu?.childId !== 'tools-image-generation-demos'}>
 				<iframe src={darkMode ? '/demos/token-bucket.html' : '/demos/token-bucket-light.html'} title={m.nav_tools_image_generation_demos()} class="h-full w-full border-0"></iframe>
+			</div>
+		{/if}
+		{#if chatVisited}
+			<div class="h-full" hidden={sectionId !== 'chat'} inert={sectionId !== 'chat'} data-retained-chat>
+				<Chatter01 {darkMode} {activeMenu} bind:infoOpen={chatInfoOpen} />
 			</div>
 		{/if}
 		{#each retainedPages as retained (retained.id)}
@@ -702,7 +713,7 @@
 		{:else if sectionId === '__user_info__'}
 			<CurrentUserInfoView {darkMode} />
 		{:else if sectionId === 'chat'}
-			<Chatter01 {darkMode} {activeMenu} bind:infoOpen={chatInfoOpen} />
+			<!-- Chat is rendered above and kept while hidden. -->
 		{:else if isDashboard}
 			<!-- Dashboard shelf toggle in top-right -->
 			<div class="flex justify-end px-6 pt-4">

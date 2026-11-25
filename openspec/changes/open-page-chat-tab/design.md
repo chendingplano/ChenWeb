@@ -87,9 +87,14 @@ directly. The embedded page needs no code for any of this, so every existing pag
 without changes.
 
 The page bar shows the current address and the (view, child) pair it names. It updates on
-the frame's `load` event and once a second (SvelteKit changes the address with
-`history.pushState`, which fires no event). Back and Forward call the frame's `history`;
-Reload reloads the frame at its current address.
+the frame's `load` event and once a second (SvelteKit changes the address without firing
+an event). Reload reloads the frame at its current address.
+
+Back and Forward keep the tab's own list of the addresses it has shown, and open the
+previous or next one with `location.replace`, which reloads the frame there. They do not
+use the frame's `history`: the dashboard menu replaces history entries instead of adding
+them, and a frame shares the browser tab's history, so `history.back()` in the frame went
+back in the Chat page itself (found by the browser test).
 
 *Alternative:* render the page's component directly inside the Chat page. Rejected: the
 user wants to browse the whole app (menus, other pages) inside the tab, and a component

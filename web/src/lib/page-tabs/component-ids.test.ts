@@ -1,0 +1,172 @@
+import { describe, expect, test } from 'bun:test';
+import {
+	buildPageContext,
+	displayCid,
+	elementText,
+	findTypedIds,
+	labelOccurrences,
+	parseSourceCid,
+	sourceLine,
+	splitPageContext,
+	withPageContext,
+	PAGE_CONTEXT_MARKER,
+	type Occurrence
+} from './component-ids';
+
+const PAGE = 'src/lib/components/home3/deployment-view.svelte';
+const MONITOR = 'src/lib/components/home3/system-monitor-view.svelte';
+
+function el(tagName: string, text: string, attributes: Record<string, string> = {}) {
+	return { tagName, innerText: text, textContent: text, getAttribute: (name: string) => attributes[name] ?? null };
+}
+
+describe('source IDs', () => {
+	test('parse and display', () => {
+		expect(parseSourceCid('p-12')).toEqual({ kind: 'p', n: 12 });
+		expect(parseSourceCid('r-117')).toEqual({ kind: 'r', n: 117 });
+		for (const bad of ['p-0', 'p-012', 'c-1', 'p-1-12', 'p-', 'P-1', ' p-1']) expect(parseSourceCid(bad)).toBeNull();
+		expect(displayCid('p-12')).toBe('p-1-12');
+		expect(displayCid('r-117')).toBe('r-1-117');
+		expect(displayCid('bogus')).toBe('bogus');
+	});
+});
+
+describe('findTypedIds', () => {
+	test('short, versioned and copy forms', () => {
+		expect(findTypedIds('make p-12 wider, move p-1-13 and delete p-1-14#3')).toEqual([
+			{ kind: 'p', n: 12 },
+			{ kind: 'p', n: 13, version: 1 },
+			{ kind: 'p', n: 14, version: 1, copy: 3 }
+		]);
+		expect(findTypedIds('r-2-117.')).toEqual([{ kind: 'r', n: 117, version: 2 }]);
+	});
+
+	test('ignores look-alikes and repeats', () => {
+		expect(findTypedIds('top-12 app-1-2 p-0 p-1-12x p-1-12- c-3')).toEqual([]);
+		expect(findTypedIds('p-1-3 and again p-1-3')).toEqual([{ kind: 'p', n: 3, version: 1 }]);
+		expect(findTypedIds('"p-3" (r-4)')).toEqual([
+			{ kind: 'p', n: 3 },
+			{ kind: 'r', n: 4 }
+		]);
+	});
+});
+
+describe('sourceLine', () => {
+	test('own location for a plain element', () => {
+		expect(sourceLine({ loc: { file: PAGE, line: 40 }, parent: { file: PAGE, line: 10 } })).toEqual({ file: PAGE, line: 40 });
+	});
+
+	test('UI kit element resolves to the line that used the component', () => {
+		const meta = {
+			loc: { file: 'src/lib/components/ui/button/button.svelte', line: 59 },
+			parent: {
+				file: 'src/lib/components/ui/button/button.svelte',
+				line: 58,
+				parent: { file: PAGE, line: 412, parent: { file: PAGE, line: 400, parent: null } }
+			}
+		};
+		expect(sourceLine(meta)).toEqual({ file: PAGE, line: 412 });
+	});
+
+	test('library component and missing metadata', () => {
+		const meta = { loc: { file: '/x/node_modules/bits-ui/dist/menu.svelte', line: 3 }, parent: { file: PAGE, line: 77 } };
+		expect(sourceLine(meta)).toEqual({ file: PAGE, line: 77 });
+		expect(sourceLine(undefined)).toBeNull();
+		expect(sourceLine({ loc: { file: 'src/lib/components/ui/x.svelte', line: 1 }, parent: null })).toBeNull();
+	});
+});
+
+describe('elementText', () => {
+	test('visible text, collapsed and shortened', () => {
+		expect(elementText(el('BUTTON', '  Deploy \n now '))).toBe('Deploy now');
+		expect(elementText(el('DIV', 'x'.repeat(80)))).toBe(`${'x'.repeat(59)}…`);
+	});
+
+	test('fields use their label attributes', () => {
+		expect(elementText(el('TEXTAREA', 'typed value', { placeholder: 'Ask anything' }))).toBe('Ask anything');
+		expect(elementText(el('SELECT', 'one two three', { 'aria-label': 'Log source', title: 'x' }))).toBe('Log source');
+		expect(elementText(el('INPUT', ''))).toBe('');
+		expect(elementText(el('BUTTON', '', { title: 'Close' }))).toBe('Close');
+	});
+});
+
+describe('labelOccurrences', () => {
+	test('repeats get copy numbers, clashes are conflicts', () => {
+		const occurrences: Occurrence[] = [
+			{ cid: 'p-1', tag: 'button', text: 'Deploy', source: { file: PAGE, line: 10 } },
+			{ cid: 'p-14', tag: 'button', text: 'Delete', source: { file: PAGE, line: 90 } },
+			{ cid: 'p-14', tag: 'button', text: 'Delete', source: { file: PAGE, line: 90 } },
+			{ cid: 'p-3', tag: 'div', text: 'A', source: { file: PAGE, line: 20 } },
+			{ cid: 'p-3', tag: 'div', text: 'B', source: { file: PAGE, line: 30 } }
+		];
+		const labelled = labelOccurrences(occurrences);
+		expect(labelled.map((o) => o.label)).toEqual(['p-1-1', 'p-1-14#1', 'p-1-14#2', 'p-1-3#1', 'p-1-3#2']);
+		expect(labelled[0].conflict).toBeNull();
+		expect(labelled[1].conflict).toBeNull();
+		expect(labelled[3].conflict).toEqual([
+			{ file: PAGE, line: 20 },
+			{ file: PAGE, line: 30 }
+		]);
+	});
+});
+
+describe('buildPageContext', () => {
+	const occurrences: Occurrence[] = [
+		{ cid: 'p-3', tag: 'button', text: 'Deploy', source: { file: PAGE, line: 412 } },
+		{ cid: 'r-3', tag: 'select', text: 'Log source', source: { file: MONITOR, line: 40 } },
+		{ cid: 'p-14', tag: 'button', text: 'Delete', source: { file: PAGE, line: 90 } },
+		{ cid: 'p-14', tag: 'button', text: 'Delete', source: { file: PAGE, line: 90 } },
+		{ cid: 'p-5', tag: 'div', text: 'A', source: { file: PAGE, line: 20 } },
+		{ cid: 'p-5', tag: 'div', text: '', source: null }
+	];
+	const base = {
+		address: '/development?view=system-admin&child=sysadmin-system-deployment',
+		view: 'system-admin',
+		child: 'sysadmin-system-deployment',
+		occurrences
+	};
+
+	test('page lines and one line per mentioned ID', () => {
+		const block = buildPageContext({ ...base, text: 'make p-1-3 wider and r-3 narrower; p-40 too; delete p-1-14#2' });
+		expect(block.split('\n')).toEqual([
+			PAGE_CONTEXT_MARKER,
+			'Page: view=system-admin, child=sysadmin-system-deployment',
+			'Address: /development?view=system-admin&child=sysadmin-system-deployment',
+			'Source root: ChenWeb/web (development build)',
+			'Component IDs are data-cid attributes, written in source as p-12 / r-117 and shown as p-<version>-<number>.',
+			`- p-1-3: <button> "Deploy" at ${PAGE}:412`,
+			`- r-1-3: <select> "Log source" at ${MONITOR}:40 (reusable component)`,
+			'- p-1-40: not visible on this page',
+			`- p-1-14#2: <button> "Delete" at ${PAGE}:90`
+		]);
+	});
+
+	test('repeats, conflicts, missing copy and older versions', () => {
+		const block = buildPageContext({ ...base, text: 'p-14, p-5, p-1-14#7, p-2-3' });
+		expect(block.split('\n').slice(5)).toEqual([
+			`- p-1-14: <button> "Delete" at ${PAGE}:90 (2 copies on the page)`,
+			`- p-1-5: used at 2 places on this page: <div> "A" at ${PAGE}:20; <div> source location unknown`,
+			'- p-1-14#7: not visible on this page',
+			`- p-2-3: <button> "Deploy" at ${PAGE}:412 (the user referred to version 2; the code is at version 1)`
+		]);
+	});
+
+	test('no ID mentioned keeps only the page lines', () => {
+		const block = buildPageContext({ ...base, view: null, child: null, address: '/development', text: 'why is this slow?' });
+		expect(block.split('\n')).toEqual([
+			PAGE_CONTEXT_MARKER,
+			'Page: view=(none), child=(none)',
+			'Address: /development',
+			'Source root: ChenWeb/web (development build)'
+		]);
+	});
+});
+
+describe('splitPageContext', () => {
+	test('round trip and plain messages', () => {
+		const context = buildPageContext({ address: '/development', view: null, child: null, text: '', occurrences: [] });
+		const message = withPageContext('make p-1-3 wider', context);
+		expect(splitPageContext(message)).toEqual({ text: 'make p-1-3 wider', context });
+		expect(splitPageContext('hello')).toEqual({ text: 'hello', context: null });
+	});
+});
