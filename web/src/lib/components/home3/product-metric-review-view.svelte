@@ -1362,6 +1362,7 @@
 			</div>
 
 			{#if profile}
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Focusable separator supports keyboard and pointer resizing.) -->
 				<div
 					class="h-splitter"
 					role="separator"
@@ -1947,6 +1948,7 @@
 {/snippet}
 
 {#snippet reportView()}
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex (The scrollable report must be keyboard focusable.) -->
 	<div class="standards-report" bind:this={reportElement} bind:clientWidth={reportWidth} role="region" aria-label={m.pmr_standards_report()} tabindex="0">
 		<span class="sr-only" aria-live="polite">{reorderAnnouncement}</span>
 		{#each reportRows as row, rowIndex (`${reportColumns}:${rowIndex}`)}
@@ -1974,6 +1976,7 @@
 					</section>
 				{/each}
 			</div>
+				<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions (Focusable separator supports keyboard and pointer resizing.) -->
 				<div class="h-splitter report-row-splitter" role="separator" aria-orientation="horizontal"
 					aria-label={rowIndex === reportRows.length - 1 ? m.pmr_resize_last_standard_row() : m.pmr_resize_standard_rows({ row: rowIndex + 1 })}
 					aria-valuenow={reportRowHeight(rowIndex)} aria-valuemin={REPORT_ROW_MIN}
