@@ -46,7 +46,7 @@ func TestGetInputMarkdown(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(recordDir, "images"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"sample.md": "# Document", "images/figure.png": "image"} {
+	for name, body := range map[string]string{"sample.md": "# Document", "sample_content_list.json": `{"pages":[]}`, "images/figure.png": "image"} {
 		if err := os.WriteFile(filepath.Join(recordDir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -60,16 +60,17 @@ func TestGetInputMarkdown(t *testing.T) {
 	}
 	t.Setenv("ARTIFACT_DIR", dir)
 	for _, tc := range []struct {
-		name, asset string
-		code        int
-		body        string
+		name, asset, query string
+		code               int
+		body               string
 	}{
-		{"markdown", "", 200, "# Document"},
-		{"image", "images/figure.png", 200, "image"},
-		{"missing", "images/missing.png", 404, ""},
-		{"traversal", "../../secret.png", 404, ""},
-		{"symlink", "images/escape.png", 404, ""},
-		{"html", "images/a.html", 404, ""},
+		{"markdown", "", "", 200, "# Document"},
+		{"page metadata", "", "?pages=1", 200, `{"pages":[]}`},
+		{"image", "images/figure.png", "", 200, "image"},
+		{"missing", "images/missing.png", "", 404, ""},
+		{"traversal", "../../secret.png", "", 404, ""},
+		{"symlink", "images/escape.png", "", 404, ""},
+		{"html", "images/a.html", "", 404, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, mock, err := sqlmock.New()
@@ -85,7 +86,7 @@ func TestGetInputMarkdown(t *testing.T) {
 			mock.ExpectQuery(`SELECT COALESCE\(i.staging_filename`).WithArgs(int64(42)).WillReturnRows(sqlmock.NewRows([]string{"staging_filename"}).AddRow("sample.pdf"))
 			e := echo.New()
 			rec := httptest.NewRecorder()
-			c := e.NewContext(httptest.NewRequest("GET", "/", nil), rec)
+			c := e.NewContext(httptest.NewRequest("GET", "/"+tc.query, nil), rec)
 			c.SetParamNames("id", "*")
 			c.SetParamValues("42", tc.asset)
 			if err := GetInputMarkdown(c); err != nil {

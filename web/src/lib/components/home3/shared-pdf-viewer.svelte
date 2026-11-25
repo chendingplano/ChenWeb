@@ -49,6 +49,7 @@
 		fileUrl,
 		page = $bindable(1),
 		scrollProgress = $bindable<number | null>(null),
+		pagePosition = $bindable<number | null>(null),
 		zoom = $bindable(0.5),
 		numPages = $bindable(0),
 		highlightVersion = 0,
@@ -73,6 +74,7 @@
 		fileUrl: string;
 		page?: number;
 		scrollProgress?: number | null;
+		pagePosition?: number | null;
 		zoom?: number;
 		numPages?: number;
 		highlightVersion?: number | string;
@@ -358,9 +360,41 @@
 		const top = Math.max(0, Math.min(1, progress)) * Math.max(0, host.scrollHeight - host.clientHeight);
 		if (Math.abs(host.scrollTop - top) > 1) host.scrollTop = top;
 	});
+	let expectedPageScroll: number | null = null;
+	$effect(() => {
+		const position = pagePosition;
+		void pdfRenderedPages.length;
+		const host = pdfCanvasHostEl;
+		if (position == null || !host || !Number.isFinite(position)) return;
+		const number = Math.floor(position);
+		const el = document.getElementById(`${viewerId}-page-${number}`);
+		if (!el) return;
+		const top = el.getBoundingClientRect().top - host.getBoundingClientRect().top + host.scrollTop + (position - number) * el.offsetHeight;
+		const target = Math.max(0, Math.min(top, host.scrollHeight - host.clientHeight));
+		if (Math.abs(host.scrollTop - target) > 2) {
+			expectedPageScroll = target;
+			host.scrollTop = target;
+		}
+	});
 	function handleDocumentScroll() {
 		updateFloatingOverlayAnchor();
 		const host = pdfCanvasHostEl;
+		if (pagePosition != null && host && expectedPageScroll != null && Math.abs(host.scrollTop - expectedPageScroll) < 2) {
+			expectedPageScroll = null;
+			return;
+		}
+		expectedPageScroll = null;
+		if (pagePosition != null && host) {
+			const elements = Array.from(host.querySelectorAll<HTMLElement>('.pdf-page'));
+			const hostTop = host.getBoundingClientRect().top;
+			let current = elements[0];
+			for (const el of elements) if (el.getBoundingClientRect().top <= hostTop + 5) current = el;
+			if (current) {
+				const number = Number(current.dataset.page);
+				const fraction = Math.max(0, Math.min(0.999, (hostTop - current.getBoundingClientRect().top) / current.offsetHeight));
+				pagePosition = number + fraction;
+			}
+		}
 		if (scrollProgress != null && host && host.scrollHeight > host.clientHeight) {
 			scrollProgress = host.scrollTop / (host.scrollHeight - host.clientHeight);
 		}

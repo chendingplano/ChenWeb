@@ -9568,7 +9568,7 @@
 	"markdown_files_title": "Markdown Files",
 	"markdown_files_description": "Read parsed Markdown alongside the source PDF.",
 	"markdown_files_sync": "Link scrolling",
-	"markdown_files_sync_hint": "Linked scrolling follows relative position; Markdown and PDF layouts may differ.",
+	"markdown_files_sync_hint": "Linked scrolling uses source page boundaries when available; otherwise it follows relative position.",
 	"markdown_files_loading": "Loading Markdown…",
 	"markdown_files_error": "Could not load the Markdown file.",
 	"markdown_files_retry": "Retry",

@@ -4,17 +4,22 @@
 	import KbInputRecordBrowser from './kb-input-record-browser.svelte';
 	import PdfViewWindow from './pdf-view-window.svelte';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
+	import { splitMarkdownPages } from './markdown-page-sync';
 	import type { KbInputRecord } from '$lib/services/kbService';
 
 	let { darkMode = true }: { darkMode?: boolean } = $props();
 	let selected = $state<KbInputRecord | null>(null);
 	let source = $state('');
+	let pages = $state<Array<{page: number; text: string}>>([]);
+	let pagePosition = $state<number | null>(null);
+	let pageLinked = $derived(linked && pages.length > 1);
 	let busy = $state(false);
 	let error = $state(false);
 	let unavailable = $state(false);
 	let linked = $state(true);
 	let progress = $state<number | null>(0);
 	let markdownPane: HTMLDivElement;
+	let expectedMarkdownScroll: number | null = null;
 	let request: AbortController | undefined;
 	let page = $state(1);
 	let numPages = $state(0);
@@ -27,6 +32,8 @@
 		request = controller;
 		selected = record;
 		source = '';
+		pages = [];
+		pagePosition = null;
 		busy = true;
 		error = false;
 		unavailable = false;
@@ -48,7 +55,17 @@
 			}
 			if (!response.ok) throw new Error(String(response.status));
 			const text = await response.text();
-			if (!controller.signal.aborted) source = text;
+			if (!controller.signal.aborted) {
+				source = text;
+				try {
+					const meta = await fetch(`/api/v1/kb/inputs/${record.id}/markdown?pages=1`, {signal: controller.signal});
+					if (meta.ok) {
+						const data = await meta.json();
+						if (!controller.signal.aborted && Array.isArray(data.pages)) pages = splitMarkdownPages(text, data.pages);
+					}
+				} catch { /* Older documents may not have a content list. */ }
+				if (!controller.signal.aborted && linked && pages.length > 1) { progress = null; pagePosition = 1; }
+			}
 		} catch {
 			if (!controller.signal.aborted) error = true;
 		} finally {
@@ -57,16 +74,56 @@
 	}
 	function markdownScrolled() {
 		if (!linked || !markdownPane || busy || !source) return;
+		if (expectedMarkdownScroll != null) {
+			const expected = expectedMarkdownScroll;
+			expectedMarkdownScroll = null;
+			if (Math.abs(markdownPane.scrollTop - expected) < 2) return;
+		}
+		if (pageLinked) {
+			const els = Array.from(markdownPane.querySelectorAll<HTMLElement>('[data-markdown-page]'));
+			const top = markdownPane.getBoundingClientRect().top;
+			let i = 0;
+			for (let n = 0; n < els.length; n++) if (els[n].getBoundingClientRect().top <= top + 5) i = n;
+			const el = els[i];
+			if (el) {
+				const height = els[i + 1] ? els[i + 1].getBoundingClientRect().top - el.getBoundingClientRect().top : el.offsetHeight;
+				const fraction = Math.max(0, Math.min(0.999, (top - el.getBoundingClientRect().top) / Math.max(1, height)));
+				pagePosition = pages[i].page + fraction * ((pages[i + 1]?.page ?? pages[i].page + 1) - pages[i].page);
+			}
+			return;
+		}
 		const range = markdownPane.scrollHeight - markdownPane.clientHeight;
 		// A document that fits in its pane has no scroll position to synchronize.
 		if (range > 0) progress = markdownPane.scrollTop / range;
 	}
 	function toggleLink() {
 		if (linked) {
-			progress = 0;
+			progress = pageLinked ? null : 0;
+			pagePosition = pageLinked ? 1 : null;
 			markdownScrolled();
-		} else progress = null;
+		} else { progress = null; pagePosition = null; }
 	}
+	$effect(() => {
+		const position = pagePosition;
+		const segments = pages;
+		if (!pageLinked || position == null) return;
+		void tick().then(() => {
+			if (!markdownPane || pagePosition !== position) return;
+			const els = markdownPane.querySelectorAll<HTMLElement>('[data-markdown-page]');
+			let i = 0;
+			for (let n = 0; n < segments.length; n++) if (segments[n].page <= position) i = n;
+			const el = els[i];
+			if (!el) return;
+			const height = els[i + 1] ? els[i + 1].getBoundingClientRect().top - el.getBoundingClientRect().top : el.offsetHeight;
+			const fraction = Math.max(0, Math.min(1, (position - segments[i].page) / ((segments[i + 1]?.page ?? segments[i].page + 1) - segments[i].page)));
+			const top = el.getBoundingClientRect().top - markdownPane.getBoundingClientRect().top + markdownPane.scrollTop + fraction * height;
+			const target = Math.max(0, Math.min(top, markdownPane.scrollHeight - markdownPane.clientHeight));
+			if (Math.abs(markdownPane.scrollTop - target) > 2) {
+				expectedMarkdownScroll = target;
+				markdownPane.scrollTop = target;
+			}
+		});
+	});
 	$effect(() => {
 		const value = progress;
 		const text = source;
@@ -123,15 +180,19 @@
 				{:else if unavailable}
 					<p role="status">{m.markdown_files_unavailable()}</p>
 				{:else if selected}
+					{#each (pages.length ? pages : [{page: 1, text: source}]) as segment (segment.page)}
+					<div data-markdown-page={segment.page}>
 					<MarkdownViewer
 						math={true}
-						{source}
+						source={segment.text}
 						allowImages
 						allowHtmlTables
 						{imageBaseUrl}
 						emptyText={m.markdown_files_empty()}
 						ariaLabel={m.markdown_files_title()}
 					/>
+					</div>
+					{/each}
 				{:else}
 					<p>{m.markdown_files_select()}</p>
 				{/if}
@@ -147,6 +208,7 @@
 					bind:zoom
 					bind:numPages
 					bind:scrollProgress={progress}
+					bind:pagePosition
 					showSidebar={false}
 					enableSelectionDialog={false}
 					sidebarSettingsKey="markdown-files-pdf"

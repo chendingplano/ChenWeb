@@ -96,6 +96,10 @@ func GetInputMarkdown(c echo.Context) error {
 	defer root.Close()
 	name := filepath.Base(markdown)
 	contentType := "text/markdown; charset=utf-8"
+	if c.QueryParam("pages") == "1" && c.Param("*") == "" {
+		name = strings.TrimSuffix(base, filepath.Ext(base)) + "_content_list.json"
+		contentType = "application/json; charset=utf-8"
+	}
 	if asset := c.Param("*"); asset != "" {
 		name = asset
 		switch strings.ToLower(filepath.Ext(asset)) {
