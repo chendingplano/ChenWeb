@@ -29,8 +29,7 @@
 	// `pageKey` (optional) enables DB-backed NavRail config for this host route
 	// (spec 2026072001 §11). /development passes 'development'; /home3 omits it
 	// and keeps the full hardcoded menu.
-	let { siteConfig, pageKey = undefined }: { siteConfig: SiteConfig; pageKey?: string } =
-		$props();
+	let { siteConfig, pageKey = undefined }: { siteConfig: SiteConfig; pageKey?: string } = $props();
 
 	// --- Layout dimensions (adjust here to change panel sizes) ---
 	const RAIL_WIDTH_COLLAPSED = 56; // collapsed icon-rail width in px
@@ -82,23 +81,45 @@
 	let shelfOpen = $state(true); // context shelf visibility
 	$effect(() => {
 		findingShelf.onOpen = () => (shelfOpen = true);
-		return () => { findingShelf.onOpen = null; };
+		return () => {
+			findingShelf.onOpen = null;
+		};
 	});
 	let metricDetails = $state<Snippet | null>(null);
 	let summaryDetails = $state<Snippet | null>(null);
 	let referenceDetails = $state<KbReferenceDetails | null>(null);
-	let selectedReferences = $state<{ production: Record<string, unknown> | null; gold: Record<string, unknown> | null } | null>(null);
-	let selectedMetrics = $state<{ production: Record<string, unknown> | null; gold: Record<string, unknown> | null } | null>(null);
-	let activeMenu = $state<ActiveSelection | null>({ itemId: 'dashboard', itemTitle: m.nav_dashboard() });
+	let selectedReferences = $state<{
+		production: Record<string, unknown> | null;
+		gold: Record<string, unknown> | null;
+	} | null>(null);
+	let selectedMetrics = $state<{
+		production: Record<string, unknown> | null;
+		gold: Record<string, unknown> | null;
+	} | null>(null);
+	let activeMenu = $state<ActiveSelection | null>({
+		itemId: 'dashboard',
+		itemTitle: m.nav_dashboard()
+	});
 	// Hybrid Search Benchmark → Analyze opens the run page in a new tab with ?analyze=<result id>.
 	// Read once from the loaded URL (replaceState does not update page.url); choosing another page
 	// leaves the analysis.
 	const HYBRID_BENCH_RUN_CHILD = 'sysadmin-hybrid-search-benchmark-run';
 	const analyzeParam = Number(page.url.searchParams.get('analyze'));
-	let analyzeResultId = $state<number | null>(Number.isInteger(analyzeParam) && analyzeParam > 0 ? analyzeParam : null);
+	let analyzeResultId = $state<number | null>(
+		Number.isInteger(analyzeParam) && analyzeParam > 0 ? analyzeParam : null
+	);
 	$effect(() => {
-		if (activeMenu?.childId !== 'kb-metrics' && activeMenu?.childId !== 'sysadmin-llm-metrics-gold' && activeMenu?.childId !== HYBRID_BENCH_RUN_CHILD) metricDetails = null;
-		if (activeMenu?.childId !== 'sysadmin-llm-summaries-gold' && activeMenu?.childId !== 'sysadmin-llm-summaries-benchmark') summaryDetails = null;
+		if (
+			activeMenu?.childId !== 'kb-metrics' &&
+			activeMenu?.childId !== 'sysadmin-llm-metrics-gold' &&
+			activeMenu?.childId !== HYBRID_BENCH_RUN_CHILD
+		)
+			metricDetails = null;
+		if (
+			activeMenu?.childId !== 'sysadmin-llm-summaries-gold' &&
+			activeMenu?.childId !== 'sysadmin-llm-summaries-benchmark'
+		)
+			summaryDetails = null;
 		if (activeMenu?.childId !== 'sysadmin-llm-metrics-benchmark') {
 			selectedMetrics = null;
 		}
@@ -108,7 +129,14 @@
 	// Product Review, Review Metrics and Gold Products (Product Viewer) use the shelf's space for their own panes — hide it while
 	// it's the active content, without touching the stored shelfOpen toggle so
 	// other pages keep whatever open/closed state the user last left them in.
-	let shelfVisible = $derived(shelfOpen && activeMenu?.itemId !== 'chat' && activeMenu?.childId !== 'apps-product-review' && activeMenu?.childId !== 'sysadmin-llm-review-metrics' && activeMenu?.childId !== 'sysadmin-llm-products-gold' && activeMenu?.childId !== 'sysadmin-llm-compliance-gold');
+	let shelfVisible = $derived(
+		shelfOpen &&
+			activeMenu?.itemId !== 'chat' &&
+			activeMenu?.childId !== 'apps-product-review' &&
+			activeMenu?.childId !== 'sysadmin-llm-review-metrics' &&
+			activeMenu?.childId !== 'sysadmin-llm-products-gold' &&
+			activeMenu?.childId !== 'sysadmin-llm-compliance-gold'
+	);
 	let settingsHydrated = $state(false);
 	let railExpandedBeforeFocus = false;
 	let contentFocusActive = false;
@@ -289,7 +317,9 @@
 			expanded={railExpanded}
 			width={railWidth}
 			onSelect={handleMenuSelect}
-			onRelabel={(selection) => { activeMenu = selection; }}
+			onRelabel={(selection) => {
+				activeMenu = selection;
+			}}
 			onToggleRail={handleRailButton}
 			onWidthDragStart={startRailDrag}
 			onHoverChange={handleRailHoverChange}
@@ -298,7 +328,7 @@
 		<!-- Rail resize divider (only in manual expanded mode) -->
 		{#if railExpanded && !autoShrinkExpand}
 			<div
-				class="group flex flex-shrink-0 cursor-col-resize items-center justify-center"
+				class="group flex shrink-0 cursor-col-resize items-center justify-center"
 				style="width:4px; background:{borderColor}; transition:background {durationPanel};"
 				onmousedown={startRailDrag}
 				onmouseenter={(e) => {
@@ -352,7 +382,7 @@
 		<!-- Shelf resize divider (only when open) -->
 		{#if shelfVisible}
 			<div
-				class="group flex flex-shrink-0 cursor-col-resize items-center justify-center"
+				class="group flex shrink-0 cursor-col-resize items-center justify-center"
 				style="width:4px; background:{borderColor}; transition:background {durationPanel};"
 				onmousedown={startShelfDrag}
 				onmouseenter={(e) => {
