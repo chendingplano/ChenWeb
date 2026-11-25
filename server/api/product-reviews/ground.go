@@ -3,8 +3,8 @@ package productreviews
 import (
 	"context"
 	"database/sql"
-	"strings"
 
+	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
 	"github.com/lib/pq"
 )
 
@@ -58,18 +58,21 @@ func (g Grounder) Ground(ctx context.Context, profileID int64) error {
 			}
 			continue
 		}
-		if conceptID, ok, err := g.groundToConcept(ctx, n.Label); err != nil {
-			return err
-		} else if ok {
-			if err := g.apply(ctx, n.ID, GroundingKeywordConcept, "concept_id", conceptID, ""); err != nil {
+		names := nodeNames(n.ProfileNode)
+		if hits := g.Store.findConcepts(ctx, names, false, 1); len(hits) > 0 {
+			if g.Thresholds.AutoCreateObjects && g.autoCreateObject(ctx, n.ProfileNode, hits[0].ConceptID, "") {
+				continue
+			}
+			if err := g.apply(ctx, n.ID, GroundingKeywordConcept, "concept_id", hits[0].ConceptID, ""); err != nil {
 				return err
 			}
 			continue
 		}
-		if termID, ok, err := g.groundToTerm(ctx, n.Label); err != nil {
-			return err
-		} else if ok {
-			if err := g.apply(ctx, n.ID, GroundingOntologyTerm, "term_id", termID, ""); err != nil {
+		if hits := g.Store.findTerms(ctx, names, "", 1); len(hits) > 0 {
+			if g.Thresholds.AutoCreateObjects && g.autoCreateObject(ctx, n.ProfileNode, "", hits[0].TermID) {
+				continue
+			}
+			if err := g.apply(ctx, n.ID, GroundingOntologyTerm, "term_id", hits[0].TermID, ""); err != nil {
 				return err
 			}
 			continue
@@ -95,10 +98,10 @@ func (g Grounder) groundToObject(ctx context.Context, n ProfileNode, labelVec []
 			SELECT object_id, COALESCE(reconcile_status, '')
 			FROM kb.object_nodes
 			WHERE reconcile_status NOT IN ('rejected', 'merged')
-			  AND (normalized_names ?| $1 OR lower(canonical_name) = $2
-			       OR lower(canonical_name_en) = $2 OR lower(canonical_name_zh) = $2)
+			  AND (normalized_names ?| $1 OR lower(canonical_name) = ANY($2)
+			       OR lower(canonical_name_en) = ANY($2) OR lower(canonical_name_zh) = ANY($2))
 			ORDER BY id
-			LIMIT 1`, pq.Array(normed), strings.ToLower(strings.TrimSpace(n.Label)),
+			LIMIT 1`, pq.Array(normed), pq.Array(lowerNames(names)),
 		).Scan(&objectID, &reconcile)
 		if err == nil {
 			return objectID, reconcile, true, nil
@@ -133,38 +136,39 @@ func (g Grounder) groundToObject(ctx context.Context, n ProfileNode, labelVec []
 	return objectID, reconcile, true, nil
 }
 
-// groundToConcept matches a kb.keyword_concepts row in scope `metric_subject`
-// by exact (case-insensitive) pref_label.
-func (g Grounder) groundToConcept(ctx context.Context, label string) (conceptID string, ok bool, err error) {
-	err = g.DB.QueryRowContext(ctx, `
-		SELECT concept_id FROM kb.keyword_concepts
-		WHERE scope = 'metric_subject' AND status = 'active'
-		  AND lower(pref_label) = lower($1)
-		ORDER BY concept_id
-		LIMIT 1`, strings.TrimSpace(label)).Scan(&conceptID)
-	if err == sql.ErrNoRows {
-		return "", false, nil
-	}
+// autoCreateObject (opt-in: [grounding] auto_create_objects) makes a canonical
+// object for a node that matched a keyword concept or ontology term but no
+// object, and grounds the node to it. The concept/term link is kept as
+// provenance. Returns false when nothing was created (a duplicate name exists,
+// or any error) so the caller falls back to the concept/term grounding.
+func (g Grounder) autoCreateObject(ctx context.Context, n ProfileNode, conceptID, termID string) bool {
+	tx, err := g.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return "", false, err
+		return false
 	}
-	return conceptID, true, nil
-}
-
-// groundToTerm matches a kb.ontology_term_labels label (any non-rejected role).
-func (g Grounder) groundToTerm(ctx context.Context, label string) (termID string, ok bool, err error) {
-	err = g.DB.QueryRowContext(ctx, `
-		SELECT term_id FROM kb.ontology_term_labels
-		WHERE status <> 'rejected' AND lower(label) = lower($1)
-		ORDER BY term_id
-		LIMIT 1`, strings.TrimSpace(label)).Scan(&termID)
-	if err == sql.ErrNoRows {
-		return "", false, nil
-	}
+	defer func() { _ = tx.Rollback() }()
+	objectID, err := createObjectInTx(ctx, tx, g.DB, n.NodeKind, ResolveGroundingInput{
+		Create: true, Name: n.Label, NameEN: n.LabelEN, Aliases: n.Aliases, Description: n.Rationale})
 	if err != nil {
-		return "", false, err
+		return false
 	}
-	return termID, true, nil
+	var concept, term any
+	if conceptID != "" {
+		concept = conceptID
+	}
+	if termID != "" {
+		term = termID
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE kb.product_profile_nodes SET grounding = 'object_node', object_id = $2,
+		concept_id = $3, term_id = $4, reconcile_status = '', updated_at = NOW()
+		WHERE id = $1 AND (grounding IS NULL OR grounding IN ('', 'ungrounded'))`, n.ID, objectID, concept, term); err != nil {
+		return false
+	}
+	if tx.Commit() != nil {
+		return false
+	}
+	docprocessing.EmbedObjectNode(ctx, g.DB, objectID)
+	return true
 }
 
 // apply writes a node's grounding result. reconcile is stored verbatim so the UI

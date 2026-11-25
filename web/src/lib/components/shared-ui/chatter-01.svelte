@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
+	import { appAuthStore } from '@chendingplano/shared';
 	import {
 		chatterService,
 		type ChatterDialogItem,
@@ -13,6 +14,7 @@
 		getHarnessMessages,
 		interruptHarnessTurn,
 		listHarnessModels,
+		listHarnessSkills,
 		listHarnessSessions,
 		streamHarnessTurn,
 		type HarnessDecision,
@@ -66,13 +68,20 @@
 		slashCommands: ['/help', '/summarize', '/translate', '/rewrite', '/table', '/extract']
 	};
 
-	let { darkMode = true }: { darkMode?: boolean } = $props();
+	let {
+		darkMode = true,
+		activeMenu = null,
+		infoOpen = $bindable(true)
+	}: { darkMode?: boolean; activeMenu?: { itemTitle?: string } | null; infoOpen?: boolean } = $props();
 
 	let settings = $state<ChatterSettings>(defaultSettings);
 	let prompts = $state<{ id: string; title: string; content: string; updatedAt: string }[]>([]);
 
 	let selectedAgent = $state(defaultSettings.agents[0]);
 	let selectedModel = $state(defaultSettings.models[0]);
+	let savedAgent = '';
+	let savedModels: Record<string, string> = {};
+	let selectionStorageKey = '';
 	let selectedResult = $state(defaultSettings.resultOptions[0]);
 	let selectedSkill = $state(defaultSettings.skills[1]);
 
@@ -101,11 +110,54 @@
 	]);
 	let activeSessionId = $state('local-1');
 	let draft = $state('');
+	let composer: HTMLTextAreaElement;
+	let skillNames = $state<string[]>([]);
+	let skillStatus = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
+	let skillQuery = $state<string | null>(null);
+	let skillStart = 0;
+	let skillEnd = 0;
+	let skillIndex = $state(0);
+	const skillMatches = $derived(skillQuery === null ? [] : skillNames.filter((name) => name.toLowerCase().includes(skillQuery!.toLowerCase())));
+
+	async function updateSkillPicker() {
+		if (!composer) { skillQuery = null; return; }
+		const end = composer.selectionStart;
+		const match = composer.value.slice(0, end).match(/(?:^|\s)\$([a-zA-Z0-9_-]*)$/);
+		if (!match) { skillQuery = null; return; }
+		skillStart = end - match[1].length - 1;
+		skillEnd = end;
+		skillQuery = match[1];
+		skillIndex = 0;
+		if (skillStatus === 'idle' || skillStatus === 'error') {
+			skillStatus = 'loading';
+			try { skillNames = await listHarnessSkills('codex'); skillStatus = 'ready'; }
+			catch { skillStatus = 'error'; }
+		}
+	}
+
+	function insertSkill(name: string) {
+		const inserted = `$${name} `;
+		draft = draft.slice(0, skillStart) + inserted + draft.slice(skillEnd);
+		skillQuery = null;
+		requestAnimationFrame(() => { composer.focus(); composer.setSelectionRange(skillStart + inserted.length, skillStart + inserted.length); });
+	}
+
+	function skillKeydown(event: KeyboardEvent) {
+		if (skillQuery === null) return;
+		if (event.key === 'Escape') { event.preventDefault(); skillQuery = null; }
+		else if (skillMatches.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+			event.preventDefault();
+			skillIndex = (skillIndex + (event.key === 'ArrowDown' ? 1 : -1) + skillMatches.length) % skillMatches.length;
+		} else if (skillMatches.length && (event.key === 'Enter' || event.key === 'Tab')) {
+			event.preventDefault(); insertSkill(skillMatches[skillIndex] ?? skillMatches[0]);
+		}
+	}
+
 	let promptSearch = $state('');
 	let promptDialogOpen = $state(false);
 	let textEditorOpen = $state(false);
 	let textEditorValue = $state('');
-	let infoTab = $state<'dialog' | 'settings'>('dialog');
+	let infoTab = $state<'dialog' | 'context' | 'settings'>('dialog');
 
 	const chatBg = $derived(darkMode ? '#171B26' : '#F2F4F7');
 	const cardBg = $derived(darkMode ? '#1F2333' : '#FFFFFF');
@@ -146,8 +198,26 @@
 	);
 
 	onMount(async () => {
+		const userId = appAuthStore.getUser()?.id;
+		if (userId) {
+			selectionStorageKey = `chenweb:chatter:${userId}:selection`;
+			try {
+				const saved = JSON.parse(localStorage.getItem(selectionStorageKey) ?? 'null');
+				if (typeof saved?.agent === 'string') savedAgent = saved.agent;
+				if (saved?.models && typeof saved.models === 'object' && !Array.isArray(saved.models)) {
+					savedModels = Object.fromEntries(Object.entries(saved.models).filter(([, value]) => typeof value === 'string')) as Record<string, string>;
+				}
+			} catch { /* Ignore unavailable or invalid browser storage. */ }
+		}
 		await Promise.all([loadSettings(), loadPrompts(), loadSlashCommands(), loadSessions()]);
 	});
+
+	function saveSelection() {
+		if (!selectionStorageKey) return;
+		try {
+			localStorage.setItem(selectionStorageKey, JSON.stringify({ agent: selectedAgent, models: savedModels }));
+		} catch { /* Chat remains usable when browser storage is unavailable. */ }
+	}
 
 	function startInfoDrag(e: MouseEvent) {
 		isDraggingInfo = true;
@@ -180,18 +250,19 @@
 			// Gateway-served harnesses stay in the menu even if a saved list predates them.
 			const missing = Object.keys(HARNESS_BY_AGENT).filter((a) => !settings.agents.includes(a));
 			if (missing.length) settings = { ...settings, agents: [...settings.agents, ...missing] };
-			selectedAgent = settings.agents[0] ?? selectedAgent;
 			selectedResult = settings.resultOptions[0] ?? selectedResult;
 			selectedSkill = settings.skills[0] ?? selectedSkill;
 		} catch {
 			settings = defaultSettings;
 		}
+		selectedAgent = settings.agents.includes(savedAgent) ? savedAgent : (settings.agents[0] ?? selectedAgent);
 		ensureActiveTab();
 		await loadModels();
 	}
 
 	function selectAgent(agent: string) {
 		selectedAgent = agent;
+		saveSelection();
 		ensureActiveTab();
 		void loadModels();
 	}
@@ -356,9 +427,9 @@
 		}
 		if (request !== modelsRequest) return;
 		modelsStatus = 'ready';
-		if (!modelChoices.some((choice) => choice.value === selectedModel)) {
-			selectedModel = modelChoices[0]?.value ?? '';
-		}
+		const savedModel = savedModels[selectedAgent];
+		selectedModel = modelChoices.some((choice) => choice.value === savedModel)
+			? savedModel : (modelChoices[0]?.value ?? '');
 	}
 
 	async function loadPrompts() {
@@ -623,12 +694,41 @@
 		<div class="relative border-t px-4 py-3" style="border-color:{borderColor};">
 			<textarea
 				bind:value={draft}
+				bind:this={composer}
+				oninput={updateSkillPicker}
+				onclick={updateSkillPicker}
+				onkeydown={skillKeydown}
 				rows={3}
 				placeholder={m.chatter_01_ask_anything_use_for_commands()}
 				class="w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
 				style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
 			></textarea>
 
+			{#if skillQuery !== null}
+				<div class="absolute bottom-21.5 left-4 z-20 max-h-64 w-80 overflow-y-auto rounded-xl p-1" style="background:{cardBg}; border:1px solid {borderColor}; box-shadow:0 10px 24px rgba(0,0,0,0.2);">
+					<input
+						type="search"
+						value={skillQuery}
+						placeholder={m.chatter_skill_search()}
+						aria-label={m.chatter_skill_search()}
+						class="mb-1 w-full rounded-md border px-2 py-1.5 text-xs outline-none"
+						style="color:{textPrimary}; background:{cardBg}; border-color:{borderColor};"
+						oninput={(event) => { skillQuery = event.currentTarget.value; skillIndex = 0; }}
+						onkeydown={skillKeydown}
+					/>
+					{#if skillStatus === 'loading'}
+						<div class="px-2 py-1.5 text-xs">{m.chatter_skill_loading()}</div>
+					{:else if skillStatus === 'error'}
+						<div class="px-2 py-1.5 text-xs">{m.chatter_skill_error()}</div>
+					{:else if skillMatches.length === 0}
+						<div class="px-2 py-1.5 text-xs">{m.chatter_skill_empty()}</div>
+					{:else}
+						{#each skillMatches as skill, index}
+							<button class="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left text-xs" style="color:{textPrimary}; background:{index === skillIndex ? 'rgba(99,102,241,0.15)' : 'transparent'};" onclick={() => insertSkill(skill)}>${skill}</button>
+						{/each}
+					{/if}
+				</div>
+			{/if}
 			{#if slashMatches.length > 0}
 				<div
 					class="absolute bottom-21.5 left-4 z-20 w-80 rounded-xl p-1"
@@ -666,6 +766,11 @@
 
 				<select
 					bind:value={selectedModel}
+					onchange={(event) => {
+						selectedModel = event.currentTarget.value;
+						savedModels[selectedAgent] = selectedModel;
+						saveSelection();
+					}}
 					class="rounded-lg px-3 py-1.5 text-xs"
 					style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
 					title={m.chatter_01_select_model()}
@@ -776,6 +881,7 @@
 		</div>
 	</div>
 
+	{#if infoOpen}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="group flex w-1 cursor-col-resize items-center justify-center"
@@ -799,6 +905,16 @@
 				onclick={() => (infoTab = 'dialog')}
 			>
 				{m.chatter_01_dialog()}
+			</button>
+			<button
+				class="ml-2 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
+				style="background:{infoTab === 'context' ? accentTint : 'transparent'}; color:{infoTab ===
+				'context'
+					? accent
+					: textSecondary};"
+				onclick={() => (infoTab = 'context')}
+			>
+				{m.chatter_01_context()}
 			</button>
 			<button
 				class="ml-2 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
@@ -851,6 +967,17 @@
 						{m.chatter_01_no_dialog_history_yet()}
 					</div>
 				{/if}
+			</div>
+		{:else if infoTab === 'context'}
+			<div class="flex-1 overflow-y-auto p-3" style="scrollbar-width:thin;">
+				<div class="rounded-xl p-4" style="background:{surface2}; border:1px solid {borderColor};">
+					<div class="mb-2 text-sm font-semibold" style="color:{textPrimary};">
+						{activeMenu?.itemTitle ?? m.context_shelf_information()}
+					</div>
+					<p class="text-sm" style="color:{textMuted};">
+						{m.context_shelf_select_an_item_from_the()}
+					</p>
+				</div>
 			</div>
 		{:else}
 			<div class="flex-1 space-y-3 overflow-y-auto p-3" style="scrollbar-width:thin;">
@@ -964,6 +1091,7 @@
 			</div>
 		{/if}
 	</div>
+	{/if}
 
 	{#if promptDialogOpen}
 		<div

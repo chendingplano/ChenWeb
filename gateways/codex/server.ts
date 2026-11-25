@@ -1,4 +1,6 @@
 import { realpathSync } from "node:fs";
+import { readdir, access } from "node:fs/promises";
+import { join } from "node:path";
 import { appServer } from "./appserver.ts";
 import { CodexHarness, SessionBusyError } from "./harness.ts";
 import { isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, type ModelOption } from "./protocol.ts";
@@ -28,6 +30,20 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const url = new URL(request.url);
     const path = url.pathname;
     if (request.method === "GET" && path === "/health") return json(200, { status: "ok", harness: "codex", cwd: harness.cwd });
+
+    if (request.method === "GET" && path === "/v1/skills") {
+      try {
+        const root = join(harness.cwd, ".agents", "skills");
+        const entries = await readdir(root);
+        const skills = await Promise.all(entries.filter((name) => /^[a-zA-Z0-9_-]+$/.test(name)).map(async (name) => {
+          try { await access(join(root, name, "SKILL.md")); return name; } catch { return null; }
+        }));
+        return json(200, { skills: skills.filter((name) => name !== null).sort() });
+      } catch (error) {
+        console.error("Could not list workspace skills", error);
+        return json(502, { error: "Could not list workspace skills" });
+      }
+    }
 
     if (request.method === "GET" && path === "/v1/models") {
       if (!models || models.expires < Date.now()) {

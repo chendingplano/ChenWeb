@@ -36,6 +36,7 @@ func NewHandler(registry *Registry) *Handler { return &Handler{registry: registr
 func RegisterRoutes(group *echo.Group, h *Handler) {
 	group.GET("", h.ListHarnesses)
 	group.GET("/:harness/models", h.Models)
+	group.GET("/:harness/skills", h.Skills)
 	group.GET("/:harness/sessions", h.ListSessions)
 	group.GET("/:harness/sessions/:sessionId/messages", h.SessionMessages)
 	group.POST("/:harness/turns", h.Turn)
@@ -120,6 +121,16 @@ func (h *Handler) Models(c echo.Context) error {
 	defer rc.Close()
 	response, err := host.Models(c.Request().Context())
 	return h.passThrough(c, rc, host, "models", response, err)
+}
+
+func (h *Handler) Skills(c echo.Context) error {
+	rc, host, ok := h.host(c, "20261125-472")
+	if !ok {
+		return nil
+	}
+	defer rc.Close()
+	response, err := host.Skills(c.Request().Context())
+	return h.passThrough(c, rc, host, "skills", response, err)
 }
 
 func (h *Handler) ListSessions(c echo.Context) error {

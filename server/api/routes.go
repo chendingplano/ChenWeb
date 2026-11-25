@@ -1014,6 +1014,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.POST("/kb/product-profiles/:id/nodes", productreviews.AddProductProfileNode)
 	apiGroup.PATCH("/kb/product-profiles/:id/nodes/:node_id", productreviews.UpdateProductProfileNode)
 	apiGroup.POST("/kb/product-profiles/:id/nodes/:node_id/grounding", productreviews.ResolveProductProfileGrounding)
+	apiGroup.POST("/kb/product-profiles/:id/grounding/search", productreviews.SearchProductProfileGroundingCandidates)
 	apiGroup.DELETE("/kb/product-profiles/:id/nodes/:node_id", productreviews.DeleteProductProfileNode)
 	apiGroup.GET("/kb/product-reviews/aspects", productreviews.ListProductReviewAspects)
 	apiGroup.POST("/kb/product-reviews", productreviews.CreateProductReview)

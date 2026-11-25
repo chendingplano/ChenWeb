@@ -36,6 +36,7 @@
 		needsReconcileReview,
 		rejectNode,
 		resolveProfileNodeGrounding,
+		searchGroundingCandidates,
 		rerunReview,
 		runExportUrl,
 		setProfileDrawing,
@@ -111,7 +112,6 @@
 	let profileName = $state('');
 	let profile = $state<Profile | null>(null);
 	let nodes = $state<ProfileNode[]>([]);
-	let groundingAnchor = $state<DOMRect>();
 	const ungroundedItems: GroundingItem[] = $derived(nodes
 		.filter((node) => (node.node_kind === 'module' || node.node_kind === 'part') && node.status !== 'rejected'
 			&& (!node.grounding || node.grounding === 'ungrounded'))
@@ -128,7 +128,9 @@
 		try {
 			const result = await resolveProfileNodeGrounding(profileId, Number(item.id), input);
 			nodes = nodes.map((node) => String(node.id) === item.id
-				? { ...node, grounding: 'object_node', object_id: result.object_id } : node);
+				? { ...node, ...(input.concept_id ? { grounding: 'keyword_concept' as const, concept_id: input.concept_id }
+					: input.term_id ? { grounding: 'ontology_term' as const, term_id: input.term_id }
+					: { grounding: 'object_node' as const, object_id: result.object_id }) } : node);
 			await reloadNodesAndResults();
 		} catch (e) {
 			const code = (e as { code?: string }).code;
@@ -138,8 +140,13 @@
 		}
 	}
 
-	async function openGrounding(event: MouseEvent) {
-		groundingAnchor = (event.currentTarget as HTMLElement).getBoundingClientRect();
+	async function searchGrounding(query: string, item: GroundingItem) {
+		if (!profileId) throw new Error(m.grounding_search_failed());
+		return searchGroundingCandidates(profileId, query, Number(item.id));
+	}
+
+	async function openGrounding() {
+		tab = 'ground';
 		if (profileId) {
 			try { nodes = (await getProfile(profileId)).nodes; }
 			catch { error = m.grounding_save_failed(); }
@@ -180,7 +187,7 @@
 	let scopedDocs = $state<ScopedDocument[]>([]);
 
 	// ── ui state ──────────────────────────────────────────────────────────────
-	let tab = $state<'results' | 'report'>('results');
+	let tab = $state<'results' | 'report' | 'ground'>('results');
 	let selectedNodeId = $state<number | null>(null);
 	let tierFilter = $state<'' | 'direct' | 'part' | 'aspect' | 'document_scope'>('');
 	let pathFilter = $state<'' | 'document_first' | 'direct'>('');
@@ -1390,11 +1397,17 @@
 						<FileText size={13} />{m.pmr_view_pdf()}
 					</a>
 				{/if}
-				<button onclick={openGrounding}>
+				<button class:active={tab === 'ground'} onclick={openGrounding}>
 					<CircleDot size={13} />{m.grounding_title()} <span>{ungroundedItems.length}</span>
 				</button>
 			</div>
 
+			{#if tab === 'ground'}
+				<div class="ground-pane">
+					<ObjectGroundingResolver inline items={ungroundedItems} resolve={resolveGrounding} search={searchGrounding}
+						{darkMode} afterResolveHint={m.pmr_grounding_report_hint()} onclose={() => (tab = 'results')} />
+				</div>
+			{:else}
 			<div
 				class="layout resizable"
 				class:report-mode={tab === 'report'}
@@ -1680,6 +1693,7 @@
 						</div>
 					</aside>
 			</div>
+			{/if}
 		{/if}
 	</div>
 
@@ -1972,11 +1986,6 @@
 		{/each}
 	</div>
 {/snippet}
-
-{#if groundingAnchor && profileId}
-	<ObjectGroundingResolver items={ungroundedItems} resolve={resolveGrounding} anchor={groundingAnchor}
-		{darkMode} afterResolveHint={m.pmr_grounding_report_hint()} onclose={() => groundingAnchor = undefined} />
-{/if}
 
 <style>
 	@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap');
@@ -2309,6 +2318,12 @@
 			monospace;
 	}
 
+	.ground-pane {
+		height: max(520px, calc(100dvh - 380px));
+		overflow: hidden;
+		border: 1px solid var(--line, #344b65);
+		border-radius: 8px;
+	}
 	.layout {
 		display: grid;
 		grid-template-columns: minmax(280px, 340px) minmax(320px, 640px) minmax(360px, 1fr);

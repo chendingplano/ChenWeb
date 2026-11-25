@@ -19,6 +19,16 @@ export async function resolveProfileNodeGrounding(profileId: number, nodeId: num
 	return payload;
 }
 
+export async function searchGroundingCandidates(profileId: number, query: string, nodeId?: number
+): Promise<import('$lib/components/shared-ui/object-grounding-types').GroundingSearchResult> {
+	const response = await fetch(`${BASE}/product-profiles/${profileId}/grounding/search`, {
+		method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ query, node_id: nodeId })
+	});
+	const payload = await response.json().catch(() => ({}));
+	if (!response.ok || payload.status !== true) throw new Error('grounding search failed');
+	return { rows: payload.rows ?? [], semantic: payload.semantic, semantic_missing: payload.semantic_missing ?? [] };
+}
+
 // ── shared shapes ───────────────────────────────────────────────────────────
 
 export type NodeKind = 'product' | 'module' | 'part' | 'aspect';

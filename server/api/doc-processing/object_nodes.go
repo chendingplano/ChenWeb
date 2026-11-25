@@ -173,10 +173,16 @@ func (s ObjectNodeSQLStore) CreateNode(ctx context.Context, obj ArtifactObject) 
 	if s.DB == nil {
 		return ObjectNode{}, fmt.Errorf("db is nil")
 	}
-	return createObjectNode(ctx, s.DB, obj)
+	node, err := createObjectNode(ctx, s.DB, obj)
+	if err == nil {
+		EmbedObjectNode(ctx, s.DB, node.ObjectID)
+	}
+	return node, err
 }
 
 // CreateNodeInTx lets a caller create an object and its first link atomically.
+// It does not embed the object (the transaction is still open): the caller calls
+// EmbedObjectNode after commit.
 func (s ObjectNodeSQLStore) CreateNodeInTx(ctx context.Context, tx *sql.Tx, obj ArtifactObject) (ObjectNode, error) {
 	return createObjectNode(ctx, tx, obj)
 }

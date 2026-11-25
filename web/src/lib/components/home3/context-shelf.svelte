@@ -373,7 +373,6 @@
 				{:else if sectionId === 'coding'}{msg.context_shelf_code_stats()}
 				{:else if sectionId === 'personal'}{msg.context_shelf_today_s_plan()}
 				{:else if sectionId === 'knowledge'}{msg.context_shelf_kb_insights()}
-				{:else}{msg.context_shelf_context_info()}
 				{/if}
 			</span>
 			<button
@@ -949,16 +948,6 @@
 						>
 					</div>
 				{/each}
-			</div>
-		{:else}
-			<!-- Generic context -->
-			<div class="rounded-xl p-4" style="background:{surface2}; border:1px solid {borderColor};">
-				<div class="mb-2 text-sm font-semibold" style="color:{textPrimary};">
-					{activeMenu?.itemTitle ?? msg.context_shelf_information()}
-				</div>
-				<p class="text-sm" style="color:{textMuted};">
-					{msg.context_shelf_select_an_item_from_the()}
-				</p>
 			</div>
 		{/if}
 	</div>

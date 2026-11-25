@@ -283,3 +283,20 @@ describe("sessions and history", () => {
     expect((await call("GET", `/v1/sessions/${FOREIGN}/messages`)).status).toBe(404);
   });
 });
+
+test("lists only workspace skills with SKILL.md", async () => {
+  const { mkdtemp, mkdir, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const cwd = await mkdtemp(join(tmpdir(), "codex-skills-"));
+  try {
+    await mkdir(join(cwd, ".agents/skills/example"), { recursive: true });
+    await mkdir(join(cwd, ".agents/skills/incomplete"), { recursive: true });
+    await writeFile(join(cwd, ".agents/skills/example/SKILL.md"), "---\nname: example\ndescription: Example skill\n---\n");
+    const harness = new CodexHarness({ connect: fakeCodex(answer).connect, cwd, idleMs: 60000 });
+    const handler = createGatewayHandler({ secret: SECRET, harness });
+    const res = await handler(new Request("http://gateway.test/v1/skills", { headers: { authorization: `Bearer ${SECRET}` } }));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ skills: ["example"] });
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});

@@ -73,6 +73,9 @@ type GroundingConfig struct {
 	ObjectEmbeddingMin float64 `toml:"object_embedding_min"`
 	ConceptLabelMin    float64 `toml:"concept_label_min"`
 	OntologyLabelMin   float64 `toml:"ontology_label_min"`
+	// AutoCreateObjects makes a canonical object for a node that matched a keyword
+	// concept or ontology term but no object. Off by default.
+	AutoCreateObjects bool `toml:"auto_create_objects"`
 }
 
 // ScoringConfig weights document-scope matches (used by retrieval, Phase 3).

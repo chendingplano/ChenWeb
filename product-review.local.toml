@@ -38,6 +38,10 @@ per_document_cap = 60     # cap on artifacts contributed by a single document
 object_embedding_min   = 0.82
 concept_label_min      = 0.90
 ontology_label_min     = 0.90
+# Make a canonical object for a node that matches a keyword concept or ontology
+# term (any language, any synonym) but no object. The concept/term link is kept.
+# Off: such a node grounds to the concept/term itself.
+auto_create_objects    = true
 
 # ── Document scoring ─────────────────────────────────────────────────────────
 # relation_type weights for a Path A kb.products identity match; standards get a

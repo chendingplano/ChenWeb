@@ -110,6 +110,10 @@ func (h *Host) Models(ctx context.Context) (Response, error) {
 	return h.relay(ctx, http.MethodGet, "/v1/models", nil)
 }
 
+func (h *Host) Skills(ctx context.Context) (Response, error) {
+	return h.relay(ctx, http.MethodGet, "/v1/skills", nil)
+}
+
 func (h *Host) ListSessions(ctx context.Context, limit, offset int) (Response, error) {
 	return h.relay(ctx, http.MethodGet, fmt.Sprintf("/v1/sessions?limit=%d&offset=%d", limit, offset), nil)
 }

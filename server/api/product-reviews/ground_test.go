@@ -40,9 +40,13 @@ func TestGroundToKeywordConcept(t *testing.T) {
 
 	groundOneNode(mock, nodeRow{ID: 2, Kind: KindPart, Label: "Airway Pressure", Grounding: GroundingUngrounded})
 	mock.ExpectQuery(rx("FROM kb.object_nodes")).WillReturnError(sql.ErrNoRows)
-	mock.ExpectQuery(rx("FROM kb.keyword_concepts")).
-		WithArgs("Airway Pressure").
+	// The keyword resolver's first tier (exact surface) finds the concept; it is
+	// then confirmed active in the metric_subject scope.
+	mock.ExpectQuery(rx("FROM kb.keyword_surfaces s")).
 		WillReturnRows(sqlmock.NewRows([]string{"concept_id"}).AddRow("kc:airway_pressure"))
+	mock.ExpectQuery(rx("FROM kb.keyword_concepts")).
+		WithArgs("kc:airway_pressure", conceptScope).
+		WillReturnRows(sqlmock.NewRows([]string{"pref_label", "gloss"}).AddRow("Airway Pressure", ""))
 	mock.ExpectExec(rx("SET grounding = $2, concept_id = $3, reconcile_status = $4")).
 		WithArgs(int64(2), GroundingKeywordConcept, "kc:airway_pressure", "").
 		WillReturnResult(sqlmock.NewResult(0, 1))
@@ -60,8 +64,11 @@ func TestGroundUngrounded(t *testing.T) {
 
 	groundOneNode(mock, nodeRow{ID: 2, Kind: KindPart, Label: "Nonexistent Widget", Grounding: GroundingUngrounded})
 	mock.ExpectQuery(rx("FROM kb.object_nodes")).WillReturnError(sql.ErrNoRows)
-	mock.ExpectQuery(rx("FROM kb.keyword_concepts")).WillReturnError(sql.ErrNoRows)
-	mock.ExpectQuery(rx("FROM kb.ontology_term_labels")).WillReturnError(sql.ErrNoRows)
+	// No keyword surface matches (the resolver's other tier queries are not
+	// expected here and are treated as misses), and no term label matches.
+	mock.MatchExpectationsInOrder(false)
+	mock.ExpectQuery(rx("FROM kb.ontology_term_labels")).
+		WillReturnRows(sqlmock.NewRows([]string{"term_id", "label", "lang", "label_role", "exact"}))
 
 	if err := g.Ground(context.Background(), 1); err != nil {
 		t.Fatalf("Ground: %v", err)
@@ -101,13 +108,37 @@ func TestGroundSemanticDisabled(t *testing.T) {
 
 	groundOneNode(mock, nodeRow{ID: 2, Kind: KindPart, Label: "Display", Grounding: GroundingUngrounded})
 	mock.ExpectQuery(rx("FROM kb.object_nodes")).WillReturnError(sql.ErrNoRows)
-	mock.ExpectQuery(rx("FROM kb.keyword_concepts")).WillReturnError(sql.ErrNoRows)
-	mock.ExpectQuery(rx("FROM kb.ontology_term_labels")).WillReturnError(sql.ErrNoRows)
+	// No keyword surface matches (the resolver's other tier queries are not
+	// expected here and are treated as misses), and no term label matches.
+	mock.MatchExpectationsInOrder(false)
+	mock.ExpectQuery(rx("FROM kb.ontology_term_labels")).
+		WillReturnRows(sqlmock.NewRows([]string{"term_id", "label", "lang", "label_role", "exact"}))
 
 	if err := g.Ground(context.Background(), 1); err != nil {
 		t.Fatalf("Ground: %v", err)
 	}
 	if embedCalls != 0 {
 		t.Fatalf("embedder was called %d times with semantic search disabled", embedCalls)
+	}
+}
+
+// Scenario: a node with no concept match grounds to an ontology term through
+// one of its labels (any language / role).
+func TestGroundToOntologyTerm(t *testing.T) {
+	store, mock, done := newMockStore(t)
+	defer done()
+	g := Grounder{Store: store, DB: store.DB}
+
+	groundOneNode(mock, nodeRow{ID: 2, Kind: KindPart, Label: "按钮", Grounding: GroundingUngrounded})
+	mock.MatchExpectationsInOrder(false)
+	mock.ExpectQuery(rx("FROM kb.object_nodes")).WillReturnError(sql.ErrNoRows)
+	mock.ExpectQuery(rx("FROM kb.ontology_term_labels")).
+		WillReturnRows(sqlmock.NewRows([]string{"term_id", "label", "lang", "label_role", "exact"}).AddRow("term:button", "按钮", "zh", "prefLabel", true))
+	mock.ExpectExec(rx("SET grounding = $2, term_id = $3, reconcile_status = $4")).
+		WithArgs(int64(2), GroundingOntologyTerm, "term:button", "").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := g.Ground(context.Background(), 1); err != nil {
+		t.Fatalf("Ground: %v", err)
 	}
 }

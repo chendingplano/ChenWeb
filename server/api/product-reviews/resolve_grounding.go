@@ -17,6 +17,8 @@ import (
 
 type ResolveGroundingInput struct {
 	ObjectID    string   `json:"object_id"`
+	ConceptID   string   `json:"concept_id"`
+	TermID      string   `json:"term_id"`
 	Create      bool     `json:"create"`
 	Name        string   `json:"name"`
 	NameEN      string   `json:"name_en"`
@@ -34,7 +36,14 @@ var errGroundingInput = errors.New("choose an existing object or provide a name 
 // Grounding enriches the existing scope identity; saved run snapshots are unchanged.
 func (s Store) ResolveGrounding(ctx context.Context, profileID, nodeID int64, in ResolveGroundingInput) (string, error) {
 	in.ObjectID, in.Name = strings.TrimSpace(in.ObjectID), strings.TrimSpace(in.Name)
-	if (in.Create && (in.Name == "" || in.ObjectID != "")) || (!in.Create && in.ObjectID == "") {
+	in.ConceptID, in.TermID = strings.TrimSpace(in.ConceptID), strings.TrimSpace(in.TermID)
+	choices := 0
+	for _, set := range []bool{in.Create, in.ObjectID != "", in.ConceptID != "", in.TermID != ""} {
+		if set {
+			choices++
+		}
+	}
+	if choices != 1 || (in.Create && in.Name == "") {
 		return "", errGroundingInput
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
@@ -54,42 +63,36 @@ func (s Store) ResolveGrounding(ctx context.Context, profileID, nodeID int64, in
 	if (kind != KindModule && kind != KindPart) || status == StatusRejected || (grounding != "" && grounding != GroundingUngrounded) {
 		return "", errGroundingConflict
 	}
+	if in.ConceptID != "" || in.TermID != "" {
+		// Link to a keyword concept / ontology term instead of an object.
+		if in.ConceptID != "" {
+			if _, _, ok := s.activeConcept(ctx, in.ConceptID); !ok {
+				return "", errGroundingObject
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE kb.product_profile_nodes SET grounding = 'keyword_concept', concept_id = $3,
+				object_id = NULL, term_id = NULL, reconcile_status = '', updated_at = NOW()
+				WHERE profile_id = $1 AND id = $2`, profileID, nodeID, in.ConceptID)
+		} else {
+			if !s.termExists(ctx, in.TermID) {
+				return "", errGroundingObject
+			}
+			_, err = tx.ExecContext(ctx, `UPDATE kb.product_profile_nodes SET grounding = 'ontology_term', term_id = $3,
+				object_id = NULL, concept_id = NULL, reconcile_status = '', updated_at = NOW()
+				WHERE profile_id = $1 AND id = $2`, profileID, nodeID, in.TermID)
+		}
+		if err != nil {
+			return "", err
+		}
+		if err := tx.Commit(); err != nil {
+			return "", err
+		}
+		return in.ConceptID + in.TermID, nil
+	}
 	objectID, reconcile := in.ObjectID, ""
 	if in.Create {
-		names := dedupeStrings(append([]string{in.Name, in.NameEN, in.NameZH}, in.Aliases...))
-		normalized := make([]string, 0, len(names))
-		for _, name := range names {
-			if n := normalizeName(name); n != "" {
-				normalized = append(normalized, n)
-			}
-		}
-		// Lock all names in stable order, including aliases shared by concurrent requests.
-		normalized = dedupeStrings(normalized)
-		sort.Strings(normalized)
-		for _, name := range normalized {
-			if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, name); err != nil {
-				return "", err
-			}
-		}
-		var exists bool
-		err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kb.object_nodes
-			WHERE reconcile_status NOT IN ('rejected','merged') AND
-			(normalized_names ?| $1 OR lower(canonical_name) = ANY($1) OR lower(canonical_name_en) = ANY($1) OR lower(canonical_name_zh) = ANY($1)))`, pq.Array(normalized)).Scan(&exists)
-		if err != nil {
+		if objectID, err = createObjectInTx(ctx, tx, s.DB, kind, in); err != nil {
 			return "", err
 		}
-		if exists {
-			return "", errGroundingDuplicate
-		}
-		node, err := (docprocessing.ObjectNodeSQLStore{DB: s.DB}).CreateNodeInTx(ctx, tx, docprocessing.ArtifactObject{
-			ObjectName: in.Name, ObjectNameEn: strings.TrimSpace(in.NameEN), ObjectNameZh: strings.TrimSpace(in.NameZH),
-			Aliases: dedupeStrings(in.Aliases), NormalizedNames: normalized, Description: strings.TrimSpace(in.Description),
-			ObjectType: kind, ArtifactType: "product_profile", ArtifactID: in.Name,
-		})
-		if err != nil {
-			return "", err
-		}
-		objectID = node.ObjectID
 	}
 	// Recheck after creation too: ON CONFLICT may have found a previously rejected object.
 	err = tx.QueryRowContext(ctx, `SELECT COALESCE(reconcile_status,'') FROM kb.object_nodes
@@ -149,6 +152,50 @@ func ResolveProductProfileGrounding(c echo.Context) error {
 		rc.GetLogger().Error("product scope grounding failed", "profile_id", profileID, "node_id", nodeID, "error", err)
 		return c.JSON(status, map[string]any{"status": false, "error_code": code})
 	}
+	if in.Create {
+		docprocessing.EmbedObjectNode(c.Request().Context(), ApiTypes.ProjectDBHandle, objectID)
+	}
 	rc.GetLogger().Info("product scope grounded", "profile_id", profileID, "node_id", nodeID, "object_id", objectID, "created", in.Create)
 	return c.JSON(http.StatusOK, map[string]any{"status": true, "object_id": objectID})
+}
+
+// createObjectInTx creates a canonical object for a product scope node inside tx
+// and returns its object_id. It refuses (errGroundingDuplicate) when a live
+// object already carries one of the names, so callers link that one instead.
+func createObjectInTx(ctx context.Context, tx *sql.Tx, db *sql.DB, kind string, in ResolveGroundingInput) (string, error) {
+	var err error
+	names := dedupeStrings(append([]string{in.Name, in.NameEN, in.NameZH}, in.Aliases...))
+	normalized := make([]string, 0, len(names))
+	for _, name := range names {
+		if n := normalizeName(name); n != "" {
+			normalized = append(normalized, n)
+		}
+	}
+	// Lock all names in stable order, including aliases shared by concurrent requests.
+	normalized = dedupeStrings(normalized)
+	sort.Strings(normalized)
+	for _, name := range normalized {
+		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, name); err != nil {
+			return "", err
+		}
+	}
+	var exists bool
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kb.object_nodes
+		WHERE reconcile_status NOT IN ('rejected','merged') AND
+		(normalized_names ?| $1 OR lower(canonical_name) = ANY($1) OR lower(canonical_name_en) = ANY($1) OR lower(canonical_name_zh) = ANY($1)))`, pq.Array(normalized)).Scan(&exists)
+	if err != nil {
+		return "", err
+	}
+	if exists {
+		return "", errGroundingDuplicate
+	}
+	node, err := (docprocessing.ObjectNodeSQLStore{DB: db}).CreateNodeInTx(ctx, tx, docprocessing.ArtifactObject{
+		ObjectName: in.Name, ObjectNameEn: strings.TrimSpace(in.NameEN), ObjectNameZh: strings.TrimSpace(in.NameZH),
+		Aliases: dedupeStrings(in.Aliases), NormalizedNames: normalized, Description: strings.TrimSpace(in.Description),
+		ObjectType: kind, ArtifactType: "product_profile", ArtifactID: in.Name,
+	})
+	if err != nil {
+		return "", err
+	}
+	return node.ObjectID, nil
 }

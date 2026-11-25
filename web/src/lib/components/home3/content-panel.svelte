@@ -321,6 +321,14 @@
 		}
 	});
 
+	// Chat's topbar toggle controls its Dialog/Context/Settings column, not the context shelf.
+	let chatInfoOpen = $state(true);
+	let topbarPanelOpen = $derived(sectionId === 'chat' ? chatInfoOpen : shelfOpen);
+	function toggleTopbarPanel() {
+		if (sectionId === 'chat') chatInfoOpen = !chatInfoOpen;
+		else onToggleShelf();
+	}
+
 	// Flow pages scroll naturally and show the footer at the bottom.
 	// App-shell pages (chat, resolve-ambiguous, llm-usage-logs) fill the viewport, manage their
 	// own internal scroll (need min-h-0 on the content wrapper), and hide the footer.
@@ -406,15 +414,15 @@
 				<!-- Pages with their own multi-pane layout use the shelf's space. -->
 				{#if activeMenu?.childId !== 'apps-product-review' && activeMenu?.childId !== 'sysadmin-llm-review-metrics'}
 					<button
-						onclick={onToggleShelf}
+						onclick={toggleTopbarPanel}
 						class="flex cursor-pointer items-center gap-1.5 rounded-lg px-2.5 py-1.5 transition-colors duration-150"
 						style="background:{accentTint}; color:{accent}; font-size:12px; border:none;"
-						aria-label={shelfOpen
+						aria-label={topbarPanelOpen
 							? m.content_panel_close_context_panel()
 							: m.content_panel_open_context_panel()}
 					>
 						<PanelRightIcon class="h-3.5 w-3.5" />
-						{shelfOpen ? m.content_panel_close_panel() : m.content_panel_open_panel()}
+						{topbarPanelOpen ? m.content_panel_close_panel() : m.content_panel_open_panel()}
 					</button>
 				{/if}
 			</div>
@@ -694,7 +702,7 @@
 		{:else if sectionId === '__user_info__'}
 			<CurrentUserInfoView {darkMode} />
 		{:else if sectionId === 'chat'}
-			<Chatter01 {darkMode} />
+			<Chatter01 {darkMode} {activeMenu} bind:infoOpen={chatInfoOpen} />
 		{:else if isDashboard}
 			<!-- Dashboard shelf toggle in top-right -->
 			<div class="flex justify-end px-6 pt-4">

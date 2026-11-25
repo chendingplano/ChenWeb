@@ -108,7 +108,7 @@
 	// Product Review, Review Metrics and Gold Products (Product Viewer) use the shelf's space for their own panes — hide it while
 	// it's the active content, without touching the stored shelfOpen toggle so
 	// other pages keep whatever open/closed state the user last left them in.
-	let shelfVisible = $derived(shelfOpen && activeMenu?.childId !== 'apps-product-review' && activeMenu?.childId !== 'sysadmin-llm-review-metrics' && activeMenu?.childId !== 'sysadmin-llm-products-gold' && activeMenu?.childId !== 'sysadmin-llm-compliance-gold');
+	let shelfVisible = $derived(shelfOpen && activeMenu?.itemId !== 'chat' && activeMenu?.childId !== 'apps-product-review' && activeMenu?.childId !== 'sysadmin-llm-review-metrics' && activeMenu?.childId !== 'sysadmin-llm-products-gold' && activeMenu?.childId !== 'sysadmin-llm-compliance-gold');
 	let settingsHydrated = $state(false);
 	let railExpandedBeforeFocus = false;
 	let contentFocusActive = false;

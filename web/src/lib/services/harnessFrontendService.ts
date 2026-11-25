@@ -38,6 +38,13 @@ export async function listHarnessModels(
 	return body.models ?? [];
 }
 
+export async function listHarnessSkills(harness: string): Promise<string[]> {
+	const res = await fetch(`${BASE}/${encodeURIComponent(harness)}/skills`, { credentials: 'same-origin', cache: 'no-store' });
+	if (!res.ok) throw new Error(`Skill list unavailable (${res.status})`);
+	const body = (await res.json()) as { skills: string[] };
+	return body.skills;
+}
+
 /** A session the harness keeps, as its own session list shows it. */
 export type HarnessSession = {
 	sessionId: string;

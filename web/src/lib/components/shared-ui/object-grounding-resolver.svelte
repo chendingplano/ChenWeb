@@ -2,14 +2,18 @@
 	import { untrack } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import { movableDialog } from './movable-dialog';
-	import { searchObjects, type ObjectNodeSummary } from '$lib/services/objectManagerService';
-	import type { GroundingItem, GroundingInput } from './object-grounding-types';
+	import { searchObjects } from '$lib/services/objectManagerService';
+	import type { GroundingItem, GroundingInput, GroundingCandidate, GroundingSearchResult } from './object-grounding-types';
 
-	let { items, resolve, onclose, anchor, darkMode = false, afterResolveHint = '' }: {
+	let { items, resolve, onclose, anchor, inline = false, search: searchHost, darkMode = false, afterResolveHint = '' }: {
 		items: GroundingItem[];
 		resolve: (item: GroundingItem, input: GroundingInput) => Promise<void>;
 		onclose: () => void;
 		anchor?: DOMRect;
+		/** Render in normal flow (fills its parent) instead of as a floating dialog. */
+		inline?: boolean;
+		/** Host search (e.g. hybrid). Defaults to a plain name search of kb.object_nodes. */
+		search?: (query: string, item: GroundingItem) => Promise<GroundingSearchResult>;
 		darkMode?: boolean;
 		afterResolveHint?: string;
 	} = $props();
@@ -18,7 +22,10 @@
 	let selectedId = $state('');
 	const selected = $derived(items.find((item) => item.id === selectedId) ?? items[0]);
 	let query = $state('');
-	let candidates = $state<ObjectNodeSummary[]>([]);
+	let candidates = $state<GroundingCandidate[]>([]);
+	let semanticUsed = $state<boolean | undefined>();
+	let semanticMissing = $state<string[]>([]);
+	const kindName = (kind: string) => kind === 'concept' ? m.grounding_kind_concept() : kind === 'term' ? m.grounding_kind_term() : m.grounding_kind_object();
 	let picked = $state('');
 	let searching = $state(false);
 	let saving = $state(false);
@@ -30,15 +37,16 @@
 	let aliases = $state('');
 	let description = $state('');
 	let searchVersion = 0;
-	const candidate = $derived(candidates.find((item) => item.object_id === picked));
-	const usable = (item: ObjectNodeSummary) => !['rejected', 'merged', 'ambiguous', 'pending_review'].includes(item.reconcile_status);
+	const keyOf = (item: GroundingCandidate) => `${item.kind ?? 'object'}:${item.id ?? item.object_id}`;
+	const candidate = $derived(candidates.find((item) => keyOf(item) === picked));
+	const usable = (item: GroundingCandidate) => !['rejected', 'merged', 'ambiguous', 'pending_review'].includes(item.reconcile_status);
 
-	$effect(() => { if (dialog && !dialog.open) dialog.show(); });
+	$effect(() => { if (!inline && dialog && !dialog.open) dialog.show(); });
 	$effect(() => {
 		const id = selected?.id;
 		untrack(() => {
 			const item = items.find((item) => item.id === id);
-			picked = ''; error = ''; candidates = [];
+			picked = ''; error = ''; candidates = []; semanticUsed = undefined; semanticMissing = [];
 			name = item?.name ?? ''; nameEN = item?.nameEN ?? ''; nameZH = item?.nameZH ?? '';
 			aliases = item?.aliases?.join('\n') ?? ''; description = item?.description ?? '';
 			query = item?.label ?? '';
@@ -51,9 +59,14 @@
 		const version = ++searchVersion;
 		searching = true; error = ''; picked = '';
 		try {
-			const result = await searchObjects({ table: 'object_nodes', query: query.trim(), page: 1, page_size: 50 });
-			if (!result.status) throw new Error();
-			if (version === searchVersion) candidates = result.rows as ObjectNodeSummary[];
+			let result: GroundingSearchResult;
+			if (searchHost) result = await searchHost(query.trim(), selected);
+			else {
+				const plain = await searchObjects({ table: 'object_nodes', query: query.trim(), page: 1, page_size: 50 });
+				if (!plain.status) throw new Error();
+				result = { rows: plain.rows as GroundingCandidate[] };
+			}
+			if (version === searchVersion) { candidates = result.rows; semanticUsed = result.semantic; semanticMissing = result.semantic_missing ?? []; }
 		} catch {
 			if (version === searchVersion) error = m.grounding_search_failed();
 		} finally { if (version === searchVersion) searching = false; }
@@ -67,7 +80,9 @@
 			await resolve(item, create ? {
 				create: true, name: name.trim(), name_en: nameEN.trim(), name_zh: nameZH.trim(),
 				aliases: aliases.split(/\n|,/).map((value) => value.trim()).filter(Boolean), description: description.trim()
-			} : { object_id: picked });
+			} : candidate?.kind === 'concept' ? { concept_id: candidate.id }
+				: candidate?.kind === 'term' ? { term_id: candidate.id }
+				: { object_id: candidate?.object_id });
 			notice = m.grounding_resolved({ name: item.label });
 		} catch (e) {
 			error = e instanceof Error ? e.message : m.grounding_save_failed();
@@ -75,10 +90,10 @@
 	}
 </script>
 
-<dialog bind:this={dialog} class:dark={darkMode} aria-labelledby={titleId} onclose={onclose} oncancel={(event) => { if (saving) event.preventDefault(); }}>
-	<header use:movableDialog={anchor}>
+{#snippet body()}
+	<header use:movableDialog={anchor} class:fixed-head={inline}>
 		<h2 id={titleId}>{m.grounding_title()} <span>{items.length}</span></h2>
-		<button type="button" onclick={() => dialog?.close()} disabled={saving} aria-label={m.grounding_close()}>×</button>
+		<button type="button" onclick={() => (inline ? onclose() : dialog?.close())} disabled={saving} aria-label={m.grounding_close()}>×</button>
 	</header>
 	<p class="hint">{m.grounding_hint()}</p>
 	{#if afterResolveHint}<p class="hint">{afterResolveHint}</p>{/if}
@@ -88,6 +103,7 @@
 		<p class="empty">{m.grounding_empty()}</p>
 	{:else}
 		<div class="workspace">
+			<div class="left-block">
 			<nav aria-label={m.grounding_items()}>
 				{#each items as item (item.id)}
 					<button type="button" class:active={selected?.id === item.id} disabled={saving} onclick={() => selectedId = item.id}>
@@ -95,7 +111,8 @@
 					</button>
 				{/each}
 			</nav>
-			<section>
+			<section class="item-block">
+				<h4 class="block-title">{m.grounding_item_block()}</h4>
 				{#if selected}
 					<h3>{selected.label}</h3>
 					<dl>
@@ -106,16 +123,28 @@
 						{#each selected.details ?? [] as detail}<dt>{detail.label}</dt><dd>{detail.value}</dd>{/each}
 					</dl>
 				{/if}
+			</section>
+			</div>
+			<section class="search-block">
+				<h4 class="block-title">{m.grounding_search_block()}</h4>
+				<p class="hint flush">{m.grounding_search_intro()}</p>
 				<h3>{m.grounding_existing()}</h3>
 				<form class="search" onsubmit={(event) => { event.preventDefault(); void search(); }}>
 					<input aria-label={m.grounding_search()} bind:value={query} disabled={saving} />
 					<button disabled={searching || saving}>{searching ? m.grounding_searching() : m.grounding_search()}</button>
 				</form>
+				{#if semanticUsed === false}<p class="hint flush">{m.grounding_keyword_only()}</p>{/if}
+				{#if semanticMissing.length}<p class="hint flush">{m.grounding_semantic_missing({ kinds: semanticMissing.map(kindName).join(', ') })}</p>{/if}
+				{#if candidates.length}<p class="hint flush">{m.grounding_results_count({ n: candidates.length })}</p>{/if}
 				<div class="candidates" aria-busy={searching}>
-					{#each candidates as item (item.object_id)}
+					{#each candidates as item (keyOf(item))}
 						<label class="candidate">
-							<input type="radio" name={`${titleId}-object`} value={item.object_id} bind:group={picked} disabled={saving || searching || !usable(item)} />
-							<span><strong>{item.canonical_name}</strong><small>{item.canonical_name_en} · {item.object_type} · {item.reconcile_status}</small><small>{item.object_id}</small></span>
+							<input type="radio" name={`${titleId}-object`} value={keyOf(item)} bind:group={picked} disabled={saving || searching || !usable(item)} />
+							<span><strong>{item.canonical_name}</strong>{#if item.kind && item.kind !== 'object'}<em class="kind">{item.kind === 'concept' ? m.grounding_kind_concept() : m.grounding_kind_term()}</em>{/if}<small>{item.canonical_name_en} · {item.object_type} · {item.reconcile_status}</small>{#if !item.kind || item.kind === 'object'}<small>{item.object_id}</small>{/if}
+								{#if item.signals?.length}<span class="signals">
+									{#each item.signals as signal}<em class={signal}>{signal === 'exact' ? m.grounding_signal_exact() : signal === 'keyword' ? m.grounding_signal_keyword() : signal === 'fuzzy' ? m.grounding_signal_fuzzy() : m.grounding_signal_semantic()}</em>{/each}
+									{#if item.vector_sim}<em class="sim">{m.grounding_similarity({ pct: Math.round(item.vector_sim * 100) })}</em>{/if}
+								</span>{/if}</span>
 						</label>
 					{:else}<p>{searching ? m.grounding_searching() : m.grounding_no_matches()}</p>{/each}
 				</div>
@@ -135,9 +164,34 @@
 			</section>
 		</div>
 	{/if}
+{/snippet}
+
+{#if inline}
+	<div class="inline" class:dark={darkMode}>{@render body()}</div>
+{:else}
+<dialog bind:this={dialog} class:dark={darkMode} aria-labelledby={titleId} onclose={onclose} oncancel={(event) => { if (saving) event.preventDefault(); }}>
+	{@render body()}
 </dialog>
+{/if}
 
 <style>
+	.left-block { display: contents; }
+	.left-block > nav { grid-row: 1 / span 2; }
+	.inline .workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; padding: 16px; align-items: start; border-top: 0; }
+	.inline .left-block { display: grid; grid-template-columns: 220px minmax(0, 1fr); }
+	.inline .left-block > nav { grid-row: auto; max-height: calc(100dvh - 620px); min-height: 240px; overflow-y: auto; }
+	.inline .left-block, .inline .search-block { border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--bg); }
+	.inline .search-block { max-height: calc(100dvh - 620px); min-height: 240px; overflow-y: auto; }
+	.block-title { margin: 0 0 12px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+	.hint.flush { margin: 0 0 10px; }
+	.kind { font-style: normal; font-size: 11px; margin-left: 8px; padding: 1px 6px; border-radius: 4px; background: var(--panel); border: 1px solid var(--line); color: var(--muted); }
+	.signals { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+	.signals em { font-style: normal; font-size: 11px; padding: 1px 6px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); }
+	.signals em.exact { color: var(--accent); border-color: var(--accent); }
+	@media (max-width: 1100px) { .inline .workspace { grid-template-columns: minmax(0, 1fr); } }
+	.inline { --bg: #fff; --panel: #f6f8fa; --line: #cbd5e1; --text: #172033; --muted: #58677d; --accent: #9a4b14; height: 100%; overflow: auto; color: var(--text); background: var(--bg); user-select: text; }
+	.inline.dark { --bg: #111827; --panel: #1a2737; --line: #344b65; --text: #f1f5f9; --muted: #b5c3d5; --accent: #ff9d5c; }
+	header.fixed-head { cursor: default; }
 	dialog { --bg: #fff; --panel: #f6f8fa; --line: #cbd5e1; --text: #172033; --muted: #58677d; --accent: #9a4b14; position: fixed; z-index: 1000; width: 900px; height: 680px; min-width: min(520px, calc(100vw - 16px)); min-height: 280px; max-width: calc(100vw - 16px); max-height: calc(100dvh - 16px); padding: 0; resize: both; overflow: auto; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 16px 60px #0005; user-select: text; }
 	dialog.dark { --bg: #111827; --panel: #1a2737; --line: #344b65; --text: #f1f5f9; --muted: #b5c3d5; --accent: #ff9d5c; }
 	header { display: flex; justify-content: space-between; align-items: center; padding: 12px 18px; background: var(--panel); border-bottom: 1px solid var(--line); cursor: move; touch-action: none; }
