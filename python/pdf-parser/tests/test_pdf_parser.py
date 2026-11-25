@@ -560,6 +560,26 @@ class TestFontGarbleGuard:
         assert _mineru_is_ocr(_B()) is True
         assert _mineru_is_ocr(_Hybrid()) is False
 
+    def test_publish_ocr_artifacts_replaces_markdown(self, tmp_path):
+        from pdf_parser import _publish_ocr_artifacts
+
+        record_dir = tmp_path / "record"
+        retry_dir = record_dir / ".mineru-ocr-x"
+        (retry_dir / "images").mkdir(parents=True)
+        (record_dir / "doc.md").write_text("first parse", encoding="utf-8")
+        (retry_dir / "doc_content_list.json").write_text("{}", encoding="utf-8")
+        (retry_dir / "doc.md").write_text("ocr parse", encoding="utf-8")
+        ocr_result = {
+            "content_list_path": str(retry_dir / "doc_content_list.json"),
+            "images_dir": str(retry_dir / "images"),
+            "markdown_path": str(retry_dir / "doc.md"),
+        }
+
+        _publish_ocr_artifacts(ocr_result, str(retry_dir), str(record_dir))
+
+        assert (record_dir / "doc.md").read_text(encoding="utf-8") == "ocr parse"
+        assert ocr_result["markdown_path"] == str(record_dir / "doc.md")
+
 @pytest.mark.parametrize("stage_request,subject,operations", [
     ({"operation": [], "convert": True}, "kb.pdf.parsed", []),
     ({"operation": ["extract_provisions"], "convert": True}, "kb.pdf.parsed", ["extract_provisions"]),

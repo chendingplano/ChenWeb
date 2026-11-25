@@ -222,3 +222,17 @@ func TestDocumentBundleRoundTrip(t *testing.T) {
 		})
 	}
 }
+
+func TestOwnsArtifactCarriesParsedDocumentMarkdown(t *testing.T) {
+	status := map[string]json.RawMessage{"parsed": json.RawMessage(`{"proc_status":"success"}`)}
+	for name, want := range map[string]bool{
+		"paper.md":                  true,
+		"paper_content_list.json":   true,
+		"images/page_0_image_1.jpg": true,
+		"other.md":                  false,
+	} {
+		if got := ownsArtifact(documentItem, name, "Artifacts/0/826/paper_mineru.json", "paper.pdf", status); got != want {
+			t.Errorf("ownsArtifact(%q)=%v, want %v", name, got, want)
+		}
+	}
+}

@@ -368,6 +368,8 @@ class TestStackedCellRepair:
             f"#!{sys.executable}\nimport sys, zipfile\n"
             "with zipfile.ZipFile(sys.argv[-1], 'w') as z:\n"
             "    z.writestr('out/middle_json.json', '{}')\n"
+            "    z.writestr('out/markdown.md', '# Doc\\n\\n![](images/a.jpg)\\n')\n"
+            "    z.writestr('out/images/a.jpg', b'jpg')\n"
         )
         python = tmp_path / "python"
         python.write_text(
@@ -410,3 +412,17 @@ class TestStackedCellRepair:
         caplog.set_level("WARNING", logger="parser_mineru")
         assert self._parse(tmp_path) == GLUED
         assert any("(20261103-512)" in r.getMessage() for r in caplog.records)
+
+    def test_parse_saves_mineru_markdown_beside_content_list(self, tmp_path):
+        from tests.test_mineru_cell_repair import content, make_pdf
+
+        pdf = tmp_path / "doc.pdf"
+        make_pdf(pdf)
+        out = tmp_path / "out"
+        result = self._parser(tmp_path, content()).parse(str(pdf), str(out), lambda done, total: None)
+
+        markdown = out / "doc.md"
+        assert result["markdown_path"] == str(markdown)
+        assert markdown.read_text(encoding="utf-8") == "# Doc\n\n![](images/a.jpg)\n"
+        # The markdown's image links resolve against the record's images directory.
+        assert (out / "images" / "a.jpg").is_file()

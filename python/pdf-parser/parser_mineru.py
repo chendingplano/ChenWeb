@@ -1,7 +1,9 @@
 """MinerU PDF parser backend.
 
 Invokes MinerU Kit from ~/Workspace/ThirdParty/mineru and adapts its ZIP result
-to ChenWeb's persisted page-wrapped content-list shape.
+to ChenWeb's persisted page-wrapped content-list shape. MinerU's Markdown
+rendering is kept as <output_dir>/<pdf_stem>.md; its image links point into
+<output_dir>/images.
 """
 
 import json
@@ -165,25 +167,28 @@ def _repair_tables(content_list: dict[str, Any], pdf_path: str) -> None:
              pdf_path, json.dumps(report, ensure_ascii=False))
 
 
-def _promote_result_pair(
-    content_src: str,
-    images_src: str,
-    content_dst: str,
-    images_dst: str,
-    staging_dir: str,
-) -> None:
-    """Replace a previously successful JSON/assets pair, rolling back on failure."""
+def _extract_single_member(archive: zipfile.ZipFile, name: str, target_path: str) -> None:
+    """Copy the one ZIP member whose base name is `name` to target_path."""
+    members = [info for info in archive.infolist() if os.path.basename(info.filename) == name]
+    if len(members) != 1:
+        raise RuntimeError(f"MinerU ZIP must contain one {name} (found {len(members)})")
+    with archive.open(members[0]) as source, open(target_path, "wb") as target:
+        shutil.copyfileobj(source, target)
+
+
+def _promote_results(pairs: list[tuple[str, str]], staging_dir: str) -> None:
+    """Replace a previously successful result set (source, destination pairs), rolling back on failure."""
     backup_dir = os.path.join(staging_dir, "previous")
     os.makedirs(backup_dir, exist_ok=True)
     backups: list[tuple[str, str]] = []
     promoted: list[str] = []
     try:
-        for destination in (content_dst, images_dst):
+        for _, destination in pairs:
             if os.path.exists(destination):
                 backup = os.path.join(backup_dir, os.path.basename(destination))
                 os.replace(destination, backup)
                 backups.append((backup, destination))
-        for source, destination in ((content_src, content_dst), (images_src, images_dst)):
+        for source, destination in pairs:
             os.replace(source, destination)
             promoted.append(destination)
     except Exception:
@@ -280,6 +285,7 @@ class MineruParser(ParserBackend):
         pdf_stem = os.path.splitext(os.path.basename(pdf_path))[0]
         content_list_path = os.path.join(output_dir, f"{pdf_stem}_content_list.json")
         images_dst_dir = os.path.join(output_dir, "images")
+        markdown_path = os.path.join(output_dir, f"{pdf_stem}.md")
         cmd = self._command(pdf_path)
 
         log.info("running MinerU Kit: %s", " ".join(cmd + ["<result.zip>"]))
@@ -308,6 +314,7 @@ class MineruParser(ParserBackend):
         with tempfile.TemporaryDirectory(prefix=".mineru-run-", dir=output_dir) as temp_dir:
             staged_content_path = os.path.join(temp_dir, os.path.basename(content_list_path))
             staged_images_dir = os.path.join(temp_dir, "images")
+            staged_markdown_path = os.path.join(temp_dir, os.path.basename(markdown_path))
             result_zip = os.path.join(temp_dir, "result.zip")
             proc: subprocess.Popen | None = None
             heartbeat_thread: threading.Thread | None = None
@@ -374,17 +381,9 @@ class MineruParser(ParserBackend):
 
                 try:
                     with zipfile.ZipFile(result_zip) as archive:
-                        middle_members = [
-                            info for info in archive.infolist()
-                            if os.path.basename(info.filename) == "middle_json.json"
-                        ]
-                        if len(middle_members) != 1:
-                            raise RuntimeError(
-                                f"MinerU ZIP must contain one middle_json.json (found {len(middle_members)})"
-                            )
                         middle_json_path = os.path.join(temp_dir, "middle_json.json")
-                        with archive.open(middle_members[0]) as source, open(middle_json_path, "wb") as target:
-                            shutil.copyfileobj(source, target)
+                        _extract_single_member(archive, "middle_json.json", middle_json_path)
+                        _extract_single_member(archive, "markdown.md", staged_markdown_path)
                         os.makedirs(staged_images_dir, exist_ok=True)
                         image_count = 0
                         for info in archive.infolist():
@@ -429,11 +428,12 @@ class MineruParser(ParserBackend):
                     json.dump(normalized, f, ensure_ascii=False)
                 total_pages = len(pages)
                 on_progress(max(total_pages, 1), max(total_pages, 1))
-                _promote_result_pair(
-                    staged_content_path,
-                    staged_images_dir,
-                    content_list_path,
-                    images_dst_dir,
+                _promote_results(
+                    [
+                        (staged_content_path, content_list_path),
+                        (staged_images_dir, images_dst_dir),
+                        (staged_markdown_path, markdown_path),
+                    ],
                     temp_dir,
                 )
             except BaseException:
@@ -457,6 +457,7 @@ class MineruParser(ParserBackend):
             "total_pages": total_pages,
             "engine": "mineru",
             "content_list_path": content_list_path,
+            "markdown_path": markdown_path,
             "images_dir": images_dst_dir if image_count > 0 else "",
             "image_count": image_count,
         }

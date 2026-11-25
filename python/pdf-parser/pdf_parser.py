@@ -318,11 +318,14 @@ def _get_ocr_mineru(cache: dict[str, ParserBackend]) -> ParserBackend:
 
 
 def _publish_ocr_artifacts(ocr_result: dict, retry_dir: str, record_dir: str) -> None:
-    """Atomically replace the normal parse's content list and images with an accepted OCR result."""
+    """Atomically replace the normal parse's content list, images and Markdown with an accepted OCR result."""
     content_src = ocr_result.get("content_list_path", "")
     images_src = ocr_result.get("images_dir", "")
+    markdown_src = ocr_result.get("markdown_path", "")
     if not content_src or not os.path.isfile(content_src):
         raise FileNotFoundError("OCR retry did not produce its normalized content list")
+    if not markdown_src or not os.path.isfile(markdown_src):
+        raise FileNotFoundError("OCR retry did not produce its Markdown file")
     if not images_src:
         images_src = os.path.join(retry_dir, "images")
     if not os.path.isdir(images_src):
@@ -332,17 +335,19 @@ def _publish_ocr_artifacts(ocr_result: dict, retry_dir: str, record_dir: str) ->
 
     content_dst = os.path.join(record_dir, os.path.basename(content_src))
     images_dst = os.path.join(record_dir, "images")
+    markdown_dst = os.path.join(record_dir, os.path.basename(markdown_src))
+    pairs = ((content_src, content_dst), (images_src, images_dst), (markdown_src, markdown_dst))
     backup_dir = os.path.join(retry_dir, "previous")
     os.makedirs(backup_dir, exist_ok=True)
     backups: list[tuple[str, str]] = []
     published: list[str] = []
     try:
-        for destination in (content_dst, images_dst):
+        for _, destination in pairs:
             if os.path.exists(destination):
                 backup = os.path.join(backup_dir, os.path.basename(destination))
                 os.replace(destination, backup)
                 backups.append((backup, destination))
-        for source, destination in ((content_src, content_dst), (images_src, images_dst)):
+        for source, destination in pairs:
             os.replace(source, destination)
             published.append(destination)
     except Exception:
@@ -358,6 +363,7 @@ def _publish_ocr_artifacts(ocr_result: dict, retry_dir: str, record_dir: str) ->
 
     ocr_result["content_list_path"] = content_dst
     ocr_result["images_dir"] = images_dst
+    ocr_result["markdown_path"] = markdown_dst
 
 
 def _forced_parser() -> str:

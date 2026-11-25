@@ -537,7 +537,7 @@ func ownsArtifact(kind, name, result, staging string, status map[string]json.Raw
 		}
 		root := filenameStem(staging)
 		return strings.HasPrefix(name, "images/") || name == root+"_content_list.json" ||
-			name == root+".pdf-table-geometry.json" ||
+			name == root+".md" || name == root+".pdf-table-geometry.json" ||
 			(slices.Contains([]string{".json", ".md", ".html", ".txt", ".jsonl", ".zip"}, ext) &&
 				strings.HasPrefix(name, filenameStem(result)))
 	case "chunking":

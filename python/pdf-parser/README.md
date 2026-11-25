@@ -179,6 +179,12 @@ Page numbers are one-based, and image references point to files under the
 adjacent `images/` directory. The Go converter and stored-result contract stay
 unchanged.
 
+The parser also saves the ZIP's `markdown.md` as `<pdf-stem>.md` in the record
+directory. It is MinerU's own rendering, without ChenWeb's stacked-cell table
+repair, and its `images/...` links resolve against the same `images/` directory.
+The content list, `images/` and the Markdown file replace a previous parse
+together, and an accepted OCR fallback replaces all three.
+
 The service also writes the canonical `<pdf-stem>_mineru.json` used by the Go
 converter. Parser-file discovery excludes the intermediate
 `<pdf-stem>_content_list.json` so it cannot be mistaken for a parser named
