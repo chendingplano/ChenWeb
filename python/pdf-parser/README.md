@@ -185,21 +185,6 @@ repair, and its `images/...` links resolve against the same `images/` directory.
 The content list, `images/` and the Markdown file replace a previous parse
 together, and an accepted OCR fallback replaces all three.
 
-Records parsed before this change have no Markdown file. `content_list_markdown.py`
-builds `<pdf-stem>.md` from the stored content list without re-parsing, and never
-replaces an existing one:
-
-```bash
-python3 content_list_markdown.py --artifact-root "$ARTIFACT_DIR" --dry-run   # report only
-python3 content_list_markdown.py --artifact-root "$ARTIFACT_DIR"
-python3 content_list_markdown.py <record dir> --output /tmp/compare.md        # compare with MinerU's
-```
-
-It uses only the standard library and runs on Python 3.8 or later. Its output
-matches MinerU's Markdown except where the content list lost structure: table of
-contents entries are joined into one line, references are not separated by blank
-lines, and a chart's caption text comes before its image.
-
 The service also writes the canonical `<pdf-stem>_mineru.json` used by the Go
 converter. Parser-file discovery excludes the intermediate
 `<pdf-stem>_content_list.json` so it cannot be mistaken for a parser named
