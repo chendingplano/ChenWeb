@@ -1020,6 +1020,47 @@ async def publish_parsed_event_once(result: dict) -> None:
     await nc.close()
 
 
+def save_paused_pdf_request(conn, msg):
+    """Persist before acknowledging, serialized with pause and replay."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT paused FROM kb.paused_work_services WHERE service = 'pdf-parser' FOR UPDATE")
+            paused = cur.fetchone()[0]
+            if paused:
+                cur.execute("""INSERT INTO kb.paused_work_requests
+                    (service, stream, stream_sequence, subject, payload)
+                    VALUES ('pdf-parser', %s, %s, %s, %s)
+                    ON CONFLICT (service, stream, stream_sequence) DO NOTHING""",
+                    (msg.metadata.stream, msg.metadata.sequence.stream, msg.subject, msg.data))
+        conn.commit()
+        return paused
+    except Exception:
+        if not conn.closed:
+            conn.rollback()
+        raise
+
+
+async def replay_paused_pdf_request(conn, js):
+    """Remove a saved request only after JetStream confirms publication."""
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT paused FROM kb.paused_work_services WHERE service = 'pdf-parser' FOR UPDATE")
+            if cur.fetchone()[0]:
+                conn.commit()
+                return False
+            cur.execute("SELECT id, subject, payload FROM kb.paused_work_requests WHERE service = 'pdf-parser' ORDER BY id LIMIT 1 FOR UPDATE")
+            saved = cur.fetchone()
+            if saved:
+                await js.publish(saved[1], bytes(saved[2]))
+                cur.execute("DELETE FROM kb.paused_work_requests WHERE id = %s", (saved[0],))
+        conn.commit()
+        return saved is not None
+    except Exception:
+        if not conn.closed:
+            conn.rollback()
+        raise
+
+
 async def run_jetstream() -> None:
     dsn = _pg_dsn()
     repo_dirs = _repo_dirs()
@@ -1065,6 +1106,9 @@ async def run_jetstream() -> None:
         except (NotImplementedError, OSError):
             signal.signal(_sig, lambda s, f: _handle_signal())
 
+    with conn.cursor() as cur:
+        cur.execute("UPDATE kb.paused_work_services SET paused = false WHERE service = 'pdf-parser'")
+    conn.commit()
     sub = await bus._js.pull_subscribe(_stage_subject(), durable=_stage_durable())
     health_task = asyncio.create_task(_run_pdf_health(stop, bus, sub, dsn, repo_dirs, backup_dir, backend_cache))
 
@@ -1074,6 +1118,18 @@ async def run_jetstream() -> None:
 
     try:
         while not stop.is_set():
+            # Publish one saved request only while resume remains selected. The
+            # row lock also serializes new saved deliveries with the transition.
+            try:
+                if conn.closed:
+                    conn = pg_connect(dsn)
+                await replay_paused_pdf_request(conn, bus._js)
+            except Exception:
+                if not conn.closed:
+                    conn.rollback()
+                log.exception("paused PDF request replay failed")
+                await asyncio.sleep(2)
+                continue
             try:
                 _active_fetch = asyncio.ensure_future(sub.fetch(1, timeout=2))
                 msgs = await _active_fetch
@@ -1092,6 +1148,15 @@ async def run_jetstream() -> None:
                 lease_key = None
                 seq = msg.metadata.sequence.stream
                 resend = False
+                try:
+                    paused = save_paused_pdf_request(conn, msg)
+                except Exception:
+                    log.exception("could not save paused PDF delivery")
+                    await msg.nak(delay=STAGE_EVENT_RESEND_DELAY_SECONDS)
+                    continue
+                if paused:
+                    await msg.ack()
+                    continue
                 try:
                     payload = json.loads(msg.data.decode("utf-8"))
                     rec_id = int(payload.get("record_id") or 0)
@@ -1267,11 +1332,24 @@ def run() -> None:
     signal.signal(signal.SIGTERM, _stop)
 
     conn = None
+    pause_reset = False
     while True:
         try:
             if conn is None or conn.closed:
                 conn = pg_connect(dsn)
                 log.info("(MID_2026040705) connected to postgres")
+            if not pause_reset:
+                with conn.cursor() as cur:
+                    cur.execute("UPDATE kb.paused_work_services SET paused = false WHERE service = 'pdf-parser'")
+                conn.commit()
+                pause_reset = True
+            with conn.cursor() as cur:
+                cur.execute("SELECT paused FROM kb.paused_work_services WHERE service = 'pdf-parser'")
+                paused = cur.fetchone()[0]
+            conn.commit()
+            if paused:
+                time.sleep(poll_interval)
+                continue
 
             if _health is not None and _health.path is not None:
                 issue = _check_pdf_dependencies(dsn, repo_dirs, backup_dir, backend_cache)
@@ -1280,7 +1358,7 @@ def run() -> None:
             # Atomic claim: each returned record is locked (FOR UPDATE SKIP LOCKED)
             # and already stamped proc_status=active in a committed transaction, so
             # no other worker/instance can take it.
-            records = claim_candidates(conn, batch_size, claim_timeout)
+            records = claim_candidates(conn, 1, claim_timeout)
             if not records:
                 log.debug("(MID_2026040706) nothing to process")
             else:
@@ -1294,6 +1372,8 @@ def run() -> None:
                             asyncio.run(publish_parsed_event_once(result))
                         except Exception as exc:
                             log.error("(MID_2026040714) failed to publish parsed event id=%s error=%s", rec["id"], exc)
+                # Check pause before claiming the next record, without delaying a backlog.
+                continue
 
         except psycopg2.Error as exc:
             _report_health("degraded", "database_unavailable", "project database",

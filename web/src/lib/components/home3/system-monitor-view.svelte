@@ -2,10 +2,10 @@
  import { onMount, tick } from 'svelte';
  import { m } from '$lib/paraglide/messages.js';
  let { darkMode = true, sourceId = '' }: { darkMode: boolean; sourceId?: string } = $props();
- type Log = { id:string; content:string; state:string; truncated:boolean; restartable:boolean };
- type WindowState = { id:string; name:()=>string; visible:boolean; paused:boolean; text:string; state:string; truncated:boolean; restartable:boolean; busy:boolean; notice:string; search:string; match:number; from:string; to:string; width:number; height:number; x:number; y:number; z:number };
+ type Log = { id:string; content:string; state:string; truncated:boolean; restartable:boolean; processing_paused?:boolean };
+ type WindowState = { id:string; name:()=>string; visible:boolean; paused:boolean; processingPaused:boolean | null; processingBusy:boolean; text:string; state:string; truncated:boolean; restartable:boolean; busy:boolean; notice:string; search:string; match:number; from:string; to:string; width:number; height:number; x:number; y:number; z:number };
  const names = [['chenweb','ChenWeb'],['doc-processor','Doc Processor'],['kratos','Kratos'],['nats','NATS'],['doc-service','Doc Service'],['pdf-parser','pdf-parser'],['caddy','Caddy'],['parser-result-converter','parser-result-converter'],['deepseek-watcher','deepseek-watcher']];
- let windows = $state<WindowState[]>(names.filter(([id]) => !sourceId || id === sourceId).map(([id,name])=>({id,name:id === 'doc-processor' ? m.nav_doc_processor_dashboard : () => name,visible:true,paused:false,text:'',state:'',truncated:false,restartable:false,busy:false,notice:'',search:'',match:0,from:'',to:'',width:sourceId ? 1600 : 520,height:sourceId ? 450 : 320,x:0,y:0,z:0})));
+ let windows = $state<WindowState[]>(names.filter(([id]) => !sourceId || id === sourceId).map(([id,name])=>({id,name:id === 'doc-processor' ? m.nav_doc_processor_dashboard : () => name,visible:true,paused:false,processingPaused:null,processingBusy:false,text:'',state:'',truncated:false,restartable:false,busy:false,notice:'',search:'',match:0,from:'',to:'',width:sourceId ? 1600 : 520,height:sourceId ? 450 : 320,x:0,y:0,z:0})));
  let error=$state(false), popup=$state<string|null>(null), popupLeft=$state(0), popupTop=$state(0);
  let drag:{x:number;y:number;left:number;top:number}|null=null, loading=false;
  let bodies:Record<string,HTMLElement>={};
@@ -38,7 +38,7 @@
   if(loading || !monitorRoot || monitorRoot.closest('[hidden]'))return; loading=true;
   try { const res=await fetch(sourceId ? `/api/v1/system-admin/system-monitor?source=${encodeURIComponent(sourceId)}` : '/api/v1/system-admin/system-monitor',{credentials:'same-origin'}); if(!res.ok)throw new Error(); const data:{sources:Log[]}=await res.json();
    const follow=new Set(windows.filter(w=>{const el=bodies[w.id];return el && el.scrollHeight-el.scrollTop-el.clientHeight<32}).map(w=>w.id));
-   for(const log of data.sources){const w=windows.find(item=>item.id===log.id);if(w){w.restartable=log.restartable;if(!w.paused){w.text=log.content;w.state=log.state;w.truncated=log.truncated}}}
+   for(const log of data.sources){const w=windows.find(item=>item.id===log.id);if(w){w.restartable=log.restartable;w.processingPaused=log.processing_paused ?? null;if(!w.paused){w.text=log.content;w.state=log.state;w.truncated=log.truncated}}}
    error=false;await tick();for(const id of follow){const el=bodies[id];if(el)el.scrollTop=el.scrollHeight}
   }catch{error=true}finally{loading=false}
  }
@@ -50,6 +50,13 @@
   try{const res=await fetch(`/api/v1/system-admin/system-monitor/${encodeURIComponent(w.id)}/restart`,{method:'POST',credentials:'same-origin'});const body=await res.json().catch(()=>({}));if(!res.ok)throw new Error(body.error_msg||'');w.notice=m.sm_restarted({name:w.name()})}
   catch(e){w.notice=m.sm_restart_failed({name:w.name()})+(e instanceof Error&&e.message?`: ${e.message}`:'')}
   finally{w.busy=false}
+ }
+ async function toggleProcessing(w:WindowState){
+  if(w.processingPaused===null||w.processingBusy)return;
+  w.processingBusy=true;w.notice='';
+  try{const res=await fetch(`/api/v1/system-admin/system-monitor/${encodeURIComponent(w.id)}/processing-pause`,{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({paused:!w.processingPaused})});if(!res.ok)throw new Error();const data=await res.json();w.processingPaused=data.paused}
+  catch{w.notice=m.sm_processing_change_failed()}
+  finally{w.processingBusy=false}
  }
  function filtered(w:WindowState){if(!w.from&&!w.to)return w.text;const from=w.from?new Date(w.from).getTime():-Infinity,to=w.to?new Date(w.to).getTime():Infinity;let include=false;return w.text.split('\n').filter(line=>{const match=line.match(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?/);if(match){const t=Date.parse(match[0]);if(!Number.isNaN(t))include=t>=from&&t<=to}return include}).join('\n')}
  function pieces(w:WindowState){const text=filtered(w);if(!w.search)return [{text,hit:false,index:-1}];const low=text.toLowerCase(),needle=w.search.toLowerCase();let pos=0,i=0;const result:{text:string;hit:boolean;index:number}[]=[];for(;;){const found=low.indexOf(needle,pos);if(found<0)break;result.push({text:text.slice(pos,found),hit:false,index:-1},{text:text.slice(found,found+needle.length),hit:true,index:i++});pos=found+needle.length}result.push({text:text.slice(pos),hit:false,index:-1});return result}
@@ -64,7 +71,7 @@
  {#if error}<p data-cid="r-4" role="alert">{m.sm_load_error()}</p>{/if}
  <div class="grid">{#each windows as w (w.id)}{#if w.visible}
   <section data-cid="r-5" class="window" style:width="100%"style:height="{w.height}px" style:transform="translate({w.x}px, {w.y}px)" style:z-index={w.z}>
-   <div class="bar"><button data-cid="r-6" type="button" class="move-handle" aria-label={m.sm_move_window({name:w.name()})} title={m.sm_move_window({name:w.name()})} onpointerdown={(e)=>beginWindowInteraction(e,w,'move')} onpointermove={updateWindowInteraction} onpointerup={endWindowInteraction} onpointercancel={endWindowInteraction} onkeydown={(e)=>keyboardWindow(e,w,'move')}>⠿</button><strong><span class:paused={w.paused} class="dot"></span>{w.name()}</strong><div class="actions"><button data-cid="r-7" type="button" class="restart" disabled={!w.restartable||w.busy} title={w.restartable ? m.sm_restart_title({name:w.name()}) : m.sm_restart_unavailable()} onclick={()=>restart(w)}>{w.busy ? m.sm_restarting() : m.sm_restart()}</button><button data-cid="r-8" type="button" onclick={()=>w.paused=!w.paused}>{w.paused?m.sm_resume():m.sm_pause()}</button><button data-cid="r-9" type="button" onclick={(e)=>openFilter(e,w.id)}>{m.sm_filter()}</button><button data-cid="r-10" type="button" aria-label={sourceId ? m.sm_collapse() : m.sm_close()} title={sourceId ? m.sm_collapse() : m.sm_close()} onclick={()=>{w.visible=false;popup=null}}>×</button></div></div>
+   <div class="bar"><button data-cid="r-6" type="button" class="move-handle" aria-label={m.sm_move_window({name:w.name()})} title={m.sm_move_window({name:w.name()})} onpointerdown={(e)=>beginWindowInteraction(e,w,'move')} onpointermove={updateWindowInteraction} onpointerup={endWindowInteraction} onpointercancel={endWindowInteraction} onkeydown={(e)=>keyboardWindow(e,w,'move')}>⠿</button><strong><span class:paused={w.paused} class="dot"></span>{w.name()}</strong><div class="actions"><button data-cid="r-7" type="button" class="restart" disabled={!w.restartable||w.busy} title={w.restartable ? m.sm_restart_title({name:w.name()}) : m.sm_restart_unavailable()} onclick={()=>restart(w)}>{w.busy ? m.sm_restarting() : m.sm_restart()}</button>{#if w.id==='doc-processor' || w.id==='pdf-parser'}<button type="button" disabled={w.processingPaused===null||w.processingBusy} onclick={()=>toggleProcessing(w)}>{w.processingPaused ? m.sm_resume_processing_new() : m.sm_pause_processing_new()}</button>{/if}<button data-cid="r-8" type="button" onclick={()=>w.paused=!w.paused}>{w.paused?m.sm_resume():m.sm_pause()}</button><button data-cid="r-9" type="button" onclick={(e)=>openFilter(e,w.id)}>{m.sm_filter()}</button><button data-cid="r-10" type="button" aria-label={sourceId ? m.sm_collapse() : m.sm_close()} title={sourceId ? m.sm_collapse() : m.sm_close()} onclick={()=>{w.visible=false;popup=null}}>×</button></div></div>
    <div class="controls"><input data-cid="r-11" type="search" placeholder={m.sm_search()} aria-label={m.sm_search()} bind:value={w.search} oninput={()=>w.match=0}/><button data-cid="r-12" type="button" aria-label={m.sm_prev()} title={m.sm_prev()} onclick={()=>navigate(w,-1)}>↑</button><button data-cid="r-13" type="button" aria-label={m.sm_next()} title={m.sm_next()} onclick={()=>navigate(w,1)}>↓</button><label>{m.sm_height()} <input data-cid="r-14" type="number" min="180" max="1400" step="20" bind:value={w.height}/></label></div>
    {#if w.truncated}<div class="notice">{m.sm_truncated()}</div>{/if}
    {#if w.notice}<div class="notice" role="status">{w.notice}</div>{/if}

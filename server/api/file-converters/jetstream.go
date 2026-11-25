@@ -29,6 +29,7 @@ type NATSSubscriber struct {
 	// maxBusyTries times and the document's processing lease was still held.
 	// The message is then acknowledged (no more retries).
 	OnBusyExhausted func(ctx context.Context, payload []byte, tries uint64)
+	DeferDelivery   func(context.Context, *nats.Msg) (bool, error)
 }
 
 type consumerRef struct{ stream, name string }
@@ -258,6 +259,18 @@ func (s *NATSSubscriber) SubscribeConcurrent(ctx context.Context, subject string
 	// closes right after ctx is canceled).
 	var inFlight sync.WaitGroup
 	cb := func(msg *nats.Msg) {
+		if s.DeferDelivery != nil {
+			deferred, err := s.DeferDelivery(ctx, msg)
+			if err != nil {
+				s.logger.Error("failed saving paused delivery", "error", err)
+				_ = msg.NakWithDelay(30 * time.Second)
+				return
+			}
+			if deferred {
+				_ = msg.Ack()
+				return
+			}
+		}
 		// Start deadline renewal before waiting for capacity. Long LLM operations
 		// must not redeliver the same event while their worker is still active.
 		done := make(chan struct{})
@@ -283,6 +296,21 @@ func (s *NATSSubscriber) SubscribeConcurrent(ctx context.Context, subject string
 			close(done)
 			_ = msg.NakWithDelay(30 * time.Second)
 			return
+		}
+		if s.DeferDelivery != nil {
+			deferred, err := s.DeferDelivery(ctx, msg)
+			if err != nil {
+				close(done)
+				<-slots
+				_ = msg.NakWithDelay(30 * time.Second)
+				return
+			}
+			if deferred {
+				close(done)
+				<-slots
+				_ = msg.Ack()
+				return
+			}
 		}
 		inFlight.Add(1)
 		go func() {
@@ -552,4 +580,14 @@ func (s *NATSSubscriber) CheckHealth(ctx context.Context) error {
 		}
 	}
 	return nil
+}
+
+// PublishDurable waits for JetStream to persist a replayed delivery.
+func (s *NATSSubscriber) PublishDurable(ctx context.Context, subject string, payload []byte) error {
+	js, err := s.conn.JetStream()
+	if err != nil {
+		return err
+	}
+	_, err = js.Publish(subject, payload, nats.Context(ctx))
+	return err
 }

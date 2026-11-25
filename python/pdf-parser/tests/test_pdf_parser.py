@@ -617,15 +617,20 @@ class _FakePgCursor:
 
     def execute(self, sql, params=None):
         import psycopg2
+        self.sql = sql
 
         if self.conn.closed:
             raise psycopg2.InterfaceError("connection already closed")
-        if self.conn.dead:
+        if self.conn.dead and "paused_work" not in sql:
             # psycopg2 marks the connection closed after this error.
             self.conn.closed = 2
             raise psycopg2.OperationalError("server closed the connection unexpectedly")
 
     def fetchone(self):
+        if "SELECT paused" in self.sql:
+            return (False,)
+        if "SELECT id, subject, payload" in self.sql:
+            return None
         return (True,)
 
 
@@ -659,7 +664,8 @@ class _FakeStageMsg:
         from types import SimpleNamespace
 
         self.data = json.dumps({"record_id": record_id, "type": "pdf", "status": "success"}).encode("utf-8")
-        self.metadata = SimpleNamespace(sequence=SimpleNamespace(stream=stream_seq))
+        self.metadata = SimpleNamespace(stream="test-stream", sequence=SimpleNamespace(stream=stream_seq))
+        self.subject = "kb.pdf.staged"
         self.outcome = None
 
     async def ack(self):

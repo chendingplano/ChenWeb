@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/labstack/echo/v4"
 )
@@ -126,7 +127,16 @@ func List(c echo.Context) error {
 			rc.GetLogger().Error("system monitor log read failed", "source", s.id, "error", err)
 		}
 		_, restartable := restartTargets[s.id]
-		rows = append(rows, map[string]any{"id": s.id, "content": content, "truncated": truncated, "state": state, "restartable": restartable})
+		row := map[string]any{"id": s.id, "content": content, "truncated": truncated, "state": state, "restartable": restartable}
+		if s.id == "doc-processor" || s.id == "pdf-parser" {
+			var paused bool
+			if err := ApiTypes.ProjectDBHandle.QueryRowContext(c.Request().Context(), `SELECT paused FROM kb.paused_work_services WHERE service=$1`, s.id).Scan(&paused); err != nil {
+				rc.GetLogger().Error("processing pause status failed", "service", s.id, "error", err)
+			} else {
+				row["processing_paused"] = paused
+			}
+		}
+		rows = append(rows, row)
 	}
 	return c.JSON(http.StatusOK, map[string]any{"status": true, "sources": rows})
 }

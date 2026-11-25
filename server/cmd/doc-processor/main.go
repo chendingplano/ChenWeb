@@ -15,8 +15,10 @@ import (
 	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
 	docreviews "github.com/chendingplano/deepdoc/server/api/doc-reviews"
 	fileconverters "github.com/chendingplano/deepdoc/server/api/file-converters"
+	"github.com/chendingplano/deepdoc/server/api/llmrun"
 	"github.com/chendingplano/deepdoc/server/api/llmusage"
 	"github.com/chendingplano/deepdoc/server/api/ontology/seed"
+	"github.com/chendingplano/deepdoc/server/api/pausedwork"
 	"github.com/chendingplano/deepdoc/server/buildinfo"
 	"github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/deepdoc/server/processhealth"
@@ -26,6 +28,7 @@ import (
 	"github.com/chendingplano/shared/go/api/loggerutil"
 	"github.com/chendingplano/shared/go/api/observability"
 	"github.com/joho/godotenv"
+	"github.com/nats-io/nats.go"
 	"github.com/spf13/viper"
 )
 
@@ -322,6 +325,34 @@ func main() {
 	}
 	control := runtime.Control
 	ns.OnBusyExhausted = control.ReportBusyDeliveryExhausted
+	if err := pausedwork.SetPaused(ctx, ApiTypes.ProjectDBHandle, "doc-processor", false); err != nil {
+		healthFail("database_unavailable", "paused work queue", "Could not reset processing pause", processhealth.Restart)
+	}
+	ns.DeferDelivery = func(ctx context.Context, msg *nats.Msg) (bool, error) {
+		metadata, err := msg.Metadata()
+		if err != nil {
+			return false, err
+		}
+		payload := llmrun.QueuePayload(msg.Data, metadata.Stream, metadata.Sequence.Stream)
+		return pausedwork.SaveIfPaused(ctx, ApiTypes.ProjectDBHandle, "doc-processor", metadata.Stream, metadata.Sequence.Stream, msg.Subject, payload)
+	}
+	wg.Go(func() {
+		for ctx.Err() == nil {
+			replayCtx, cancelReplay := context.WithTimeout(ctx, 5*time.Second)
+			replayed, err := pausedwork.ReplayOne(replayCtx, ApiTypes.ProjectDBHandle, "doc-processor", func(subject string, payload []byte) error { return ns.PublishDurable(replayCtx, subject, payload) })
+			cancelReplay()
+			if err != nil && ctx.Err() == nil {
+				logger.Error("paused work replay failed", "error", err)
+			}
+			if !replayed {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+				}
+			}
+		}
+	})
 
 	processorNames := []string{"blocking"}
 	for _, p := range control.Processors {

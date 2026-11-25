@@ -1,4 +1,7 @@
 {
+  "sm_pause_processing_new": "暂停处理新任务",
+  "sm_resume_processing_new": "恢复处理新任务",
+  "sm_processing_change_failed": "无法更改处理暂停状态。",
 	"pmr_grounding_report_hint": "关联完成后，请重新运行审查以更新已保存的报告。",
 	"grounding_title": "处理未关联对象",
 	"grounding_item_block": "待处理项",

@@ -1,4 +1,7 @@
 {
+  "sm_pause_processing_new": "Pause process new",
+  "sm_resume_processing_new": "Resume process new",
+  "sm_processing_change_failed": "Could not change processing pause.",
 	"pmr_grounding_report_hint": "After linking, re-run the review to update its saved report.",
 	"grounding_title": "Resolve Ungrounded",
 	"grounding_item_block": "Unresolved item",
