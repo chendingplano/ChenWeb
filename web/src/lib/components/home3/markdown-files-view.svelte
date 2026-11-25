@@ -180,7 +180,7 @@
 				{:else if unavailable}
 					<p role="status">{m.markdown_files_unavailable()}</p>
 				{:else if selected}
-					{#each (pages.length ? pages : [{page: 1, text: source}]) as segment (segment.page)}
+					{#each (pages.length ? pages : [{page: 1, text: source}]) as segment, index (segment.page)}
 					<div data-markdown-page={segment.page}>
 					<MarkdownViewer
 						math={true}
@@ -191,6 +191,9 @@
 						emptyText={m.markdown_files_empty()}
 						ariaLabel={m.markdown_files_title()}
 					/>
+					{#if numPages > 0 && (pages.length > 1 || numPages === 1) && (pages[index + 1]?.page === segment.page + 1 || (!pages[index + 1] && segment.page === numPages))}
+						<p class="page-end">- {m.markdown_files_page_end({ page: String(segment.page), totalPages: String(numPages) })} -</p>
+					{/if}
 					</div>
 					{/each}
 				{:else}
@@ -307,6 +310,12 @@
 		overflow: auto;
 		padding: 20px;
 		overscroll-behavior: contain;
+	}
+	.page-end {
+		text-align: center;
+		font-size: 0.8rem;
+		opacity: 0.65;
+		margin: 1.5rem 0;
 	}
 	.pdf-panel {
 		display: flex;

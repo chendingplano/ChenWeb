@@ -9568,6 +9568,7 @@
 	"markdown_files_title": "Markdown 文件",
 	"markdown_files_description": "对照源 PDF 阅读解析后的 Markdown。",
 	"markdown_files_sync": "联动滚动",
+	"markdown_files_page_end": "第 {page} 页，共 {totalPages} 页",
 	"markdown_files_sync_hint": "联动滚动在有来源页边界时按页同步，否则按相对位置同步。",
 	"markdown_files_loading": "正在加载 Markdown…",
 	"markdown_files_error": "无法加载 Markdown 文件。",
