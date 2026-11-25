@@ -9564,5 +9564,16 @@
 	"chatter_skill_search": "Search skills",
 	"chatter_skill_loading": "Loading skills…",
 	"chatter_skill_error": "Could not load skills. Type $ to retry.",
-	"chatter_skill_empty": "No matching skills"
+	"chatter_skill_empty": "No matching skills",
+	"markdown_files_title": "Markdown Files",
+	"markdown_files_description": "Read parsed Markdown alongside the source PDF.",
+	"markdown_files_sync": "Link scrolling",
+	"markdown_files_sync_hint": "Linked scrolling follows relative position; Markdown and PDF layouts may differ.",
+	"markdown_files_loading": "Loading Markdown…",
+	"markdown_files_error": "Could not load the Markdown file.",
+	"markdown_files_retry": "Retry",
+	"markdown_files_unavailable": "No parsed Markdown file is available for this record. Parse the PDF with a backend that produces Markdown.",
+	"markdown_files_empty": "The Markdown file is empty.",
+	"markdown_files_select": "Select a document to view its Markdown and source PDF.",
+	"markdown_files_source_pdf": "Source PDF"
 }

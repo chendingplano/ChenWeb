@@ -27,6 +27,7 @@
 	import ProvisionMgmtView from '$lib/components/home3/provision-mgmt-view.svelte';
 	import InputsMgmtView from '$lib/components/home3/inputs-mgmt-view.svelte';
 	import DocStructureView from '$lib/components/home3/doc-structure-view.svelte';
+	import MarkdownFilesView from '$lib/components/home3/markdown-files-view.svelte';
 	import ChunkMgmtView from '$lib/components/home3/chunk-mgmt-view.svelte';
 	import KnowledgeStoreView from '$lib/components/home3/knowledge-store-view.svelte';
 	import KbSearchResultsView from '$lib/components/home3/kb-search-results-view.svelte';
@@ -81,6 +82,7 @@
 		| 'kb-ontology-mesh-browser'
 		| 'kb-artifact-wiki'
 		| 'kb-doc-structure'
+		| 'kb-markdown-files'
 		| 'kb-chunk-view'
 		| 'kb-scene-blocks'
 		| 'kb-products'
@@ -172,6 +174,11 @@
 					id: 'kb-doc-structure',
 					label: m.home3_knowledge_document_structure(),
 					description: m.home3_knowledge_inspect_parsed_hierarchy()
+				},
+				{
+					id: 'kb-markdown-files',
+					label: m.markdown_files_title(),
+					description: m.markdown_files_description()
 				},
 				{
 					id: 'kb-chunk-view',
@@ -432,6 +439,10 @@
 	let metricsVisited = $state(false);
 	let chunksVisited = $state(false);
 	let importVisited = $state(false);
+	let markdownVisited = $state(false);
+	$effect(() => {
+		if (activeSection === 'kb-markdown-files' && knowledgeStoreState.activeStore) markdownVisited = true;
+	});
 	$effect(() => {
 		if (activeSection === 'kb-import') importVisited = true;
 	});
@@ -508,6 +519,7 @@
 			} else {
 				activeSection =
 					initialSection === 'kb-ontology-mesh-folder' ? 'kb-ontology-mesh' : initialSection;
+				if (initialSection === 'kb-markdown-files') documentWikiOpen = true;
 				if (initialSection.startsWith('kb-ontology-mesh')) {
 					ontologyOpen = true;
 					meshFolderOpen = true;
@@ -929,6 +941,15 @@
 			</div>
 		{/if}
 		<div class="min-h-0 flex-1 overflow-hidden">
+			{#if markdownVisited}
+				<div
+					class="h-full"
+					hidden={activeSection !== 'kb-markdown-files' || !knowledgeStoreState.activeStore}
+					inert={activeSection !== 'kb-markdown-files' || !knowledgeStoreState.activeStore}
+				>
+					<MarkdownFilesView {darkMode} />
+				</div>
+			{/if}
 			{#if importVisited}
 				<div class="h-full" hidden={activeSection !== 'kb-import'} inert={activeSection !== 'kb-import'}>
 					<KbImportView {darkMode} />
@@ -1053,6 +1074,8 @@
 						{m.home3_knowledge_is_not_wired_yet()}
 					</div>
 				{/if}
+			{:else if activeSection === 'kb-markdown-files'}
+				<!-- Retained above to preserve selection, filters and both scroll positions. -->
 			{:else if activeSection === 'kb-doc-structure'}
 				<DocStructureView {darkMode} />
 			{:else if activeSection === 'kb-scene-blocks'}

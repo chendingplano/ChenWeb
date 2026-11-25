@@ -48,6 +48,7 @@
 		inputId,
 		fileUrl,
 		page = $bindable(1),
+		scrollProgress = $bindable<number | null>(null),
 		zoom = $bindable(0.5),
 		numPages = $bindable(0),
 		highlightVersion = 0,
@@ -71,6 +72,7 @@
 		inputId: number | null;
 		fileUrl: string;
 		page?: number;
+		scrollProgress?: number | null;
 		zoom?: number;
 		numPages?: number;
 		highlightVersion?: number | string;
@@ -346,6 +348,22 @@
 	function goToPage(nextPage: number, behavior: ScrollBehavior = 'smooth') {
 		page = clampPage(nextPage);
 		scrollToPage(page, behavior);
+	}
+
+	// Optional normalized scroll binding for side-by-side document comparisons.
+	$effect(() => {
+		const progress = scrollProgress;
+		const host = pdfCanvasHostEl;
+		if (progress == null || !host || !Number.isFinite(progress)) return;
+		const top = Math.max(0, Math.min(1, progress)) * Math.max(0, host.scrollHeight - host.clientHeight);
+		if (Math.abs(host.scrollTop - top) > 1) host.scrollTop = top;
+	});
+	function handleDocumentScroll() {
+		updateFloatingOverlayAnchor();
+		const host = pdfCanvasHostEl;
+		if (scrollProgress != null && host && host.scrollHeight > host.clientHeight) {
+			scrollProgress = host.scrollTop / (host.scrollHeight - host.clientHeight);
+		}
 	}
 
 	function scrollToPage(pageNo: number, behavior: ScrollBehavior = 'smooth') {
@@ -857,7 +875,7 @@
 			<div
 				class="pdf-canvas-host"
 				bind:this={pdfCanvasHostEl}
-				onscroll={updateFloatingOverlayAnchor}
+				onscroll={handleDocumentScroll}
 				onpointerdown={onDragPointerDown}
 				onpointermove={onDragPointerMove}
 				onpointerup={onDragPointerUp}

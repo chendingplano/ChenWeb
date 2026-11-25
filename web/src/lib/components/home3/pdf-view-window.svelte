@@ -18,6 +18,7 @@
 		inputId,
 		fileUrl,
 		page = $bindable(1),
+		scrollProgress = $bindable<number | null>(null),
 		zoom = $bindable(0.5),
 		restoreZoom = true,
 		numPages = $bindable(0),
@@ -53,6 +54,7 @@
 		inputId: number | null;
 		fileUrl: string;
 		page?: number;
+		scrollProgress?: number | null;
 		zoom?: number;
 		restoreZoom?: boolean;
 		numPages?: number;
@@ -374,6 +376,7 @@
 			{inputId}
 			{fileUrl}
 			bind:page
+			bind:scrollProgress
 			bind:zoom
 			bind:numPages
 			highlightVersion={effectiveHighlightVersion}

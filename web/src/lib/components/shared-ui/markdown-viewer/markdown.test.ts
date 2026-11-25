@@ -22,12 +22,31 @@ describe('renderMarkdown', () => {
 	});
 	test('images are off by default and http(s)-only when allowed', () => {
 		expect(renderMarkdown('![alt](https://a.b/i.png)')).not.toContain('<img');
-		expect(renderMarkdown('![alt](https://a.b/i.png)', { allowImages: true })).toContain('<img src="https://a.b/i.png"');
-		expect(renderMarkdown('![alt](data:text/html;base64,AA)', { allowImages: true })).not.toContain('<img');
+		expect(renderMarkdown('![alt](https://a.b/i.png)', { allowImages: true })).toContain(
+			'<img src="https://a.b/i.png"'
+		);
+		expect(renderMarkdown('![alt](data:text/html;base64,AA)', { allowImages: true })).not.toContain(
+			'<img'
+		);
 	});
 	test('options and blank input', () => {
 		expect(renderMarkdown('a\nb', { breaks: true })).toContain('<br>');
 		expect(renderMarkdown('a\nb')).not.toContain('<br>');
 		expect(renderMarkdown('')).toBe('');
+	});
+});
+
+describe('document image bases', () => {
+	test('resolves parser image paths without allowing unsafe image schemes', () => {
+		const opts = {
+			allowImages: true,
+			imageBaseUrl: 'https://example.test/api/inputs/42/markdown/assets/'
+		};
+		expect(renderMarkdown('![figure](images/figure.png)', opts)).toContain(
+			'src="https://example.test/api/inputs/42/markdown/assets/images/figure.png"'
+		);
+		expect(renderMarkdown('![figure](javascript:alert(1))', opts)).not.toContain('<img');
+		expect(renderMarkdown('![figure](data:image/png;base64,AA)', opts)).not.toContain('<img');
+		expect(renderMarkdown('![figure](images/figure.png)')).not.toContain('<img');
 	});
 });

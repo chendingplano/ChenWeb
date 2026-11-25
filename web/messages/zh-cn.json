@@ -9564,5 +9564,16 @@
 	"chatter_skill_search": "搜索技能",
 	"chatter_skill_loading": "正在加载技能…",
 	"chatter_skill_error": "无法加载技能。输入 $ 重试。",
-	"chatter_skill_empty": "没有匹配的技能"
+	"chatter_skill_empty": "没有匹配的技能",
+	"markdown_files_title": "Markdown 文件",
+	"markdown_files_description": "对照源 PDF 阅读解析后的 Markdown。",
+	"markdown_files_sync": "联动滚动",
+	"markdown_files_sync_hint": "联动滚动按相对位置同步；Markdown 与 PDF 的排版可能不同。",
+	"markdown_files_loading": "正在加载 Markdown…",
+	"markdown_files_error": "无法加载 Markdown 文件。",
+	"markdown_files_retry": "重试",
+	"markdown_files_unavailable": "此记录尚无解析后的 Markdown 文件。请使用支持生成 Markdown 的解析器解析 PDF。",
+	"markdown_files_empty": "Markdown 文件为空。",
+	"markdown_files_select": "请选择文档以查看 Markdown 和源 PDF。",
+	"markdown_files_source_pdf": "源 PDF"
 }
