@@ -1077,6 +1077,12 @@ async def run_jetstream() -> None:
                         await msg.ack()
                         continue
 
+                    # A Postgres restart closes the connection; psycopg2 marks it
+                    # closed on the first failed call and never reopens it.
+                    if conn.closed:
+                        conn = pg_connect(dsn)
+                        log.info("(MID_2026112501) reconnected to postgres")
+
                     # Match the Go document-processing lease while an explicit
                     # stage event owns parser files and status.
                     record_key = f"chenweb/doc-processing/record/{rec_id}"
@@ -1139,9 +1145,12 @@ async def run_jetstream() -> None:
                     if should_drop_stage_event(exc):
                         await msg.ack()
                     else:
-                        await msg.nak()
+                        # Without a delay JetStream redelivers at once, so a
+                        # persistent failure becomes a tight error loop.
+                        await msg.nak(delay=5)
                 finally:
-                    if lease_key is not None:
+                    # A session advisory lock ends with its closed connection.
+                    if lease_key is not None and not conn.closed:
                         # Clear an aborted parse transaction before releasing the session lock.
                         conn.rollback()
                         with conn.cursor() as cur:
