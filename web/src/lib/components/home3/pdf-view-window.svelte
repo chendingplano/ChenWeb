@@ -284,7 +284,7 @@
 		event.preventDefault();
 		const handle = event.currentTarget as HTMLElement | null;
 		const startX = event.clientX;
-		const startWidth = panelWidth;
+		const startWidth = clamp(panelWidth);
 		resizing = true;
 		document.body.style.cursor = 'col-resize';
 		document.body.style.userSelect = 'none';
@@ -311,10 +311,10 @@
 	function onResizerKeydown(event: KeyboardEvent) {
 		if (event.key === 'ArrowLeft') {
 			event.preventDefault();
-			savePanelWidth(panelWidth - 16);
+			savePanelWidth(clamp(panelWidth) - 16);
 		} else if (event.key === 'ArrowRight') {
 			event.preventDefault();
-			savePanelWidth(panelWidth + 16);
+			savePanelWidth(clamp(panelWidth) + 16);
 		} else if (event.key === 'Home') {
 			event.preventDefault();
 			savePanelWidth(sidebarMinWidth);
@@ -399,7 +399,7 @@
 			{/snippet}
 			{#snippet sidebarContent()}
 				{#if sidebar && showSidebar}
-					<div class="pvw-shell" style={`width:${panelWidth}px;`}>
+					<div class="pvw-shell" style={`width:${clamp(panelWidth)}px;`}>
 						<aside class="pvw-sidebar-panel">
 							<div class="pvw-sidebar-head">
 								<div class="pvw-sidebar-title">{sidebarTitle}</div>

@@ -14,9 +14,15 @@ import {
 } from './doc-structure-settings.js';
 
 test('doc structure width clamp keeps the line list width within allowed range', () => {
-	assert.equal(clampDocStructureLineListWidth(120), 280);
+	assert.equal(clampDocStructureLineListWidth(0), 30);
 	assert.equal(clampDocStructureLineListWidth(420), 420);
-	assert.equal(clampDocStructureLineListWidth(999), 960);
+	assert.equal(clampDocStructureLineListWidth(1800), 1800);
+});
+
+test('line list stops at the available space and preserves narrow saved widths', () => {
+	assert.equal(clampDocStructureLineListWidth(1800, 1200), 1200);
+	assert.equal(clampDocStructureLineListWidth(100, 10), 30);
+	assert.equal(readDocStructureSettings({ getItem: () => JSON.stringify({ lineListWidth: 30 }) }, 'test').lineListWidth, 30);
 });
 
 test('doc structure height and gap clamps keep values within allowed range', () => {

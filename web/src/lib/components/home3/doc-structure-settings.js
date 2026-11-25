@@ -3,8 +3,7 @@
  * @typedef {{ getItem?: (key: string) => string | null, setItem?: (key: string, value: string) => void }} StorageLike
  */
 
-export const DOC_STRUCTURE_LINE_LIST_MIN_WIDTH = 280;
-export const DOC_STRUCTURE_LINE_LIST_MAX_WIDTH = 960;
+export const DOC_STRUCTURE_LINE_LIST_MIN_WIDTH = 30;
 export const DOC_STRUCTURE_LINE_LIST_DEFAULT_WIDTH = 420;
 
 export const DOC_STRUCTURE_RECORD_MIN_HEIGHT = 32;
@@ -39,12 +38,13 @@ const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 /**
  * @param {number} width
+ * @param {number} [maxWidth] Available space after reserving the neighboring panels.
  * @returns {number}
  */
-export function clampDocStructureLineListWidth(width) {
+export function clampDocStructureLineListWidth(width, maxWidth = Number.MAX_SAFE_INTEGER) {
 	const value = Number.isFinite(width) ? Math.round(width) : DOC_STRUCTURE_LINE_LIST_DEFAULT_WIDTH;
 	return Math.min(
-		DOC_STRUCTURE_LINE_LIST_MAX_WIDTH,
+		Math.max(DOC_STRUCTURE_LINE_LIST_MIN_WIDTH, maxWidth),
 		Math.max(DOC_STRUCTURE_LINE_LIST_MIN_WIDTH, value)
 	);
 }

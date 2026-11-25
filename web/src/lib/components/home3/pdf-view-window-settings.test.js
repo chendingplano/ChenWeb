@@ -18,6 +18,15 @@ test('clampPdfSidebarWidth keeps the sidebar width within the allowed range', ()
 	assert.equal(clampPdfSidebarWidth(NaN, { minWidth: 140, maxWidth: 420, defaultWidth: 270 }), 270);
 });
 
+test('document structure sidebar supports narrow and viewport-sized persisted widths', () => {
+	const options = { minWidth: 30, maxWidth: 1800, defaultWidth: 270 };
+	assert.equal(clampPdfSidebarWidth(0, options), 30);
+	assert.equal(clampPdfSidebarWidth(2000, options), 1800);
+	for (const sidebarWidth of [30, 1600]) {
+		assert.equal(readPdfViewWindowSettings({ getItem: () => JSON.stringify({ sidebarWidth }) }, 'doc-structure-pdf-sidebar', options).sidebarWidth, sidebarWidth);
+	}
+});
+
 test('clampPdfViewWindowZoom keeps zoom within the allowed range', () => {
 	assert.equal(clampPdfViewWindowZoom(0), 0.1);
 	assert.equal(clampPdfViewWindowZoom(0.7), 0.7);

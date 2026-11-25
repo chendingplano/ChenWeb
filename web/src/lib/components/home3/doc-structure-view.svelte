@@ -26,7 +26,6 @@
 		DOC_STRUCTURE_RECORD_GAP_MIN,
 		DOC_STRUCTURE_RECORD_MAX_HEIGHT,
 		DOC_STRUCTURE_RECORD_MIN_HEIGHT,
-		DOC_STRUCTURE_LINE_LIST_MAX_WIDTH,
 		DOC_STRUCTURE_LINE_LIST_MIN_WIDTH,
 		clampDocStructureLineListWidth,
 		readDocStructureSettings,
@@ -278,7 +277,30 @@
 	let loading = $state(false);
 	let errorMsg = $state('');
 	let docStructureSettings = $state<DocStructureSettings>({ ...DOC_STRUCTURE_DEFAULT_SETTINGS });
-	let lineListWidth = $derived(docStructureSettings.lineListWidth);
+	let bodyEl = $state<HTMLDivElement | null>(null);
+	let structureSidebarEl = $state<HTMLElement | null>(null);
+	let lineListMaxWidth = $state(960);
+	let pdfPaneWidth = $state(0);
+	let lineListWidth = $derived(Math.min(docStructureSettings.lineListWidth, lineListMaxWidth));
+
+	$effect(() => {
+		const body = bodyEl;
+		const sidebar = structureSidebarEl;
+		// Reconnect when the record browser is shown or hidden.
+		showBrowser;
+		if (!body || !sidebar) return;
+		const updateBounds = () => {
+			const bodyRect = body.getBoundingClientRect();
+			const sidebarRect = sidebar.getBoundingClientRect();
+			// Leave room for both Selected Line and the PDF at their minimum widths.
+			lineListMaxWidth = Math.max(30, Math.floor(bodyRect.right - sidebarRect.left - 60));
+		};
+		updateBounds();
+		const observer = new ResizeObserver(updateBounds);
+		observer.observe(body);
+		if (body.firstElementChild) observer.observe(body.firstElementChild);
+		return () => observer.disconnect();
+	});
 	let recordBackground = $derived(docStructureSettings.recordBackground);
 	let recordHeight = $derived(docStructureSettings.recordHeight);
 	let recordGap = $derived(docStructureSettings.recordGap);
@@ -1102,7 +1124,7 @@
 
 	function adjustLineListWidth(delta: number) {
 		applyDocStructureSettings({
-			lineListWidth: clampDocStructureLineListWidth(lineListWidth + delta)
+			lineListWidth: clampDocStructureLineListWidth(lineListWidth + delta, lineListMaxWidth)
 		});
 	}
 
@@ -1118,7 +1140,7 @@
 
 		const handleMove = (moveEvent: PointerEvent) => {
 			applyDocStructureSettings({
-				lineListWidth: clampDocStructureLineListWidth(startWidth + (moveEvent.clientX - startX))
+				lineListWidth: clampDocStructureLineListWidth(startWidth + (moveEvent.clientX - startX), lineListMaxWidth)
 			});
 		};
 		const handleUp = (upEvent: PointerEvent) => {
@@ -1148,7 +1170,7 @@
 			applyDocStructureSettings({ lineListWidth: DOC_STRUCTURE_LINE_LIST_MIN_WIDTH });
 		} else if (event.key === 'End') {
 			event.preventDefault();
-			applyDocStructureSettings({ lineListWidth: DOC_STRUCTURE_LINE_LIST_MAX_WIDTH });
+			applyDocStructureSettings({ lineListWidth: lineListMaxWidth });
 		}
 	}
 
@@ -1492,7 +1514,7 @@
 		</div>
 	</header>
 
-	<div class="body" class:no-browser={!showBrowser} class:only-pdf={hideSidebar}>
+	<div class="body" bind:this={bodyEl} class:no-browser={!showBrowser} class:only-pdf={hideSidebar}>
 		{#if showBrowser}
 			<KbInputRecordBrowser
 				{darkMode}
@@ -1511,7 +1533,7 @@
 		{/if}
 
 		{#if !hideSidebar}
-		<aside class="structure-sidebar" style={`width:${lineListWidth}px;`}>
+		<aside class="structure-sidebar" bind:this={structureSidebarEl} style={`width:${lineListWidth}px;`}>
 			{#if sidebarOverride}
 				{@render sidebarOverride()}
 			{:else}
@@ -1822,7 +1844,7 @@
 					</div>
 				{/if}
 				<div class="pdf-and-callout">
-				<div class="pdf-pane">
+				<div class="pdf-pane" bind:clientWidth={pdfPaneWidth}>
 				{#if isPdf}
 					<PdfViewWindow
 						inputId={currentInput.id}
@@ -1837,8 +1859,8 @@
 							: `${selectedLineKey ?? ''}:${highlightSelectionVersion}:f${findingHighlightLines.length}:ft${activeTargetDoc ?? ''}:${findingTargets.length}:h${findingBoxHang}`}
 						renderHighlights={renderStructureHighlights}
 						{darkMode}
-						sidebarMinWidth={140}
-						sidebarMaxWidth={420}
+						sidebarMinWidth={30}
+						sidebarMaxWidth={Math.max(30, (pdfPaneWidth || Number.MAX_SAFE_INTEGER) - 30)}
 						sidebarDefaultWidth={270}
 						sidebarTitle={msg.doc_structure_selected_line()}
 						sidebarSettingsKey="doc-structure-pdf-sidebar"
@@ -2157,7 +2179,7 @@
 									<input
 										type="range"
 										min={DOC_STRUCTURE_LINE_LIST_MIN_WIDTH}
-										max={DOC_STRUCTURE_LINE_LIST_MAX_WIDTH}
+										max={lineListMaxWidth}
 										step="4"
 										value={lineListWidth}
 										oninput={(e) =>
@@ -2166,7 +2188,7 @@
 											})}
 										class="settings-width-slider"
 									/>
-									<span class="settings-width-bound">{DOC_STRUCTURE_LINE_LIST_MAX_WIDTH}</span>
+									<span class="settings-width-bound">{lineListMaxWidth}</span>
 								</div>
 								<div class="dialog-section-copy" style="margin-top:6px;">
 									{msg.doc_structure_you_can_also_drag_the()}
@@ -2261,14 +2283,14 @@
 	}
 	.body {
 		display: grid;
-		grid-template-columns: auto auto 1fr;
+		grid-template-columns: auto auto minmax(0, 1fr);
 		grid-template-rows: minmax(0, 1fr);
 		min-height: 0;
 		overflow: hidden;
 	}
 	/* No record browser: line list + PDF only, PDF fills the remaining width. */
 	.body.no-browser {
-		grid-template-columns: auto 1fr;
+		grid-template-columns: auto minmax(0, 1fr);
 	}
 	/* Report mode: sidebar hidden, so the PDF section is the sole child and must
 	   span the whole width (otherwise a phantom track absorbs the space). */
@@ -2282,8 +2304,11 @@
 		display: grid;
 		grid-template-rows: auto auto 1fr;
 		min-height: 0;
-		min-width: 280px;
-		max-width: 960px;
+		min-width: 30px;
+	}
+	.structure-sidebar > :global(:not(.line-list-resizer)) {
+		min-width: 0;
+		overflow-x: hidden;
 	}
 	.field-label {
 		display: block;
