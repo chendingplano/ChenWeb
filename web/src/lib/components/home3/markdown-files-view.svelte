@@ -126,6 +126,7 @@
 					<MarkdownViewer
 						{source}
 						allowImages
+						allowHtmlTables
 						{imageBaseUrl}
 						emptyText={m.markdown_files_empty()}
 						ariaLabel={m.markdown_files_title()}

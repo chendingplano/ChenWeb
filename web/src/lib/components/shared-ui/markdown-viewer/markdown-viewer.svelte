@@ -8,6 +8,7 @@
 		gfm = true,
 		breaks = false,
 		allowImages = false,
+		allowHtmlTables = false,
 		imageBaseUrl,
 		emptyText,
 		ariaLabel
@@ -16,13 +17,14 @@
 		gfm?: boolean;
 		breaks?: boolean;
 		allowImages?: boolean;
+		allowHtmlTables?: boolean;
 		imageBaseUrl?: string;
 		// Shown, dimmed, when source is blank.
 		emptyText?: string;
 		ariaLabel?: string;
 	} = $props();
 
-	const html = $derived(renderMarkdown(source, { gfm, breaks, allowImages, imageBaseUrl }));
+	const html = $derived(renderMarkdown(source, { gfm, breaks, allowImages, allowHtmlTables, imageBaseUrl }));
 	const blank = $derived(!source || source.trim() === '');
 </script>
 

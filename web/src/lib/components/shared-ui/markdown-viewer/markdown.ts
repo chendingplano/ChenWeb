@@ -16,6 +16,8 @@ export interface MarkdownOptions {
 	breaks?: boolean;
 	// Allow image tags with http(s) sources. Default false (alt text is shown).
 	allowImages?: boolean;
+	// Render structural HTML table tags and numeric cell spans. Default false.
+	allowHtmlTables?: boolean;
 	// Absolute HTTP(S) asset base for relative Markdown image paths.
 	imageBaseUrl?: string;
 }
@@ -29,17 +31,40 @@ function engine(opts: MarkdownOptions): Marked {
 	const gfm = opts.gfm ?? true;
 	const breaks = opts.breaks ?? false;
 	const images = opts.allowImages ?? false;
+	const tables = opts.allowHtmlTables ?? false;
 	const base = opts.imageBaseUrl;
-	const key = `${gfm}|${breaks}|${images}|${base ?? ''}`;
+	const key = `${gfm}|${breaks}|${images}|${tables}|${base ?? ''}`;
 	let m = cache.get(key);
 	if (!m) {
 		m = new Marked({
 			gfm,
 			breaks,
 			renderer: {
-				// Source text may come from an LLM or a document: raw HTML is shown as text.
+				// Escape first; opt-in document tables restore only structural tags and cell spans.
 				html({ text }) {
-					return escapeHtml(text);
+					const escaped = escapeHtml(text);
+					if (!tables) return escaped;
+					return escaped.replace(
+						/&lt;(\/?)(table|caption|thead|tbody|tfoot|tr|th|td)\b([\s\S]*?)&gt;/gi,
+						(_, closing: string, name: string, attributes: string) => {
+							const tag = name.toLowerCase();
+							if (closing) return `</${tag}>`;
+							let spans = '';
+							if (
+								(tag === 'td' || tag === 'th') &&
+								/^(?:\s+(?:rowspan|colspan)\s*=\s*(?:&quot;\d{1,4}&quot;|&#39;\d{1,4}&#39;|\d{1,4}))*\s*$/i.test(
+									attributes
+								)
+							) {
+								for (const match of attributes.matchAll(
+									/(rowspan|colspan)\s*=\s*(?:&quot;|&#39;)?(\d{1,4})/gi
+								)) {
+									spans += ` ${match[1].toLowerCase()}="${Number(match[2])}"`;
+								}
+							}
+							return `<${tag}${spans}>`;
+						}
+					);
 				},
 				link({ href, title, tokens }) {
 					const body = this.parser.parseInline(tokens);
@@ -69,7 +94,7 @@ function engine(opts: MarkdownOptions): Marked {
 	return m;
 }
 
-/** Renders Markdown to HTML that is safe for `{@html}`: no raw HTML, only http(s)/mailto/# links. */
+/** Safe for `{@html}`: raw HTML escaped except opt-in table structure; http(s)/mailto/# links. */
 export function renderMarkdown(source: string, opts: MarkdownOptions = {}): string {
 	return engine(opts).parse(source ?? '', { async: false }) as string;
 }

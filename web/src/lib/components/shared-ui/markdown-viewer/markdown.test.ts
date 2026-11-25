@@ -2,6 +2,32 @@ import { describe, expect, test } from 'bun:test';
 import { renderMarkdown } from './markdown';
 
 describe('renderMarkdown', () => {
+	test('renders document HTML tables with merged cells only when enabled', () => {
+		const source =
+			'<table><tr><td rowspan="2" colspan="2">工况</td><td>19</td></tr><tr><td>55</td></tr></table>';
+		expect(renderMarkdown(source)).toContain('&lt;table&gt;');
+		const html = renderMarkdown(source, { allowHtmlTables: true });
+		expect(html).toContain('<table><tr><td rowspan="2" colspan="2">工况</td>');
+		expect(html).toContain('<td>55</td></tr></table>');
+	});
+	test('table mode escapes other HTML and discards unsafe table attributes', () => {
+		const html = renderMarkdown(
+			'<table onclick="alert(1)"><tr><td style="color:red" onmouseover="alert(1)"><img src=x onerror=alert(1)><script>alert(1)</script></td></tr></table>',
+			{ allowHtmlTables: true }
+		);
+		expect(html).toContain('<table><tr><td>');
+		expect(html).not.toContain('<img');
+		expect(html).not.toContain('<script');
+		expect(html).not.toContain('<td style');
+		expect(html).toContain('&lt;script&gt;');
+	});
+	test('table mode keeps code examples escaped', () => {
+		expect(
+			renderMarkdown('```html\n<table><tr><td>Example</td></tr></table>\n```', {
+				allowHtmlTables: true
+			})
+		).toContain('&lt;table&gt;');
+	});
 	test('renders headings, emphasis and GFM tables', () => {
 		const html = renderMarkdown('# T\n\n**b** *i*\n\n| a | b |\n|---|---|\n| 1 | 2 |');
 		expect(html).toContain('<h1>T</h1>');
