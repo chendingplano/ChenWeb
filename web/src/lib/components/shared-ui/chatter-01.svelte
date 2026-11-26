@@ -600,13 +600,18 @@
 		try {
 			const res = await chatterService.listSessions();
 			if (res.sessions?.length) {
-				sessions = res.sessions.map((session) => ({
-					id: session.id,
-					title: session.title,
-					dialogs: []
-				}));
-				activeSessionId = sessions[0].id;
-				await loadDialogs(sessions[0].id);
+				// Stored chats have no harness. Keep tabs created while settings
+				// and this request were loading in parallel.
+				sessions = [
+					...sessions.filter((session) => session.harness),
+					...res.sessions.map((session) => ({
+						id: session.id,
+						title: session.title,
+						dialogs: []
+					}))
+				];
+				if (!selectedHarness) activeSessionId = res.sessions[0].id;
+				await loadDialogs(res.sessions[0].id);
 			}
 		} catch {
 			// keep local fallback
@@ -668,7 +673,7 @@
 
 	async function sendMessage() {
 		const input = draft.trim();
-		if (!input || !activeSession) return;
+		if (!input) return;
 		commandNotice = null;
 
 		const command = parseOpenPage(input, location.origin);
@@ -678,6 +683,7 @@
 			return;
 		}
 
+		if (!activeSession) return;
 		if (activeSession.harness) {
 			draft = '';
 			await sendHarnessMessage(input);

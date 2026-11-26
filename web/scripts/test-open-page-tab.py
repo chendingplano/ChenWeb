@@ -38,6 +38,7 @@ def run(browser, locale, theme):
     page = context.new_page()
     errors, turns = [], []
     script = []  # SSE replies for the next turns, in order
+    session_routes = []
 
     def chatter(route):
         path = urlparse(route.request.url).path
@@ -48,7 +49,11 @@ def run(browser, locale, theme):
         elif path.endswith('/slash-commands'):
             route.fulfill(json={'commands': ['/help']})
         elif path.endswith('/sessions'):
-            route.fulfill(json={'sessions': []})
+            # Hold stored chats until settings have created the harness tab.
+            if not session_routes:
+                session_routes.append(route)
+            else:
+                route.fulfill(json={'sessions': [{'id': 'stored-chat', 'title': 'Stored chat'}]})
         else:
             route.fulfill(json={})
 
@@ -92,6 +97,14 @@ def run(browser, locale, theme):
     composer = page.locator('textarea').first
     expect(composer).to_be_visible(timeout=30000)
     send = page.get_by_role('button', name=L['send'], exact=True)
+
+    # Stored (non-harness) conversations arriving after settings must not
+    # replace the selected harness's tab and make Send silently do nothing.
+    new_session = 'New Session' if locale == 'en' else '新会话'
+    expect(page.get_by_role('button', name=new_session, exact=True)).to_have_count(2)
+    assert len(session_routes) == 1
+    with page.expect_response('**/api/v1/chatter/sessions/stored-chat/dialogs'):
+        session_routes[0].fulfill(json={'sessions': [{'id': 'stored-chat', 'title': 'Stored chat'}]})
 
     # A command for another site is refused and stays in the message box.
     composer.fill('/open-page https://example.com/x')

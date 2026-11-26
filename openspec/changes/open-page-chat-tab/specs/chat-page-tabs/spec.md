@@ -17,6 +17,11 @@ SHALL be listed first in the `/` suggestion menu.
 - **WHEN** the user sends `/open-page development`
 - **THEN** a new tab named "development" opens showing `/development`
 
+#### Scenario: Stored conversations arrive after settings
+- **WHEN** the selected coding assistant already has a tab and stored chat conversations finish loading
+- **THEN** its tab and active selection are preserved
+- **AND** sending `/open-page development Dashboard` opens a page tab without first creating a new conversation
+
 #### Scenario: Address on another site is refused
 - **WHEN** the user sends `/open-page https://example.com/x` or `/open-page //example.com/x`
 - **THEN** no tab opens and a notice says only pages of this site can be opened
