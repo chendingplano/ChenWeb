@@ -225,6 +225,8 @@ func TestStatusMergesSyncStateAndIndexCounts(t *testing.T) {
 	admin(t)
 	mock.ExpectQuery(`GROUP BY harness_name`).WillReturnRows(sqlmock.NewRows([]string{"harness_name", "count", "ms"}).
 		AddRow("chad", 1, int64(0)).AddRow("pi", 3, int64(5)))
+	mock.ExpectQuery(`SELECT DISTINCT provider`).WillReturnRows(sqlmock.NewRows([]string{"provider"}).AddRow("deepseek").AddRow("unknown"))
+	mock.ExpectQuery(`SELECT DISTINCT model_name`).WillReturnRows(sqlmock.NewRows([]string{"model_name"}).AddRow("deepseek:flash"))
 	rec := do(e, http.MethodGet, "/api/v1/harness-sessions/status", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d body = %s", rec.Code, rec.Body.String())
@@ -234,7 +236,9 @@ func TestStatusMergesSyncStateAndIndexCounts(t *testing.T) {
 			Harness  string `json:"harness"`
 			Sessions int    `json:"sessions"`
 		} `json:"harnesses"`
-		Retention int `json:"retention_days"`
+		Retention int      `json:"retention_days"`
+		Providers []string `json:"providers"`
+		Models    []string `json:"models"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatal(err)
@@ -242,6 +246,9 @@ func TestStatusMergesSyncStateAndIndexCounts(t *testing.T) {
 	got := map[string]int{}
 	for _, h := range out.Harnesses {
 		got[h.Harness] = h.Sessions
+	}
+	if len(out.Providers) != 2 || out.Providers[0] != "deepseek" || len(out.Models) != 1 {
+		t.Fatalf("facets = %+v", out)
 	}
 	if got["pi"] != 3 || got["chad"] != 1 || out.Retention != 90 {
 		t.Fatalf("out = %+v", out)

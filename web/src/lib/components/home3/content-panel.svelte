@@ -42,6 +42,7 @@
 	import LLMModelsView from '$lib/components/home3/llm-models-view.svelte';
 	import DecisionPlaygroundView from '$lib/components/home3/decision-playground-view.svelte';
 	import ChadSessionsView from '$lib/components/home3/chad-sessions-view.svelte';
+	import HarnessSessionsView from '$lib/components/home3/harness-sessions-view.svelte';
 	import MetricReviewView from '$lib/components/home3/metric-review-view.svelte';
 	import MetricScoreView from '$lib/components/home3/metric-score-view.svelte';
 	import SummaryScoreView from '$lib/components/home3/summary-score-view.svelte';
@@ -365,6 +366,7 @@
 			activeMenu?.childId !== 'sysadmin-llm-products-gold' &&
 			activeMenu?.childId !== 'sysadmin-llm-products-benchmark' &&
 			activeMenu?.childId !== 'sysadmin-llm-chat-sessions' &&
+			activeMenu?.childId !== 'sysadmin-llm-harness-sessions' &&
 			activeMenu?.childId !== 'sysadmin-doc-proc-logs' &&
 			activeMenu?.childId !== 'sysadmin-doc-review-logs' &&
 			activeMenu?.childId !== 'sysadmin-alert-logs' &&
@@ -380,7 +382,7 @@
 
 <main
 	bind:this={contentMain}
-	class="relative flex min-h-0 min-w-0 flex-1 flex-col {activeMenu?.childId === 'sysadmin-llm-chat-sessions' || productReviewOpen
+	class="relative flex min-h-0 min-w-0 flex-1 flex-col {activeMenu?.childId === 'sysadmin-llm-chat-sessions' || activeMenu?.childId === 'sysadmin-llm-harness-sessions' || productReviewOpen
 		? 'overflow-hidden'
 		: 'overflow-y-auto'}"
 	style="background:{pageBg}; scrollbar-width:thin; scrollbar-color:{borderColor} transparent;"
@@ -566,8 +568,8 @@
 			<LLMModelsView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-chat-sessions'}
 			<ChadSessionsView {darkMode} />
-		{:else if activeMenu?.childId === 'sysadmin-llm-pi-sessions'}
-			<ChadSessionsView {darkMode} harness="pi" />
+		{:else if activeMenu?.childId === 'sysadmin-llm-harness-sessions'}
+			<HarnessSessionsView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-decision-models-playground'}
 			<DecisionPlaygroundView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-metrics-benchmark'}

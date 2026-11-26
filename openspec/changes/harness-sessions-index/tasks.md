@@ -27,9 +27,10 @@
 
 ## 5. Frontend
 
-- [ ] 5.1 Harness Sessions page: list, filters, search with snippets, detail with Markdown Viewer, Open in Chat, Delete from index, Sync now, per-harness sync status, sensitivity notice (search the catalogue again before adding components)
-- [ ] 5.2 Navigation: add Harness Sessions, remove Pi Sessions; messages in en and zh-cn (Paraglide)
-- [ ] 5.3 Frontend tests and a browser check of search, filter, open and delete
+- [x] 5.1 Harness Sessions page: list, filters, search with snippets, detail with Markdown Viewer, Delete from index, Sync now, per-harness sync status, sensitivity notice; filters, selection and scroll are restored on return
+- [x] 5.2 Navigation: add Harness Sessions (admin-only page config), remove Pi Sessions; messages in en and zh-cn (Paraglide)
+- [x] 5.3 Frontend tests and a browser check of search, filter, open and delete (`web/scripts/test-harness-sessions-page.py`, English and Chinese)
+- [ ] 5.4 Open in Chat: a button on a session that opens it in the Chat page through its harness (needs the Chat page to accept an open request from another page; not built yet)
 
 ## 6. Verification
 

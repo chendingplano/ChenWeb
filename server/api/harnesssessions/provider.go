@@ -14,8 +14,8 @@ const ProviderUnknown = "unknown"
 //
 //   - "<provider>:<alias>" (Pi, DeepSeek Harness, third-party models of the
 //     Claude Code and Codex gateways) names its provider before the colon;
-//   - Claude Code's own values ("claude-sonnet-4-5", "opus[1m]", "default")
-//     are Anthropic's and Codex's own values ("gpt-6.1-terra") are OpenAI's;
+//   - a value without a colon is the harness's own model: Claude Code's are
+//     Anthropic's and Codex's are OpenAI's;
 //   - anything else is unknown, never guessed.
 func ProviderFor(harness, model string) string {
 	model = strings.TrimSpace(model)

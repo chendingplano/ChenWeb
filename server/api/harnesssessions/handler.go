@@ -269,7 +269,34 @@ func (h *Handler) Status(c echo.Context) error {
 			harnesses = append(harnesses, out)
 		}
 	}
-	return c.JSON(http.StatusOK, map[string]any{"harnesses": harnesses, "retention_days": h.retentionDays})
+	providers, err := h.distinct(c.Request().Context(), db, "provider")
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "status failed"})
+	}
+	models, err := h.distinct(c.Request().Context(), db, "model_name")
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "status failed"})
+	}
+	return c.JSON(http.StatusOK, map[string]any{"harnesses": harnesses, "retention_days": h.retentionDays, "providers": providers, "models": models})
+}
+
+// distinct lists the values of one column of the index, for the page's filters.
+// The column name is a constant of this package, never request input.
+func (h *Handler) distinct(ctx context.Context, db *sql.DB, column string) ([]string, error) {
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT `+column+` FROM kb.harness_sessions WHERE `+column+` <> '' ORDER BY 1 LIMIT 300`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	values := []string{}
+	for rows.Next() {
+		var v string
+		if err := rows.Scan(&v); err != nil {
+			return nil, err
+		}
+		values = append(values, v)
+	}
+	return values, rows.Err()
 }
 
 // Sync starts a sync of one harness or all of them and returns at once; the
