@@ -26,6 +26,7 @@
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
 	import TagsIcon from '@lucide/svelte/icons/tags';
+	import ListPlusIcon from '@lucide/svelte/icons/list-plus';
 	import PanelRightIcon from '@lucide/svelte/icons/panel-right';
 	import HarnessDialog from '$lib/components/shared-ui/harness-dialog.svelte';
 	import type { HarnessItem } from '$lib/components/shared-ui/harness-conversation';
@@ -45,6 +46,7 @@
 		reloadHint,
 		onDecide,
 		onInsert,
+		onAssignIds,
 		onPageChange,
 		onRegister
 	}: {
@@ -59,10 +61,29 @@
 		reloadHint: boolean;
 		onDecide: (requestId: string, decision: HarnessDecision) => void;
 		onInsert: (text: string) => void;
+		onAssignIds?: (request: string) => void;
 		onPageChange: (change: PageChange) => void;
 		/** Receives the tab's functions on mount, and null when it is removed. */
 		onRegister: (api: PageTabApi | null) => void;
 	} = $props();
+
+	// Prompts stay in the project's prompts directory; operators can select a version.
+	const assignmentPrompts = import.meta.glob<string>(
+		'../../../../prompts/prompt-assign-component-ids-v*.md',
+		{ query: '?raw', import: 'default', eager: true }
+	);
+	const assignmentPrompt = assignmentPrompts[
+		`../../../../prompts/${import.meta.env.VITE_ASSIGN_COMPONENT_IDS_PROMPT || 'prompt-assign-component-ids-v1.md'}`
+	];
+	let pageLoaded = $state(false);
+
+	function assignIds() {
+		if (!active || running || !pageLoaded || !assignmentPrompt || !onAssignIds) return;
+		syncAddress();
+		stripOpen = true;
+		onPageChange({ showIds: true });
+		onAssignIds(assignmentPrompt.trim());
+	}
 
 	// The frame keeps its first address: changing src would reload it.
 	const src = untrack(() => startAddress);
@@ -209,6 +230,17 @@
 			</span>
 			<button
 				type="button"
+				class="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold disabled:cursor-default disabled:opacity-40"
+				style={buttonStyle}
+				disabled={!active || running || !pageLoaded || !assignmentPrompt || !onAssignIds}
+				title={assignmentPrompt ? m.page_tab_assign_ids_help() : m.page_tab_assign_ids_missing_prompt()}
+				onclick={assignIds}
+			>
+				<ListPlusIcon class="h-3.5 w-3.5" />
+				{m.page_tab_assign_ids()}
+			</button>
+			<button
+				type="button"
 				class="flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-xs font-semibold"
 				style={showIds
 					? `background:${colors.accentTint}; color:${colors.accent}; border:1px solid ${colors.accent};`
@@ -238,7 +270,7 @@
 				{title}
 				class="h-full w-full border-0"
 				style:pointer-events={dragging ? 'none' : null}
-				onload={syncAddress}
+				onload={() => { pageLoaded = true; syncAddress(); }}
 			></iframe>
 			<IdOverlay {frame} active={active && showIds} accent={colors.accent} {onInsert} />
 		</div>

@@ -9577,5 +9577,8 @@
 	"markdown_files_unavailable": "此记录尚无解析后的 Markdown 文件。请使用支持生成 Markdown 的解析器解析 PDF。",
 	"markdown_files_empty": "Markdown 文件为空。",
 	"markdown_files_select": "请选择文档以查看 Markdown 和源 PDF。",
-	"markdown_files_source_pdf": "源 PDF"
+	"markdown_files_source_pdf": "源 PDF",
+	"page_tab_assign_ids": "分配 ID",
+	"page_tab_assign_ids_help": "请编程助手为此页面添加缺少的组件 ID",
+	"page_tab_assign_ids_missing_prompt": "ID 分配提示词不可用。请检查 VITE_ASSIGN_COMPONENT_IDS_PROMPT。"
 }

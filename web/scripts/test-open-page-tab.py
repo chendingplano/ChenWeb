@@ -19,9 +19,9 @@ MARKER = '[ChenWeb page context — added automatically]'
 SESSION = 'session-abc'
 
 LABELS = {
-    'en': {'close_shelf': 'Close context panel', 'send': 'Send', 'show': 'Show IDs', 'hide': 'Hide IDs', 'reload': 'Reload page', 'context': 'Page context',
+    'en': {'close_shelf': 'Close context panel', 'send': 'Send', 'assign': 'Assign IDs', 'show': 'Show IDs', 'hide': 'Hide IDs', 'reload': 'Reload page', 'context': 'Page context',
            'chat': 'Chat', 'folder': 'Agents', 'elsewhere': 'My Agents', 'monitor': 'System Monitor', 'other_site': 'Only pages of this site can be opened.'},
-    'zh-cn': {'close_shelf': '关闭上下文面板', 'send': '发送', 'show': '显示 ID', 'hide': '隐藏 ID', 'reload': '重新加载页面', 'context': '页面上下文',
+    'zh-cn': {'close_shelf': '关闭上下文面板', 'send': '发送', 'assign': '分配 ID', 'show': '显示 ID', 'hide': '隐藏 ID', 'reload': '重新加载页面', 'context': '页面上下文',
               'chat': '对话', 'folder': '智能体', 'elsewhere': '我的智能体', 'monitor': '系统监控', 'other_site': '只能打开本站点的页面。'},
 }
 
@@ -255,6 +255,37 @@ def run(browser, locale, theme):
     expect(tab.locator('[data-page-context]')).to_have_count(1)
     expect(tab.get_by_role('button', name=L['hide'], exact=True)).to_be_visible()
     expect(tab.locator('[data-badge="p-1-1"]')).to_be_visible(timeout=30000)
+
+    # Older page: reusable IDs exist, but its own page IDs are missing.
+    # Remove only the page attributes to reproduce a pre-ID page without editing source.
+    frame.locator('body').evaluate('''() => {
+        document.querySelectorAll('[data-cid^="p-"]').forEach(el => el.removeAttribute('data-cid'));
+    }''')
+    expect(frame.locator('[data-cid^="p-"]')).to_have_count(0)
+    expect(frame.locator('[data-cid="r-1"]')).to_be_visible(timeout=30000)
+    composer.fill('Keep my unfinished draft')
+    script.append(sse({'type': 'text', 'text': 'Assigned missing page IDs.'},
+                      {'type': 'result', 'status': 'completed', 'sessionId': SESSION, 'durationMs': 5, 'numTurns': 1, 'costUsd': 0}))
+    assign = tab.get_by_role('button', name=L['assign'], exact=True)
+    expect(assign).to_be_enabled()
+    assert assign.bounding_box()['x'] < tab.get_by_role('button', name=L['hide'], exact=True).bounding_box()['x']
+    assign.click()
+    expect(tab.locator('[data-conversation-strip]')).to_contain_text('Assigned missing page IDs.')
+    expect(composer).to_have_value('Keep my unfinished draft')
+    assert turns[-1]['session_id'] == SESSION
+    assert 'Assign missing component IDs' in turns[-1]['message']
+    assert 'Preserve every existing ID' in turns[-1]['message']
+    assert f'Address: {DEPLOY}' in turns[-1]['message']
+
+    # Assignment targets the frame's current child after internal navigation.
+    frame.get_by_text(L['monitor'], exact=True).first.click()
+    expect(tab.locator('[data-page-address]')).to_have_text(re.compile('child=sysadmin-system-monitor'), timeout=3000)
+    script.append(sse({'type': 'text', 'text': 'Existing monitor IDs preserved.'},
+                      {'type': 'result', 'status': 'completed', 'sessionId': SESSION, 'durationMs': 5, 'numTurns': 1, 'costUsd': 0}))
+    assign.click()
+    expect(tab.locator('[data-conversation-strip]')).to_contain_text('Existing monitor IDs preserved.')
+    assert 'child=sysadmin-system-monitor' in turns[-1]['message']
+    expect(composer).to_have_value('Keep my unfinished draft')
 
     assert not errors, errors
     context.close()

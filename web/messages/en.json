@@ -9577,5 +9577,8 @@
 	"markdown_files_unavailable": "No parsed Markdown file is available for this record. Parse the PDF with a backend that produces Markdown.",
 	"markdown_files_empty": "The Markdown file is empty.",
 	"markdown_files_select": "Select a document to view its Markdown and source PDF.",
-	"markdown_files_source_pdf": "Source PDF"
+	"markdown_files_source_pdf": "Source PDF",
+	"page_tab_assign_ids": "Assign IDs",
+	"page_tab_assign_ids_help": "Ask the coding assistant to add missing component IDs to this page",
+	"page_tab_assign_ids_missing_prompt": "ID assignment prompt unavailable. Check VITE_ASSIGN_COMPONENT_IDS_PROMPT."
 }

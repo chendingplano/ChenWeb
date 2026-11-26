@@ -462,8 +462,8 @@
 		}
 	}
 
-	async function sendHarnessMessage(input: string) {
-		const tab = activeSession;
+	async function sendHarnessMessage(input: string, sessionId = activeSession?.id) {
+		const tab = sessions.find((session) => session.id === sessionId);
 		if (!tab?.harness || tab.running) return;
 		const { id, harness } = tab;
 		// A page tab adds the page and the source lines of the IDs mentioned.
@@ -821,6 +821,7 @@
 						reloadHint={session.page.reloadHint}
 						onDecide={decideHarness}
 						onInsert={insertAtCursor}
+						onAssignIds={(request) => sendHarnessMessage(request, session.id)}
 						onPageChange={(change) => updatePage(session.id, change)}
 						onRegister={(api) => (api ? pageTabs.set(session.id, api) : pageTabs.delete(session.id))}
 					/>

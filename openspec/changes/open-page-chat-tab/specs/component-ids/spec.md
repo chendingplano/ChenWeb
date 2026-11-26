@@ -98,3 +98,27 @@ carry `r-` IDs, following the rules above.
 #### Scenario: Pilot passes the check
 - **WHEN** `bun run check` runs after the pilot IDs are added
 - **THEN** the component ID check passes
+
+### Requirement: Assign missing IDs
+The page tab SHALL offer Assign IDs immediately before Show/Hide IDs. Clicking it SHALL
+send the configured assignment prompt to that tab's coding assistant with the current
+frame address and page context, preserve the composer draft, open the conversation and
+enable Show IDs. It SHALL be disabled before the frame loads, during a running turn,
+or when no assignment callback or selected prompt is available. The prompt SHALL live
+in the project's prompts directory and be selected by VITE_ASSIGN_COMPONENT_IDS_PROMPT,
+defaulting to prompt-assign-component-ids-v1.md. It SHALL instruct the assistant to save
+missing IDs in source, preserve existing page and reusable IDs, follow the ID rules and
+run the checks. Completion SHALL use the existing edit detection and reload behavior.
+
+#### Scenario: Older page contains an instrumented reusable module
+- **WHEN** the page has no p-N IDs but its Doc Processor monitor has r-N IDs and the user clicks Assign IDs
+- **THEN** a request to add missing page IDs and preserve reusable IDs reaches that page tab's assistant, with its current address
+- **AND** the unfinished composer draft is preserved and Show IDs is enabled
+
+#### Scenario: Assignment after navigation
+- **WHEN** the user navigates inside the frame and clicks Assign IDs
+- **THEN** the assignment context identifies the current view and child rather than the initial tab address
+
+#### Scenario: Repeated assignment
+- **WHEN** Assign IDs is used on a page that already has appropriate IDs
+- **THEN** the assistant is instructed to keep them unchanged and report that no edits are needed
