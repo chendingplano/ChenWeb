@@ -18,6 +18,7 @@ import (
 	"path"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/dspyhandler"
 	"github.com/chendingplano/deepdoc/server/api/flowhandler"
 	"github.com/chendingplano/deepdoc/server/api/harnessfrontend"
+	"github.com/chendingplano/deepdoc/server/api/harnesssessions"
 	"github.com/chendingplano/deepdoc/server/api/imagehandler"
 	"github.com/chendingplano/deepdoc/server/api/jetstreamhandler"
 	"github.com/chendingplano/deepdoc/server/api/kbhandler"
@@ -388,7 +390,20 @@ func RegisterRoutes(e *echo.Echo) error {
 			return fmt.Errorf("register %s harness front end: %w", gateway.label, err)
 		}
 	}
-	harnessfrontend.RegisterRoutes(apiGroup.Group("/harness-frontend"), harnessfrontend.NewHandler(harnessFrontends))
+	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends)
+	// Read-only index of every harness's sessions, filled by reading the
+	// gateways (openspec change harness-sessions-index).
+	if ApiTypes.ProjectDBHandle != nil {
+		retentionDays := envInt("HARNESS_SESSIONS_RETENTION_DAYS", 90)
+		syncer := harnesssessions.NewSyncer(ApiTypes.ProjectDBHandle, harnessFrontends, retentionDays)
+		harnessFrontendHandler.WithTurnEnd(syncer.TurnEnded)
+		harnesssessions.RegisterRoutes(apiGroup.Group("/harness-sessions"),
+			harnesssessions.NewHandler(func() *sql.DB { return ApiTypes.ProjectDBHandle }, syncer, retentionDays))
+		if len(harnessFrontends.Names()) > 0 {
+			go syncer.Run(context.Background(), time.Duration(envInt("HARNESS_SESSIONS_SYNC_MINUTES", 10))*time.Minute)
+		}
+	}
+	harnessfrontend.RegisterRoutes(apiGroup.Group("/harness-frontend"), harnessFrontendHandler)
 	agentServiceGroup := apiGroup.Group("/agent-services")
 	agentservicehandler.RegisterConversationRoutes(agentServiceGroup,
 		agentservicehandler.NewConversationHandler(agentStore, profileRegistry, agentSources).WithHarnesses(harnesses))
@@ -398,10 +413,6 @@ func RegisterRoutes(e *echo.Echo) error {
 	chadSessionsHandler, err := chadsessionshandler.NewDefault()
 	if err != nil {
 		return fmt.Errorf("initialize Chad sessions handler: %w", err)
-	}
-	piSessionsHandler, err := chadsessionshandler.NewPiDefault()
-	if err != nil {
-		return fmt.Errorf("initialize Pi sessions handler: %w", err)
 	}
 
 	// Add the endpoint '/api/v1/health'
@@ -720,8 +731,6 @@ func RegisterRoutes(e *echo.Echo) error {
 	// Local Chad session viewer (read-only)
 	apiGroup.GET("/chad/sessions", chadSessionsHandler.ListSessions)
 	apiGroup.GET("/chad/sessions/:id", chadSessionsHandler.GetSession)
-	apiGroup.GET("/pi/sessions", piSessionsHandler.ListSessions)
-	apiGroup.GET("/pi/sessions/:id", piSessionsHandler.GetSession)
 
 	// Customer request log endpoint
 	apiGroup.POST("/cust_request_logs", custreqloghandler.CreateCustRequestLog)
@@ -1356,4 +1365,13 @@ func logoutFromKratos(req *http.Request, logger ApiTypes.JimoLogger) {
 		return
 	}
 	defer logoutResp.Body.Close()
+}
+
+// envInt reads a non-negative integer setting; a missing or invalid value gives
+// the default, and 0 is a valid value.
+func envInt(name string, fallback int) int {
+	if value, err := strconv.Atoi(strings.TrimSpace(os.Getenv(name))); err == nil && value >= 0 {
+		return value
+	}
+	return fallback
 }

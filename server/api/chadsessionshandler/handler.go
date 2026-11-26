@@ -83,10 +83,6 @@ func New(root string) *Handler {
 	return &Handler{root: root, harnessName: "chad"}
 }
 
-func NewHarness(root, harnessName string) *Handler {
-	return &Handler{root: root, harnessName: harnessName, databaseBacked: true}
-}
-
 func NewDefault() (*Handler, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -95,14 +91,6 @@ func NewDefault() (*Handler, error) {
 	handler := New(filepath.Join(home, ".chad", "sessions"))
 	handler.databaseBacked = true
 	return handler, nil
-}
-
-func NewPiDefault() (*Handler, error) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return nil, fmt.Errorf("resolve Pi session home: %w", err)
-	}
-	return NewHarness(filepath.Join(home, ".pi", "agent", "sessions"), "pi"), nil
 }
 
 func (h *Handler) projectDB() *sql.DB {

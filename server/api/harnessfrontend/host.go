@@ -105,6 +105,11 @@ func (h *Host) relay(ctx context.Context, method, path string, body any) (Respon
 	return Response{Status: response.StatusCode, Body: data}, nil
 }
 
+// Health reads the gateway's liveness reply, which names its workspace folder.
+func (h *Host) Health(ctx context.Context) (Response, error) {
+	return h.relay(ctx, http.MethodGet, "/health", nil)
+}
+
 // Models lists the models the harness offers, as its own model picker does.
 func (h *Host) Models(ctx context.Context) (Response, error) {
 	return h.relay(ctx, http.MethodGet, "/v1/models", nil)

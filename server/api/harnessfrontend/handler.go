@@ -27,9 +27,20 @@ var (
 // maxEventBytes bounds one event line; a tool_use can carry a whole file.
 const maxEventBytes = 16 << 20
 
-type Handler struct{ registry *Registry }
+type Handler struct {
+	registry *Registry
+	turnEnd  func(harness, sessionID, model string)
+}
 
 func NewHandler(registry *Registry) *Handler { return &Handler{registry: registry} }
+
+// WithTurnEnd sets a function called after each turn stream ends, however it
+// ends, with the harness, the session ID and the model the turn ran on. It must
+// not block: the session index uses it to bring the finished session up to date.
+func (h *Handler) WithTurnEnd(fn func(harness, sessionID, model string)) *Handler {
+	h.turnEnd = fn
+	return h
+}
 
 // RegisterRoutes adds the front-end routes. They are admin-only: a harness
 // such as Claude Code has shell and file access as the server's OS user.
@@ -42,6 +53,13 @@ func RegisterRoutes(group *echo.Group, h *Handler) {
 	group.POST("/:harness/turns", h.Turn)
 	group.POST("/:harness/sessions/:sessionId/interrupt", h.Interrupt)
 	group.POST("/:harness/sessions/:sessionId/permissions/:requestId", h.Decide)
+}
+
+// AdminOnly authorizes an administrator for routes that sit beside the harness
+// front-end routes (they expose the same conversations). On failure it has
+// already written the response.
+func AdminOnly(c echo.Context, loc string) (ApiTypes.RequestContext, bool) {
+	return adminOnly(c, loc)
 }
 
 func adminOnly(c echo.Context, loc string) (ApiTypes.RequestContext, bool) {
@@ -244,18 +262,36 @@ func (h *Handler) Turn(c echo.Context) error {
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 64*1024), maxEventBytes)
 	status := "ended"
+	var turnSession, turnModel string
+	if h.turnEnd != nil {
+		defer func() {
+			if turnSession == "" {
+				turnSession = body.SessionID
+			}
+			if turnSession != "" {
+				h.turnEnd(host.Name(), turnSession, turnModel)
+			}
+		}()
+	}
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var event struct {
 			Type      string `json:"type"`
 			SessionID string `json:"sessionId"`
 			Status    string `json:"status"`
+			Model     string `json:"model"`
 		}
 		if err := json.Unmarshal(line, &event); err != nil || !slices.Contains(eventTypes, event.Type) {
 			// Newer gateways may add event types; skip what this version does not know.
 			continue
 		}
+		if event.Type == "session" {
+			turnSession, turnModel = event.SessionID, event.Model
+		}
 		if event.Type == "result" {
+			if turnSession == "" {
+				turnSession = event.SessionID
+			}
 			status = event.Status
 			logger.Info("harness turn finished", "harness", host.Name(), "session_id", event.SessionID, "status", event.Status)
 		}

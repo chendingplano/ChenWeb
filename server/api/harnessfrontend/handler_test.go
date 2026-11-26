@@ -30,6 +30,11 @@ type gatewayCall struct {
 // fakeGateway speaks protocol v1 well enough to check what ChenWeb sends.
 func fakeGateway(t *testing.T) (*echo.Echo, *[]gatewayCall) {
 	t.Helper()
+	return fakeGatewayHandler(t, nil)
+}
+
+func fakeGatewayHandler(t *testing.T, configure func(*Handler)) (*echo.Echo, *[]gatewayCall) {
+	t.Helper()
 	calls := &[]gatewayCall{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		call := gatewayCall{method: r.Method, path: r.URL.RequestURI(), auth: r.Header.Get("Authorization")}
@@ -59,7 +64,11 @@ func fakeGateway(t *testing.T) (*echo.Echo, *[]gatewayCall) {
 		t.Fatal(err)
 	}
 	e := echo.New()
-	RegisterRoutes(e.Group("/api/v1/harness-frontend"), NewHandler(registry))
+	handler := NewHandler(registry)
+	if configure != nil {
+		configure(handler)
+	}
+	RegisterRoutes(e.Group("/api/v1/harness-frontend"), handler)
 	return e, calls
 }
 
@@ -161,5 +170,25 @@ func TestSessionsInterruptAndDecisionsReachTheGateway(t *testing.T) {
 	last := (*calls)[len(*calls)-1].body
 	if last["behavior"] != "allow" || last["updatedInput"].(map[string]any)["answers"] == nil {
 		t.Fatalf("decision body %v", last)
+	}
+}
+
+func TestTurnEndHookGetsSessionAndModel(t *testing.T) {
+	type ended struct{ harness, session, model string }
+	var got []ended
+	e, _ := fakeGatewayHandler(t, func(h *Handler) {
+		h.WithTurnEnd(func(harness, session, model string) { got = append(got, ended{harness, session, model}) })
+	})
+	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
+
+	request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"hi"}`)
+	if len(got) != 1 || got[0] != (ended{"claude-code", session, "claude-opus-5-5"}) {
+		t.Fatalf("hook calls = %+v", got)
+	}
+
+	// A turn the gateway refuses never started, so there is nothing to index.
+	request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"hi","session_id":"99999999-2222-3333-4444-555555555555"}`)
+	if len(got) != 1 {
+		t.Fatalf("refused turn called the hook: %+v", got)
 	}
 }
