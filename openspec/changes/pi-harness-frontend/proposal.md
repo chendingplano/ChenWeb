@@ -22,4 +22,4 @@ The earlier Pi session integration did the opposite. A Pi extension (`ThirdParty
 - New: `gateways/pi/`, `mise dev-pi-harness-gateway`.
 - Changed: `server/api/routes.go` (one list entry), `web/src/lib/services/harnessFrontendService.ts` (one map entry), `server/api/harnessfrontend/live_test.go` (comment).
 - No database migration. No change to protocol v1, to `server/api/harnessfrontend`, or to the Knowledge Desk services (`agentservicehandler`, `ThirdParty/pi/gateway`).
-- Left as is: `kb.harness_sessions` / `kb.harness_messages` (Chad still writes them) and the System Admin → LLM → **Pi Sessions** page, which now shows only the rows copied before this change. Whether to remove that page is open.
+- Left as is: `kb.harness_sessions` / `kb.harness_messages` (Chad still writes them) and the System Admin → LLM → **Pi Sessions** page, which now shows only the rows copied before this change. Resolved on 2026-11-26 by the change `harness-sessions-index`: the page is replaced by Harness Sessions, and those tables are now a read-only index filled from the gateways.

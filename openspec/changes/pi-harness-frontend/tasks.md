@@ -13,7 +13,7 @@
 - [x] 2.2 `HARNESS_BY_AGENT` maps the existing `pi` menu entry; service test
 - [x] 2.3 `go test`, `go vet`, `mise build-server`; live Go test (`HARNESS_NAME=pi`) through the real handler
 - [ ] 2.4 Browser check on the Chat page with `pi` selected
-- [ ] 2.5 Decide whether to remove System Admin → LLM → Pi Sessions (reads the old database copy)
+- [x] 2.5 Decide whether to remove System Admin → LLM → Pi Sessions (reads the old database copy): removed by `harness-sessions-index`
 
 ## 3. Pi package (ThirdParty/pi)
 

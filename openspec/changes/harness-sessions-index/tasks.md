@@ -34,12 +34,12 @@
 
 ## 6. Verification
 
-- [ ] 6.1 Run a sync against the four live gateways and check counts against each harness's own list
-- [ ] 6.2 Start a session in a terminal Claude Code and Codex and confirm they appear after the next sync
-- [ ] 6.3 Search a Chinese phrase and an English phrase that exist in sessions of different harnesses
+- [ ] 6.1 Run a sync against the four live gateways and check counts against each harness's own list (done for Claude Code: 211 listed, 211 indexed, and Codex: 1065 listed, 574 within the 90-day window; Pi and DeepSeek Harness were not running, so open)
+- [x] 6.2 Sessions started outside ChenWeb appear after a sync (the VS Code session this work ran in was indexed as a Claude Code session; Codex's 574 include CLI and VS Code threads)
+- [x] 6.3 Chinese and English search on live data: a Chinese word found in Claude Code sessions, a two-word English query found sessions of both Claude Code and Codex
 
 ## 7. Documentation and catalogue
 
-- [ ] 7.1 Devdoc for the index (what it is, what it is not, sync rules), user manual entry, update the `pi-harness-frontend` note that said the Pi Sessions page removal was open
-- [ ] 7.2 Register the sync service and index as a module if reusable; run the catalogue check
-- [ ] 7.3 Answer the coding-practice questions (knowledge changed, docs updated, docs now stale, left undocumented) in the final summary
+- [x] 7.1 Devdoc for the index (what it is, what it is not, sync rules) in KnowledgeStore (`2026112601-devdoc-harness-sessions-index.md`); the `pi-harness-frontend` note about the Pi Sessions page is updated. No user manual: the page is for administrators and the devdoc covers it
+- [x] 7.2 Not registered as a reusable module: the sync service and index serve this one page; register them with create-reusable-module if a second feature (for example agent search of past sessions) starts to use them
+- [x] 7.3 Coding-practice questions answered in the final summary
