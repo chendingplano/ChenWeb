@@ -17,7 +17,7 @@ import (
 
 type docFacetRecord struct {
 	RecordID              int64     `json:"record_id"`
-	KSStoreID             int64     `json:"ks_store_id"`
+	KnowledgeStoreID      int64     `json:"knowledge_store_id"`
 	KnowledgeStoreBinding string    `json:"knowledge_store_binding"`
 	InputDocType          string    `json:"input_doc_type"`
 	SourceLanguage        string    `json:"source_language"`
@@ -38,14 +38,14 @@ type docFacetDetailResponse struct {
 }
 
 const docFacetListColumns = `
-    record_id, ks_store_id, knowledge_store_binding, input_doc_type,
+    record_id, knowledge_store_id, knowledge_store_binding, input_doc_type,
     source_language, has_document_number, create_time, modify_time
 FROM kb.doc_facets`
 
 func scanDocFacetRecord(scan func(dest ...any) error) (docFacetRecord, error) {
 	var rec docFacetRecord
 	if err := scan(
-		&rec.RecordID, &rec.KSStoreID, &rec.KnowledgeStoreBinding,
+		&rec.RecordID, &rec.KnowledgeStoreID, &rec.KnowledgeStoreBinding,
 		&rec.InputDocType, &rec.SourceLanguage, &rec.HasDocumentNumber,
 		&rec.CreateTime, &rec.ModifyTime,
 	); err != nil {
@@ -79,7 +79,7 @@ WHERE knowledge_store_binding ILIKE $1
    OR input_doc_type ILIKE $1
    OR source_language ILIKE $1
    OR CAST(record_id AS TEXT) LIKE $1
-   OR CAST(ks_store_id AS TEXT) LIKE $1
+   OR CAST(knowledge_store_id AS TEXT) LIKE $1
 ORDER BY record_id`
 		args = []any{like}
 	} else {
@@ -143,10 +143,10 @@ func UpdateDocFacets(c echo.Context) error {
 	for _, field := range fields {
 		raw := payload[field]
 		switch field {
-		case "ks_store_id":
+		case "knowledge_store_id":
 			var v int64
 			if err := json.Unmarshal(raw, &v); err != nil {
-				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid ks_store_id: %v (CWB_KB_DFC_103)", err)})
+				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid knowledge_store_id: %v (CWB_KB_DFC_103)", err)})
 			}
 			addSet(field, v)
 		case "knowledge_store_binding":

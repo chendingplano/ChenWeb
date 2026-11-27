@@ -39,26 +39,26 @@ type dagRuleRecord struct {
 }
 
 type dagBindingRecord struct {
-	ID            int64           `json:"id"`
-	Name          string          `json:"name,omitempty"`
-	Priority      int             `json:"priority"`
-	KSStoreID     int64           `json:"ks_store_id,omitempty"`
-	PipelineID    int64           `json:"pipeline_id"`
-	BindingKind   string          `json:"binding_kind"`
-	Predicate     json.RawMessage `json:"predicate,omitempty"`
-	Active        bool            `json:"active"`
-	TenantID      string          `json:"tenant_id,omitempty"`
-	UserID        string          `json:"user_id,omitempty"`
-	InputRecordID int64           `json:"input_record_id,omitempty"`
-	CreateTime    time.Time       `json:"create_time"`
-	ModifyTime    time.Time       `json:"modify_time"`
+	ID               int64           `json:"id"`
+	Name             string          `json:"name,omitempty"`
+	Priority         int             `json:"priority"`
+	KnowledgeStoreID int64           `json:"knowledge_store_id,omitempty"`
+	PipelineID       int64           `json:"pipeline_id"`
+	BindingKind      string          `json:"binding_kind"`
+	Predicate        json.RawMessage `json:"predicate,omitempty"`
+	Active           bool            `json:"active"`
+	TenantID         string          `json:"tenant_id,omitempty"`
+	UserID           string          `json:"user_id,omitempty"`
+	InputRecordID    int64           `json:"input_record_id,omitempty"`
+	CreateTime       time.Time       `json:"create_time"`
+	ModifyTime       time.Time       `json:"modify_time"`
 }
 
 type dagPipelineRecord struct {
-	ID               int64     `json:"id"`
-	Name             string    `json:"name"`
-	DisplayName      *string   `json:"display_name,omitempty"`
-	Description      *string   `json:"description,omitempty"`
+	ID          int64   `json:"id"`
+	Name        string  `json:"name"`
+	DisplayName *string `json:"display_name,omitempty"`
+	Description *string `json:"description,omitempty"`
 	// Processors is always emitted (even when empty) — the frontend's
 	// DocProcessDag type requires it, and `omitempty` on an empty slice would
 	// drop the key entirely, crashing the DAG page render on legacy pipelines
@@ -201,7 +201,7 @@ func fetchVersionRules(db *sql.DB, pipelineID int64) ([]dagRuleRecord, error) {
 }
 
 const dagBindingsQuery = `
-SELECT b.id, COALESCE(b.name, ''), b.priority, COALESCE(b.ks_store_id, 0),
+SELECT b.id, COALESCE(b.name, ''), b.priority, COALESCE(b.knowledge_store_id, 0),
        b.pipeline_id, b.binding_kind, COALESCE(b.predicate, '{}'::jsonb)::text,
        b.active, COALESCE(b.tenant_id, ''), COALESCE(b.user_id, ''), COALESCE(b.input_record_id, 0),
        b.create_time, b.modify_time
@@ -215,7 +215,7 @@ func scanDAGBindingRecord(scan func(dest ...any) error) (dagBindingRecord, error
 		predicateRaw string
 	)
 	if err := scan(
-		&record.ID, &record.Name, &record.Priority, &record.KSStoreID,
+		&record.ID, &record.Name, &record.Priority, &record.KnowledgeStoreID,
 		&record.PipelineID, &record.BindingKind, &predicateRaw,
 		&record.Active, &record.TenantID, &record.UserID, &record.InputRecordID,
 		&record.CreateTime, &record.ModifyTime,

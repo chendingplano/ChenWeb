@@ -175,7 +175,7 @@
 		try {
 			const created = await createDocument(doc, {
 				tenantId: createTarget.tenantId,
-				ksStoreId: createTarget.ksStoreId
+				knowledgeStoreId: createTarget.knowledgeStoreId
 			});
 			adoptSavedDocument(
 				created,
@@ -473,7 +473,7 @@
 			<p>
 				{m.documenteditor_this_creates_a_new_document()}
 				<strong>{doc.title || m.documenteditor_untitled()}</strong>
-				{m.documenteditor_in_the_knowledge_store()} <strong>{createTarget?.ksName ?? '—'}</strong>.
+				{m.documenteditor_in_the_knowledge_store()} <strong>{createTarget?.knowledgeStoreName ?? '—'}</strong>.
 			</p>
 			<div class="cdm-dialog-actions">
 				<button type="button" class="cdm-action-button" onclick={cancelCreate}

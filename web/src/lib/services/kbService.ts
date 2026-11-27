@@ -24,10 +24,9 @@ export type KbInputRecord = {
 	parser_name?: string;
 	type: string;
 	user_id?: string;
-	ks_store_id?: number;
+	home_knowledge_store_id?: number;
 	title?: string;
 	doc_no?: string;
-	ks_desc?: string;
 	doc_origin?: KbInputOrigin;
 	processing_mode?: string;
 	source?: string;
@@ -72,7 +71,7 @@ export type ListKbInputsParams = {
 	endTime: string;
 	page: number;
 	pageSize: number;
-	ksStoreId?: number | null;
+	knowledgeStoreId?: number | null;
 	recordId?: string;
 	name?: string;
 	title?: string;
@@ -118,7 +117,7 @@ function buildQuery(params: ListKbInputsParams): string {
 	const query = new URLSearchParams();
 	query.set('doc_type', params.docType);
 	query.set('parse_state', params.parseState);
-	if (params.ksStoreId != null) query.set('ks_store_id', String(params.ksStoreId));
+	if (params.knowledgeStoreId != null) query.set('knowledge_store_id', String(params.knowledgeStoreId));
 	if (params.recordId?.trim()) query.set('record_id', params.recordId.trim());
 	if (params.name?.trim()) query.set('name', params.name.trim());
 	if (params.title?.trim()) query.set('title', params.title.trim());
@@ -597,10 +596,9 @@ export async function getKbInput(id: number): Promise<GetKbInputResponse> {
 
 export type UpdateKbInputPayload = {
 	user_id?: string | null;
-	ks_store_id?: string | number | null;
+	home_knowledge_store_id?: string | number | null;
 	title?: string | null;
 	doc_no?: string | null;
-	ks_desc?: string | null;
 	source?: string | null;
 	publish_date?: string | null;
 	authors?: string[] | string | null;
@@ -643,10 +641,9 @@ export type UploadKbInputsPayload = {
 	public_info?: string;
 	private_info?: string;
 	notes?: string;
-	ks_desc?: string;
 	parser_name: 'paddleocr' | 'opendata' | 'mineru' | 'docling';
 	processing_mode?: 'auto_offpeak' | 'auto' | 'upload_only' | 'pdf_parsing';
-	ks_store_id: number;
+	knowledge_store_id: number;
 	files: File[];
 };
 
@@ -662,7 +659,7 @@ export async function uploadKbInputs(
 	const form = new FormData();
 	form.set('type', payload.type);
 	form.set('parser_name', payload.parser_name);
-	form.set('ks_store_id', String(payload.ks_store_id));
+	form.set('knowledge_store_id', String(payload.knowledge_store_id));
 	form.set('processing_mode', payload.processing_mode ?? 'auto_offpeak');
 	if (payload.title?.trim()) form.set('title', payload.title.trim());
 	if (payload.doc_no?.trim()) form.set('doc_no', payload.doc_no.trim());
@@ -670,7 +667,6 @@ export async function uploadKbInputs(
 	if (payload.public_info?.trim()) form.set('public_info', payload.public_info.trim());
 	if (payload.private_info?.trim()) form.set('private_info', payload.private_info.trim());
 	if (payload.notes?.trim()) form.set('notes', payload.notes);
-	if (payload.ks_desc?.trim()) form.set('ks_desc', payload.ks_desc);
 	for (const file of payload.files) {
 		form.append('files', file);
 	}
@@ -716,7 +712,7 @@ export type ClaimPendingFilesPayload = {
 	filenames: string[];
 	processing_mode?: 'auto_offpeak' | 'auto' | 'upload_only' | 'pdf_parsing';
 	parser_name: 'paddleocr' | 'opendata' | 'mineru' | 'docling';
-	ks_store_id: number;
+	knowledge_store_id: number;
 };
 
 export type ClaimPendingFilesResult = {
@@ -1269,11 +1265,11 @@ export type KnowledgeStoreSyncMode = 'auto' | 'manual' | string;
 export type KnowledgeStoreRecord = {
 	id: number;
 	tenant_id?: string;
-	ks_type?: string;
-	ks_name: string;
-	ks_desc?: string;
-	ks_sync_mode?: KnowledgeStoreSyncMode;
-	ks_sources?: string[];
+	store_type?: string;
+	name: string;
+	description?: string;
+	sync_mode?: KnowledgeStoreSyncMode;
+	sources?: string[];
 	status?: KnowledgeStoreStatus;
 	notes?: string;
 	error_msg?: string;
@@ -1296,11 +1292,11 @@ export type KnowledgeStoreResponse = {
 
 export type CreateKnowledgeStorePayload = {
 	tenant_id?: string | null;
-	ks_type?: string | null;
-	ks_name: string;
-	ks_desc?: string | null;
-	ks_sync_mode?: KnowledgeStoreSyncMode | null;
-	ks_sources?: string[] | null;
+	store_type?: string | null;
+	name: string;
+	description?: string | null;
+	sync_mode?: KnowledgeStoreSyncMode | null;
+	sources?: string[] | null;
 	status?: KnowledgeStoreStatus | null;
 	notes?: string | null;
 	public_info?: unknown;
@@ -1437,7 +1433,7 @@ export type SearchSummaryTreeParams = {
 	createEnd?: string;
 	modifyStart?: string;
 	modifyEnd?: string;
-	ksStoreId?: number | null;
+	knowledgeStoreId?: number | null;
 };
 
 export type SearchSummaryTreeResponse = {
@@ -1546,7 +1542,7 @@ export async function searchSummaryTree(
 		endTime: params.createEnd?.trim() || '',
 		page: 1,
 		pageSize: 100,
-		ksStoreId: params.ksStoreId ?? null,
+		knowledgeStoreId: params.knowledgeStoreId ?? null,
 		recordId: params.recordId?.trim() || '',
 		title: params.title?.trim() || '',
 		docNo: params.docNo?.trim() || '',
@@ -1736,10 +1732,10 @@ export type GetProvisionCategoryResponse = GetTopicCategoryResponse;
 export type GetRecordProvisionsResponse = GetRecordTopicsResponse;
 
 export async function listProvisionGraph(
-	ksStoreId?: number | null
+	knowledgeStoreId?: number | null
 ): Promise<ListProvisionGraphResponse> {
 	const query = new URLSearchParams();
-	if (ksStoreId != null) query.set('ks_store_id', String(ksStoreId));
+	if (knowledgeStoreId != null) query.set('knowledge_store_id', String(knowledgeStoreId));
 	const suffix = query.toString();
 	const result = await fetchOrThrow<ListProvisionGraphResponse>(
 		`${BASE}/provision-graph${suffix ? `?${suffix}` : ''}`,
@@ -1751,11 +1747,11 @@ export async function listProvisionGraph(
 
 export async function getProvisionCategory(
 	categoryPath: string,
-	ksStoreId?: number | null
+	knowledgeStoreId?: number | null
 ): Promise<GetProvisionCategoryResponse> {
 	const query = new URLSearchParams();
 	query.set('category_path', categoryPath);
-	if (ksStoreId != null) query.set('ks_store_id', String(ksStoreId));
+	if (knowledgeStoreId != null) query.set('knowledge_store_id', String(knowledgeStoreId));
 	const result = await fetchOrThrow<GetProvisionCategoryResponse>(
 		`${BASE}/provision-category?${query.toString()}`,
 		'Failed to load provision category'
@@ -1828,11 +1824,11 @@ export type GetArtifactCategoryCountsResponse = {
 
 export async function getMetricCategory(
 	categoryPath: string,
-	ksStoreId?: number | null
+	knowledgeStoreId?: number | null
 ): Promise<GetArtifactCategoryResponse> {
 	const query = new URLSearchParams();
 	query.set('category_path', categoryPath);
-	if (ksStoreId != null) query.set('ks_store_id', String(ksStoreId));
+	if (knowledgeStoreId != null) query.set('knowledge_store_id', String(knowledgeStoreId));
 	return fetchOrThrow<GetArtifactCategoryResponse>(
 		`${BASE}/metric-category?${query.toString()}`,
 		'Failed to load metric category'
@@ -1841,11 +1837,11 @@ export async function getMetricCategory(
 
 export async function getSceneCategory(
 	categoryPath: string,
-	ksStoreId?: number | null
+	knowledgeStoreId?: number | null
 ): Promise<GetArtifactCategoryResponse> {
 	const query = new URLSearchParams();
 	query.set('category_path', categoryPath);
-	if (ksStoreId != null) query.set('ks_store_id', String(ksStoreId));
+	if (knowledgeStoreId != null) query.set('knowledge_store_id', String(knowledgeStoreId));
 	return fetchOrThrow<GetArtifactCategoryResponse>(
 		`${BASE}/scene-category?${query.toString()}`,
 		'Failed to load scene category'
@@ -1854,11 +1850,11 @@ export async function getSceneCategory(
 
 export async function getProductCategory(
 	categoryPath: string,
-	ksStoreId?: number | null
+	knowledgeStoreId?: number | null
 ): Promise<GetArtifactCategoryResponse> {
 	const query = new URLSearchParams();
 	query.set('category_path', categoryPath);
-	if (ksStoreId != null) query.set('ks_store_id', String(ksStoreId));
+	if (knowledgeStoreId != null) query.set('knowledge_store_id', String(knowledgeStoreId));
 	return fetchOrThrow<GetArtifactCategoryResponse>(
 		`${BASE}/product-category?${query.toString()}`,
 		'Failed to load product category'

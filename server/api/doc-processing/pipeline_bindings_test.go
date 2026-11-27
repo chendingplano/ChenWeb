@@ -208,11 +208,11 @@ SELECT b.id, COALESCE(b.name, ''), b.priority, b.binding_kind,
        CASE
          WHEN b.input_record_id IS NOT NULL THEN 'document'
          WHEN NULLIF(b.user_id, '') IS NOT NULL THEN 'user'
-         WHEN b.ks_store_id IS NOT NULL THEN 'knowledge_store'
+         WHEN b.knowledge_store_id IS NOT NULL THEN 'knowledge_store'
          WHEN NULLIF(b.tenant_id, '') IS NOT NULL AND b.tenant_id <> '-' THEN 'tenant'
          ELSE 'system'
        END AS binding_scope,
-       b.ks_store_id
+       b.knowledge_store_id
 FROM kb.pipeline_bindings b
 LEFT JOIN kb.pipelines p ON p.id = b.pipeline_id
 WHERE b.active
@@ -220,13 +220,13 @@ ORDER BY b.priority DESC,
          CASE
            WHEN b.input_record_id IS NOT NULL THEN 4
            WHEN NULLIF(b.user_id, '') IS NOT NULL THEN 3
-           WHEN b.ks_store_id IS NOT NULL THEN 2
+           WHEN b.knowledge_store_id IS NOT NULL THEN 2
            WHEN NULLIF(b.tenant_id, '') IS NOT NULL AND b.tenant_id <> '-' THEN 1
            ELSE 0
          END DESC,
          b.id`)
 	mock.ExpectQuery(query).WillReturnRows(sqlmock.NewRows([]string{
-		"id", "name", "priority", "binding_kind", "pipeline_name", "predicate", "predicate_checksum", "active", "binding_scope", "ks_store_id",
+		"id", "name", "priority", "binding_kind", "pipeline_name", "predicate", "predicate_checksum", "active", "binding_scope", "knowledge_store_id",
 	}).AddRow(
 		int64(7), "pdf-binding", 10, PipelineBindingKindConditional, "regulated_reference", predicateJSON, checksum, true, PipelineBindingScopeKnowledgeStore, int64(42),
 	).AddRow(
@@ -284,11 +284,11 @@ SELECT b.id, COALESCE(b.name, ''), b.priority, b.binding_kind,
        CASE
          WHEN b.input_record_id IS NOT NULL THEN 'document'
          WHEN NULLIF(b.user_id, '') IS NOT NULL THEN 'user'
-         WHEN b.ks_store_id IS NOT NULL THEN 'knowledge_store'
+         WHEN b.knowledge_store_id IS NOT NULL THEN 'knowledge_store'
          WHEN NULLIF(b.tenant_id, '') IS NOT NULL AND b.tenant_id <> '-' THEN 'tenant'
          ELSE 'system'
        END AS binding_scope,
-       b.ks_store_id
+       b.knowledge_store_id
 FROM kb.pipeline_bindings b
 LEFT JOIN kb.pipelines p ON p.id = b.pipeline_id
 WHERE b.active
@@ -296,13 +296,13 @@ ORDER BY b.priority DESC,
          CASE
            WHEN b.input_record_id IS NOT NULL THEN 4
            WHEN NULLIF(b.user_id, '') IS NOT NULL THEN 3
-           WHEN b.ks_store_id IS NOT NULL THEN 2
+           WHEN b.knowledge_store_id IS NOT NULL THEN 2
            WHEN NULLIF(b.tenant_id, '') IS NOT NULL AND b.tenant_id <> '-' THEN 1
            ELSE 0
          END DESC,
          b.id`)
 	mock.ExpectQuery(query).WillReturnRows(sqlmock.NewRows([]string{
-		"id", "name", "priority", "binding_kind", "pipeline_name", "predicate", "predicate_checksum", "active", "binding_scope", "ks_store_id",
+		"id", "name", "priority", "binding_kind", "pipeline_name", "predicate", "predicate_checksum", "active", "binding_scope", "knowledge_store_id",
 	}).AddRow(
 		int64(7), "pdf-binding", 10, PipelineBindingKindConditional, "regulated_reference", predicateJSON, bogusStoredChecksum, true, PipelineBindingScopeKnowledgeStore, int64(42),
 	))

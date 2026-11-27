@@ -16,7 +16,7 @@ test('buildTopicTreeListParams defaults to unscoped kb.inputs pagination', () =>
 	assert.equal(params.page, 3);
 	assert.equal(params.pageSize, TOPIC_TREE_PAGE_SIZE);
 	assert.equal(params.recordId, '');
-	assert.equal('ksStoreId' in params, false);
+	assert.equal('knowledgeStoreId' in params, false);
 });
 
 test('buildTopicTreeListParams includes the active store only when explicitly scoped', () => {
@@ -29,7 +29,7 @@ test('buildTopicTreeListParams includes the active store only when explicitly sc
 
 	assert.equal(params.recordId, '1042');
 	assert.equal(params.page, 2);
-	assert.equal(params.ksStoreId, 88);
+	assert.equal(params.knowledgeStoreId, 88);
 });
 
 test('selectFirstRecordId picks the first record for initial auto-selection', () => {

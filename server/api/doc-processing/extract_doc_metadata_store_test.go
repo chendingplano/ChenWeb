@@ -17,7 +17,7 @@ func TestDocMetadataSQLStoreGetInputRecordLoadsKnowledgeStoreID(t *testing.T) {
 
 	query := regexp.QuoteMeta(`
 SELECT i.id,
-       COALESCE(i.ks_store_id, 0),
+       COALESCE(i.home_knowledge_store_id, 0),
        COALESCE(i.requested_pipeline, ''),
        COALESCE(bp.name, ''),
        COALESCE(i.type, ''),
@@ -32,7 +32,7 @@ SELECT i.id,
        COALESCE(i.doc_metadata::text, ''),
        COALESCE(i.publish_date::text, '')
 FROM kb.inputs i
-LEFT JOIN kb.pipeline_bindings pb ON pb.ks_store_id = i.ks_store_id
+LEFT JOIN kb.pipeline_bindings pb ON pb.knowledge_store_id = i.home_knowledge_store_id
     AND pb.active
 LEFT JOIN kb.pipelines bp ON bp.id = pb.pipeline_id
 WHERE i.id = $1`)
@@ -40,7 +40,7 @@ WHERE i.id = $1`)
 	mock.ExpectQuery(query).
 		WithArgs(int64(91)).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "ks_store_id", "requested_pipeline", "bound_pipeline_name", "type", "source_language", "document_number", "parser_name", "result_filename", "staging_filename", "status", "file_name", "title", "doc_metadata", "publish_date",
+			"id", "home_knowledge_store_id", "requested_pipeline", "bound_pipeline_name", "type", "source_language", "document_number", "parser_name", "result_filename", "staging_filename", "status", "file_name", "title", "doc_metadata", "publish_date",
 		}).AddRow(
 			int64(91),
 			int64(42),
@@ -65,8 +65,8 @@ WHERE i.id = $1`)
 		t.Fatalf("GetInputRecord: %v", err)
 	}
 
-	if got, want := rec.KSStoreID, int64(42); got != want {
-		t.Fatalf("KSStoreID=%d want=%d", got, want)
+	if got, want := rec.HomeKnowledgeStoreID, int64(42); got != want {
+		t.Fatalf("HomeKnowledgeStoreID=%d want=%d", got, want)
 	}
 	if got, want := rec.RequestedPipeline, "narrative_default"; got != want {
 		t.Fatalf("RequestedPipeline=%q want=%q", got, want)

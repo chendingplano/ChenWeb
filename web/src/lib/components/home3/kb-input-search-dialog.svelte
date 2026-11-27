@@ -181,7 +181,7 @@
 				modifyEndTime: searchModifyEnd,
 				page: 1,
 				pageSize: 50,
-				ksStoreId: scopeToActiveStore ? (knowledgeStoreState.activeStoreId ?? undefined) : undefined
+				knowledgeStoreId: scopeToActiveStore ? (knowledgeStoreState.activeStoreId ?? undefined) : undefined
 			});
 			searchResults = res.results ?? [];
 			searchTotal = res.total ?? searchResults.length;
@@ -351,7 +351,7 @@
 					<div class="scope-copy">
 						{m.kb_input_search_dialog_store_scope()}
 						{#if scopeToActiveStore && knowledgeStoreState.activeStore}
-							<span class="scope-store">{knowledgeStoreState.activeStore.ks_name}</span>
+							<span class="scope-store">{knowledgeStoreState.activeStore.name}</span>
 							<span class="scope-id">#{knowledgeStoreState.activeStore.id}</span>
 						{:else}
 							<span class="scope-empty">{m.kb_input_search_dialog_all_stores()}</span>

@@ -17,10 +17,10 @@ func TestSQLStoreUpsertDocFacetsInsertsOnConflictUpdate(t *testing.T) {
 	defer db.Close()
 
 	stmt := regexp.QuoteMeta(`
-INSERT INTO kb.doc_facets (record_id, ks_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number)
+INSERT INTO kb.doc_facets (record_id, knowledge_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (record_id) DO UPDATE SET
-    ks_store_id = EXCLUDED.ks_store_id,
+    knowledge_store_id = EXCLUDED.knowledge_store_id,
     knowledge_store_binding = EXCLUDED.knowledge_store_binding,
     input_doc_type = EXCLUDED.input_doc_type,
     source_language = EXCLUDED.source_language,
@@ -34,7 +34,7 @@ ON CONFLICT (record_id) DO UPDATE SET
 	store := SQLStore{DB: db}
 	err = store.UpsertDocFacets(context.Background(), DocFacetRecord{
 		RecordID:              91,
-		KSStoreID:             42,
+		KnowledgeStoreID:      42,
 		KnowledgeStoreBinding: "bound",
 		InputDocType:          "pdf",
 		SourceLanguage:        "en",
@@ -63,13 +63,13 @@ func TestSQLStoreGetDocFacetsReadsRow(t *testing.T) {
 	defer db.Close()
 
 	stmt := regexp.QuoteMeta(`
-SELECT record_id, ks_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
+SELECT record_id, knowledge_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
 FROM kb.doc_facets
 WHERE record_id = $1`)
 	mock.ExpectQuery(stmt).
 		WithArgs(int64(91)).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"record_id", "ks_store_id", "knowledge_store_binding", "input_doc_type", "source_language", "has_document_number",
+			"record_id", "knowledge_store_id", "knowledge_store_binding", "input_doc_type", "source_language", "has_document_number",
 		}).AddRow(int64(91), int64(42), "bound", "pdf", "en", true))
 
 	store := SQLStore{DB: db}
@@ -77,7 +77,7 @@ WHERE record_id = $1`)
 	if err != nil {
 		t.Fatalf("GetDocFacets: %v", err)
 	}
-	want := DocFacetRecord{RecordID: 91, KSStoreID: 42, KnowledgeStoreBinding: "bound", InputDocType: "pdf", SourceLanguage: "en", HasDocumentNumber: true}
+	want := DocFacetRecord{RecordID: 91, KnowledgeStoreID: 42, KnowledgeStoreBinding: "bound", InputDocType: "pdf", SourceLanguage: "en", HasDocumentNumber: true}
 	if got != want {
 		t.Fatalf("got=%#v want=%#v", got, want)
 	}
@@ -94,7 +94,7 @@ func TestSQLStoreGetDocFacetsReturnsNoRowsError(t *testing.T) {
 	defer db.Close()
 
 	stmt := regexp.QuoteMeta(`
-SELECT record_id, ks_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
+SELECT record_id, knowledge_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
 FROM kb.doc_facets
 WHERE record_id = $1`)
 	mock.ExpectQuery(stmt).WithArgs(int64(404)).WillReturnError(sql.ErrNoRows)

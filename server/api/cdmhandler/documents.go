@@ -35,7 +35,7 @@ func keyParam(c echo.Context) (string, error) {
 //
 // The body is canonical document JSON; any document_key it carries is
 // ignored, since keys are server-allocated (ADR 2026072603 DR5). The
-// authenticated requester supplies kb.inputs.user_id; ks_store_id is optional.
+// authenticated requester supplies kb.inputs.user_id; knowledge_store_id is optional.
 func CreateDocument(c echo.Context) error {
 	rc := EchoFactory.NewFromEcho(c, "CWB_CDM_001")
 	defer rc.Close()
@@ -57,13 +57,13 @@ func CreateDocument(c echo.Context) error {
 		return fail(c, http.StatusUnauthorized, "authenticated user ID is required (CWB_CDM_005)")
 	}
 	userID := strings.TrimSpace(user.UserId)
-	var ksStoreID sql.NullInt64
-	if raw := strings.TrimSpace(c.QueryParam("ks_store_id")); raw != "" {
+	var knowledgeStoreID sql.NullInt64
+	if raw := strings.TrimSpace(c.QueryParam("knowledge_store_id")); raw != "" {
 		v := parsePositiveInt(raw, 0)
 		if v == 0 {
-			return fail(c, http.StatusBadRequest, "invalid ks_store_id (CWB_CDM_006)")
+			return fail(c, http.StatusBadRequest, "invalid knowledge_store_id (CWB_CDM_006)")
 		}
-		ksStoreID = sql.NullInt64{Int64: int64(v), Valid: true}
+		knowledgeStoreID = sql.NullInt64{Int64: int64(v), Valid: true}
 	}
 
 	ctx := c.Request().Context()
@@ -77,9 +77,9 @@ func CreateDocument(c echo.Context) error {
 	doc.Key = key
 
 	res, err := store.New(db).Create(ctx, doc, store.DraftInput{
-		UserID:    userID,
-		KSStoreID: ksStoreID,
-		Title:     doc.Title,
+		UserID:               userID,
+		HomeKnowledgeStoreID: knowledgeStoreID,
+		Title:                doc.Title,
 	})
 	if err != nil {
 		return writeStoreError(c, err, logger.Error)

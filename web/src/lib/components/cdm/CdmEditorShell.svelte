@@ -98,8 +98,8 @@
 		activeStore
 			? {
 					tenantId: activeStore.tenant_id ?? '',
-					ksStoreId: activeStore.id,
-					ksName: activeStore.ks_name
+					knowledgeStoreId: activeStore.id,
+					knowledgeStoreName: activeStore.name
 				}
 			: null
 	);

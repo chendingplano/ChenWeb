@@ -561,7 +561,7 @@ func fetchInputRecordByID(db *sql.DB, inputTable string, id int64) (inputRecord,
 
 	query := fmt.Sprintf(`
 SELECT
-    i.id, %s AS name, %s AS parser_name, i.type, i.user_id, i.ks_store_id, i.title, i.doc_no, i.ks_desc, i.source,
+    i.id, %s AS name, %s AS parser_name, i.type, i.user_id, i.home_knowledge_store_id, i.title, i.doc_no, i.source,
     i.file_name, i.backup_filename, i.result_filename, i.publish_date,
     i.authors, i.owner, COALESCE(i.status, '[]'::jsonb) AS status,
     i.create_time, i.modify_time, i.public_info, i.private_info, i.doc_metadata::text,
@@ -580,7 +580,7 @@ WHERE i.id = $1
 		docMetadataNullable sql.NullString
 	)
 	if err := row.Scan(
-		&record.ID, &record.Name, &record.ParserName, &record.Type, &record.UserID, &record.KSStoreID, &record.Title, &record.DocNo, &record.KSDesc, &record.Source,
+		&record.ID, &record.Name, &record.ParserName, &record.Type, &record.UserID, &record.HomeKnowledgeStoreID, &record.Title, &record.DocNo, &record.Source,
 		&record.FileName, &record.BackupFileName, &record.ResultFileName, &publishDate,
 		&record.Authors, &record.Owner, &statusBytes,
 		&record.CreateTime, &record.ModifyTime, &publicInfoNullable, &privateInfoNullable, &docMetadataNullable,
@@ -877,20 +877,6 @@ func UpdateInput(c echo.Context) error {
 				addSet(field, *value)
 			}
 
-		case "ks_desc":
-			value, err := decodeStringValue(raw, false)
-			if err != nil {
-				return c.JSON(http.StatusBadRequest, errorResponse{
-					Status:   false,
-					ErrorMsg: fmt.Sprintf("invalid %s: %v (CWB_KB_M_145A)", field, err),
-				})
-			}
-			if value == nil {
-				addSet(field, nil)
-			} else {
-				addSet(field, *value)
-			}
-
 		case "notes", "error_msg":
 			value, err := decodeStringValue(raw, false)
 			if err != nil {
@@ -958,12 +944,12 @@ func UpdateInput(c echo.Context) error {
 				addSet(field, *value)
 			}
 
-		case "ks_store_id":
+		case "home_knowledge_store_id":
 			value, err := decodeInt64Value(raw)
 			if err != nil {
 				return c.JSON(http.StatusBadRequest, errorResponse{
 					Status:   false,
-					ErrorMsg: fmt.Sprintf("invalid ks_store_id: %v (CWB_KB_M_149A)", err),
+					ErrorMsg: fmt.Sprintf("invalid home_knowledge_store_id: %v (CWB_KB_M_149A)", err),
 				})
 			}
 			if value == nil {

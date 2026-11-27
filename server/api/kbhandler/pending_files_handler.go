@@ -164,7 +164,7 @@ type claimPendingFilesRequest struct {
 	Filenames         []string `json:"filenames"`
 	ProcessingMode    string   `json:"processing_mode"`
 	ParserName        string   `json:"parser_name"`
-	KSStoreID         int64    `json:"ks_store_id"`
+	KnowledgeStoreID  int64    `json:"knowledge_store_id"`
 	TenantID          string   `json:"tenant_id"`
 	RequestedPipeline string   `json:"requested_pipeline"`
 }
@@ -199,7 +199,7 @@ func ClaimPendingFiles(c echo.Context) error {
 	if len(req.Filenames) == 0 {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "at least one filename is required (CWB_KB_PF_012)"})
 	}
-	if req.KSStoreID <= 0 {
+	if req.KnowledgeStoreID <= 0 {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "active knowledge store is required (CWB_KB_PF_013)"})
 	}
 	// The active knowledge store's tenant_id is unrelated; kb.inputs.user_id
@@ -229,12 +229,6 @@ func ClaimPendingFiles(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to resolve kb input table (CWB_KB_PF_018)"})
 	}
 
-	var ksDesc *string
-	var activeStoreDesc sql.NullString
-	if err := db.QueryRow(`SELECT ks_desc FROM kb.knowledge_store WHERE id = $1`, req.KSStoreID).
-		Scan(&activeStoreDesc); err == nil && activeStoreDesc.Valid {
-		ksDesc = normalizeOptionalString(activeStoreDesc.String)
-	}
 	requestedPipeline := normalizeOptionalString(req.RequestedPipeline)
 
 	results := make([]claimResult, 0, len(req.Filenames))
@@ -262,16 +256,15 @@ func ClaimPendingFiles(c echo.Context) error {
 		}
 
 		id, err := claimOnePendingFile(db, inputTable, uploadedInputInsert{
-			UserID:            userID,
-			KSStoreID:         req.KSStoreID,
-			Type:              docType,
-			KSDesc:            ksDesc,
-			RequestedPipeline: requestedPipeline,
-			ProcessingMode:    processingMode,
-			ParserName:        parserName,
-			StagingName:       finalName,
-			StagingAbsPath:    finalPath,
-			MD5:               &md5Hex,
+			UserID:               userID,
+			HomeKnowledgeStoreID: req.KnowledgeStoreID,
+			Type:                 docType,
+			RequestedPipeline:    requestedPipeline,
+			ProcessingMode:       processingMode,
+			ParserName:           parserName,
+			StagingName:          finalName,
+			StagingAbsPath:       finalPath,
+			MD5:                  &md5Hex,
 		}, pendingPath, finalPath)
 		if err != nil {
 			logger.Warn("claim pending file failed", "filename", name, "err", err)

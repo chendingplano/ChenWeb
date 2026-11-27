@@ -309,7 +309,7 @@ ORDER BY p.profile_id, p.version DESC`
 
 // DeriveKnowledgeStore resolves the single knowledge store behind the
 // reviewed documents of a deterministic scope request (spec §6 item 1).
-// Knowledge-store identity comes from kb.inputs.ks_store_id, never client
+// Knowledge-store identity comes from kb.inputs.home_knowledge_store_id, never client
 // input. A mixed-store or unresolvable document set is rejected so the
 // selection layer can never guess a store.
 func (s ProfileStore) DeriveKnowledgeStore(ctx context.Context, documentIDs []int64) (int64, error) {
@@ -322,7 +322,7 @@ func (s ProfileStore) DeriveKnowledgeStore(ctx context.Context, documentIDs []in
 	if len(unique) == 0 {
 		return 0, errors.New("reviewed document ids are required")
 	}
-	const stmt = `SELECT ks_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])`
+	const stmt = `SELECT home_knowledge_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])`
 	rows, err := s.DB.QueryContext(ctx, stmt, pq.Array(unique))
 	if err != nil {
 		return 0, err

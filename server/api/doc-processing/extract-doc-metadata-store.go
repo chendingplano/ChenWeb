@@ -10,21 +10,21 @@ import (
 )
 
 type DocMetadataInputRecord struct {
-	ID                 int64
-	KSStoreID          int64
-	RequestedPipeline  string
-	StoreBoundPipeline string
-	InputDocType       string
-	SourceLanguage     string
-	DocumentNumber     string
-	ParserName         string
-	ResultFilename     string
-	StagingFilename    string
-	StatusRaw          string
-	FileName           string
-	Title              string
-	DocMetadataJSON    string // raw JSON from kb.inputs.doc_metadata; "" when not loaded
-	PublishDate        string // "" when not yet extracted; added for tier-2 facets (spec 2026072901 S16.1)
+	ID                   int64
+	HomeKnowledgeStoreID int64
+	RequestedPipeline    string
+	StoreBoundPipeline   string
+	InputDocType         string
+	SourceLanguage       string
+	DocumentNumber       string
+	ParserName           string
+	ResultFilename       string
+	StagingFilename      string
+	StatusRaw            string
+	FileName             string
+	Title                string
+	DocMetadataJSON      string // raw JSON from kb.inputs.doc_metadata; "" when not loaded
+	PublishDate          string // "" when not yet extracted; added for tier-2 facets (spec 2026072901 S16.1)
 }
 
 type DocMetadataUpdate struct {
@@ -49,7 +49,7 @@ type DocMetadataSQLStore struct {
 func (s DocMetadataSQLStore) GetInputRecord(ctx context.Context, id int64) (DocMetadataInputRecord, error) {
 	const stmt = `
 SELECT i.id,
-       COALESCE(i.ks_store_id, 0),
+       COALESCE(i.home_knowledge_store_id, 0),
        COALESCE(i.requested_pipeline, ''),
        COALESCE(bp.name, ''),
        COALESCE(i.type, ''),
@@ -64,7 +64,7 @@ SELECT i.id,
        COALESCE(i.doc_metadata::text, ''),
        COALESCE(i.publish_date::text, '')
 FROM kb.inputs i
-LEFT JOIN kb.pipeline_bindings pb ON pb.ks_store_id = i.ks_store_id
+LEFT JOIN kb.pipeline_bindings pb ON pb.knowledge_store_id = i.home_knowledge_store_id
     AND pb.active
 LEFT JOIN kb.pipelines bp ON bp.id = pb.pipeline_id
 WHERE i.id = $1`
@@ -72,7 +72,7 @@ WHERE i.id = $1`
 	var rec DocMetadataInputRecord
 	err := s.DB.QueryRowContext(ctx, stmt, id).Scan(
 		&rec.ID,
-		&rec.KSStoreID,
+		&rec.HomeKnowledgeStoreID,
 		&rec.RequestedPipeline,
 		&rec.StoreBoundPipeline,
 		&rec.InputDocType,

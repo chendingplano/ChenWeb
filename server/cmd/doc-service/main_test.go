@@ -418,7 +418,7 @@ SET file_name = $1,
     modify_time = NOW()
 WHERE id = $3`)
 
-	storeMetadataQuery := regexp.QuoteMeta(`SELECT user_id, ks_store_id, ks_desc FROM kb.inputs WHERE id = $1`)
+	storeMetadataQuery := regexp.QuoteMeta(`SELECT user_id, home_knowledge_store_id FROM kb.inputs WHERE id = $1`)
 
 	parentHomePath := filepath.Join(homeDir, "Artifacts", "0", "10", "bundle.zip")
 	childHomePath := filepath.Join(homeDir, "Artifacts", "0", "11", "doc.pdf")
@@ -435,7 +435,7 @@ WHERE id = $3`)
 
 	mock.ExpectQuery(storeMetadataQuery).
 		WithArgs(int64(10)).
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "ks_store_id", "ks_desc"}).AddRow(nil, nil, nil))
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "home_knowledge_store_id"}).AddRow(nil, nil))
 
 	mock.ExpectQuery(updateSQL).
 		WithArgs("doc.pdf", sqlmock.AnyArg(), sqlmock.AnyArg()).
@@ -449,8 +449,7 @@ INSERT INTO kb.inputs (
     status,
     md5,
     user_id,
-    ks_store_id,
-    ks_desc
+    home_knowledge_store_id
 ) VALUES (
     $1,
     $2,
@@ -459,12 +458,11 @@ INSERT INTO kb.inputs (
     $4::jsonb,
     $5,
     $6,
-    $7,
-    $8
+    $7
 )
 RETURNING id`)
 	mock.ExpectQuery(childInsertSQL).
-		WithArgs("doc.pdf", "pdf", sqlmock.AnyArg(), "[]", sqlmock.AnyArg(), nil, nil, nil).
+		WithArgs("doc.pdf", "pdf", sqlmock.AnyArg(), "[]", sqlmock.AnyArg(), nil, nil).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(11)))
 	mock.ExpectExec(finalizeSQL).
 		WithArgs(filepath.Join("Artifacts", "0", "11", "doc.pdf"), filepath.Join("backup", "doc.pdf"), int64(11)).
@@ -532,7 +530,7 @@ SET file_name = $1,
     modify_time = NOW()
 WHERE id = $3`)
 
-	storeMetadataQuery := regexp.QuoteMeta(`SELECT user_id, ks_store_id, ks_desc FROM kb.inputs WHERE id = $1`)
+	storeMetadataQuery := regexp.QuoteMeta(`SELECT user_id, home_knowledge_store_id FROM kb.inputs WHERE id = $1`)
 	processingModeQuery := regexp.QuoteMeta(`SELECT COALESCE(NULLIF(BTRIM(processing_mode), ''), 'auto') FROM kb.inputs WHERE id = $1`)
 
 	// Parent zip already has a kb.inputs row (e.g. from UploadInputs, which
@@ -552,7 +550,7 @@ WHERE id = $3`)
 
 	mock.ExpectQuery(storeMetadataQuery).
 		WithArgs(int64(10)).
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "ks_store_id", "ks_desc"}).AddRow("tenant-xyz", int64(42), "active store desc"))
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "home_knowledge_store_id"}).AddRow("tenant-xyz", int64(42)))
 
 	mock.ExpectQuery(updateSQL).
 		WithArgs("doc.pdf", sqlmock.AnyArg(), sqlmock.AnyArg()).
@@ -566,8 +564,7 @@ INSERT INTO kb.inputs (
     status,
     md5,
     user_id,
-    ks_store_id,
-    ks_desc
+    home_knowledge_store_id
 ) VALUES (
     $1,
     $2,
@@ -576,12 +573,11 @@ INSERT INTO kb.inputs (
     $4::jsonb,
     $5,
     $6,
-    $7,
-    $8
+    $7
 )
 RETURNING id`)
 	mock.ExpectQuery(childInsertSQL).
-		WithArgs("doc.pdf", "pdf", sqlmock.AnyArg(), "[]", sqlmock.AnyArg(), "tenant-xyz", int64(42), "active store desc").
+		WithArgs("doc.pdf", "pdf", sqlmock.AnyArg(), "[]", sqlmock.AnyArg(), "tenant-xyz", int64(42)).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(11)))
 	mock.ExpectExec(finalizeSQL).
 		WithArgs(filepath.Join("Artifacts", "0", "11", "doc.pdf"), filepath.Join("backup", "doc.pdf"), int64(11)).
@@ -663,7 +659,7 @@ SET file_name = $1,
     modify_time = NOW()
 WHERE id = $3`)
 
-	storeMetadataQuery := regexp.QuoteMeta(`SELECT user_id, ks_store_id, ks_desc FROM kb.inputs WHERE id = $1`)
+	storeMetadataQuery := regexp.QuoteMeta(`SELECT user_id, home_knowledge_store_id FROM kb.inputs WHERE id = $1`)
 
 	childHomePath := filepath.Join(homeDir, "Artifacts", "0", "11", childName)
 
@@ -679,7 +675,7 @@ WHERE id = $3`)
 
 	mock.ExpectQuery(storeMetadataQuery).
 		WithArgs(int64(10)).
-		WillReturnRows(sqlmock.NewRows([]string{"user_id", "ks_store_id", "ks_desc"}).AddRow(nil, nil, nil))
+		WillReturnRows(sqlmock.NewRows([]string{"user_id", "home_knowledge_store_id"}).AddRow(nil, nil))
 
 	mock.ExpectQuery(updateSQL).
 		WithArgs(childName, sqlmock.AnyArg(), sqlmock.AnyArg()).
@@ -693,8 +689,7 @@ INSERT INTO kb.inputs (
     status,
     md5,
     user_id,
-    ks_store_id,
-    ks_desc
+    home_knowledge_store_id
 ) VALUES (
     $1,
     $2,
@@ -703,12 +698,11 @@ INSERT INTO kb.inputs (
     $4::jsonb,
     $5,
     $6,
-    $7,
-    $8
+    $7
 )
 RETURNING id`)
 	mock.ExpectQuery(childInsertSQL).
-		WithArgs(childName, "pdf", sqlmock.AnyArg(), "[]", sqlmock.AnyArg(), nil, nil, nil).
+		WithArgs(childName, "pdf", sqlmock.AnyArg(), "[]", sqlmock.AnyArg(), nil, nil).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(11)))
 	mock.ExpectExec(finalizeSQL).
 		WithArgs(filepath.Join("Artifacts", "0", "11", childName), filepath.Join("backup", childName), int64(11)).

@@ -151,6 +151,20 @@ the shared library; `--issue` only when a GitHub issue exists (its number only).
 also be added on Development → System Admin → System → Releases. Do not create majors or
 minors unless asked; each successful build becomes the next revision by itself.
 
+# 6. Table and field names
+New tables and fields, and renames of existing ones, follow one rule (openspec
+`knowledge-store-naming`; `kb.knowledge_stores` is the worked example):
+
+* Table names are plural: `kb.knowledge_stores`, `kb.inputs`.
+* A field does not repeat its table's name: `kb.knowledge_stores.name`, not `ks_name`.
+* A reference to another table is that table's singular name plus `_id`
+  (`knowledge_store_id`), with a word in front when its role needs saying
+  (`kb.inputs.home_knowledge_store_id`).
+* A field whose plain name is a SQL keyword gets the singular table name in front (`store_type`).
+* The database, the API JSON and query parameters, Go, TypeScript and the screens use the
+  same name for the same thing.
+* A list of role keys is `access_role` (JSONB array), as in `kb.page_config` and `kb.doc_groups`.
+
 # Frontend production builds
 
 From `web/`, install with `bun install --frozen-lockfile` and build with `bun run build`.

@@ -21,11 +21,11 @@ func TestCreateDeterministicReviewScopeSelectsAndPersistsFrozenSelection(t *test
 	defer func() { ApiTypes.ProjectDBHandle = old }()
 	now := time.Now()
 
-	// 1. Knowledge-store derivation from kb.inputs.ks_store_id (never client
+	// 1. Knowledge-store derivation from kb.inputs.home_knowledge_store_id (never client
 	//    input).
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT ks_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT home_knowledge_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"ks_store_id"}).AddRow(int64(9)))
+		WillReturnRows(sqlmock.NewRows([]string{"home_knowledge_store_id"}).AddRow(int64(9)))
 	// 2. Pinned released-profile load: the active release pin + the profiles
 	//    visible through it. The released profile has a trivial (empty)
 	//    applicability predicate, so it applies to every subject.

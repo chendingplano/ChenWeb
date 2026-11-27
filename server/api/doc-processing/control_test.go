@@ -1287,13 +1287,13 @@ func TestResolveProductionPlanFactsBuildsFactsFromCurrentInputRecord(t *testing.
 	store := &fakeDocProcessingCommandStore{
 		records: map[int64]DocMetadataInputRecord{
 			7: {
-				ID:             7,
-				KSStoreID:      42,
-				ParserName:     "mineru",
-				Title:          "Ventilator display module",
-				InputDocType:   "pdf",
-				SourceLanguage: "en",
-				DocumentNumber: "YY 9706.252-2021",
+				ID:                   7,
+				HomeKnowledgeStoreID: 42,
+				ParserName:           "mineru",
+				Title:                "Ventilator display module",
+				InputDocType:         "pdf",
+				SourceLanguage:       "en",
+				DocumentNumber:       "YY 9706.252-2021",
 			},
 		},
 	}
@@ -1460,7 +1460,7 @@ func TestPersistDocFacetsUpsertsRoutingFacetsFromPlanFacts(t *testing.T) {
 	if len(facetStore.upserted) != 1 {
 		t.Fatalf("expected 1 upsert, got %d", len(facetStore.upserted))
 	}
-	want := DocFacetRecord{RecordID: 91, KSStoreID: 42, KnowledgeStoreBinding: "bound", InputDocType: "pdf", SourceLanguage: "en", HasDocumentNumber: true}
+	want := DocFacetRecord{RecordID: 91, KnowledgeStoreID: 42, KnowledgeStoreBinding: "bound", InputDocType: "pdf", SourceLanguage: "en", HasDocumentNumber: true}
 	if facetStore.upserted[0] != want {
 		t.Fatalf("got=%#v want=%#v", facetStore.upserted[0], want)
 	}
@@ -1625,7 +1625,10 @@ func TestTwoPhase_PhaseBOverlaps(t *testing.T) {
 		},
 	}
 	done := make(chan struct{})
-	go func() { svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1"}`)); close(done) }()
+	go func() {
+		svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1"}`))
+		close(done)
+	}()
 	<-started
 	<-started // both must start before either is released → proves overlap
 	close(release)

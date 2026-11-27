@@ -18,11 +18,11 @@
 	let {
 		categoryPath,
 		darkMode = true,
-		ksStoreId = null
+		knowledgeStoreId = null
 	}: {
 		categoryPath: string;
 		darkMode?: boolean;
-		ksStoreId?: number | null;
+		knowledgeStoreId?: number | null;
 	} = $props();
 
 	// ---- Theming ----
@@ -118,13 +118,13 @@
 					page: t.page
 				}));
 			} else if (key === 'metrics') {
-				const r = await getMetricCategory(categoryPath, ksStoreId);
+				const r = await getMetricCategory(categoryPath, knowledgeStoreId);
 				items = r.items;
 			} else if (key === 'scenes') {
-				const r = await getSceneCategory(categoryPath, ksStoreId);
+				const r = await getSceneCategory(categoryPath, knowledgeStoreId);
 				items = r.items;
 			} else if (key === 'provisions') {
-				const r = await getProvisionCategory(categoryPath, ksStoreId);
+				const r = await getProvisionCategory(categoryPath, knowledgeStoreId);
 				items = r.topics.map((t) => ({
 					id: t.id,
 					label: truncateLabel(t.topicText ?? String(t.id)),
@@ -132,7 +132,7 @@
 					page: t.page
 				}));
 			} else if (key === 'products') {
-				const r = await getProductCategory(categoryPath, ksStoreId);
+				const r = await getProductCategory(categoryPath, knowledgeStoreId);
 				items = r.items;
 			}
 

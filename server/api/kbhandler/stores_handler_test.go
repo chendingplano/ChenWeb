@@ -14,12 +14,6 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-func expectResolveKnowledgeStoreTable(mock sqlmock.Sqlmock) {
-	mock.ExpectQuery(`SELECT\s+to_regclass\(\$1\)::text AS singular,\s+to_regclass\(\$2\)::text AS plural`).
-		WithArgs("kb.knowledge_store", "kb.knowledge_stores").
-		WillReturnRows(sqlmock.NewRows([]string{"singular", "plural"}).AddRow("kb.knowledge_store", nil))
-}
-
 func newKnowledgeStoreContext(t *testing.T, method, target string, body string) (echo.Context, *httptest.ResponseRecorder) {
 	t.Helper()
 	e := echo.New()
@@ -54,18 +48,17 @@ func TestListKnowledgeStoresSuccess(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	expectResolveKnowledgeStoreTable(mock)
 	query := regexp.QuoteMeta(`
 SELECT
-    id, tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode,
-    ks_sources, status, notes, error_msg, public_info, private_info,
+    id, tenant_id, store_type, name, description, sync_mode,
+    sources, status, notes, error_msg, public_info, private_info,
     create_time, modify_time
-FROM kb.knowledge_store
+FROM kb.knowledge_stores
 ORDER BY modify_time DESC, id DESC
 `)
 	rows := sqlmock.NewRows([]string{
-		"id", "tenant_id", "ks_type", "ks_name", "ks_desc", "ks_sync_mode",
-		"ks_sources", "status", "notes", "error_msg", "public_info", "private_info",
+		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
+		"sources", "status", "notes", "error_msg", "public_info", "private_info",
 		"create_time", "modify_time",
 	}).AddRow(
 		int64(7), "tenant-a", "reference", "Standards Store", "Core standards", "manual",
@@ -89,11 +82,11 @@ ORDER BY modify_time DESC, id DESC
 	if !payload.Status || len(payload.Results) != 1 {
 		t.Fatalf("unexpected payload: %+v", payload)
 	}
-	if payload.Results[0].KSName != "Standards Store" {
+	if payload.Results[0].Name != "Standards Store" {
 		t.Fatalf("expected store name, got %+v", payload.Results[0])
 	}
-	if len(payload.Results[0].KSSources) != 2 || payload.Results[0].KSSources[0] != "docs" {
-		t.Fatalf("expected sources, got %+v", payload.Results[0].KSSources)
+	if len(payload.Results[0].Sources) != 2 || payload.Results[0].Sources[0] != "docs" {
+		t.Fatalf("expected sources, got %+v", payload.Results[0].Sources)
 	}
 
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -112,10 +105,9 @@ func TestCreateKnowledgeStoreSuccess(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	expectResolveKnowledgeStoreTable(mock)
 	insertQuery := regexp.QuoteMeta(`
-INSERT INTO kb.knowledge_store (
-    tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode, ks_sources, status, notes, public_info, private_info
+INSERT INTO kb.knowledge_stores (
+    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
@@ -127,15 +119,15 @@ RETURNING id
 
 	selectQuery := regexp.QuoteMeta(`
 SELECT
-    id, tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode,
-    ks_sources, status, notes, error_msg, public_info, private_info,
+    id, tenant_id, store_type, name, description, sync_mode,
+    sources, status, notes, error_msg, public_info, private_info,
     create_time, modify_time
-FROM kb.knowledge_store
+FROM kb.knowledge_stores
 WHERE id = $1
 `)
 	rows := sqlmock.NewRows([]string{
-		"id", "tenant_id", "ks_type", "ks_name", "ks_desc", "ks_sync_mode",
-		"ks_sources", "status", "notes", "error_msg", "public_info", "private_info",
+		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
+		"sources", "status", "notes", "error_msg", "public_info", "private_info",
 		"create_time", "modify_time",
 	}).AddRow(
 		int64(7), "tenant-a", "reference", "Standards Store", "Core standards", "manual",
@@ -146,11 +138,11 @@ WHERE id = $1
 
 	c, rec := newKnowledgeStoreContext(t, http.MethodPost, "/api/v1/kb/stores", `{
 		"tenant_id":"tenant-a",
-		"ks_type":"reference",
-		"ks_name":"Standards Store",
-		"ks_desc":"Core standards",
-		"ks_sync_mode":"manual",
-		"ks_sources":["docs","specs"],
+		"store_type":"reference",
+		"name":"Standards Store",
+		"description":"Core standards",
+		"sync_mode":"manual",
+		"sources":["docs","specs"],
 		"status":"active",
 		"notes":"notes",
 		"public_info":{"visibility":"team"},
@@ -187,10 +179,9 @@ func TestCreateKnowledgeStoreDefaultsTenantIDToNull(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	expectResolveKnowledgeStoreTable(mock)
 	insertQuery := regexp.QuoteMeta(`
-INSERT INTO kb.knowledge_store (
-    tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode, ks_sources, status, notes, public_info, private_info
+INSERT INTO kb.knowledge_stores (
+    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
@@ -202,15 +193,15 @@ RETURNING id
 
 	selectQuery := regexp.QuoteMeta(`
 SELECT
-    id, tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode,
-    ks_sources, status, notes, error_msg, public_info, private_info,
+    id, tenant_id, store_type, name, description, sync_mode,
+    sources, status, notes, error_msg, public_info, private_info,
     create_time, modify_time
-FROM kb.knowledge_store
+FROM kb.knowledge_stores
 WHERE id = $1
 `)
 	rows := sqlmock.NewRows([]string{
-		"id", "tenant_id", "ks_type", "ks_name", "ks_desc", "ks_sync_mode",
-		"ks_sources", "status", "notes", "error_msg", "public_info", "private_info",
+		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
+		"sources", "status", "notes", "error_msg", "public_info", "private_info",
 		"create_time", "modify_time",
 	}).AddRow(
 		int64(8), nil, nil, "Default Tenant Store", nil, "manual",
@@ -220,7 +211,7 @@ WHERE id = $1
 	mock.ExpectQuery(selectQuery).WithArgs(int64(8)).WillReturnRows(rows)
 
 	c, rec := newKnowledgeStoreContext(t, http.MethodPost, "/api/v1/kb/stores", `{
-		"ks_name":"Default Tenant Store"
+		"name":"Default Tenant Store"
 	}`)
 	if err := CreateKnowledgeStore(c); err != nil {
 		t.Fatalf("CreateKnowledgeStore returned error: %v", err)
@@ -245,23 +236,22 @@ func TestUpdateKnowledgeStoreSuccess(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	expectResolveKnowledgeStoreTable(mock)
-	updateQuery := regexp.QuoteMeta("UPDATE kb.knowledge_store SET modify_time = NOW(), ks_desc = $1, ks_sources = $2, status = $3 WHERE id = $4")
+	updateQuery := regexp.QuoteMeta("UPDATE kb.knowledge_stores SET modify_time = NOW(), description = $1, sources = $2, status = $3 WHERE id = $4")
 	mock.ExpectExec(updateQuery).
 		WithArgs("Updated description", sqlmock.AnyArg(), "suspended", int64(7)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	selectQuery := regexp.QuoteMeta(`
 SELECT
-    id, tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode,
-    ks_sources, status, notes, error_msg, public_info, private_info,
+    id, tenant_id, store_type, name, description, sync_mode,
+    sources, status, notes, error_msg, public_info, private_info,
     create_time, modify_time
-FROM kb.knowledge_store
+FROM kb.knowledge_stores
 WHERE id = $1
 `)
 	rows := sqlmock.NewRows([]string{
-		"id", "tenant_id", "ks_type", "ks_name", "ks_desc", "ks_sync_mode",
-		"ks_sources", "status", "notes", "error_msg", "public_info", "private_info",
+		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
+		"sources", "status", "notes", "error_msg", "public_info", "private_info",
 		"create_time", "modify_time",
 	}).AddRow(
 		int64(7), "tenant-a", "reference", "Standards Store", "Updated description", "manual",
@@ -271,8 +261,8 @@ WHERE id = $1
 	mock.ExpectQuery(selectQuery).WithArgs(int64(7)).WillReturnRows(rows)
 
 	c, rec := newKnowledgeStoreIDContext(t, http.MethodPut, "7", `{
-		"ks_desc":"Updated description",
-		"ks_sources":["docs","specs","archive"],
+		"description":"Updated description",
+		"sources":["docs","specs","archive"],
 		"status":"suspended"
 	}`)
 	if err := UpdateKnowledgeStore(c); err != nil {
@@ -298,8 +288,7 @@ func TestDeleteKnowledgeStoreNotFound(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	expectResolveKnowledgeStoreTable(mock)
-	deleteQuery := regexp.QuoteMeta("DELETE FROM kb.knowledge_store WHERE id = $1")
+	deleteQuery := regexp.QuoteMeta("DELETE FROM kb.knowledge_stores WHERE id = $1")
 	mock.ExpectExec(deleteQuery).
 		WithArgs(int64(999)).
 		WillReturnResult(sqlmock.NewResult(0, 0))

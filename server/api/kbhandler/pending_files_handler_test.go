@@ -74,7 +74,7 @@ func TestClaimOnePendingFile_InsertsRowAndRenames(t *testing.T) {
 	mock.ExpectBegin()
 	mock.ExpectQuery(`INSERT INTO kb\.inputs`).
 		WithArgs(
-			"tenant-alpha", int64(7), nil, "auto", "pdf", nil, nil, nil, nil, nil, nil, nil,
+			"tenant-alpha", int64(7), nil, "auto", "pdf", nil, nil, nil, nil, nil, nil,
 			"opendata", "report.pdf", finalPath, sqlmock.AnyArg(),
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(99)))
@@ -86,14 +86,14 @@ func TestClaimOnePendingFile_InsertsRowAndRenames(t *testing.T) {
 	}
 
 	id, err := claimOnePendingFile(db, "kb.inputs", uploadedInputInsert{
-		UserID:         "tenant-alpha",
-		KSStoreID:      7,
-		Type:           "pdf",
-		ProcessingMode: "auto",
-		ParserName:     "opendata",
-		StagingName:    "report.pdf",
-		StagingAbsPath: finalPath,
-		MD5:            &md5Hex,
+		UserID:               "tenant-alpha",
+		HomeKnowledgeStoreID: 7,
+		Type:                 "pdf",
+		ProcessingMode:       "auto",
+		ParserName:           "opendata",
+		StagingName:          "report.pdf",
+		StagingAbsPath:       finalPath,
+		MD5:                  &md5Hex,
 	}, pendingPath, finalPath)
 	if err != nil {
 		t.Fatalf("claimOnePendingFile: %v", err)
@@ -131,14 +131,14 @@ func TestClaimOnePendingFile_RollsBackWhenFileAlreadyGone(t *testing.T) {
 
 	md5Hex := "deadbeef"
 	_, err = claimOnePendingFile(db, "kb.inputs", uploadedInputInsert{
-		UserID:         "tenant-alpha",
-		KSStoreID:      7,
-		Type:           "pdf",
-		ProcessingMode: "auto",
-		ParserName:     "opendata",
-		StagingName:    "report.pdf",
-		StagingAbsPath: finalPath,
-		MD5:            &md5Hex,
+		UserID:               "tenant-alpha",
+		HomeKnowledgeStoreID: 7,
+		Type:                 "pdf",
+		ProcessingMode:       "auto",
+		ParserName:           "opendata",
+		StagingName:          "report.pdf",
+		StagingAbsPath:       finalPath,
+		MD5:                  &md5Hex,
 	}, pendingPath, finalPath)
 	if err == nil {
 		t.Fatalf("expected error when pending file is already gone")

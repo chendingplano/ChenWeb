@@ -125,14 +125,14 @@
 	}
 
 	function sourceSummary(store: KnowledgeStoreRecord): string {
-		const count = normalizeSources(store.ks_sources).length;
+		const count = normalizeSources(store.sources).length;
 		if (count === 0) return m.knowledge_store_no_sources_configured();
 		if (count === 1) return m.knowledge_store_1_source_configured();
 		return m.knowledge_store_sources_configured({ count });
 	}
 
 	function sourcePreview(store: KnowledgeStoreRecord): string[] {
-		return normalizeSources(store.ks_sources).slice(0, 3);
+		return normalizeSources(store.sources).slice(0, 3);
 	}
 
 	function statusLabel(store: KnowledgeStoreRecord): string {
@@ -140,7 +140,7 @@
 	}
 
 	function syncModeLabel(store: KnowledgeStoreRecord): string {
-		return store.ks_sync_mode?.trim() || 'manual';
+		return store.sync_mode?.trim() || 'manual';
 	}
 
 	function openCreateDialog() {
@@ -161,13 +161,13 @@
 		dialogMode = 'edit';
 		dialogError = '';
 		editingStore = store;
-		formName = store.ks_name ?? '';
+		formName = store.name ?? '';
 		formTenantId = store.tenant_id ?? '';
-		formType = store.ks_type ?? '';
-		formDescription = store.ks_desc ?? '';
-		formSyncMode = (store.ks_sync_mode === 'auto' ? 'auto' : 'manual') as 'auto' | 'manual';
+		formType = store.store_type ?? '';
+		formDescription = store.description ?? '';
+		formSyncMode = (store.sync_mode === 'auto' ? 'auto' : 'manual') as 'auto' | 'manual';
 		formStatus = (store.status as 'active' | 'suspended' | 'inactive') || 'active';
-		formSources = normalizeSources(store.ks_sources).join('\n');
+		formSources = normalizeSources(store.sources).join('\n');
 		formNotes = store.notes ?? '';
 	}
 
@@ -222,12 +222,12 @@
 
 	function buildPayload(): CreateKnowledgeStorePayload | UpdateKnowledgeStorePayload {
 		return {
-			ks_name: formName.trim(),
+			name: formName.trim(),
 			tenant_id: formTenantId.trim() || null,
-			ks_type: formType.trim() || null,
-			ks_desc: formDescription.trim() || null,
-			ks_sync_mode: formSyncMode,
-			ks_sources: parseSources(formSources),
+			store_type: formType.trim() || null,
+			description: formDescription.trim() || null,
+			sync_mode: formSyncMode,
+			sources: parseSources(formSources),
 			status: formStatus,
 			notes: formNotes.trim() || null
 		};
@@ -364,12 +364,12 @@
 					<div class="active-banner-label">{m.knowledge_store_active_knowledge_store()}</div>
 					<div class="active-banner-title">
 						{knowledgeStoreState.activeStore
-							? knowledgeStoreState.activeStore.ks_name
+							? knowledgeStoreState.activeStore.name
 							: m.knowledge_store_nothing_selected()}
 					</div>
 					<div class="active-banner-text">
 						{#if knowledgeStoreState.activeStore}
-							<span class="mono">{knowledgeStoreState.activeStore.ks_name}</span>
+							<span class="mono">{knowledgeStoreState.activeStore.name}</span>
 							{m.knowledge_store_is_currently_selected_most_sections()}
 							<span class="mono">{m.knowledge_store_home3_knowledge()}</span>
 							{m.knowledge_store_should_assume_this_store()}
@@ -446,9 +446,9 @@
 					<div class="store-card-head">
 						<div>
 							<div class="store-type">
-								{store.ks_type || m.knowledge_store_unclassified_store()}
+								{store.store_type || m.knowledge_store_unclassified_store()}
 							</div>
-							<h3>{store.ks_name}</h3>
+							<h3>{store.name}</h3>
 						</div>
 						{#if knowledgeStoreState.activeStoreId === store.id}
 							<span class="active-pill">{m.knowledge_store_selected()}</span>
@@ -456,7 +456,7 @@
 					</div>
 
 					<p class="store-description">
-						{store.ks_desc?.trim() || m.knowledge_store_no_description_yet_use_modify()}
+						{store.description?.trim() || m.knowledge_store_no_description_yet_use_modify()}
 					</p>
 
 					<div class="badge-row">
@@ -545,7 +545,7 @@
 				{#if dialogMode === 'delete'}
 					<div class="dialog-header">
 						<div class="dialog-eyebrow">{m.knowledge_store_delete_knowledge_store()}</div>
-						<h3>{m.knowledge_store_remove()} <span class="mono">{editingStore?.ks_name}</span>?</h3>
+						<h3>{m.knowledge_store_remove()} <span class="mono">{editingStore?.name}</span>?</h3>
 						<p>
 							{#if editingStore && knowledgeStoreState.activeStoreId === editingStore.id}
 								{m.knowledge_store_this_store_is_currently_active()}
@@ -631,7 +631,7 @@
 						<h3>
 							{dialogMode === 'create'
 								? m.knowledge_store_add_a_new_knowledge_store()
-								: m.knowledge_store_edit({ ks_name: editingStore?.ks_name ?? '' })}
+								: m.knowledge_store_edit({ name: editingStore?.name ?? '' })}
 						</h3>
 						<p>
 							{m.knowledge_store_describe_what_this_store_contains()}

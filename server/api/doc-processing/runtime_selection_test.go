@@ -911,13 +911,13 @@ func TestBuildProductionProcessorPlanFromFactsPlanOnlyModeNeverExcludes(t *testi
 
 func TestBuildProductionPlanFactsFromInputRecordCapturesDeterministicStoreFacts(t *testing.T) {
 	rec := DocMetadataInputRecord{
-		ID:             91,
-		ParserName:     "benchmark",
-		Title:          "Ventilator display module",
-		KSStoreID:      42,
-		InputDocType:   "pdf",
-		SourceLanguage: "en",
-		DocumentNumber: "YY 9706.252-2021",
+		ID:                   91,
+		ParserName:           "benchmark",
+		Title:                "Ventilator display module",
+		HomeKnowledgeStoreID: 42,
+		InputDocType:         "pdf",
+		SourceLanguage:       "en",
+		DocumentNumber:       "YY 9706.252-2021",
 	}
 
 	got := BuildProductionPlanFactsFromInputRecord([]string{"generate_topics", "extract_provisions"}, rec)
@@ -943,10 +943,10 @@ func TestBuildProductionPlanFactsFromInputRecordCapturesDeterministicStoreFacts(
 
 func TestBuildProductionRoutingFacetsFromInputRecordNormalizesDeterministicVocabulary(t *testing.T) {
 	rec := DocMetadataInputRecord{
-		KSStoreID:      42,
-		InputDocType:   " PDF ",
-		SourceLanguage: " EN ",
-		DocumentNumber: "YY 9706.252-2021",
+		HomeKnowledgeStoreID: 42,
+		InputDocType:         " PDF ",
+		SourceLanguage:       " EN ",
+		DocumentNumber:       "YY 9706.252-2021",
 	}
 
 	got := BuildProductionRoutingFacetsFromInputRecord(rec)

@@ -37,7 +37,7 @@ type PipelineBinding struct {
 	PipelineName string
 	Predicate    semrules.Document
 	// KnowledgeStoreID is the store this binding is scoped to (kb.
-	// pipeline_bindings.ks_store_id); zero means system-scoped (no store
+	// pipeline_bindings.knowledge_store_id); zero means system-scoped (no store
 	// restriction). Used to select the correct store_default row for the
 	// record's own knowledge store rather than the first store_default row
 	// encountered (P5 review 2026080302 finding P5-18).
@@ -115,11 +115,11 @@ SELECT b.id, COALESCE(b.name, ''), b.priority, b.binding_kind,
        CASE
          WHEN b.input_record_id IS NOT NULL THEN 'document'
          WHEN NULLIF(b.user_id, '') IS NOT NULL THEN 'user'
-         WHEN b.ks_store_id IS NOT NULL THEN 'knowledge_store'
+         WHEN b.knowledge_store_id IS NOT NULL THEN 'knowledge_store'
          WHEN NULLIF(b.tenant_id, '') IS NOT NULL AND b.tenant_id <> '-' THEN 'tenant'
          ELSE 'system'
        END AS binding_scope,
-       b.ks_store_id
+       b.knowledge_store_id
 FROM kb.pipeline_bindings b
 LEFT JOIN kb.pipelines p ON p.id = b.pipeline_id
 WHERE b.active
@@ -127,7 +127,7 @@ ORDER BY b.priority DESC,
          CASE
            WHEN b.input_record_id IS NOT NULL THEN 4
            WHEN NULLIF(b.user_id, '') IS NOT NULL THEN 3
-           WHEN b.ks_store_id IS NOT NULL THEN 2
+           WHEN b.knowledge_store_id IS NOT NULL THEN 2
            WHEN NULLIF(b.tenant_id, '') IS NOT NULL AND b.tenant_id <> '-' THEN 1
            ELSE 0
          END DESC,

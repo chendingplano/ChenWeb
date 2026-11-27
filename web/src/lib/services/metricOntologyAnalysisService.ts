@@ -29,9 +29,9 @@ export type MetricOntologyDashboard = {
 	recent_occurrences: Array<{ id: string; document: string; metric: string; value: string; definition: string; status: string; updated: string }>;
 };
 
-export async function getMetricOntologyAnalysis(ksStoreId?: number | null): Promise<MetricOntologyDashboard> {
+export async function getMetricOntologyAnalysis(knowledgeStoreId?: number | null): Promise<MetricOntologyDashboard> {
 	const query = new URLSearchParams();
-	if (ksStoreId != null) query.set('ks_store_id', String(ksStoreId));
+	if (knowledgeStoreId != null) query.set('knowledge_store_id', String(knowledgeStoreId));
 	const response = await fetch(`${BASE}${query.size ? `?${query}` : ''}`, {
 		method: 'GET',
 		credentials: 'same-origin'

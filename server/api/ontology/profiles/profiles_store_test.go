@@ -239,9 +239,9 @@ func TestProfileStoreDeriveKnowledgeStoreSingleStore(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT ks_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT home_knowledge_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"ks_store_id"}).AddRow(int64(9)).AddRow(int64(9)))
+		WillReturnRows(sqlmock.NewRows([]string{"home_knowledge_store_id"}).AddRow(int64(9)).AddRow(int64(9)))
 
 	got, err := (ProfileStore{DB: db}).DeriveKnowledgeStore(context.Background(), []int64{101, 102})
 	if err != nil {
@@ -264,9 +264,9 @@ func TestProfileStoreDeriveKnowledgeStoreDeduplicatesDocumentIDs(t *testing.T) {
 
 	// PostgreSQL returns one row per id, so a duplicated document id must not
 	// be miscounted as an unresolvable document.
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT ks_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT home_knowledge_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"ks_store_id"}).AddRow(int64(9)))
+		WillReturnRows(sqlmock.NewRows([]string{"home_knowledge_store_id"}).AddRow(int64(9)))
 
 	got, err := (ProfileStore{DB: db}).DeriveKnowledgeStore(context.Background(), []int64{101, 101})
 	if err != nil {
@@ -287,9 +287,9 @@ func TestProfileStoreDeriveKnowledgeStoreRejectsMixedStores(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT ks_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT home_knowledge_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"ks_store_id"}).AddRow(int64(9)).AddRow(int64(11)))
+		WillReturnRows(sqlmock.NewRows([]string{"home_knowledge_store_id"}).AddRow(int64(9)).AddRow(int64(11)))
 
 	_, err = (ProfileStore{DB: db}).DeriveKnowledgeStore(context.Background(), []int64{101, 102})
 	if err == nil || !strings.Contains(err.Error(), "multiple knowledge stores") {
@@ -309,9 +309,9 @@ func TestProfileStoreDeriveKnowledgeStoreRejectsUnresolvableDocuments(t *testing
 
 	// Only one of the two documents resolves; the selection cannot derive a
 	// complete single knowledge store from the request.
-	mock.ExpectQuery(regexp.QuoteMeta("SELECT ks_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT home_knowledge_store_id FROM kb.inputs WHERE id = ANY($1::bigint[])")).
 		WithArgs(sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"ks_store_id"}).AddRow(int64(9)))
+		WillReturnRows(sqlmock.NewRows([]string{"home_knowledge_store_id"}).AddRow(int64(9)))
 
 	_, err = (ProfileStore{DB: db}).DeriveKnowledgeStore(context.Background(), []int64{101, 102})
 	if err == nil || !strings.Contains(err.Error(), "do not resolve") {

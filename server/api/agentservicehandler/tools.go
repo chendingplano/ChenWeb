@@ -258,11 +258,11 @@ func (a ActiveKnowledgeAccessChecker) CheckKnowledgeAccess(ctx context.Context, 
 	var allowed bool
 	err := a.DB.QueryRowContext(ctx, `SELECT EXISTS (
 SELECT 1 FROM kb.agentic_knowledge_grants g
-JOIN kb.knowledge_store ks ON ks.id=g.knowledge_store_id
-LEFT JOIN kb.inputs i ON i.ks_store_id=ks.id AND ($3='' OR i.id::text=$3)
+JOIN kb.knowledge_stores ks ON ks.id=g.knowledge_store_id
+LEFT JOIN kb.inputs i ON i.home_knowledge_store_id=ks.id AND ($3='' OR i.id::text=$3)
 WHERE g.user_id=$1 AND ks.id::text=$2 AND ks.status='active'
   AND g.active AND (g.expires_at IS NULL OR g.expires_at > now())
-  AND ks.ks_name=ANY($5)
+  AND ks.name=ANY($5)
   AND (($3='' AND g.document_id IS NULL) OR
        ($3<>'' AND i.id IS NOT NULL AND (g.document_id IS NULL OR g.document_id=i.id)))
   AND ($4='' OR i.type=$4))`, req.UserID, req.KnowledgeStoreID, req.DocumentID, req.DocumentGroup, pq.Array(req.AllowedKnowledgeStoreNames)).Scan(&allowed)
@@ -354,7 +354,7 @@ SELECT ks.id::text, COALESCE(i.type, ''), i.id::text, sa.artifact_id,
 	       LEFT(COALESCE(sa.semantic_payload::text, '{}'), 16000)
 FROM kb.search_artifacts sa
 JOIN kb.inputs i ON i.id = sa.input_record_id
-JOIN kb.knowledge_store ks ON ks.id = i.ks_store_id`
+JOIN kb.knowledge_stores ks ON ks.id = i.home_knowledge_store_id`
 
 func (b *SQLKnowledgeToolBackend) search(ctx context.Context, in ToolInput) (ToolOutput, error) {
 	hits, err := kbhandler.SearchAgentKnowledge(ctx, b.DB, in.Query, in.KnowledgeStoreID, in.DocumentGroup, in.DocumentID, in.ArtifactType, in.Limit)
@@ -399,7 +399,7 @@ func (b *SQLKnowledgeToolBackend) related(ctx context.Context, in ToolInput) (To
 JOIN kb.search_artifacts anchor ON anchor.artifact_id=$4 AND ($5='' OR anchor.artifact_type=$5)
 JOIN kb.inputs anchor_input ON anchor_input.id=anchor.input_record_id
 WHERE ks.status='active' AND ks.id::text=$1 AND ($2='' OR i.id::text=$2)
-  AND anchor_input.ks_store_id=ks.id AND ($2='' OR anchor_input.id::text=$2)
+  AND anchor_input.home_knowledge_store_id=ks.id AND ($2='' OR anchor_input.id::text=$2)
   AND ($3='' OR (i.type=$3 AND anchor_input.type=$3))
   AND NOT (sa.artifact_id=anchor.artifact_id AND sa.artifact_type=anchor.artifact_type)
   AND (sa.input_record_id=anchor.input_record_id OR sa.keywords && anchor.keywords)
@@ -454,7 +454,7 @@ COALESCE(i.title, ''), COALESCE(i.doc_no, ''), COALESCE(i.source, ''), i.modify_
 COALESCE(NULLIF(i.md5, ''), 'input:' || i.id::text || ':' || EXTRACT(EPOCH FROM i.modify_time)::bigint::text),
 COALESCE(i.file_name, ''), COALESCE(i.publish_date::text, ''), LEFT(COALESCE(i.status::text, '[]'), 4000),
 (SELECT COUNT(*) FROM kb.search_artifacts sa WHERE sa.input_record_id=i.id)
-FROM kb.inputs i JOIN kb.knowledge_store ks ON ks.id=i.ks_store_id
+FROM kb.inputs i JOIN kb.knowledge_stores ks ON ks.id=i.home_knowledge_store_id
 WHERE ks.status='active' AND ks.id::text=$1 AND i.id::text=$2 AND ($3='' OR i.type=$3)`,
 		in.KnowledgeStoreID, in.DocumentID, in.DocumentGroup).Scan(&item.KnowledgeStoreID, &item.DocumentGroup, &item.DocumentID, &title, &docNo, &source, &item.SourceVersion, &item.SourceFingerprint, &filename, &publishDate, &processingStatus, &artifactCount)
 	if err != nil {
@@ -471,7 +471,7 @@ func (b *SQLKnowledgeToolBackend) readPassages(ctx context.Context, in ToolInput
 	var resultFile, title, group, store, document, version, fingerprint string
 	err := b.DB.QueryRowContext(ctx, `SELECT i.result_filename, COALESCE(i.title,''), COALESCE(i.type,''), ks.id::text, i.id::text,
 i.modify_time::text, COALESCE(NULLIF(i.md5, ''), 'input:' || i.id::text || ':' || EXTRACT(EPOCH FROM i.modify_time)::bigint::text)
-FROM kb.inputs i JOIN kb.knowledge_store ks ON ks.id=i.ks_store_id
+FROM kb.inputs i JOIN kb.knowledge_stores ks ON ks.id=i.home_knowledge_store_id
 WHERE ks.status='active' AND ks.id::text=$1 AND i.id::text=$2 AND ($3='' OR i.type=$3)`,
 		in.KnowledgeStoreID, in.DocumentID, in.DocumentGroup).Scan(&resultFile, &title, &group, &store, &document, &version, &fingerprint)
 	if err != nil {

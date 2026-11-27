@@ -911,21 +911,20 @@ func ingestZipChildren(
 }
 
 type inputStoreMetadata struct {
-	Provided  bool
-	UserID    sql.NullString
-	KSStoreID sql.NullInt64
-	KSDesc    sql.NullString
+	Provided             bool
+	UserID               sql.NullString
+	HomeKnowledgeStoreID sql.NullInt64
 }
 
 // loadInputStoreMetadata reads the metadata of an already-inserted kb.inputs
-// row, so a zip archive's own record can pass its store identity and
-// description down to every child record it creates.
+// row, so a zip archive's own record can pass its owner and store down to
+// every child record it creates.
 func loadInputStoreMetadata(ctx context.Context, db *sql.DB, recordID int64) (inputStoreMetadata, error) {
 	var metadata inputStoreMetadata
 	if err := db.QueryRowContext(ctx,
-		`SELECT user_id, ks_store_id, ks_desc FROM kb.inputs WHERE id = $1`,
+		`SELECT user_id, home_knowledge_store_id FROM kb.inputs WHERE id = $1`,
 		recordID,
-	).Scan(&metadata.UserID, &metadata.KSStoreID, &metadata.KSDesc); err != nil {
+	).Scan(&metadata.UserID, &metadata.HomeKnowledgeStoreID); err != nil {
 		return inputStoreMetadata{}, err
 	}
 	metadata.Provided = true
@@ -1057,8 +1056,7 @@ INSERT INTO kb.inputs (
     status,
     md5,
     user_id,
-    ks_store_id,
-    ks_desc
+    home_knowledge_store_id
 ) VALUES (
     $1,
     $2,
@@ -1067,19 +1065,14 @@ INSERT INTO kb.inputs (
     $4::jsonb,
     $5,
     $6,
-    $7,
-    $8
+    $7
 )
 RETURNING id`
 		var storeIDArg any
-		if metadata.KSStoreID.Valid {
-			storeIDArg = metadata.KSStoreID.Int64
+		if metadata.HomeKnowledgeStoreID.Valid {
+			storeIDArg = metadata.HomeKnowledgeStoreID.Int64
 		}
-		var descArg any
-		if metadata.KSDesc.Valid {
-			descArg = metadata.KSDesc.String
-		}
-		args = append(args, storeIDArg, descArg)
+		args = append(args, storeIDArg)
 	}
 	var insertedID int64
 	if err := db.QueryRowContext(ctx, insertStmt, args...).Scan(&insertedID); err != nil {

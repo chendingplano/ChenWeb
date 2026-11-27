@@ -55,7 +55,7 @@ type SelectionSource interface {
 // supply selected_profiles: the selector derives the frozen selection from the
 // released profiles (spec 2026080102 section 6: "must not supply
 // selected_profiles"), and knowledge-store identity comes from
-// kb.inputs.ks_store_id, never client input.
+// kb.inputs.home_knowledge_store_id, never client input.
 type SelectionRequest struct {
 	ReviewScopeID       string
 	ReviewedDocumentIDs []int64
@@ -225,7 +225,7 @@ func (s Selector) Select(ctx context.Context, req SelectionRequest) (SelectionRe
 		return SelectionResult{}, errors.New("subject facts loader is required")
 	}
 
-	// Knowledge-store identity comes from kb.inputs.ks_store_id; mixed or
+	// Knowledge-store identity comes from kb.inputs.home_knowledge_store_id; mixed or
 	// unresolvable document sets are rejected by DeriveKnowledgeStore.
 	storeID, err := s.Source.DeriveKnowledgeStore(ctx, req.ReviewedDocumentIDs)
 	if err != nil {

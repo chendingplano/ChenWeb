@@ -25,7 +25,7 @@ export type DagBinding = {
 	id: number;
 	name?: string;
 	priority: number;
-	ks_store_id?: number;
+	knowledge_store_id?: number;
 	pipeline_id: number;
 	binding_kind: string;
 	predicate?: Record<string, unknown>;

@@ -21,7 +21,7 @@ type pipelineBindingRecord struct {
 	ID                int64           `json:"id"`
 	Name              string          `json:"name,omitempty"`
 	Priority          int             `json:"priority"`
-	KSStoreID         int64           `json:"ks_store_id,omitempty"`
+	KnowledgeStoreID  int64           `json:"knowledge_store_id,omitempty"`
 	PipelineID        int64           `json:"pipeline_id"`
 	PipelineName      string          `json:"pipeline_name"`
 	BindingKind       string          `json:"binding_kind"`
@@ -47,7 +47,7 @@ type pipelineBindingDetailResponse struct {
 }
 
 const pipelineBindingSelectColumns = `
-    b.id, COALESCE(b.name, ''), b.priority, COALESCE(b.ks_store_id, 0),
+    b.id, COALESCE(b.name, ''), b.priority, COALESCE(b.knowledge_store_id, 0),
     b.pipeline_id, p.name, b.binding_kind,
     COALESCE(b.predicate, '{}'::jsonb)::text, COALESCE(b.predicate_checksum, ''), b.active,
     COALESCE(b.tenant_id, '-'), COALESCE(b.user_id, ''), COALESCE(b.input_record_id, 0),
@@ -59,7 +59,7 @@ func scanPipelineBindingRecord(scan func(dest ...any) error) (pipelineBindingRec
 	var record pipelineBindingRecord
 	var predicateRaw string
 	if err := scan(
-		&record.ID, &record.Name, &record.Priority, &record.KSStoreID,
+		&record.ID, &record.Name, &record.Priority, &record.KnowledgeStoreID,
 		&record.PipelineID, &record.PipelineName, &record.BindingKind,
 		&predicateRaw, &record.PredicateChecksum, &record.Active,
 		&record.TenantID, &record.UserID, &record.InputRecordID,
@@ -80,7 +80,7 @@ func fetchPipelineBindingByID(db *sql.DB, id int64) (pipelineBindingRecord, erro
 }
 
 // ListPipelineBindings handles GET /api/v1/kb/pipeline-bindings, optionally
-// filtered by ?ks_store_id=N to look up the binding for one store.
+// filtered by ?knowledge_store_id=N to look up the binding for one store.
 func ListPipelineBindings(c echo.Context) error {
 	rc := EchoFactory.NewFromEcho(c, "CWB_KB_PB_001")
 	defer rc.Close()
@@ -89,13 +89,13 @@ func ListPipelineBindings(c echo.Context) error {
 	db := ApiTypes.ProjectDBHandle
 	query := "SELECT" + pipelineBindingSelectColumns
 	args := []any{}
-	if raw := strings.TrimSpace(c.QueryParam("ks_store_id")); raw != "" {
-		ksStoreID, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || ksStoreID <= 0 {
-			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid ks_store_id (CWB_KB_PB_002)"})
+	if raw := strings.TrimSpace(c.QueryParam("knowledge_store_id")); raw != "" {
+		knowledgeStoreID, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || knowledgeStoreID <= 0 {
+			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid knowledge_store_id (CWB_KB_PB_002)"})
 		}
-		query += "\nWHERE b.ks_store_id = $1"
-		args = append(args, ksStoreID)
+		query += "\nWHERE b.knowledge_store_id = $1"
+		args = append(args, knowledgeStoreID)
 	}
 	query += "\nORDER BY b.id"
 
@@ -124,7 +124,7 @@ func ListPipelineBindings(c echo.Context) error {
 }
 
 // CreatePipelineBinding handles POST /api/v1/kb/pipeline-bindings. A store
-// may have at most one binding (kb.pipeline_bindings.ks_store_id is
+// may have at most one binding (kb.pipeline_bindings.knowledge_store_id is
 // UNIQUE); creating a second binding for an already-bound store fails.
 func CreatePipelineBinding(c echo.Context) error {
 	rc := EchoFactory.NewFromEcho(c, "CWB_KB_PB_100")
@@ -134,7 +134,7 @@ func CreatePipelineBinding(c echo.Context) error {
 	var payload struct {
 		Name              string          `json:"name"`
 		Priority          *int            `json:"priority"`
-		KSStoreID         *int64          `json:"ks_store_id"`
+		KnowledgeStoreID  *int64          `json:"knowledge_store_id"`
 		PipelineID        *int64          `json:"pipeline_id"`
 		BindingKind       string          `json:"binding_kind"`
 		Predicate         json.RawMessage `json:"predicate"`
@@ -162,15 +162,15 @@ func CreatePipelineBinding(c echo.Context) error {
 	if bindingKind == "" {
 		bindingKind = "store_default"
 	}
-	if bindingKind == "store_default" && (payload.KSStoreID == nil || *payload.KSStoreID <= 0) {
-		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "ks_store_id is required (CWB_KB_PB_102)"})
+	if bindingKind == "store_default" && (payload.KnowledgeStoreID == nil || *payload.KnowledgeStoreID <= 0) {
+		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "knowledge_store_id is required (CWB_KB_PB_102)"})
 	}
 	if bindingKind == "conditional" && len(payload.Predicate) == 0 {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "predicate is required (CWB_KB_PB_111)"})
 	}
-	var ksStoreID any
-	if payload.KSStoreID != nil && *payload.KSStoreID > 0 {
-		ksStoreID = *payload.KSStoreID
+	var knowledgeStoreID any
+	if payload.KnowledgeStoreID != nil && *payload.KnowledgeStoreID > 0 {
+		knowledgeStoreID = *payload.KnowledgeStoreID
 	}
 	if payload.InputRecordID != nil && *payload.InputRecordID <= 0 {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid input_record_id (CWB_KB_PB_114)"})
@@ -208,8 +208,8 @@ func CreatePipelineBinding(c echo.Context) error {
 	db := ApiTypes.ProjectDBHandle
 	var id int64
 	if err := db.QueryRow(
-		"INSERT INTO kb.pipeline_bindings (name, priority, ks_store_id, pipeline_id, binding_kind, predicate, predicate_checksum, active, tenant_id, user_id, input_record_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) RETURNING id",
-		strings.TrimSpace(payload.Name), priority, ksStoreID, *payload.PipelineID, bindingKind, predicate, predicateChecksum, active, tenantID, userID, inputRecordID,
+		"INSERT INTO kb.pipeline_bindings (name, priority, knowledge_store_id, pipeline_id, binding_kind, predicate, predicate_checksum, active, tenant_id, user_id, input_record_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) RETURNING id",
+		strings.TrimSpace(payload.Name), priority, knowledgeStoreID, *payload.PipelineID, bindingKind, predicate, predicateChecksum, active, tenantID, userID, inputRecordID,
 	).Scan(&id); err != nil {
 		logger.Error("insert pipeline binding failed", "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to create pipeline binding (CWB_KB_PB_104)"})
@@ -307,7 +307,7 @@ func UpdatePipelineBinding(c echo.Context) error {
 				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid user_id (CWB_KB_PB_217)"})
 			}
 			addSet("user_id", "$%d", strings.TrimSpace(value))
-		case "ks_store_id", "input_record_id":
+		case "knowledge_store_id", "input_record_id":
 			var value *int64
 			if err := json.Unmarshal(raw, &value); err != nil || (value != nil && *value <= 0) {
 				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid %s (CWB_KB_PB_218)", field)})

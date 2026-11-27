@@ -108,7 +108,7 @@ func (r *Runner) Run(ctx context.Context) (returned error) {
 			return err
 		}
 		var active bool
-		if err := r.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kb.knowledge_store WHERE id=$1 AND status='active')`,
+		if err := r.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kb.knowledge_stores WHERE id=$1 AND status='active')`,
 			r.StoreID).Scan(&active); err != nil {
 			return err
 		}

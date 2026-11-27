@@ -36,9 +36,9 @@ func (a CurrentSourceAccessChecker) CheckSourceWithGroups(ctx context.Context, u
 	var allowed bool
 	err := a.DB.QueryRowContext(ctx, `SELECT EXISTS (
 SELECT 1 FROM kb.agentic_knowledge_grants g
-JOIN kb.knowledge_store ks ON ks.id=g.knowledge_store_id
-JOIN kb.inputs i ON i.ks_store_id=ks.id
-WHERE g.user_id=$1 AND ks.ks_name=ANY($2) AND i.id::text=$3
+JOIN kb.knowledge_stores ks ON ks.id=g.knowledge_store_id
+JOIN kb.inputs i ON i.home_knowledge_store_id=ks.id
+WHERE g.user_id=$1 AND ks.name=ANY($2) AND i.id::text=$3
   AND ks.status='active' AND g.active AND (g.expires_at IS NULL OR g.expires_at>now())
   AND (g.document_id IS NULL OR g.document_id=i.id)
   AND COALESCE(NULLIF(i.md5, ''), 'input:' || i.id::text || ':' || EXTRACT(EPOCH FROM i.modify_time)::bigint::text)=$4
@@ -61,9 +61,9 @@ func (a CurrentSourceAccessChecker) CheckDocumentAccess(ctx context.Context, use
 	var allowed bool
 	err := a.DB.QueryRowContext(ctx, `SELECT EXISTS (
 SELECT 1 FROM kb.agentic_knowledge_grants g
-JOIN kb.knowledge_store ks ON ks.id=g.knowledge_store_id
-JOIN kb.inputs i ON i.ks_store_id=ks.id
-WHERE g.user_id=$1 AND ks.ks_name=ANY($2) AND i.id::text=$3
+JOIN kb.knowledge_stores ks ON ks.id=g.knowledge_store_id
+JOIN kb.inputs i ON i.home_knowledge_store_id=ks.id
+WHERE g.user_id=$1 AND ks.name=ANY($2) AND i.id::text=$3
   AND ks.status='active' AND g.active AND (g.expires_at IS NULL OR g.expires_at>now())
   AND (g.document_id IS NULL OR g.document_id=i.id)
   AND (CARDINALITY($4::text[])=0 OR i.type=ANY($4))

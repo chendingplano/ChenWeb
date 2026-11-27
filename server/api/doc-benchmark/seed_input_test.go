@@ -21,7 +21,7 @@ func TestSeedInputStagesExactBytesAndBindsInInsertTransaction(t *testing.T) {
 	workspace, _ = filepath.EvalSymlinks(workspace)
 	body := []byte{0, 1, '\n', 0xff, 'x'}
 	mock.ExpectBegin()
-	const expectedSeedQuery = `INSERT INTO kb.inputs (user_id, ks_store_id, type, title, parser_name, staging_filename, result_filename, file_name, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING id`
+	const expectedSeedQuery = `INSERT INTO kb.inputs (user_id, home_knowledge_store_id, type, title, parser_name, staging_filename, result_filename, file_name, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING id`
 	stagingMetadata := filepath.Join(workspace, BenchmarkInputFilename)
 	linePath := filepath.Join(workspace, "benchmark-input_benchmark.txt")
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT input_record_id FROM kb.benchmark_workspaces WHERE execution_attempt_id=$1 FOR UPDATE`)).WithArgs("attempt").WillReturnRows(sqlmock.NewRows([]string{"input_record_id"}).AddRow(nil))
@@ -55,7 +55,7 @@ func TestSeedInputRollsBackInsertWhenBindingFails(t *testing.T) {
 	workspace, _ = filepath.EvalSymlinks(workspace)
 	mock.ExpectBegin()
 	mock.ExpectQuery(regexp.QuoteMeta(`SELECT input_record_id FROM kb.benchmark_workspaces WHERE execution_attempt_id=$1 FOR UPDATE`)).WithArgs("attempt").WillReturnRows(sqlmock.NewRows([]string{"input_record_id"}).AddRow(nil))
-	mock.ExpectQuery(`INSERT INTO kb\.inputs \(user_id, ks_store_id, type, title, parser_name, staging_filename, result_filename, file_name, status\) VALUES \(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$8,\$9::jsonb\) RETURNING id`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(91)))
+	mock.ExpectQuery(`INSERT INTO kb\.inputs \(user_id, home_knowledge_store_id, type, title, parser_name, staging_filename, result_filename, file_name, status\) VALUES \(\$1,\$2,\$3,\$4,\$5,\$6,\$7,\$8,\$9::jsonb\) RETURNING id`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(91)))
 	mock.ExpectExec("UPDATE kb\\.benchmark_workspaces").WillReturnError(errors.New("forced bind failure"))
 	mock.ExpectRollback()
 	_, err := SeedInput(context.Background(), db, SeedInputRequest{AttemptID: "attempt", Workspace: workspace, UserID: "tenant", StoreID: 44, Title: "case-a", ParserName: "benchmark", Case: DatasetCase{InputBytes: []byte("x")}})
@@ -88,7 +88,7 @@ func TestSeedInputRetryPreservesWinner(t *testing.T) {
 			_ = os.WriteFile(linePath, []byte("winner"), 0o600)
 			mock.ExpectBegin()
 			mock.ExpectQuery(`SELECT input_record_id FROM kb\.benchmark_workspaces`).WithArgs("attempt").WillReturnRows(sqlmock.NewRows([]string{"input_record_id"}).AddRow(int64(91)))
-			mock.ExpectQuery(`SELECT user_id, ks_store_id, parser_name, staging_filename, result_filename, file_name, status::text FROM kb\.inputs`).WithArgs(int64(91)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "ks_store_id", "parser_name", "staging_filename", "result_filename", "file_name", "status"}).AddRow("tenant", int64(44), "benchmark", filepath.Join(workspace, BenchmarkInputFilename), linePath, BenchmarkInputFilename, "[]"))
+			mock.ExpectQuery(`SELECT user_id, home_knowledge_store_id, parser_name, staging_filename, result_filename, file_name, status::text FROM kb\.inputs`).WithArgs(int64(91)).WillReturnRows(sqlmock.NewRows([]string{"user_id", "home_knowledge_store_id", "parser_name", "staging_filename", "result_filename", "file_name", "status"}).AddRow("tenant", int64(44), "benchmark", filepath.Join(workspace, BenchmarkInputFilename), linePath, BenchmarkInputFilename, "[]"))
 			if tc.wantErr {
 				mock.ExpectRollback()
 			} else {

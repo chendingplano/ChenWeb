@@ -24,13 +24,13 @@ func TestGetDocFacetsReturnsFacets(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	query := regexp.QuoteMeta(`
-SELECT record_id, ks_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
+SELECT record_id, knowledge_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
 FROM kb.doc_facets
 WHERE record_id = $1`)
 	mock.ExpectQuery(query).
 		WithArgs(int64(91)).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"record_id", "ks_store_id", "knowledge_store_binding", "input_doc_type", "source_language", "has_document_number",
+			"record_id", "knowledge_store_id", "knowledge_store_binding", "input_doc_type", "source_language", "has_document_number",
 		}).AddRow(int64(91), int64(42), "bound", "pdf", "en", true))
 
 	e := echo.New()
@@ -77,11 +77,11 @@ func TestGetDocFacetsReturnsNilResultWhenNoRows(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	query := regexp.QuoteMeta(`
-SELECT record_id, ks_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
+SELECT record_id, knowledge_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
 FROM kb.doc_facets
 WHERE record_id = $1`)
 	mock.ExpectQuery(query).WithArgs(int64(404)).WillReturnRows(sqlmock.NewRows([]string{
-		"record_id", "ks_store_id", "knowledge_store_binding", "input_doc_type", "source_language", "has_document_number",
+		"record_id", "knowledge_store_id", "knowledge_store_binding", "input_doc_type", "source_language", "has_document_number",
 	}))
 
 	e := echo.New()

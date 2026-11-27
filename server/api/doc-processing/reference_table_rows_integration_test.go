@@ -44,7 +44,7 @@ func referenceTestDB(t *testing.T) (*sql.DB, string) {
 	t.Cleanup(func() { db.Close() })
 	if _, err = db.Exec(`
 CREATE SCHEMA kb; CREATE SCHEMA testbed; CREATE TABLE testbed.metrics(id BIGINT);
-CREATE TABLE kb.inputs (id BIGINT PRIMARY KEY, user_id TEXT, ks_store_id BIGINT);
+CREATE TABLE kb.inputs (id BIGINT PRIMARY KEY, user_id TEXT, home_knowledge_store_id BIGINT);
 CREATE TABLE kb.agentic_knowledge_grants (user_id TEXT, active BOOLEAN, expires_at TIMESTAMPTZ,
                                          document_id BIGINT, knowledge_store_id BIGINT);
 CREATE TABLE kb.input_proc_status (record_id BIGINT, processor TEXT, proc_status TEXT);

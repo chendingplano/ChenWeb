@@ -361,7 +361,7 @@ type SeededInput struct {
 	ParserName, StagingFilename, ResultFilename, FileName string
 }
 
-const seedInputQuery = `INSERT INTO kb.inputs (user_id, ks_store_id, type, title, parser_name, staging_filename, result_filename, file_name, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING id`
+const seedInputQuery = `INSERT INTO kb.inputs (user_id, home_knowledge_store_id, type, title, parser_name, staging_filename, result_filename, file_name, status) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING id`
 
 func safeLeaf(s string) bool {
 	return s != "" && s != "." && s != ".." && filepath.Base(s) == s && !strings.ContainsAny(s, `/\`)
@@ -509,7 +509,7 @@ func SeedInput(ctx context.Context, db *sql.DB, req SeedInputRequest) (SeededInp
 	if owned.Valid {
 		var userID, parser, staging, result, fileName, status string
 		var storeID int64
-		if err = tx.QueryRowContext(ctx, `SELECT user_id, ks_store_id, parser_name, staging_filename, result_filename, file_name, status::text FROM kb.inputs WHERE id=$1`, owned.Int64).Scan(&userID, &storeID, &parser, &staging, &result, &fileName, &status); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT user_id, home_knowledge_store_id, parser_name, staging_filename, result_filename, file_name, status::text FROM kb.inputs WHERE id=$1`, owned.Int64).Scan(&userID, &storeID, &parser, &staging, &result, &fileName, &status); err != nil {
 			return SeededInput{}, err
 		}
 		if userID != req.UserID || storeID != req.StoreID || parser != req.ParserName || staging != stagingMetadata || result != linePath || fileName != BenchmarkInputFilename {

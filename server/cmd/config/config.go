@@ -143,7 +143,7 @@ type FrontendConfigSection struct {
 	// ImageGenerationModels controls the model choices shown by image-generation
 	// forms. An unset or empty value uses the built-in Qwen/OpenAI choices.
 	ImageGenerationModels []string `mapstructure:"image_generation_models"`
-	// DefaultKnowledgeStore is the ks_name of the kb.knowledge_store row that
+	// DefaultKnowledgeStore is the name of the kb.knowledge_stores row that
 	// /home3/knowledge selects on entry. It must match exactly one row; when it
 	// is empty or matches none/several rows, no store is selected and the user
 	// picks one manually.

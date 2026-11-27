@@ -72,7 +72,7 @@ var dagRuleCols = []string{
 }
 
 var dagBindingCols = []string{
-	"id", "name", "priority", "ks_store_id", "pipeline_id", "binding_kind", "predicate",
+	"id", "name", "priority", "knowledge_store_id", "pipeline_id", "binding_kind", "predicate",
 	"active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time",
 }
 

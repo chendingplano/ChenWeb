@@ -208,7 +208,7 @@ func (r *Runner) apply(ctx context.Context, owner, staging string, item manifest
 		if result.Inserted {
 			local.Staging = provider.Staging
 			// No ordinary upload workflow or JetStream events are generated.
-			if err := tx.QueryRowContext(ctx, `INSERT INTO kb.inputs (type,user_id,ks_store_id,doc_origin,processing_mode)
+			if err := tx.QueryRowContext(ctx, `INSERT INTO kb.inputs (type,user_id,home_knowledge_store_id,doc_origin,processing_mode)
 				VALUES ($1,$2,$3,'remote','upload_only') RETURNING id`, "document", owner, r.StoreID).Scan(&local.ID); err != nil {
 				return result, err
 			}
@@ -427,9 +427,9 @@ func (r *Runner) applyDocument(ctx context.Context, tx *sql.Tx, owner string, d 
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE kb.inputs i SET
 		type=s.type, title=s.title, doc_no=s.doc_no, source=s.source, authors=s.authors,
-		publish_date=s.publish_date, public_info=s.public_info, notes=s.notes, ks_desc=s.ks_desc,
+		publish_date=s.publish_date, public_info=s.public_info, notes=s.notes,
 		private_info=NULL, doc_metadata=CASE WHEN $11 THEN NULL ELSE i.doc_metadata END, error_msg=NULL, backup_filename=NULL, owner=NULL,
-		user_id=$3, ks_store_id=$4, staging_filename=$5, file_name=$6, result_filename=NULLIF($7,''),
+		user_id=$3, home_knowledge_store_id=$4, staging_filename=$5, file_name=$6, result_filename=NULLIF($7,''),
 		parser_name=NULLIF($8,''), md5=$9, doc_origin='remote', processing_mode='upload_only', requested_pipeline=NULL,
 		status=$10::jsonb, modify_time=now()
 		FROM jsonb_populate_record(NULL::kb.inputs,$2::jsonb) s

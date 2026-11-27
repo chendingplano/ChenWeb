@@ -212,7 +212,7 @@
 				<div class="cdm-store-select-input">
 					<select value={activeStore.id} onchange={handleStoreSelect}>
 						{#each stores as store (store.id)}
-							<option value={store.id}>{store.ks_name}</option>
+							<option value={store.id}>{store.name}</option>
 						{/each}
 					</select>
 					<ChevronDownIcon size={14} />

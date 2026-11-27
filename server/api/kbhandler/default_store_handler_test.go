@@ -19,7 +19,7 @@ func expectDefaultStoreIDLookup(mock sqlmock.Sqlmock, ksName string, ids ...int6
 	for _, id := range ids {
 		rows.AddRow(id)
 	}
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_store WHERE ks_name = $1 ORDER BY id`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_stores WHERE name = $1 ORDER BY id`)).
 		WithArgs(ksName).
 		WillReturnRows(rows)
 }
@@ -27,15 +27,15 @@ func expectDefaultStoreIDLookup(mock sqlmock.Sqlmock, ksName string, ids ...int6
 func expectDefaultStoreFetch(mock sqlmock.Sqlmock, id int64, ksName string) {
 	query := regexp.QuoteMeta(`
 SELECT
-    id, tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode,
-    ks_sources, status, notes, error_msg, public_info, private_info,
+    id, tenant_id, store_type, name, description, sync_mode,
+    sources, status, notes, error_msg, public_info, private_info,
     create_time, modify_time
-FROM kb.knowledge_store
+FROM kb.knowledge_stores
 WHERE id = $1
 `)
 	rows := sqlmock.NewRows([]string{
-		"id", "tenant_id", "ks_type", "ks_name", "ks_desc", "ks_sync_mode",
-		"ks_sources", "status", "notes", "error_msg", "public_info", "private_info",
+		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
+		"sources", "status", "notes", "error_msg", "public_info", "private_info",
 		"create_time", "modify_time",
 	}).AddRow(
 		id, "tenant-a", "research", ksName, "Personal research store", "manual",
@@ -66,7 +66,6 @@ func TestGetDefaultKnowledgeStoreSelectsConfiguredStore(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	withDefaultKnowledgeStoreName(t, "Research")
-	expectResolveKnowledgeStoreTable(mock)
 	expectDefaultStoreIDLookup(mock, "Research", 4)
 	expectDefaultStoreFetch(mock, 4, "Research")
 
@@ -85,7 +84,7 @@ func TestGetDefaultKnowledgeStoreSelectsConfiguredStore(t *testing.T) {
 	if !payload.Status || payload.Record == nil {
 		t.Fatalf("unexpected payload: %+v", payload)
 	}
-	if payload.Record.ID != 4 || payload.Record.KSName != "Research" {
+	if payload.Record.ID != 4 || payload.Record.Name != "Research" {
 		t.Fatalf("unexpected record: %+v", payload.Record)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -140,7 +139,6 @@ func TestGetDefaultKnowledgeStoreReportsNoMatch(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	withDefaultKnowledgeStoreName(t, "Missing Store")
-	expectResolveKnowledgeStoreTable(mock)
 	expectDefaultStoreIDLookup(mock, "Missing Store")
 
 	c, rec := newKnowledgeStoreContext(t, http.MethodGet, "/api/v1/kb/default-store", "")
@@ -175,7 +173,6 @@ func TestGetDefaultKnowledgeStoreReportsAmbiguousMatch(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	withDefaultKnowledgeStoreName(t, "Research")
-	expectResolveKnowledgeStoreTable(mock)
 	expectDefaultStoreIDLookup(mock, "Research", 4, 9)
 
 	c, rec := newKnowledgeStoreContext(t, http.MethodGet, "/api/v1/kb/default-store", "")

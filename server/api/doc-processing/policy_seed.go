@@ -117,7 +117,7 @@ func SeedDocProcessingPolicies(ctx context.Context, db *sql.DB, cfg DocProcessin
 	for _, store := range storeNames {
 		policyName := cfg.Bindings[store]
 		var ksStoreID int64
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM kb.knowledge_store WHERE ks_name = $1`, store).Scan(&ksStoreID); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM kb.knowledge_stores WHERE name = $1`, store).Scan(&ksStoreID); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return DocProcessingPolicySeedResult{}, fmt.Errorf("binding %q: unknown knowledge store", store)
 			}
@@ -216,7 +216,7 @@ func upsertDocProcessingBinding(ctx context.Context, tx *sql.Tx, name string, ks
 			ksArg = *ksStoreID
 		}
 		_, execErr := tx.ExecContext(ctx, `
-INSERT INTO kb.pipeline_bindings (ks_store_id, pipeline_id, name, priority, active, binding_kind)
+INSERT INTO kb.pipeline_bindings (knowledge_store_id, pipeline_id, name, priority, active, binding_kind)
 VALUES ($1, $2, $3, 0, true, 'store_default')`, ksArg, pipelineID, name)
 		return execErr
 	default:

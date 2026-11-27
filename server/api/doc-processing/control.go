@@ -1698,7 +1698,7 @@ func (s *ControlService) persistDocFacets(ctx context.Context, recordID int64, f
 	}
 	err := s.FacetStore.UpsertDocFacets(ctx, DocFacetRecord{
 		RecordID:              recordID,
-		KSStoreID:             facts.KnowledgeStoreID,
+		KnowledgeStoreID:      facts.KnowledgeStoreID,
 		KnowledgeStoreBinding: facts.RoutingFacets.KnowledgeStoreBinding,
 		InputDocType:          facts.RoutingFacets.InputDocType,
 		SourceLanguage:        facts.RoutingFacets.SourceLanguage,

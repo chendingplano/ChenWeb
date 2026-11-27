@@ -44,7 +44,7 @@ func (a refAccess) visibility() string {
 
 func loadRefAccess(ctx context.Context, q refQueryer, recordID int64) (refAccess, error) {
 	var a refAccess
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(user_id, ''), COALESCE(ks_store_id, 0) FROM kb.inputs WHERE id = $1`, recordID).
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(user_id, ''), COALESCE(home_knowledge_store_id, 0) FROM kb.inputs WHERE id = $1`, recordID).
 		Scan(&a.UserID, &a.StoreID)
 	return a, err
 }
@@ -254,10 +254,10 @@ JOIN kb.inputs i ON i.id::text = ri.value
 LEFT JOIN kb.ref_resource_versions v ON v.id = ri.version_id
 WHERE ri.kind = 'kb_input' AND ri.resource_id = $1 AND i.id <> $2
   AND ( (i.user_id = $3 AND $3 <> '')
-     OR ($4 > 0 AND i.ks_store_id = $4)
+     OR ($4 > 0 AND i.home_knowledge_store_id = $4)
      OR EXISTS (SELECT 1 FROM kb.agentic_knowledge_grants g
                 WHERE g.user_id = $3 AND g.active AND (g.expires_at IS NULL OR g.expires_at > NOW())
-                  AND (g.document_id = i.id OR g.knowledge_store_id = i.ks_store_id)) )
+                  AND (g.document_id = i.id OR g.knowledge_store_id = i.home_knowledge_store_id)) )
 ORDER BY v.version_label DESC NULLS LAST, i.id DESC`, resourceID, citingRecordID, acc.UserID, acc.StoreID)
 	if err != nil {
 		return nil, err

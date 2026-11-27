@@ -25,7 +25,7 @@ var portableTables = map[string]tableContract{
 		jsonFields: "source_line_spans keywords keywords_en category_paths category_paths_en category_path_items category_path_items_en",
 	},
 	"doc_facets": {name: "doc_facets", scope: "record_id",
-		fields: "knowledge_store_binding input_doc_type source_language has_document_number ks_store_id",
+		fields: "knowledge_store_binding input_doc_type source_language has_document_number knowledge_store_id",
 	},
 	"doc_facet_values": {name: "doc_facet_values", id: "id", scope: "record_id", key: "path method decision_attempt_id invocation_id",
 		fields: "path value state method confidence evidence source_fingerprint decision_attempt_id invocation_id " +

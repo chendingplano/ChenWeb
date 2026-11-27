@@ -66,7 +66,7 @@ func ExecuteOntologyReviewScope(c echo.Context) error {
 //
 // A deterministic request (selection_mode=deterministic_rule) must not supply
 // selected_profiles: the selector derives the frozen selection from the pinned
-// released profiles, derives the knowledge store from kb.inputs.ks_store_id
+// released profiles, derives the knowledge store from kb.inputs.home_knowledge_store_id
 // (never client input), and the scope is created with the P5 provenance
 // columns populated. An explicit request is preserved exactly as before.
 func CreateOntologyReviewScope(c echo.Context) error {

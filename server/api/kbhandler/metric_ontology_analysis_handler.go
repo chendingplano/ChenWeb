@@ -83,9 +83,9 @@ func GetMetricOntologyAnalysis(c echo.Context) error {
 	defer rc.Close()
 	logger := rc.GetLogger()
 
-	storeID, err := optionalPositiveInt64(c.QueryParam("ks_store_id"))
+	storeID, err := optionalPositiveInt64(c.QueryParam("knowledge_store_id"))
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid ks_store_id (CWB_KB_MOA_010)"})
+		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid knowledge_store_id (CWB_KB_MOA_010)"})
 	}
 
 	db := ApiTypes.ProjectDBHandle
@@ -94,7 +94,7 @@ func GetMetricOntologyAnalysis(c echo.Context) error {
 	where := " WHERE m.ref_mention_id IS NULL "
 	args := make([]any, 0, 1)
 	if storeID != nil {
-		where = " WHERE m.ref_mention_id IS NULL AND i.ks_store_id = $1 "
+		where = " WHERE m.ref_mention_id IS NULL AND i.home_knowledge_store_id = $1 "
 		args = append(args, *storeID)
 	}
 

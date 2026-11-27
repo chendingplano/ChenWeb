@@ -103,15 +103,15 @@ func (im *bundleImporter) rewriteFields(table tableContract, fields map[string]j
 			setStringField(fields, "input_filename", fmt.Sprintf("record_%d", im.local))
 		}
 	case "doc_facets":
-		var ksStoreID int64
-		if err := im.tx.QueryRowContext(im.ctx, "SELECT COALESCE(ks_store_id,0) FROM kb.inputs WHERE id=$1", im.local).Scan(&ksStoreID); err != nil {
+		var knowledgeStoreID int64
+		if err := im.tx.QueryRowContext(im.ctx, "SELECT COALESCE(home_knowledge_store_id,0) FROM kb.inputs WHERE id=$1", im.local).Scan(&knowledgeStoreID); err != nil {
 			return err
 		}
 		binding := "absent"
-		if ksStoreID > 0 {
+		if knowledgeStoreID > 0 {
 			binding = "bound"
 		}
-		fields["ks_store_id"] = json.RawMessage(strconv.FormatInt(ksStoreID, 10))
+		fields["knowledge_store_id"] = json.RawMessage(strconv.FormatInt(knowledgeStoreID, 10))
 		setStringField(fields, "knowledge_store_binding", binding)
 	case "metrics", "reference_artifact_links":
 		targetColumn, artifactColumn := "ref_input_record_id", "ref_metric_id"

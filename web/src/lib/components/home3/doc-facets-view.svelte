@@ -10,7 +10,7 @@
 
 	type DocFacet = {
 		record_id: number;
-		ks_store_id: number;
+		knowledge_store_id: number;
 		knowledge_store_binding: string;
 		input_doc_type: string;
 		source_language: string;
@@ -30,7 +30,7 @@
 	let editingId = $state<number | null>(null);
 	let deletingId = $state<number | null>(null);
 	let editDraft = $state<Draft>({
-		ks_store_id: 0,
+		knowledge_store_id: 0,
 		knowledge_store_binding: '',
 		input_doc_type: '',
 		source_language: '',
@@ -60,7 +60,7 @@
 	function startEdit(r: DocFacet) {
 		editingId = r.record_id;
 		editDraft = {
-			ks_store_id: r.ks_store_id,
+			knowledge_store_id: r.knowledge_store_id,
 			knowledge_store_binding: r.knowledge_store_binding,
 			input_doc_type: r.input_doc_type,
 			source_language: r.source_language,
@@ -219,7 +219,7 @@
 					<thead>
 						<tr>
 							<th>{m.doc_facets_record_id()}</th>
-							<th>{m.doc_facets_ks_store_id()}</th>
+							<th>{m.doc_facets_knowledge_store_id()}</th>
 							<th>{m.doc_facets_binding()}</th>
 							<th>{m.doc_facets_doc_type()}</th>
 							<th>{m.doc_facets_language()}</th>
@@ -232,7 +232,7 @@
 						{#each records as r (r.record_id)}
 							<tr>
 								<td><div class="cell-primary">{r.record_id}</div></td>
-								<td>{r.ks_store_id}</td>
+								<td>{r.knowledge_store_id}</td>
 								<td>{r.knowledge_store_binding || '—'}</td>
 								<td>{r.input_doc_type || '—'}</td>
 								<td>{r.source_language || '—'}</td>
@@ -266,8 +266,8 @@
 										>
 											<div class="row three">
 												<label>
-													<span>{m.doc_facets_ks_store_id()}</span>
-													<input type="number" bind:value={editDraft.ks_store_id} min="0" />
+													<span>{m.doc_facets_knowledge_store_id()}</span>
+													<input type="number" bind:value={editDraft.knowledge_store_id} min="0" />
 												</label>
 												<label>
 													<span>{m.doc_facets_knowledge_store_binding()}</span>

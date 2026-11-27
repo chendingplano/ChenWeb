@@ -34,9 +34,9 @@ const publishedStatus = `[{"operation":"parsed","proc_status":"success"}]`
 // DraftInput carries the fields needed to register a new CDM document's
 // kb.inputs row.
 type DraftInput struct {
-	UserID    string
-	KSStoreID sql.NullInt64
-	Title     string
+	UserID               string
+	HomeKnowledgeStoreID sql.NullInt64
+	Title                string
 }
 
 // InputRegistrar manages the kb.inputs row backing a CDM document's
@@ -75,10 +75,10 @@ func createDraftTx(ctx context.Context, q execQuerier, in DraftInput) (int64, er
 
 	var id int64
 	err := q.QueryRowContext(ctx, `
-		INSERT INTO kb.inputs (user_id, ks_store_id, type, title, status)
+		INSERT INTO kb.inputs (user_id, home_knowledge_store_id, type, title, status)
 		VALUES ($1, $2, $3, $4, $5::jsonb)
 		RETURNING id
-	`, userID, in.KSStoreID, cdmInputType, in.Title, draftStatus).Scan(&id)
+	`, userID, in.HomeKnowledgeStoreID, cdmInputType, in.Title, draftStatus).Scan(&id)
 	if err != nil {
 		return 0, fmt.Errorf("cdm: create draft input row: %w", err)
 	}

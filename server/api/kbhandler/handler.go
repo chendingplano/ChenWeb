@@ -33,34 +33,33 @@ type goldMetricRun struct {
 }
 
 type inputRecord struct {
-	GoldMetricRuns    []goldMetricRun            `json:"gold_metric_runs,omitempty"`
-	ID                int64                      `json:"id"`
-	Name              *string                    `json:"name,omitempty"`
-	ParserName        *string                    `json:"parser_name,omitempty"`
-	Type              string                     `json:"type"`
-	UserID            *string                    `json:"user_id,omitempty"`
-	KSStoreID         *int64                     `json:"ks_store_id,omitempty"`
-	Title             *string                    `json:"title,omitempty"`
-	DocNo             *string                    `json:"doc_no,omitempty"`
-	KSDesc            *string                    `json:"ks_desc,omitempty"`
-	DocOrigin         string                     `json:"doc_origin"`
-	ProcessingMode    *string                    `json:"processing_mode,omitempty"`
-	Source            *string                    `json:"source,omitempty"`
-	FileName          *string                    `json:"file_name,omitempty"`
-	BackupFileName    *string                    `json:"backup_filename,omitempty"`
-	ResultFileName    *string                    `json:"result_filename,omitempty"`
-	PublishDate       *time.Time                 `json:"publish_date,omitempty"`
-	Authors           *string                    `json:"authors,omitempty"`
-	Owner             *int64                     `json:"owner,omitempty"`
-	Status            json.RawMessage            `json:"status"`
-	CreateTime        time.Time                  `json:"create_time"`
-	ModifyTime        time.Time                  `json:"modify_time"`
-	PublicInfo        json.RawMessage            `json:"public_info,omitempty"`
-	PrivateInfo       json.RawMessage            `json:"private_info,omitempty"`
-	DocMetadata       json.RawMessage            `json:"doc_metadata,omitempty"`
-	DocProcessingPlan *docProcessingPlanSnapshot `json:"doc_processing_plan,omitempty"`
-	Notes             *string                    `json:"notes,omitempty"`
-	ErrorMsg          *string                    `json:"error_msg,omitempty"`
+	GoldMetricRuns       []goldMetricRun            `json:"gold_metric_runs,omitempty"`
+	ID                   int64                      `json:"id"`
+	Name                 *string                    `json:"name,omitempty"`
+	ParserName           *string                    `json:"parser_name,omitempty"`
+	Type                 string                     `json:"type"`
+	UserID               *string                    `json:"user_id,omitempty"`
+	HomeKnowledgeStoreID *int64                     `json:"home_knowledge_store_id,omitempty"`
+	Title                *string                    `json:"title,omitempty"`
+	DocNo                *string                    `json:"doc_no,omitempty"`
+	DocOrigin            string                     `json:"doc_origin"`
+	ProcessingMode       *string                    `json:"processing_mode,omitempty"`
+	Source               *string                    `json:"source,omitempty"`
+	FileName             *string                    `json:"file_name,omitempty"`
+	BackupFileName       *string                    `json:"backup_filename,omitempty"`
+	ResultFileName       *string                    `json:"result_filename,omitempty"`
+	PublishDate          *time.Time                 `json:"publish_date,omitempty"`
+	Authors              *string                    `json:"authors,omitempty"`
+	Owner                *int64                     `json:"owner,omitempty"`
+	Status               json.RawMessage            `json:"status"`
+	CreateTime           time.Time                  `json:"create_time"`
+	ModifyTime           time.Time                  `json:"modify_time"`
+	PublicInfo           json.RawMessage            `json:"public_info,omitempty"`
+	PrivateInfo          json.RawMessage            `json:"private_info,omitempty"`
+	DocMetadata          json.RawMessage            `json:"doc_metadata,omitempty"`
+	DocProcessingPlan    *docProcessingPlanSnapshot `json:"doc_processing_plan,omitempty"`
+	Notes                *string                    `json:"notes,omitempty"`
+	ErrorMsg             *string                    `json:"error_msg,omitempty"`
 }
 
 type docProcessingPlanSnapshot struct {
@@ -89,7 +88,7 @@ type errorResponse struct {
 type listInputsFilters struct {
 	OwnerUserID          string
 	RecordID             *int64
-	KsStoreID            *int64
+	KnowledgeStoreID     *int64
 	DocType              string
 	ParseState           string
 	Name                 string
@@ -145,11 +144,11 @@ func ListInputs(c echo.Context) error {
 		})
 	}
 
-	ksStoreID, err := parseOptionalPositiveInt64(c.QueryParam("ks_store_id"))
+	knowledgeStoreID, err := parseOptionalPositiveInt64(c.QueryParam("knowledge_store_id"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{
 			Status:   false,
-			ErrorMsg: fmt.Sprintf("invalid ks_store_id: %v (CWB_KB_015)", err),
+			ErrorMsg: fmt.Sprintf("invalid knowledge_store_id: %v (CWB_KB_015)", err),
 		})
 	}
 
@@ -184,7 +183,7 @@ func ListInputs(c echo.Context) error {
 
 	filters := listInputsFilters{
 		RecordID:             recordID,
-		KsStoreID:            ksStoreID,
+		KnowledgeStoreID:     knowledgeStoreID,
 		DocType:              c.QueryParam("doc_type"),
 		ParseState:           c.QueryParam("parse_state"),
 		Name:                 c.QueryParam("name"),
@@ -221,7 +220,7 @@ func ListInputs(c echo.Context) error {
 			"page", page,
 			"page_size", pageSize,
 			"record_id", optionalInt64Value(recordID),
-			"ks_store_id", optionalInt64Value(ksStoreID),
+			"knowledge_store_id", optionalInt64Value(knowledgeStoreID),
 			"doc_type", strings.TrimSpace(filters.DocType),
 			"parse_state", strings.TrimSpace(filters.ParseState),
 			"name", strings.TrimSpace(filters.Name),
@@ -406,7 +405,7 @@ func ListInputs(c echo.Context) error {
 
 	// logger.Info("list kb inputs result",
 	// 	"record_id", optionalInt64Value(recordID),
-	// 	"ks_store_id", optionalInt64Value(ksStoreID),
+	// 	"knowledge_store_id", optionalInt64Value(knowledgeStoreID),
 	// 	"total", total,
 	// 	"returned", len(results),
 	// 	"sample_ids", sampleInputIDs(results, 8),
@@ -611,10 +610,9 @@ SELECT
     %s AS parser_name,
     i.type,
     i.user_id,
-    i.ks_store_id,
+    i.home_knowledge_store_id,
     i.title,
     i.doc_no,
-    i.ks_desc,
     i.processing_mode,
     i.source,
     i.file_name,
@@ -673,10 +671,9 @@ FROM %s i
 			&record.ParserName,
 			&record.Type,
 			&record.UserID,
-			&record.KSStoreID,
+			&record.HomeKnowledgeStoreID,
 			&record.Title,
 			&record.DocNo,
-			&record.KSDesc,
 			&processingModeNullable,
 			&record.Source,
 			&record.FileName,
@@ -954,8 +951,8 @@ func buildWhereClause(filters listInputsFilters, nameColumnExprs ...string) (str
 	if filters.RecordID != nil {
 		whereParts = append(whereParts, fmt.Sprintf("i.id = %s", nextArg(*filters.RecordID)))
 	}
-	if filters.KsStoreID != nil {
-		whereParts = append(whereParts, fmt.Sprintf("i.ks_store_id = %s", nextArg(*filters.KsStoreID)))
+	if filters.KnowledgeStoreID != nil {
+		whereParts = append(whereParts, fmt.Sprintf("i.home_knowledge_store_id = %s", nextArg(*filters.KnowledgeStoreID)))
 	}
 
 	docType := strings.TrimSpace(strings.ToLower(filters.DocType))

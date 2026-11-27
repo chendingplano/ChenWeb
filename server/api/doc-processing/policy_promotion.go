@@ -107,7 +107,7 @@ SELECT id, version FROM kb.pipelines WHERE name = $1 AND status = 'active' LIMIT
 		var bindingID int64
 		err := tx.QueryRowContext(ctx, `
 INSERT INTO kb.pipeline_bindings
-    (ks_store_id, pipeline_id, name, priority, active, tenant_id, user_id, binding_kind, predicate, predicate_checksum)
+    (knowledge_store_id, pipeline_id, name, priority, active, tenant_id, user_id, binding_kind, predicate, predicate_checksum)
 VALUES (NULL, $1, $2, 0, false, '-', '', 'conditional', $3::jsonb, $4)
 RETURNING id`,
 			defaultPipelineID, name, string(proposal.Predicate), proposal.PredicateChecksum).Scan(&bindingID)

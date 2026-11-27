@@ -155,7 +155,7 @@ func BuildProductionPlanFactsFromInputRecord(requested []string, rec DocMetadata
 		RequestedProcessors: append([]string(nil), requested...),
 		RequestedPipeline:   strings.TrimSpace(rec.RequestedPipeline),
 		StoreBoundPipeline:  strings.TrimSpace(rec.StoreBoundPipeline),
-		KnowledgeStoreID:    rec.KSStoreID,
+		KnowledgeStoreID:    rec.HomeKnowledgeStoreID,
 		InputDocType:        rec.InputDocType,
 		SourceLanguage:      rec.SourceLanguage,
 		DocumentNumber:      rec.DocumentNumber,
@@ -169,7 +169,7 @@ func BuildProductionPlanFactsFromInputRecord(requested []string, rec DocMetadata
 
 func BuildProductionRoutingFacetsFromInputRecord(rec DocMetadataInputRecord) ProductionRoutingFacets {
 	binding := "absent"
-	if rec.KSStoreID > 0 {
+	if rec.HomeKnowledgeStoreID > 0 {
 		binding = "bound"
 	}
 	return ProductionRoutingFacets{

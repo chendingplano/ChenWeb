@@ -16,19 +16,17 @@ import (
 	"github.com/lib/pq"
 )
 
-const (
-	kbKnowledgeStoreTableSingular = "kb.knowledge_store"
-	kbKnowledgeStoreTablePlural   = "kb.knowledge_stores"
-)
+// knowledgeStoresTable holds the knowledge stores (openspec knowledge-store-naming).
+const knowledgeStoresTable = "kb.knowledge_stores"
 
 type knowledgeStoreRecord struct {
 	ID          int64           `json:"id"`
 	TenantID    *string         `json:"tenant_id,omitempty"`
-	KSType      *string         `json:"ks_type,omitempty"`
-	KSName      string          `json:"ks_name"`
-	KSDesc      *string         `json:"ks_desc,omitempty"`
-	KSSyncMode  *string         `json:"ks_sync_mode,omitempty"`
-	KSSources   []string        `json:"ks_sources,omitempty"`
+	StoreType   *string         `json:"store_type,omitempty"`
+	Name        string          `json:"name"`
+	Description *string         `json:"description,omitempty"`
+	SyncMode    *string         `json:"sync_mode,omitempty"`
+	Sources     []string        `json:"sources,omitempty"`
 	Status      *string         `json:"status,omitempty"`
 	Notes       *string         `json:"notes,omitempty"`
 	ErrorMsg    *string         `json:"error_msg,omitempty"`
@@ -49,36 +47,15 @@ type knowledgeStoreDetailResponse struct {
 	Record knowledgeStoreRecord `json:"record"`
 }
 
-func resolveKnowledgeStoreTable(db *sql.DB) (string, error) {
-	const query = `
-SELECT
-	to_regclass($1)::text AS singular,
-	to_regclass($2)::text AS plural
-`
-
-	var singular sql.NullString
-	var plural sql.NullString
-	if err := db.QueryRow(query, kbKnowledgeStoreTableSingular, kbKnowledgeStoreTablePlural).Scan(&singular, &plural); err != nil {
-		return "", err
-	}
-	if singular.Valid && strings.TrimSpace(singular.String) != "" {
-		return singular.String, nil
-	}
-	if plural.Valid && strings.TrimSpace(plural.String) != "" {
-		return plural.String, nil
-	}
-	return "", fmt.Errorf("neither %s nor %s exists", kbKnowledgeStoreTableSingular, kbKnowledgeStoreTablePlural)
-}
-
-func fetchKnowledgeStoreByID(db *sql.DB, storeTable string, id int64) (knowledgeStoreRecord, error) {
+func fetchKnowledgeStoreByID(db *sql.DB, id int64) (knowledgeStoreRecord, error) {
 	query := fmt.Sprintf(`
 SELECT
-    id, tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode,
-    ks_sources, status, notes, error_msg, public_info, private_info,
+    id, tenant_id, store_type, name, description, sync_mode,
+    sources, status, notes, error_msg, public_info, private_info,
     create_time, modify_time
 FROM %s
 WHERE id = $1
-`, storeTable)
+`, knowledgeStoresTable)
 
 	row := db.QueryRow(query, id)
 	var (
@@ -88,13 +65,13 @@ WHERE id = $1
 		privateInfoNullable sql.NullString
 	)
 	if err := row.Scan(
-		&record.ID, &record.TenantID, &record.KSType, &record.KSName, &record.KSDesc, &record.KSSyncMode,
+		&record.ID, &record.TenantID, &record.StoreType, &record.Name, &record.Description, &record.SyncMode,
 		&sources, &record.Status, &record.Notes, &record.ErrorMsg, &publicInfoNullable, &privateInfoNullable,
 		&record.CreateTime, &record.ModifyTime,
 	); err != nil {
 		return knowledgeStoreRecord{}, err
 	}
-	record.KSSources = []string(sources)
+	record.Sources = []string(sources)
 	if publicInfoNullable.Valid && strings.TrimSpace(publicInfoNullable.String) != "" {
 		record.PublicInfo = json.RawMessage([]byte(publicInfoNullable.String))
 	}
@@ -129,20 +106,14 @@ func ListKnowledgeStores(c echo.Context) error {
 	logger := rc.GetLogger()
 
 	db := ApiTypes.ProjectDBHandle
-	storeTable, err := resolveKnowledgeStoreTable(db)
-	if err != nil {
-		logger.Error("resolve knowledge store table failed", "err", err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to resolve knowledge store table (CWB_KB_S_010)"})
-	}
-
 	query := fmt.Sprintf(`
 SELECT
-    id, tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode,
-    ks_sources, status, notes, error_msg, public_info, private_info,
+    id, tenant_id, store_type, name, description, sync_mode,
+    sources, status, notes, error_msg, public_info, private_info,
     create_time, modify_time
 FROM %s
 ORDER BY modify_time DESC, id DESC
-`, storeTable)
+`, knowledgeStoresTable)
 
 	rows, err := db.Query(query)
 	if err != nil {
@@ -160,14 +131,14 @@ ORDER BY modify_time DESC, id DESC
 			privateInfoNullable sql.NullString
 		)
 		if err := rows.Scan(
-			&record.ID, &record.TenantID, &record.KSType, &record.KSName, &record.KSDesc, &record.KSSyncMode,
+			&record.ID, &record.TenantID, &record.StoreType, &record.Name, &record.Description, &record.SyncMode,
 			&sources, &record.Status, &record.Notes, &record.ErrorMsg, &publicInfoNullable, &privateInfoNullable,
 			&record.CreateTime, &record.ModifyTime,
 		); err != nil {
 			logger.Error("scan knowledge store failed", "err", err)
 			return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to scan knowledge stores (CWB_KB_S_012)"})
 		}
-		record.KSSources = []string(sources)
+		record.Sources = []string(sources)
 		if publicInfoNullable.Valid && strings.TrimSpace(publicInfoNullable.String) != "" {
 			record.PublicInfo = json.RawMessage([]byte(publicInfoNullable.String))
 		}
@@ -199,19 +170,13 @@ func CreateKnowledgeStore(c echo.Context) error {
 	}
 
 	db := ApiTypes.ProjectDBHandle
-	storeTable, err := resolveKnowledgeStoreTable(db)
-	if err != nil {
-		logger.Error("resolve knowledge store table failed", "err", err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to resolve knowledge store table (CWB_KB_S_102)"})
-	}
-
 	var (
 		tenantID    any = nil
-		ksType      any
-		ksName      string
-		ksDesc      any
-		ksSyncMode  any = "manual"
-		ksSources   any = pq.Array([]string{})
+		storeType   any
+		name        string
+		description any
+		syncMode    any = "manual"
+		sources     any = pq.Array([]string{})
 		status      any = "active"
 		notes       any
 		publicInfo  any = "{}"
@@ -227,49 +192,49 @@ func CreateKnowledgeStore(c echo.Context) error {
 			tenantID = *value
 		}
 	}
-	if raw, ok := payload["ks_type"]; ok {
+	if raw, ok := payload["store_type"]; ok {
 		value, err := decodeStringValue(raw, true)
 		if err != nil {
-			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid ks_type: %v (CWB_KB_S_104)", err)})
+			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid store_type: %v (CWB_KB_S_104)", err)})
 		}
 		if value != nil {
-			ksType = *value
+			storeType = *value
 		}
 	}
-	if raw, ok := payload["ks_name"]; ok {
+	if raw, ok := payload["name"]; ok {
 		value, err := decodeStringValue(raw, true)
 		if err != nil || value == nil || strings.TrimSpace(*value) == "" {
-			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "ks_name is required (CWB_KB_S_105)"})
+			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "name is required (CWB_KB_S_105)"})
 		}
-		ksName = *value
+		name = *value
 	} else {
-		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "ks_name is required (CWB_KB_S_105)"})
+		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "name is required (CWB_KB_S_105)"})
 	}
-	if raw, ok := payload["ks_desc"]; ok {
+	if raw, ok := payload["description"]; ok {
 		value, err := decodeStringValue(raw, false)
 		if err != nil {
-			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid ks_desc: %v (CWB_KB_S_106)", err)})
+			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid description: %v (CWB_KB_S_106)", err)})
 		}
 		if value != nil {
-			ksDesc = *value
+			description = *value
 		}
 	}
-	if raw, ok := payload["ks_sync_mode"]; ok {
+	if raw, ok := payload["sync_mode"]; ok {
 		value, err := decodeStringValue(raw, true)
 		if err != nil {
-			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid ks_sync_mode: %v (CWB_KB_S_107)", err)})
+			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid sync_mode: %v (CWB_KB_S_107)", err)})
 		}
 		if value != nil {
-			ksSyncMode = *value
+			syncMode = *value
 		}
 	}
-	if raw, ok := payload["ks_sources"]; ok {
+	if raw, ok := payload["sources"]; ok {
 		value, err := decodeStringArrayValue(raw)
 		if err != nil {
-			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid ks_sources: %v (CWB_KB_S_108)", err)})
+			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid sources: %v (CWB_KB_S_108)", err)})
 		}
 		if value != nil {
-			ksSources = pq.Array(*value)
+			sources = pq.Array(*value)
 		}
 	}
 	if raw, ok := payload["status"]; ok {
@@ -315,20 +280,20 @@ func CreateKnowledgeStore(c echo.Context) error {
 
 	query := fmt.Sprintf(`
 INSERT INTO %s (
-    tenant_id, ks_type, ks_name, ks_desc, ks_sync_mode, ks_sources, status, notes, public_info, private_info
+    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
 RETURNING id
-`, storeTable)
+`, knowledgeStoresTable)
 
 	var id int64
-	if err := db.QueryRow(query, tenantID, ksType, ksName, ksDesc, ksSyncMode, ksSources, status, notes, publicInfo, privateInfo).Scan(&id); err != nil {
+	if err := db.QueryRow(query, tenantID, storeType, name, description, syncMode, sources, status, notes, publicInfo, privateInfo).Scan(&id); err != nil {
 		logger.Error("insert knowledge store failed", "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to create knowledge store (CWB_KB_S_113)"})
 	}
 
-	record, err := fetchKnowledgeStoreByID(db, storeTable, id)
+	record, err := fetchKnowledgeStoreByID(db, id)
 	if err != nil {
 		logger.Error("fetch created knowledge store failed", "id", id, "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to retrieve created knowledge store (CWB_KB_S_114)"})
@@ -354,12 +319,6 @@ func UpdateKnowledgeStore(c echo.Context) error {
 	}
 
 	db := ApiTypes.ProjectDBHandle
-	storeTable, err := resolveKnowledgeStoreTable(db)
-	if err != nil {
-		logger.Error("resolve knowledge store table failed", "err", err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to resolve knowledge store table (CWB_KB_S_203)"})
-	}
-
 	sets := []string{"modify_time = NOW()"}
 	args := make([]any, 0, len(payload)+1)
 	addSet := func(column string, value any) {
@@ -376,7 +335,7 @@ func UpdateKnowledgeStore(c echo.Context) error {
 	for _, field := range fields {
 		raw := payload[field]
 		switch field {
-		case "tenant_id", "ks_type", "ks_name", "ks_sync_mode", "status":
+		case "tenant_id", "store_type", "name", "sync_mode", "status":
 			value, err := decodeStringValue(raw, true)
 			if err != nil {
 				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid %s: %v (CWB_KB_S_204)", field, err)})
@@ -386,7 +345,7 @@ func UpdateKnowledgeStore(c echo.Context) error {
 			} else {
 				addSet(field, *value)
 			}
-		case "ks_desc", "notes", "error_msg":
+		case "description", "notes", "error_msg":
 			value, err := decodeStringValue(raw, false)
 			if err != nil {
 				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid %s: %v (CWB_KB_S_205)", field, err)})
@@ -396,10 +355,10 @@ func UpdateKnowledgeStore(c echo.Context) error {
 			} else {
 				addSet(field, *value)
 			}
-		case "ks_sources":
+		case "sources":
 			value, err := decodeStringArrayValue(raw)
 			if err != nil {
-				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid ks_sources: %v (CWB_KB_S_206)", err)})
+				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid sources: %v (CWB_KB_S_206)", err)})
 			}
 			if value == nil {
 				addSet(field, nil)
@@ -423,7 +382,7 @@ func UpdateKnowledgeStore(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "no editable fields in request (CWB_KB_S_208)"})
 	}
 
-	query := fmt.Sprintf("UPDATE %s SET %s WHERE id = $%d", storeTable, strings.Join(sets, ", "), len(args)+1)
+	query := fmt.Sprintf("UPDATE %s SET %s WHERE id = $%d", knowledgeStoresTable, strings.Join(sets, ", "), len(args)+1)
 	args = append(args, id)
 	result, err := db.Exec(query, args...)
 	if err != nil {
@@ -439,7 +398,7 @@ func UpdateKnowledgeStore(c echo.Context) error {
 		return c.JSON(http.StatusNotFound, errorResponse{Status: false, ErrorMsg: "record not found (CWB_KB_S_211)"})
 	}
 
-	record, err := fetchKnowledgeStoreByID(db, storeTable, id)
+	record, err := fetchKnowledgeStoreByID(db, id)
 	if err != nil {
 		logger.Error("fetch updated knowledge store failed", "id", id, "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to retrieve updated knowledge store (CWB_KB_S_212)"})
@@ -460,13 +419,7 @@ func DeleteKnowledgeStore(c echo.Context) error {
 	}
 
 	db := ApiTypes.ProjectDBHandle
-	storeTable, err := resolveKnowledgeStoreTable(db)
-	if err != nil {
-		logger.Error("resolve knowledge store table failed", "err", err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to resolve knowledge store table (CWB_KB_S_302)"})
-	}
-
-	query := fmt.Sprintf("DELETE FROM %s WHERE id = $1", storeTable)
+	query := fmt.Sprintf("DELETE FROM %s WHERE id = $1", knowledgeStoresTable)
 	result, err := db.Exec(query, id)
 	if err != nil {
 		logger.Error("delete knowledge store failed", "id", id, "err", err)

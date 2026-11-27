@@ -16,7 +16,7 @@ import (
 )
 
 const pipelineBindingSelectCols = `
-    b.id, COALESCE(b.name, ''), b.priority, COALESCE(b.ks_store_id, 0),
+    b.id, COALESCE(b.name, ''), b.priority, COALESCE(b.knowledge_store_id, 0),
     b.pipeline_id, p.name, b.binding_kind,
     COALESCE(b.predicate, '{}'::jsonb)::text, COALESCE(b.predicate_checksum, ''), b.active,
     COALESCE(b.tenant_id, '-'), COALESCE(b.user_id, ''), COALESCE(b.input_record_id, 0),
@@ -47,7 +47,7 @@ func newPipelineBindingIDContext(t *testing.T, method, id string, body string) (
 	return c, rec
 }
 
-func TestListPipelineBindingsFiltersByKSStoreID(t *testing.T) {
+func TestListPipelineBindingsFiltersByKnowledgeStoreID(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock.New failed: %v", err)
@@ -58,15 +58,15 @@ func TestListPipelineBindingsFiltersByKSStoreID(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	query := regexp.QuoteMeta("SELECT" + pipelineBindingSelectCols + "\nWHERE b.ks_store_id = $1\nORDER BY b.id")
+	query := regexp.QuoteMeta("SELECT" + pipelineBindingSelectCols + "\nWHERE b.knowledge_store_id = $1\nORDER BY b.id")
 	mock.ExpectQuery(query).
 		WithArgs(int64(42)).
-		WillReturnRows(sqlmock.NewRows([]string{"id", "binding_name", "priority", "ks_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
+		WillReturnRows(sqlmock.NewRows([]string{"id", "binding_name", "priority", "knowledge_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
 			int64(3), "store-default", 0, int64(42), int64(2), "narrative_default", "store_default", `{}`, "", true, "-", "", int64(0),
 			time.Date(2026, 7, 31, 10, 0, 0, 0, time.UTC), time.Date(2026, 7, 31, 10, 0, 0, 0, time.UTC),
 		))
 
-	c, rec := newPipelineBindingContext(t, http.MethodGet, "/api/v1/kb/pipeline-bindings?ks_store_id=42", "")
+	c, rec := newPipelineBindingContext(t, http.MethodGet, "/api/v1/kb/pipeline-bindings?knowledge_store_id=42", "")
 	if err := ListPipelineBindings(c); err != nil {
 		t.Fatalf("ListPipelineBindings returned error: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestListPipelineBindingsReturnsCanonicalScope(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	query := regexp.QuoteMeta(`SELECT
-    b.id, COALESCE(b.name, ''), b.priority, COALESCE(b.ks_store_id, 0),
+    b.id, COALESCE(b.name, ''), b.priority, COALESCE(b.knowledge_store_id, 0),
     b.pipeline_id, p.name, b.binding_kind,
     COALESCE(b.predicate, '{}'::jsonb)::text, COALESCE(b.predicate_checksum, ''), b.active,
     COALESCE(b.tenant_id, '-'), COALESCE(b.user_id, ''), COALESCE(b.input_record_id, 0),
@@ -109,7 +109,7 @@ func TestListPipelineBindingsReturnsCanonicalScope(t *testing.T) {
 FROM kb.pipeline_bindings b
 JOIN kb.pipelines p ON p.id = b.pipeline_id
 ORDER BY b.id`)
-	mock.ExpectQuery(query).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "priority", "ks_store_id", "pipeline_id", "pipeline_name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
+	mock.ExpectQuery(query).WillReturnRows(sqlmock.NewRows([]string{"id", "name", "priority", "knowledge_store_id", "pipeline_id", "pipeline_name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
 		int64(3), "document policy", 10, int64(42), int64(2), "narrative_default", "conditional", `{}`, "", true, "tenant-a", "user-a", int64(91),
 		time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC), time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC),
 	))
@@ -143,19 +143,19 @@ func TestCreatePipelineBindingSuccess(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 	audit := installPolicyAuditFake(t)
 
-	insertQuery := regexp.QuoteMeta("INSERT INTO kb.pipeline_bindings (name, priority, ks_store_id, pipeline_id, binding_kind, predicate, predicate_checksum, active, tenant_id, user_id, input_record_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) RETURNING id")
+	insertQuery := regexp.QuoteMeta("INSERT INTO kb.pipeline_bindings (name, priority, knowledge_store_id, pipeline_id, binding_kind, predicate, predicate_checksum, active, tenant_id, user_id, input_record_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) RETURNING id")
 	mock.ExpectQuery(insertQuery).
 		WithArgs("", 0, int64(42), int64(2), "store_default", nil, "", true, "-", "", nil).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(3)))
 
 	selectQuery := regexp.QuoteMeta("SELECT" + pipelineBindingSelectCols + "\nWHERE b.id = $1")
 	mock.ExpectQuery(selectQuery).WithArgs(int64(3)).WillReturnRows(
-		sqlmock.NewRows([]string{"id", "binding_name", "priority", "ks_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
+		sqlmock.NewRows([]string{"id", "binding_name", "priority", "knowledge_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
 			int64(3), "", 0, int64(42), int64(2), "narrative_default", "store_default", `{}`, "", true, "-", "", int64(0),
 			time.Date(2026, 7, 31, 10, 0, 0, 0, time.UTC), time.Date(2026, 7, 31, 10, 0, 0, 0, time.UTC),
 		))
 
-	c, rec := newPipelineBindingContext(t, http.MethodPost, "/api/v1/kb/pipeline-bindings", `{"ks_store_id":42,"pipeline_id":2}`)
+	c, rec := newPipelineBindingContext(t, http.MethodPost, "/api/v1/kb/pipeline-bindings", `{"knowledge_store_id":42,"pipeline_id":2}`)
 	if err := CreatePipelineBinding(c); err != nil {
 		t.Fatalf("CreatePipelineBinding returned error: %v", err)
 	}
@@ -190,14 +190,14 @@ func TestCreatePipelineBindingConditionalValidatesPredicate(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	insertQuery := regexp.QuoteMeta("INSERT INTO kb.pipeline_bindings (name, priority, ks_store_id, pipeline_id, binding_kind, predicate, predicate_checksum, active, tenant_id, user_id, input_record_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) RETURNING id")
+	insertQuery := regexp.QuoteMeta("INSERT INTO kb.pipeline_bindings (name, priority, knowledge_store_id, pipeline_id, binding_kind, predicate, predicate_checksum, active, tenant_id, user_id, input_record_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) RETURNING id")
 	mock.ExpectQuery(insertQuery).
 		WithArgs("pdf policy", 10, nil, int64(2), "conditional", sqlmock.AnyArg(), sqlmock.AnyArg(), true, "-", "", nil).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(4)))
 
 	selectQuery := regexp.QuoteMeta("SELECT" + pipelineBindingSelectCols + "\nWHERE b.id = $1")
 	mock.ExpectQuery(selectQuery).WithArgs(int64(4)).WillReturnRows(
-		sqlmock.NewRows([]string{"id", "binding_name", "priority", "ks_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
+		sqlmock.NewRows([]string{"id", "binding_name", "priority", "knowledge_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
 			int64(4), "pdf policy", 10, int64(0), int64(2), "narrative_default", "conditional",
 			`{"version":1,"expression":{"kind":"all","items":[{"kind":"fact","path":"document.input_doc_type","op":"eq","value":"pdf"}]}}`,
 			"sha256:test", true, "-", "", int64(0),
@@ -234,20 +234,20 @@ func TestCreatePipelineBindingWritesScopeFields(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	insertQuery := regexp.QuoteMeta("INSERT INTO kb.pipeline_bindings (name, priority, ks_store_id, pipeline_id, binding_kind, predicate, predicate_checksum, active, tenant_id, user_id, input_record_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) RETURNING id")
+	insertQuery := regexp.QuoteMeta("INSERT INTO kb.pipeline_bindings (name, priority, knowledge_store_id, pipeline_id, binding_kind, predicate, predicate_checksum, active, tenant_id, user_id, input_record_id) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11) RETURNING id")
 	mock.ExpectQuery(insertQuery).
 		WithArgs("document policy", 10, int64(42), int64(2), "conditional", sqlmock.AnyArg(), sqlmock.AnyArg(), true, "tenant-a", "user-a", int64(91)).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(4)))
 
 	selectQuery := regexp.QuoteMeta("SELECT" + pipelineBindingSelectCols + "\nWHERE b.id = $1")
 	mock.ExpectQuery(selectQuery).WithArgs(int64(4)).WillReturnRows(
-		sqlmock.NewRows([]string{"id", "binding_name", "priority", "ks_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
+		sqlmock.NewRows([]string{"id", "binding_name", "priority", "knowledge_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
 			int64(4), "document policy", 10, int64(42), int64(2), "narrative_default", "conditional", `{}`, "", true, "tenant-a", "user-a", int64(91),
 			time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC), time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC),
 		))
 
 	c, rec := newPipelineBindingContext(t, http.MethodPost, "/api/v1/kb/pipeline-bindings", `{
-		"name":"document policy", "priority":10, "ks_store_id":42, "pipeline_id":2,
+		"name":"document policy", "priority":10, "knowledge_store_id":42, "pipeline_id":2,
 		"binding_kind":"conditional", "predicate":{"version":1,"expression":{"kind":"all","items":[]}},
 		"tenant_id":"tenant-a", "user_id":"user-a", "input_record_id":91
 	}`)
@@ -289,7 +289,7 @@ func TestCreatePipelineBindingRejectsInvalidConditionalPredicate(t *testing.T) {
 	}
 }
 
-func TestCreatePipelineBindingRequiresKSStoreIDAndPipelineID(t *testing.T) {
+func TestCreatePipelineBindingRequiresKnowledgeStoreIDAndPipelineID(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock.New failed: %v", err)
@@ -331,7 +331,7 @@ func TestUpdatePipelineBindingSuccess(t *testing.T) {
 
 	selectQuery := regexp.QuoteMeta("SELECT" + pipelineBindingSelectCols + "\nWHERE b.id = $1")
 	mock.ExpectQuery(selectQuery).WithArgs(int64(3)).WillReturnRows(
-		sqlmock.NewRows([]string{"id", "binding_name", "priority", "ks_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
+		sqlmock.NewRows([]string{"id", "binding_name", "priority", "knowledge_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
 			int64(3), "", 0, int64(42), int64(5), "request_override", "store_default", `{}`, "", true, "-", "", int64(0),
 			time.Date(2026, 7, 31, 10, 0, 0, 0, time.UTC), time.Date(2026, 7, 31, 10, 30, 0, 0, time.UTC),
 		))
@@ -367,7 +367,7 @@ func TestUpdatePipelineBindingUpdatesCanonicalFields(t *testing.T) {
 
 	selectQuery := regexp.QuoteMeta("SELECT" + pipelineBindingSelectCols + "\nWHERE b.id = $1")
 	mock.ExpectQuery(selectQuery).WithArgs(int64(3)).WillReturnRows(
-		sqlmock.NewRows([]string{"id", "binding_name", "priority", "ks_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
+		sqlmock.NewRows([]string{"id", "binding_name", "priority", "knowledge_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
 			int64(3), "pdf policy v2", 20, int64(0), int64(5), "request_override", "conditional",
 			`{"version":1,"expression":{"kind":"fact","path":"document.input_doc_type","op":"eq","value":"pdf"}}`,
 			"sha256:test", false, "-", "", int64(0),
@@ -405,19 +405,19 @@ func TestUpdatePipelineBindingUpdatesScopeFields(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	updateQuery := regexp.QuoteMeta("UPDATE kb.pipeline_bindings SET input_record_id = $1, ks_store_id = $2, tenant_id = $3, user_id = $4, modify_time = NOW() WHERE id = $5")
+	updateQuery := regexp.QuoteMeta("UPDATE kb.pipeline_bindings SET input_record_id = $1, knowledge_store_id = $2, tenant_id = $3, user_id = $4, modify_time = NOW() WHERE id = $5")
 	mock.ExpectExec(updateQuery).
 		WithArgs(int64(91), int64(42), "tenant-a", "user-a", int64(3)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	selectQuery := regexp.QuoteMeta("SELECT" + pipelineBindingSelectCols + "\nWHERE b.id = $1")
 	mock.ExpectQuery(selectQuery).WithArgs(int64(3)).WillReturnRows(
-		sqlmock.NewRows([]string{"id", "binding_name", "priority", "ks_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
+		sqlmock.NewRows([]string{"id", "binding_name", "priority", "knowledge_store_id", "pipeline_id", "name", "binding_kind", "predicate", "predicate_checksum", "active", "tenant_id", "user_id", "input_record_id", "create_time", "modify_time"}).AddRow(
 			int64(3), "document policy", 0, int64(42), int64(2), "request_override", "conditional", `{}`, "", true, "tenant-a", "user-a", int64(91),
 			time.Date(2026, 8, 2, 10, 0, 0, 0, time.UTC), time.Date(2026, 8, 2, 10, 30, 0, 0, time.UTC),
 		))
 
-	c, rec := newPipelineBindingIDContext(t, http.MethodPut, "3", `{"tenant_id":"tenant-a","user_id":"user-a","ks_store_id":42,"input_record_id":91}`)
+	c, rec := newPipelineBindingIDContext(t, http.MethodPut, "3", `{"tenant_id":"tenant-a","user_id":"user-a","knowledge_store_id":42,"input_record_id":91}`)
 	if err := UpdatePipelineBinding(c); err != nil {
 		t.Fatalf("UpdatePipelineBinding returned error: %v", err)
 	}

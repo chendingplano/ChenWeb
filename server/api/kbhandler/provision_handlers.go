@@ -86,17 +86,17 @@ func ListProvisionGraph(c echo.Context) error {
 	defer rc.Close()
 	logger := rc.GetLogger()
 
-	ksStoreID, err := parseOptionalPositiveInt64(c.QueryParam("ks_store_id"))
+	knowledgeStoreID, err := parseOptionalPositiveInt64(c.QueryParam("knowledge_store_id"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{
 			Status:   false,
-			ErrorMsg: fmt.Sprintf("invalid ks_store_id: %v (CWB_KB_PG_010)", err),
+			ErrorMsg: fmt.Sprintf("invalid knowledge_store_id: %v (CWB_KB_PG_010)", err),
 		})
 	}
 
-	rows, err := queryProvisionRows(nil, ksStoreID)
+	rows, err := queryProvisionRows(nil, knowledgeStoreID)
 	if err != nil {
-		logger.Error("query provision graph failed", "ks_store_id", optionalInt64Value(ksStoreID), "err", err)
+		logger.Error("query provision graph failed", "knowledge_store_id", optionalInt64Value(knowledgeStoreID), "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{
 			Status:   false,
 			ErrorMsg: "failed to read provision graph (CWB_KB_PG_011)",
@@ -124,23 +124,23 @@ func GetProvisionCategory(c echo.Context) error {
 			ErrorMsg: "missing category_path (CWB_KB_PCAT_010)",
 		})
 	}
-	ksStoreID, err := parseOptionalPositiveInt64(c.QueryParam("ks_store_id"))
+	knowledgeStoreID, err := parseOptionalPositiveInt64(c.QueryParam("knowledge_store_id"))
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{
 			Status:   false,
-			ErrorMsg: fmt.Sprintf("invalid ks_store_id: %v (CWB_KB_PCAT_011)", err),
+			ErrorMsg: fmt.Sprintf("invalid knowledge_store_id: %v (CWB_KB_PCAT_011)", err),
 		})
 	}
 
-	results, err := readProvisionCategoryRecords(categoryPath, ksStoreID)
+	results, err := readProvisionCategoryRecords(categoryPath, knowledgeStoreID)
 	if err != nil {
-		logger.Error("read provision category failed", "category_path", categoryPath, "ks_store_id", optionalInt64Value(ksStoreID), "err", err)
+		logger.Error("read provision category failed", "category_path", categoryPath, "knowledge_store_id", optionalInt64Value(knowledgeStoreID), "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{
 			Status:   false,
 			ErrorMsg: "failed to read provision category (CWB_KB_PCAT_012)",
 		})
 	}
-	logProvisionCards(logger, "provision_category", results, "category_path", categoryPath, "ks_store_id", optionalInt64Value(ksStoreID))
+	logProvisionCards(logger, "provision_category", results, "category_path", categoryPath, "knowledge_store_id", optionalInt64Value(knowledgeStoreID))
 
 	return c.JSON(http.StatusOK, getProvisionCategoryResponse{
 		Status:       true,
@@ -355,8 +355,8 @@ func buildProvisionGraphNodes(rows []provisionRow) []provisionGraphNode {
 	return results
 }
 
-func readProvisionCategoryRecords(categoryPath string, ksStoreID *int64) ([]topicCategoryRecord, error) {
-	rows, err := queryProvisionRows(nil, ksStoreID)
+func readProvisionCategoryRecords(categoryPath string, knowledgeStoreID *int64) ([]topicCategoryRecord, error) {
+	rows, err := queryProvisionRows(nil, knowledgeStoreID)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +460,7 @@ func buildProvisionTopicCards(rows []provisionRow) ([]topicCategoryRecord, error
 	return results, nil
 }
 
-func queryProvisionRows(recordID *int64, ksStoreID *int64) ([]provisionRow, error) {
+func queryProvisionRows(recordID *int64, knowledgeStoreID *int64) ([]provisionRow, error) {
 	db := ApiTypes.ProjectDBHandle
 	inputTable, err := resolveInputTable(db)
 	if err != nil {
@@ -502,9 +502,9 @@ func queryProvisionRows(recordID *int64, ksStoreID *int64) ([]provisionRow, erro
 		args = append(args, *recordID)
 		where = append(where, fmt.Sprintf("p.input_record_id = $%d", len(args)))
 	}
-	if ksStoreID != nil {
-		args = append(args, *ksStoreID)
-		where = append(where, fmt.Sprintf("i.ks_store_id = $%d", len(args)))
+	if knowledgeStoreID != nil {
+		args = append(args, *knowledgeStoreID)
+		where = append(where, fmt.Sprintf("i.home_knowledge_store_id = $%d", len(args)))
 	}
 
 	query := fmt.Sprintf(`

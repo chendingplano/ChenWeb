@@ -67,7 +67,7 @@ func filterClauses(a *argList, f Filters, self *ArtifactRef, withTypes bool) []s
 	if f.KnowledgeStoreID != "" {
 		c = append(c, fmt.Sprintf(`EXISTS (
 			SELECT 1 FROM kb.inputs agent_input
-			JOIN kb.knowledge_store agent_store ON agent_store.id=agent_input.ks_store_id
+			JOIN kb.knowledge_stores agent_store ON agent_store.id=agent_input.home_knowledge_store_id
 			WHERE agent_input.id=sa.input_record_id AND agent_store.status='active' AND agent_store.id::text=%s
 		)`, a.add(f.KnowledgeStoreID)))
 	}

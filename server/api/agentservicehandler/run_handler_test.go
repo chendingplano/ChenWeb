@@ -362,9 +362,9 @@ func TestGrantedStoreScopeUsesCurrentUserGrantsAndStableIDs(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	mock.ExpectQuery(`(?s)FROM kb.agentic_knowledge_grants g.*g.user_id=\$1.*ks.ks_name=ANY\(\$2\)`).
+	mock.ExpectQuery(`(?s)FROM kb.agentic_knowledge_grants g.*g.user_id=\$1.*ks.name=ANY\(\$2\)`).
 		WithArgs("user-1", sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"store_id", "ks_name"}).AddRow("7", "Research").AddRow("9", "Research"))
+		WillReturnRows(sqlmock.NewRows([]string{"store_id", "name"}).AddRow("7", "Research").AddRow("9", "Research"))
 	stores, err := NewStore(db).ListGrantedStores(context.Background(), "user-1", []string{"Research"})
 	if err != nil || len(stores) != 2 || stores[0] != (GrantedKnowledgeStore{ID: "7", Name: "Research"}) || stores[1].ID != "9" {
 		t.Fatalf("stores=%v err=%v", stores, err)

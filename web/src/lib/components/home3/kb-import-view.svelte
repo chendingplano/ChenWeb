@@ -166,7 +166,6 @@
 	let uploadPublicInfo = $state('');
 	let uploadPrivateInfo = $state('');
 	let uploadNotes = $state('');
-	let uploadKsDesc = $state('');
 	let uploadParserName = $state<(typeof uploadParserOptions)[number]>('docling');
 	let uploadProcessingMode = $state<'auto_offpeak' | 'auto' | 'upload_only' | 'pdf_parsing'>('auto_offpeak');
  let uploadModeChanged = false;
@@ -347,7 +346,6 @@
 		uploadPublicInfo = '';
 		uploadPrivateInfo = '';
 		uploadNotes = '';
-		uploadKsDesc = '';
 		uploadParserName = 'opendata';		// The default PDF parser
 		selectedFiles = [];
 		uploadSkippedCount = 0;
@@ -457,10 +455,9 @@
 			public_info: uploadPublicInfo,
 			private_info: uploadPrivateInfo,
 			notes: uploadNotes,
-			ks_desc: uploadKsDesc,
 			parser_name: uploadParserName,
 			processing_mode: uploadProcessingMode,
-			ks_store_id: activeStore.id,
+			knowledge_store_id: activeStore.id,
 		};
 
 		uploadSubmitting = true;
@@ -1176,7 +1173,7 @@
 				filenames: [...pendingFilesSelected],
 				processing_mode: pendingFilesProcessingMode,
 				parser_name: pendingFilesParserName,
-				ks_store_id: activeStore.id,
+				knowledge_store_id: activeStore.id,
 			});
 			pendingFilesResults = response.results;
 
@@ -1774,7 +1771,7 @@
 					<div style="margin-top:4px; font-size:12px; color:{textMuted};">
 						{m.kb_import_active_knowledge_store()}
 						{#if knowledgeStoreState.activeStore}
-							<span style="color:{textPrimary};">{knowledgeStoreState.activeStore.ks_name}</span>
+							<span style="color:{textPrimary};">{knowledgeStoreState.activeStore.name}</span>
 							<span class="mono" style="margin-left:8px;">{m.kb_import_id({ id: knowledgeStoreState.activeStore.id })}</span>
 						{:else}
 							<span style="color:#ef4444;">{m.kb_import_none_selected()}</span>
@@ -1858,10 +1855,6 @@
 						<textarea bind:value={uploadNotes} rows="3" style="border:1px solid {borderColor}; background:{surface2}; color:{textPrimary}; border-radius:8px; padding:10px;"></textarea>
 					</label>
 
-					<label class="flex flex-col gap-1.5" style="grid-column: 1 / -1;">
-						<span style="font-size:12px; color:{textMuted};">{m.kb_import_ks_desc()}</span>
-						<textarea bind:value={uploadKsDesc} rows="3" style="border:1px solid {borderColor}; background:{surface2}; color:{textPrimary}; border-radius:8px; padding:10px;"></textarea>
-					</label>
 				</div>
 
 				<input bind:this={filePicker} type="file" multiple class="hidden" onchange={onFileSelection} />
@@ -1931,7 +1924,7 @@
 					<div style="margin-top:4px; font-size:12px; color:{textMuted};">
 						{m.kb_import_active_knowledge_store()}
 						{#if knowledgeStoreState.activeStore}
-							<span style="color:{textPrimary};">{knowledgeStoreState.activeStore.ks_name}</span>
+							<span style="color:{textPrimary};">{knowledgeStoreState.activeStore.name}</span>
 							<span class="mono" style="margin-left:8px;">{m.kb_import_id({ id: knowledgeStoreState.activeStore.id })}</span>
 						{:else}
 							<span style="color:#ef4444;">{m.kb_import_none_selected()}</span>

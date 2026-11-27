@@ -81,14 +81,14 @@ func TestUploadInputsSuccess(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	expectResolveInputTablePlural(mock)
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT ks_desc FROM kb.knowledge_store WHERE id = $1`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_stores WHERE id = $1`)).
 		WithArgs(int64(7)).
-		WillReturnRows(sqlmock.NewRows([]string{"ks_desc"}).AddRow("active store desc"))
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 	mock.ExpectBegin()
 
 	insertQuery := regexp.QuoteMeta(`INSERT INTO kb.inputs (
     user_id,
-    ks_store_id,
+    home_knowledge_store_id,
     requested_pipeline,
     processing_mode,
     type,
@@ -98,7 +98,6 @@ func TestUploadInputsSuccess(t *testing.T) {
     public_info,
     private_info,
     notes,
-    ks_desc,
     parser_name,
     staging_filename,
     file_name,
@@ -120,7 +119,6 @@ func TestUploadInputsSuccess(t *testing.T) {
     $13,
     $14,
     $15,
-    $16,
     '[]'::jsonb
 )
 RETURNING id`)
@@ -137,7 +135,6 @@ RETURNING id`)
 			`"public text"`,
 			`"private text"`,
 			"note body",
-			"active store desc",
 			"docling",
 			"sample.pdf",
 			sqlmock.AnyArg(),
@@ -154,9 +151,8 @@ RETURNING id`)
 		"public_info":        "public text",
 		"private_info":       "private text",
 		"notes":              "note body",
-		"ks_desc":            "client supplied desc",
 		"parser_name":        "docling",
-		"ks_store_id":        "7",
+		"knowledge_store_id": "7",
 		"requested_pipeline": "narrative_default",
 	}, map[string]string{
 		"sample.pdf": "hello world",
@@ -212,9 +208,9 @@ func TestUploadInputsRejectsSentinelUserID(t *testing.T) {
 	stubUploadUser(t, "-")
 
 	body, contentType := buildUploadMultipartBody(t, map[string]string{
-		"type":        "pdf",
-		"parser_name": "docling",
-		"ks_store_id": "7",
+		"type":               "pdf",
+		"parser_name":        "docling",
+		"knowledge_store_id": "7",
 	}, map[string]string{
 		"sample.pdf": "hello world",
 	})
@@ -239,9 +235,9 @@ func TestUploadInputsRequiresStagingDir(t *testing.T) {
 	_ = os.Unsetenv("UPLOAD_FILE_STAGING_DIR")
 
 	body, contentType := buildUploadMultipartBody(t, map[string]string{
-		"type":        "pdf",
-		"parser_name": "docling",
-		"ks_store_id": "7",
+		"type":               "pdf",
+		"parser_name":        "docling",
+		"knowledge_store_id": "7",
 	}, map[string]string{
 		"sample.pdf": "hello world",
 	})

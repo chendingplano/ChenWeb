@@ -105,7 +105,7 @@ func TestDocumentBundleRoundTrip(t *testing.T) {
 	defer db.Close()
 	ctx := context.Background()
 	var store int64
-	if err := db.QueryRowContext(ctx, `INSERT INTO kb.knowledge_store(ks_name) VALUES ('Sync test') RETURNING id`).Scan(&store); err != nil {
+	if err := db.QueryRowContext(ctx, `INSERT INTO kb.knowledge_stores(name) VALUES ('Sync test') RETURNING id`).Scan(&store); err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
@@ -205,7 +205,7 @@ func TestDocumentBundleRoundTrip(t *testing.T) {
 			}
 			var local, localStore, chunks int64
 			var origin, title, linePath, pipeline, statuses string
-			if err := db.QueryRowContext(ctx, `SELECT id,doc_origin,title,result_filename,ks_store_id,pipeline_state,status::text
+			if err := db.QueryRowContext(ctx, `SELECT id,doc_origin,title,result_filename,home_knowledge_store_id,pipeline_state,status::text
 				FROM kb.inputs WHERE lower(md5)=$1`, hash).Scan(&local, &origin, &title, &linePath, &localStore, &pipeline, &statuses); err != nil {
 				t.Fatal(err)
 			}

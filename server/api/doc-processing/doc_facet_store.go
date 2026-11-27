@@ -12,7 +12,7 @@ import (
 // store X") without joining through plan-run history.
 type DocFacetRecord struct {
 	RecordID              int64
-	KSStoreID             int64
+	KnowledgeStoreID      int64
 	KnowledgeStoreBinding string
 	InputDocType          string
 	SourceLanguage        string
@@ -46,17 +46,17 @@ func (s SQLStore) UpsertDocFacets(ctx context.Context, rec DocFacetRecord) error
 	}
 
 	const stmt = `
-INSERT INTO kb.doc_facets (record_id, ks_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number)
+INSERT INTO kb.doc_facets (record_id, knowledge_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (record_id) DO UPDATE SET
-    ks_store_id = EXCLUDED.ks_store_id,
+    knowledge_store_id = EXCLUDED.knowledge_store_id,
     knowledge_store_binding = EXCLUDED.knowledge_store_binding,
     input_doc_type = EXCLUDED.input_doc_type,
     source_language = EXCLUDED.source_language,
     has_document_number = EXCLUDED.has_document_number,
     modify_time = NOW()`
 
-	_, err := s.DB.ExecContext(ctx, stmt, rec.RecordID, rec.KSStoreID, rec.KnowledgeStoreBinding, rec.InputDocType, rec.SourceLanguage, rec.HasDocumentNumber)
+	_, err := s.DB.ExecContext(ctx, stmt, rec.RecordID, rec.KnowledgeStoreID, rec.KnowledgeStoreBinding, rec.InputDocType, rec.SourceLanguage, rec.HasDocumentNumber)
 	return err
 }
 
@@ -69,13 +69,13 @@ func (s SQLStore) GetDocFacets(ctx context.Context, recordID int64) (DocFacetRec
 	}
 
 	const stmt = `
-SELECT record_id, ks_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
+SELECT record_id, knowledge_store_id, knowledge_store_binding, input_doc_type, source_language, has_document_number
 FROM kb.doc_facets
 WHERE record_id = $1`
 
 	var rec DocFacetRecord
 	err := s.DB.QueryRowContext(ctx, stmt, recordID).Scan(
-		&rec.RecordID, &rec.KSStoreID, &rec.KnowledgeStoreBinding, &rec.InputDocType, &rec.SourceLanguage, &rec.HasDocumentNumber,
+		&rec.RecordID, &rec.KnowledgeStoreID, &rec.KnowledgeStoreBinding, &rec.InputDocType, &rec.SourceLanguage, &rec.HasDocumentNumber,
 	)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

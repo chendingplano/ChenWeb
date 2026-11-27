@@ -17,7 +17,8 @@ import (
 )
 
 const VocabularyProcessor = "vocabulary"
-const bundleContractVersion = 1
+// Version 2: knowledge store fields renamed (openspec knowledge-store-naming).
+const bundleContractVersion = 2
 
 // PortableRow carries the source primary key only for constructing local references.
 // ReferenceKeys identify the logical rows behind numeric fields across re-runs.
@@ -112,7 +113,7 @@ func (b Bundle) Digest() (string, error) {
 }
 
 var volatileBundleFields = map[string]string{
-	"doc_facets":       "ks_store_id",
+	"doc_facets":       "knowledge_store_id",
 	"doc_facet_values": "decision_attempt_id invocation_id",
 	"provisions":       "extract_id",
 }

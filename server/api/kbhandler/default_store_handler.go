@@ -28,13 +28,7 @@ func resolveDefaultKnowledgeStore(db *sql.DB, ksName string) (knowledgeStoreReco
 		return knowledgeStoreRecord{}, fmt.Errorf("[frontend].default_knowledge_store is not configured (CWB_KB_S_401)")
 	}
 
-	storeTable, err := resolveKnowledgeStoreTable(db)
-	if err != nil {
-		return knowledgeStoreRecord{}, fmt.Errorf("failed to resolve knowledge store table: %v (CWB_KB_S_402)", err)
-	}
-
-	query := fmt.Sprintf("SELECT id FROM %s WHERE ks_name = $1 ORDER BY id", storeTable)
-	rows, err := db.Query(query, ksName)
+	rows, err := db.Query("SELECT id FROM "+knowledgeStoresTable+" WHERE name = $1 ORDER BY id", ksName)
 	if err != nil {
 		return knowledgeStoreRecord{}, fmt.Errorf("failed to query knowledge stores named %q: %v (CWB_KB_S_403)", ksName, err)
 	}
@@ -59,7 +53,7 @@ func resolveDefaultKnowledgeStore(db *sql.DB, ksName string) (knowledgeStoreReco
 		return knowledgeStoreRecord{}, fmt.Errorf("[frontend].default_knowledge_store %q matches %d knowledge stores; it must match exactly one (CWB_KB_S_407)", ksName, len(ids))
 	}
 
-	record, err := fetchKnowledgeStoreByID(db, storeTable, ids[0])
+	record, err := fetchKnowledgeStoreByID(db, ids[0])
 	if err != nil {
 		return knowledgeStoreRecord{}, fmt.Errorf("failed to retrieve knowledge store %q: %v (CWB_KB_S_408)", ksName, err)
 	}
@@ -67,7 +61,7 @@ func resolveDefaultKnowledgeStore(db *sql.DB, ksName string) (knowledgeStoreReco
 }
 
 // GetDefaultKnowledgeStore resolves [frontend].default_knowledge_store against
-// kb.knowledge_store so /home3/knowledge can preselect a store on entry.
+// kb.knowledge_stores so /home3/knowledge can preselect a store on entry.
 // Endpoint: GET /api/v1/kb/default-store.
 //
 // A store that cannot be resolved is not a server fault: the response carries
@@ -81,10 +75,10 @@ func GetDefaultKnowledgeStore(c echo.Context) error {
 	ksName := appconfig.GetDefaultKnowledgeStoreName()
 	record, err := resolveDefaultKnowledgeStore(ApiTypes.ProjectDBHandle, ksName)
 	if err != nil {
-		logger.Warn("resolve default knowledge store failed", "ks_name", ksName, "err", err)
+		logger.Warn("resolve default knowledge store failed", "name", ksName, "err", err)
 		return c.JSON(http.StatusOK, defaultKnowledgeStoreResponse{Status: false, ErrorMsg: err.Error()})
 	}
 
-	logger.Info("resolved default knowledge store", "ks_name", record.KSName, "id", record.ID)
+	logger.Info("resolved default knowledge store", "name", record.Name, "id", record.ID)
 	return c.JSON(http.StatusOK, defaultKnowledgeStoreResponse{Status: true, Record: &record})
 }

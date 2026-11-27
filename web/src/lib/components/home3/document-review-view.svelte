@@ -375,7 +375,7 @@
                 type,
                 title: uploadFile.name,
                 parser_name: uploadParser,
-                ks_store_id: activeStore.id,
+                knowledge_store_id: activeStore.id,
                 files: [uploadFile],
             });
             const newId = result.ids?.[0];
@@ -512,8 +512,8 @@
                                 {#each storeOptions as store}
                                     <button onclick={() => pickStore(store)} type="button"
                                         style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.2rem; padding: 0.65rem 0.85rem; background: {inputBg}; border: 1px solid {borderColor}; border-radius: 8px; cursor: pointer; min-width: 160px; text-align: left;">
-                                        <span style="color: {textPrimary}; font-weight: 600; font-size: 0.9rem;">{store.ks_name}</span>
-                                        <span style="color: {textMuted}; font-size: 0.75rem;">{m.document_review_id({ id: store.id, value: store.ks_desc ? ` · ${store.ks_desc}` : '' })}</span>
+                                        <span style="color: {textPrimary}; font-weight: 600; font-size: 0.9rem;">{store.name}</span>
+                                        <span style="color: {textMuted}; font-size: 0.75rem;">{m.document_review_id({ id: store.id, value: store.description ? ` · ${store.description}` : '' })}</span>
                                     </button>
                                 {/each}
                             </div>
@@ -530,7 +530,7 @@
                     <!-- Upload a new document to review -->
                     <div style="display: flex; flex-direction: column; gap: 0.75rem;">
                         <div style="font-size: 0.8rem; color: {textMuted};">
-                            {m.document_review_uploads_land_in_knowledge_store()} <span style="color: {textSecondary};">{knowledgeStoreState.activeStore.ks_name}</span>
+                            {m.document_review_uploads_land_in_knowledge_store()} <span style="color: {textSecondary};">{knowledgeStoreState.activeStore.name}</span>
                             <button onclick={changeStore} type="button"
                                 style="margin-left: 0.5rem; background: none; border: none; color: {accent}; cursor: pointer; font-size: 0.8rem; text-decoration: underline;">{m.document_review_change()}</button>
                         </div>

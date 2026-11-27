@@ -111,7 +111,7 @@ const jsonHeaders = { 'Content-Type': 'application/json' };
 
 export interface CreateDocumentOptions {
 	tenantId: string;
-	ksStoreId?: number;
+	knowledgeStoreId?: number;
 }
 
 /**
@@ -121,7 +121,7 @@ export interface CreateDocumentOptions {
  * to before the first save actually calls createDocument.
  */
 export interface CreateTarget extends CreateDocumentOptions {
-	ksName: string;
+	knowledgeStoreName: string;
 }
 
 /**
@@ -131,8 +131,8 @@ export interface CreateTarget extends CreateDocumentOptions {
  */
 export function createDocument(doc: Document, opts: CreateDocumentOptions): Promise<Document> {
 	const params = new URLSearchParams({ tenant_id: opts.tenantId });
-	if (opts.ksStoreId !== undefined) {
-		params.set('ks_store_id', String(opts.ksStoreId));
+	if (opts.knowledgeStoreId !== undefined) {
+		params.set('knowledge_store_id', String(opts.knowledgeStoreId));
 	}
 	return request<Document>(`/api/v1/cdm/documents?${params}`, {
 		method: 'POST',

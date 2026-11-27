@@ -696,7 +696,7 @@
 									<tr>
 										<td>{binding.name || '—'}</td>
 										<td>{binding.binding_kind}</td>
-										<td>{binding.ks_store_id ?? '—'}</td>
+										<td>{binding.knowledge_store_id ?? '—'}</td>
 										<td>{binding.active ? 'yes' : 'no'}</td>
 										<td>{fmtDate(binding.create_time)}</td>
 									</tr>

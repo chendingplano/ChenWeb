@@ -64,7 +64,7 @@ i.modify_time::text, COALESCE(NULLIF(i.md5, ''), 'input:' || i.id::text || ':' |
 COALESCE(NULLIF(sa.semantic_payload->>'validation_status', ''), 'unreviewed')
 FROM kb.search_artifacts sa
 JOIN kb.inputs i ON i.id=sa.input_record_id
-JOIN kb.knowledge_store ks ON ks.id=i.ks_store_id
+JOIN kb.knowledge_stores ks ON ks.id=i.home_knowledge_store_id
 WHERE sa.artifact_type=$1 AND sa.artifact_id=$2 AND i.id=$3
   AND ks.status='active' AND ks.id::text=$4 AND ($5='' OR i.type=$5)`,
 			hit.ArtifactType, hit.ArtifactID, hit.InputRecordID, filters.KnowledgeStoreID, filters.DocumentGroup).

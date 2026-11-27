@@ -36,7 +36,7 @@ VALUES ($1, 0, $2::jsonb, $3, $4, 'require', true, $5, 'approved')`
 const pipelineBindingLookupByNameQuery = `SELECT id FROM kb.pipeline_bindings WHERE name = $1`
 
 const pipelineBindingInsertQuery = `
-INSERT INTO kb.pipeline_bindings (ks_store_id, pipeline_id, name, priority, active, binding_kind)
+INSERT INTO kb.pipeline_bindings (knowledge_store_id, pipeline_id, name, priority, active, binding_kind)
 VALUES ($1, $2, $3, 0, true, 'store_default')`
 
 func TestSeedDocProcessingPolicies_NilDB(t *testing.T) {
@@ -110,7 +110,7 @@ func TestSeedDocProcessingPolicies_CreatesBothPipelinesOnFirstRun(t *testing.T) 
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
 	// Research -> "all" (pipelineID=2)
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_store WHERE ks_name = $1`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_stores WHERE name = $1`)).
 		WithArgs("Research").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 	mock.ExpectQuery(regexp.QuoteMeta(pipelineBindingLookupByNameQuery)).
@@ -196,7 +196,7 @@ func TestSeedDocProcessingPoliciesSecondRunSupersedesAndUpsertsBindings(t *testi
 		WithArgs(int64(11), int64(50)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_store WHERE ks_name = $1`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_stores WHERE name = $1`)).
 		WithArgs("Research").
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 	mock.ExpectQuery(regexp.QuoteMeta(pipelineBindingLookupByNameQuery)).
@@ -262,7 +262,7 @@ func TestSeedDocProcessingPolicies_UnknownKnowledgeStoreRollsBack(t *testing.T) 
 		WithArgs(nil, int64(1), "system-default").
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_store WHERE ks_name = $1`)).
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_stores WHERE name = $1`)).
 		WithArgs("Research").
 		WillReturnError(sql.ErrNoRows)
 	mock.ExpectRollback()

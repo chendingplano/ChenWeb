@@ -85,7 +85,7 @@
 				<ArtifactCategoryPanel
 					categoryPath={activeTab.categoryPath}
 					{darkMode}
-					ksStoreId={knowledgeStoreState.activeStore?.id ?? null}
+					knowledgeStoreId={knowledgeStoreState.activeStore?.id ?? null}
 				/>
 			</div>
 		{:else}

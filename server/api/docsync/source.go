@@ -32,7 +32,7 @@ func (s Source) Callbacks() transfer.Callbacks {
 
 const inputFields = `'type', i.type, 'title', i.title, 'doc_no', i.doc_no,
 	'source', i.source, 'authors', i.authors, 'publish_date', i.publish_date,
-	'public_info', i.public_info, 'notes', i.notes, 'ks_desc', i.ks_desc,
+	'public_info', i.public_info, 'notes', i.notes,
 	'staging_filename', i.staging_filename, 'parser_name', i.parser_name`
 
 type documentData struct {

@@ -98,7 +98,7 @@ export function buildTopicTreeListParams({
 	};
 
 	if (scopeToActiveStore && activeStoreId != null) {
-		params.ksStoreId = activeStoreId;
+		params.knowledgeStoreId = activeStoreId;
 	}
 
 	return params;
