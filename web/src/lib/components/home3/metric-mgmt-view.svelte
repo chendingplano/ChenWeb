@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m as i18n } from '$lib/paraglide/messages.js';
+	import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
 	import { onDestroy, tick, type Snippet } from 'svelte';
 	import { browser } from '$app/environment';
 	import {
@@ -865,7 +866,10 @@
 		}
 		searchLoading = true;
 		try {
-			const response = await searchKbMetrics(params);
+			const response = await searchKbMetrics({
+				...params,
+				knowledgeStoreIds: knowledgeStoreState.activeStoreId != null ? [knowledgeStoreState.activeStoreId] : undefined
+			});
 			searchResults = response.results ?? [];
 			searchTotal = response.total ?? 0;
 			searchPage = response.page ?? page;

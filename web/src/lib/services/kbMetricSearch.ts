@@ -1,3 +1,5 @@
+import { appendStoreScope } from './kbArtifactSearch';
+
 const BASE = '/api/v1/kb/metrics/search';
 
 export type KbMetricSearchParams = {
@@ -9,6 +11,9 @@ export type KbMetricSearchParams = {
 	valueClass?: string;
 	valueDataType?: string;
 	metricUnit?: string;
+	/** Stores to search; callers pass the store selected on the Knowledge page. */
+	knowledgeStoreIds?: number[];
+	subjects?: string[];
 };
 
 export type KbMetricSearchFilters = {
@@ -45,6 +50,8 @@ export type KbMetricSearchResult = {
 	score: number;
 	snippet: string;
 	primary_label: string;
+	/** The searched stores this metric's document belongs to. */
+	knowledge_store_ids?: number[];
 };
 
 export type SearchKbMetricsResponse = {
@@ -69,6 +76,7 @@ function buildQuery(params: KbMetricSearchParams): string {
 	if (params.valueClass?.trim()) query.set('value_class', params.valueClass.trim());
 	if (params.valueDataType?.trim()) query.set('value_data_type', params.valueDataType.trim());
 	if (params.metricUnit?.trim()) query.set('metric_unit', params.metricUnit.trim());
+	appendStoreScope(query, params.knowledgeStoreIds, params.subjects);
 	return query.toString();
 }
 

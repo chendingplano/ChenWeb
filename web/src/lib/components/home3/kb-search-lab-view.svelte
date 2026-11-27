@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
+	import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
 	import { kbSearchArtifactOptions } from '$lib/components/home3/kb-search-lab-state';
 	import {
 		searchKbArtifacts,
@@ -50,7 +51,8 @@
 				sceneType,
 				provisionType,
 				productType,
-				relationType
+				relationType,
+				knowledgeStoreIds: knowledgeStoreState.activeStoreId != null ? [knowledgeStoreState.activeStoreId] : undefined
 			});
 		} catch (err) {
 			error = err instanceof Error ? err.message : m.kb_search_lab_search_failed();

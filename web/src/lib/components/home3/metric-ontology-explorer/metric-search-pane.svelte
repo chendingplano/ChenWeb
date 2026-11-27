@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { m as msg } from '$lib/paraglide/messages.js';
+	import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
 	// Search tab for the content viewer. Reuses the Metrics view's search pieces:
 	//   • KbInputRecordBrowser — RECORD ID + Retrieve + the "Find a record" filter
 	//     dialog + the kb.inputs results list.
@@ -106,7 +107,10 @@
 		}
 		gLoading = true;
 		try {
-			const res = await searchKbMetrics(params);
+			const res = await searchKbMetrics({
+				...params,
+				knowledgeStoreIds: knowledgeStoreState.activeStoreId != null ? [knowledgeStoreState.activeStoreId] : undefined
+			});
 			gResults = res.results ?? [];
 			gTotal = res.total ?? 0;
 			gPage = res.page ?? page;

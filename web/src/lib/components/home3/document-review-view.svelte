@@ -375,7 +375,7 @@
                 type,
                 title: uploadFile.name,
                 parser_name: uploadParser,
-                knowledge_store_id: activeStore.id,
+                knowledge_store_ids: [activeStore.id],
                 files: [uploadFile],
             });
             const newId = result.ids?.[0];

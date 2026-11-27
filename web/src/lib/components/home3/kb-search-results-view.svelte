@@ -24,7 +24,10 @@
 		buildKbSearchPaginationItems,
 		clampKbSearchPage
 	} from '$lib/components/home3/kb-search-pagination';
-	import { getKbFrontendConfig } from '$lib/services/kbService';
+	import { getKbFrontendConfig, listKnowledgeStores, type KnowledgeStoreRecord } from '$lib/services/kbService';
+	import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
+	import ChipPicker from '$lib/components/shared-ui/chip-picker/ChipPicker.svelte';
+	import type { ChipOption, ChipValue } from '$lib/components/shared-ui/chip-picker/chip-picker';
 
 	let {
 		darkMode = true,
@@ -58,6 +61,18 @@
 	let loading = $state(false);
 	let error = $state('');
 	let payload = $state<KbSearchResponse | null>(null);
+	// The stores and subjects searched (openspec knowledge-store-membership); the selected store
+	// on the Knowledge page is the starting point.
+	let knowledgeStores = $state<KnowledgeStoreRecord[]>([]);
+	let searchStoreIds = $state<ChipValue[]>(
+		untrack(() => (knowledgeStoreState.activeStoreId != null ? [knowledgeStoreState.activeStoreId] : []))
+	);
+	let subjectsText = $state('');
+	let storeOptions = $derived<ChipOption[]>(
+		knowledgeStores
+			.filter((store) => (store.accessible && store.status === 'active') || searchStoreIds.includes(store.id))
+			.map((store) => ({ value: store.id, label: store.name, hint: store.subject ?? undefined }))
+	);
 	let lastRequestKey = '';
 	let didInitialSearch = false;
 	let lastPersistedSnapshot = '';
@@ -168,7 +183,9 @@
 			pageNumber,
 			currentLocale,
 			error,
-			payload
+			payload,
+			knowledgeStoreIds: searchStoreIds.map(Number),
+			subjectsText
 		};
 	}
 
@@ -184,7 +201,24 @@
 		currentLocale = snapshot.currentLocale || currentLocale;
 		error = snapshot.error;
 		payload = snapshot.payload;
+		if (snapshot.knowledgeStoreIds) searchStoreIds = snapshot.knowledgeStoreIds;
+		if (snapshot.subjectsText != null) subjectsText = snapshot.subjectsText;
 		loading = false;
+	}
+
+	function searchSubjects(): string[] {
+		return subjectsText
+			.split(',')
+			.map((subject) => subject.trim())
+			.filter(Boolean);
+	}
+
+	function storeNames(ids: number[] | undefined): string {
+		return (ids ?? []).map((id) => knowledgeStores.find((store) => store.id === id)?.name ?? String(id)).join(', ');
+	}
+
+	function changeSearchScope() {
+		if (submittedQuery.trim()) void fetchResults(submittedQuery, 1);
 	}
 
 	function getMatchingHistorySnapshot(
@@ -209,7 +243,7 @@
 			error = '';
 			return;
 		}
-		const requestKey = `${artifactType}:${trimmed}:${nextPage}`;
+		const requestKey = `${artifactType}:${trimmed}:${nextPage}:${searchStoreIds.join(',')}:${subjectsText}`;
 		lastRequestKey = requestKey;
 		loading = true;
 		error = '';
@@ -217,7 +251,9 @@
 			const nextPayload = await searchKbArtifacts(artifactType, {
 				q: trimmed,
 				page: nextPage,
-				pageSize: PAGE_SIZE
+				pageSize: PAGE_SIZE,
+				knowledgeStoreIds: searchStoreIds.map(Number),
+				subjects: searchSubjects()
 			});
 			if (lastRequestKey === requestKey) {
 				const resolvedTotalPages = Math.max(
@@ -340,6 +376,13 @@
 			currentLocale = 'en';
 		}
 
+		void listKnowledgeStores()
+			.then((result) => {
+				knowledgeStores = result.results ?? [];
+			})
+			.catch(() => {
+				// Without the store list, chosen stores show by ID.
+			});
 		void getKbFrontendConfig()
 			.then((config) => {
 				const configured = (config.supported_languages ?? [])
@@ -436,6 +479,29 @@
 			</button>
 		</form>
 
+		<div class="store-scope-row">
+			<span>{m.kb_search_results_in_stores_label()}</span>
+			<ChipPicker
+				options={storeOptions}
+				value={searchStoreIds}
+				onChange={(next) => {
+					searchStoreIds = next;
+					changeSearchScope();
+				}}
+				addLabel={m.kb_search_results_add_store()}
+				emptyLabel={m.kb_search_results_no_store_chosen()}
+				{darkMode}
+			/>
+			<input
+				class="subjects-input"
+				type="text"
+				bind:value={subjectsText}
+				onchange={changeSearchScope}
+				placeholder={m.kb_search_results_subjects_placeholder()}
+				aria-label={m.kb_search_results_subjects_placeholder()}
+			/>
+		</div>
+
 		<div class="scope-row" aria-label={m.kb_search_results_search_scope()}>
 			<span>{m.kb_search_results_search_in()}</span>
 			<div class="scope-tabs">
@@ -485,6 +551,9 @@
 										<span>{resultRecord(result)}</span>
 									{/if}
 									<span>{resultSource(result)}</span>
+									{#if result.knowledge_store_ids?.length}
+										<span>{m.kb_search_results_result_stores({ stores: storeNames(result.knowledge_store_ids) })}</span>
+									{/if}
 									{#if formatScore(result)}
 										<span>{m.kb_search_results_score({ result: formatScore(result) })}</span>
 									{/if}
@@ -688,6 +757,23 @@
 		opacity: 0.55;
 	}
 
+	.store-scope-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 10px;
+		margin-top: 10px;
+		font-size: 13px;
+	}
+	.subjects-input {
+		min-width: 220px;
+		padding: 4px 10px;
+		border: 1px solid rgba(148, 163, 184, 0.4);
+		border-radius: 999px;
+		background: transparent;
+		color: inherit;
+		font-size: 12px;
+	}
 	.scope-row {
 		flex-shrink: 0;
 		display: flex;

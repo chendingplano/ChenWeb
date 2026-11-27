@@ -8,8 +8,10 @@
 	import { formatInputStatus } from '$lib/components/home3/kb-import-status-summary.js';
 	import { selectedPageIds, togglePageRecord, togglePageSelection } from './kb-input-selection';
 	import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
-	import type { KbInputRecord, ParseState } from '$lib/services/kbService';
-	import { listKbInputs, listAllKbInputOrigins, uploadKbInputs, deleteKbInput, checkKbInputMD5s, getKbFrontendConfig, updateKbInput, listPendingFiles, claimPendingFiles, type ListKbInputsParams, type PendingFileEntry, type ClaimPendingFilesResult } from '$lib/services/kbService';
+	import type { KbInputRecord, KnowledgeStoreRecord, ParseState } from '$lib/services/kbService';
+	import { listKbInputs, listAllKbInputOrigins, uploadKbInputs, deleteKbInput, checkKbInputMD5s, getKbFrontendConfig, updateKbInput, listPendingFiles, claimPendingFiles, listKnowledgeStores, updateKbInputStores, type ListKbInputsParams, type PendingFileEntry, type ClaimPendingFilesResult } from '$lib/services/kbService';
+	import ChipPicker from '$lib/components/shared-ui/chip-picker/ChipPicker.svelte';
+	import type { ChipOption, ChipValue } from '$lib/components/shared-ui/chip-picker/chip-picker';
 	import RemoteDocumentConfirmation from './remote-document-confirmation.svelte';
 	import KbInputSearchDialog from '$lib/components/home3/kb-input-search-dialog.svelte';
 	import { createDefaultRecordBrowserFilters } from '$lib/components/home3/topic-tree-record-browser.js';
@@ -99,6 +101,56 @@
 	let uploadSubmitting = $state(false);
 	let uploadError = $state('');
 	let uploadLaunchError = $state('');
+	let uploadNotice = $state('');
+
+	// Knowledge stores (openspec knowledge-store-membership): uploads and claims go into an ordered
+	// list of stores, the first being the home store; each document lists the stores it belongs to.
+	let knowledgeStores = $state<KnowledgeStoreRecord[]>([]);
+	let uploadStoreIds = $state<ChipValue[]>([]);
+	let pendingStoreIds = $state<ChipValue[]>([]);
+	let editingStoresFor = $state<number | null>(null);
+	let editingStoreIds = $state<ChipValue[]>([]);
+	let storesSaving = $state(false);
+	let storesError = $state('');
+
+	/** Stores the user may add (active and accessible), plus the chosen ones so they keep a label. */
+	function storeChipOptions(chosen: ChipValue[]): ChipOption[] {
+		return knowledgeStores
+			.filter((store) => (store.accessible && store.status === 'active') || chosen.includes(store.id))
+			.map((store) => ({ value: store.id, label: store.name, hint: store.subject ?? undefined }));
+	}
+
+	function storeName(id: number): string {
+		return knowledgeStores.find((store) => store.id === id)?.name ?? String(id);
+	}
+
+	/** A document's stores with its home store first. */
+	function recordStoreIds(record: KbInputRecord): number[] {
+		const ids = record.knowledge_store_ids ?? (record.home_knowledge_store_id ? [record.home_knowledge_store_id] : []);
+		const home = record.home_knowledge_store_id;
+		return home && ids.includes(home) ? [home, ...ids.filter((id) => id !== home)] : ids;
+	}
+
+	function openStoresEditor(record: KbInputRecord) {
+		editingStoresFor = editingStoresFor === record.id ? null : record.id;
+		editingStoreIds = recordStoreIds(record);
+		storesError = '';
+	}
+
+	async function saveRecordStores(record: KbInputRecord) {
+		storesSaving = true;
+		storesError = '';
+		try {
+			const result = await updateKbInputStores(record.id, editingStoreIds.map(Number));
+			record.knowledge_store_ids = result.knowledge_store_ids;
+			editingStoresFor = null;
+			await loadRecords();
+		} catch (err) {
+			storesError = err instanceof Error ? err.message : m.kb_import_failed_to_update_stores();
+		} finally {
+			storesSaving = false;
+		}
+	}
 
 	// Pending Files: admin-only claiming of files copied directly into the
 	// staging directory with a `.pending` suffix. Visibility is decided by
@@ -361,6 +413,7 @@
 			return;
 		}
 		resetUploadDialog();
+		uploadStoreIds = [knowledgeStoreState.activeStore.id];
 		uploadDialogOpen = true;
 	}
 
@@ -447,6 +500,10 @@
 			uploadError = m.kb_import_pick_at_least_one_file();
 			return;
 		}
+		if (uploadStoreIds.length === 0) {
+			uploadError = m.kb_import_pick_at_least_one_store();
+			return;
+		}
 
 		const commonPayload = {
 			title: uploadTitle,
@@ -457,10 +514,12 @@
 			notes: uploadNotes,
 			parser_name: uploadParserName,
 			processing_mode: uploadProcessingMode,
-			knowledge_store_id: activeStore.id,
+			knowledge_store_ids: uploadStoreIds.map(Number),
 		};
 
 		uploadSubmitting = true;
+		uploadNotice = '';
+		let joined = 0;
 		try {
 			if (selectedFiles.length === 1) {
 				if (!uploadType) {
@@ -468,7 +527,8 @@
 					uploadSubmitting = false;
 					return;
 				}
-				await uploadKbInputs({ ...commonPayload, type: uploadType, files: selectedFiles });
+				const result = await uploadKbInputs({ ...commonPayload, type: uploadType, files: selectedFiles });
+				joined += result.joined_ids?.length ?? 0;
 			} else {
 				// Group by type derived from each file's extension; skip unrecognized
 				const groups = new Map<string, File[]>();
@@ -484,9 +544,11 @@
 					return;
 				}
 				for (const [t, files] of groups) {
-					await uploadKbInputs({ ...commonPayload, type: t, files });
+					const result = await uploadKbInputs({ ...commonPayload, type: t, files });
+					joined += result.joined_ids?.length ?? 0;
 				}
 			}
+			if (joined > 0) uploadNotice = m.kb_import_joined_existing_documents({ count: joined });
 			closeUploadDialog();
 			resetUploadDialog();
 			page = 1;
@@ -1088,6 +1150,13 @@
 		}
 		loadRecords();
 		loadUsers();
+		listKnowledgeStores()
+			.then((result) => {
+				knowledgeStores = result.results ?? [];
+			})
+			.catch(() => {
+				// Without the store list the pickers show store IDs only.
+			});
 		getKbFrontendConfig()
 			.then((cfg) => {
 				requiredProcessors = cfg.required_processors ?? [];
@@ -1120,6 +1189,7 @@
 			pendingFilesSelected = new Set();
 			pendingFilesError = '';
 			pendingFilesResults = [];
+			pendingStoreIds = knowledgeStoreState.activeStore ? [knowledgeStoreState.activeStore.id] : [];
 			pendingFilesDialogOpen = true;
 		} catch (err) {
 			pendingFilesLaunchError = err instanceof Error ? err.message : m.kb_import_failed_to_list_pending_files();
@@ -1173,7 +1243,7 @@
 				filenames: [...pendingFilesSelected],
 				processing_mode: pendingFilesProcessingMode,
 				parser_name: pendingFilesParserName,
-				knowledge_store_id: activeStore.id,
+				knowledge_store_ids: pendingStoreIds.map(Number),
 			});
 			pendingFilesResults = response.results;
 
@@ -1368,6 +1438,9 @@
 		{#if uploadLaunchError}
 			<div style="margin-top:10px; font-size:12px; color:#ef4444;">{uploadLaunchError}</div>
 		{/if}
+		{#if uploadNotice}
+			<div style="margin-top:10px; font-size:12px; color:{textSecondary};">{uploadNotice}</div>
+		{/if}
 		{#if pendingFilesLaunchError}
 			<div style="margin-top:10px; font-size:12px; color:#ef4444;">{pendingFilesLaunchError}</div>
 		{/if}
@@ -1529,6 +1602,14 @@
 											{m.kb_import_edit()}
 										</button>
 										<button
+											onclick={() => openStoresEditor(record)}
+											title={recordStoreIds(record).map(storeName).join(', ')}
+											aria-expanded={editingStoresFor === record.id}
+											style="height:28px; padding:0 10px; border:1px solid {borderColor}; border-radius:8px; background:{surface2}; color:{textSecondary}; font-size:12px; cursor:pointer; white-space:nowrap;"
+										>
+											{m.kb_import_stores_count({ count: recordStoreIds(record).length })}
+										</button>
+										<button
 											onclick={() => openRestart(record)}
 											style="display:inline-flex; align-items:center; gap:4px; height:28px; padding:0 10px; border:1px solid {accent}40; border-radius:8px; background:{accentTint}; color:{accent}; font-size:12px; cursor:pointer;"
 										>
@@ -1544,6 +1625,41 @@
 									</div>
 								</td>
 							</tr>
+							{#if editingStoresFor === record.id}
+								<tr style="background:{surface2};">
+									<td class="cell" colspan="12">
+										<div class="flex flex-wrap items-center gap-3" style="padding:6px 0;">
+											<span style="font-size:12px; color:{textMuted};">{m.kb_import_document_stores({ id: record.id })}</span>
+											<ChipPicker
+												options={storeChipOptions(editingStoreIds)}
+												value={editingStoreIds}
+												onChange={(next) => (editingStoreIds = next)}
+												minItems={1}
+												firstBadge={m.kb_import_home_store()}
+												addLabel={m.kb_import_add_store()}
+												{darkMode}
+											/>
+											<button
+												onclick={() => saveRecordStores(record)}
+												disabled={storesSaving}
+												style="height:28px; padding:0 12px; border:1px solid {accent}40; border-radius:8px; background:{accentTint}; color:{accent}; font-size:12px; cursor:pointer;"
+											>
+												{storesSaving ? m.kb_import_saving_stores() : m.kb_import_save_stores()}
+											</button>
+											<button
+												onclick={() => (editingStoresFor = null)}
+												style="height:28px; padding:0 12px; border:1px solid {borderColor}; border-radius:8px; background:transparent; color:{textSecondary}; font-size:12px; cursor:pointer;"
+											>
+												{m.kb_import_cancel_stores()}
+											</button>
+										</div>
+										<div style="font-size:11px; color:{textMuted};">{m.kb_import_document_stores_hint()}</div>
+										{#if storesError}
+											<div style="margin-top:4px; font-size:12px; color:#ef4444;">{storesError}</div>
+										{/if}
+									</td>
+								</tr>
+							{/if}
 						{/each}
 					{/if}
 				</tbody>
@@ -1769,14 +1885,20 @@
 				<div>
 					<h3 style="font-size:15px; font-weight:600; color:{textPrimary};">{m.kb_import_upload_file_dialog()}</h3>
 					<div style="margin-top:4px; font-size:12px; color:{textMuted};">
-						{m.kb_import_active_knowledge_store()}
-						{#if knowledgeStoreState.activeStore}
-							<span style="color:{textPrimary};">{knowledgeStoreState.activeStore.name}</span>
-							<span class="mono" style="margin-left:8px;">{m.kb_import_id({ id: knowledgeStoreState.activeStore.id })}</span>
-						{:else}
-							<span style="color:#ef4444;">{m.kb_import_none_selected()}</span>
-						{/if}
+						{m.kb_import_knowledge_stores()}
 					</div>
+					<div style="margin-top:6px;">
+						<ChipPicker
+							options={storeChipOptions(uploadStoreIds)}
+							value={uploadStoreIds}
+							onChange={(next) => (uploadStoreIds = next)}
+							minItems={1}
+							firstBadge={m.kb_import_home_store()}
+							addLabel={m.kb_import_add_store()}
+							{darkMode}
+						/>
+					</div>
+					<div style="margin-top:4px; font-size:11px; color:{textMuted};">{m.kb_import_stores_hint()}</div>
 				</div>
 				<button
 					onclick={closeUploadDialog}
@@ -1922,14 +2044,20 @@
 				<div>
 					<h3 style="font-size:15px; font-weight:600; color:{textPrimary};">{m.kb_import_pending_files()}</h3>
 					<div style="margin-top:4px; font-size:12px; color:{textMuted};">
-						{m.kb_import_active_knowledge_store()}
-						{#if knowledgeStoreState.activeStore}
-							<span style="color:{textPrimary};">{knowledgeStoreState.activeStore.name}</span>
-							<span class="mono" style="margin-left:8px;">{m.kb_import_id({ id: knowledgeStoreState.activeStore.id })}</span>
-						{:else}
-							<span style="color:#ef4444;">{m.kb_import_none_selected()}</span>
-						{/if}
+						{m.kb_import_knowledge_stores()}
 					</div>
+					<div style="margin-top:6px;">
+						<ChipPicker
+							options={storeChipOptions(pendingStoreIds)}
+							value={pendingStoreIds}
+							onChange={(next) => (pendingStoreIds = next)}
+							minItems={1}
+							firstBadge={m.kb_import_home_store()}
+							addLabel={m.kb_import_add_store()}
+							{darkMode}
+						/>
+					</div>
+					<div style="margin-top:4px; font-size:11px; color:{textMuted};">{m.kb_import_stores_hint()}</div>
 				</div>
 				<button
 					onclick={closePendingFilesDialog}

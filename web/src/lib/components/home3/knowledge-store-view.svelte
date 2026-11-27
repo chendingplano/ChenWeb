@@ -21,7 +21,9 @@
 		listKnowledgeStores,
 		updateKnowledgeStore
 	} from '$lib/services/kbService';
-	import { listManagedUsers } from '$lib/services/userManagementService';
+	import { listManagedRoles, listManagedUsers, type ManagedRole } from '$lib/services/userManagementService';
+	import ChipPicker from '$lib/components/shared-ui/chip-picker/ChipPicker.svelte';
+	import type { ChipValue } from '$lib/components/shared-ui/chip-picker/chip-picker';
 	import { knowledgeStoreState } from './knowledge-store-state.svelte';
 	import {
 		buildKnowledgeStoreUserOptions,
@@ -49,6 +51,12 @@
 	let formStatus = $state<'active' | 'suspended' | 'inactive'>('active');
 	let formSources = $state('');
 	let formNotes = $state('');
+	let formSubject = $state('');
+	let formAccessRoles = $state<ChipValue[]>([]);
+	// Roles come from the administrators' role list; when it cannot be read the user is not an
+	// administrator, and access roles are shown read-only (the server enforces the same rule).
+	let roleOptions = $state<ManagedRole[]>([]);
+	let canEditAccessRoles = $state(false);
 	let cardStylePreset = $state<CardStylePreset>('neon');
 	let cardBackgroundColor = $state('#7c4dff');
 	let draftCardStylePreset = $state<CardStylePreset>('neon');
@@ -155,6 +163,8 @@
 		formStatus = 'active';
 		formSources = '';
 		formNotes = '';
+		formSubject = '';
+		formAccessRoles = roleOptions.map((role) => role.key);
 	}
 
 	function openEditDialog(store: KnowledgeStoreRecord) {
@@ -169,6 +179,8 @@
 		formStatus = (store.status as 'active' | 'suspended' | 'inactive') || 'active';
 		formSources = normalizeSources(store.sources).join('\n');
 		formNotes = store.notes ?? '';
+		formSubject = store.subject ?? '';
+		formAccessRoles = store.access_role ?? [];
 	}
 
 	function openDeleteDialog(store: KnowledgeStoreRecord) {
@@ -229,7 +241,9 @@
 			sync_mode: formSyncMode,
 			sources: parseSources(formSources),
 			status: formStatus,
-			notes: formNotes.trim() || null
+			notes: formNotes.trim() || null,
+			subject: formSubject.trim() || null,
+			...(canEditAccessRoles ? { access_role: formAccessRoles.map(String) } : {})
 		};
 	}
 
@@ -338,6 +352,14 @@
 		}
 		void loadStores();
 		void loadUsers();
+		listManagedRoles()
+			.then((roles) => {
+				roleOptions = roles;
+				canEditAccessRoles = true;
+			})
+			.catch(() => {
+				canEditAccessRoles = false;
+			});
 	});
 </script>
 
@@ -458,6 +480,9 @@
 					<p class="store-description">
 						{store.description?.trim() || m.knowledge_store_no_description_yet_use_modify()}
 					</p>
+					{#if store.subject}
+						<p class="store-description">{m.knowledge_store_subject_value({ subject: store.subject })}</p>
+					{/if}
 
 					<div class="badge-row">
 						<span class="badge accent">{syncModeLabel(store)}</span>
@@ -682,6 +707,30 @@
 								placeholder={m.knowledge_store_what_does_this_store_cover()}
 							></textarea>
 						</label>
+						<label class="field field-wide">
+							<span>{m.knowledge_store_subject()}</span>
+							<input bind:value={formSubject} placeholder={m.knowledge_store_subject_placeholder()} />
+						</label>
+						<div class="field field-wide">
+							<span>{m.knowledge_store_access_roles()}</span>
+							<ChipPicker
+								options={[
+									...roleOptions.map((role) => ({ value: role.key, label: role.label || role.key, hint: role.key })),
+									...formAccessRoles
+										.filter((key) => !roleOptions.some((role) => role.key === key))
+										.map((key) => ({ value: key, label: String(key) }))
+								]}
+								value={formAccessRoles}
+								onChange={(next) => (formAccessRoles = next)}
+								addLabel={m.knowledge_store_add_role()}
+								emptyLabel={m.knowledge_store_no_roles()}
+								disabled={!canEditAccessRoles}
+								{darkMode}
+							/>
+							<small>
+								{canEditAccessRoles ? m.knowledge_store_access_roles_hint() : m.knowledge_store_access_roles_admin_only()}
+							</small>
+						</div>
 						<label class="field field-wide">
 							<span>{m.knowledge_store_sources()}</span>
 							<textarea

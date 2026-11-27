@@ -31,13 +31,13 @@
 
 ## 5. Web
 
-- [ ] 5.1 `ChipPicker` component with tests
-- [ ] 5.2 `kbService.ts`: store `subject`, `access_role`, `accessible`; upload and claim store lists; document stores update; list membership fields
-- [ ] 5.3 Upload and claim dialogs use the store picker, starting with the active store
-- [ ] 5.4 Import Inputs shows each document's stores and lets the user change them
-- [ ] 5.5 Knowledge Stores view edits subject and access roles (access roles for administrators only)
-- [ ] 5.6 Search lab and metric searches send stores and subjects, and show each result's stores
-- [ ] 5.7 English and Chinese messages; `bun run check` and affected `bun test` files pass
+- [x] 5.1 `ChipPicker` component with tests
+- [x] 5.2 `kbService.ts`: store `subject`, `access_role`, `accessible`; upload and claim store lists; document stores update; list membership fields
+- [x] 5.3 Upload and claim dialogs use the store picker, starting with the active store
+- [x] 5.4 Import Inputs shows each document's stores and lets the user change them
+- [x] 5.5 Knowledge Stores view edits subject and access roles (access roles for administrators only)
+- [x] 5.6 Search lab and metric searches send stores and subjects, and show each result's stores
+- [x] 5.7 English and Chinese messages; `bun run check`: no errors in changed files (23 existing errors elsewhere), i18n and component-ID checks pass; affected `bun test` files pass. Not exercised in a browser: a full server would start background workers against the copy database
 
 ## 6. Verification and documentation
 

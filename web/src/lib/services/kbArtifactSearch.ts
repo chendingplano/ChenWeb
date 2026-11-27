@@ -12,6 +12,10 @@ export type KbSearchArtifactType =
 
 export type KbSearchParams = {
 	q: string;
+	/** Stores to search; callers pass the store selected on the Knowledge page. */
+	knowledgeStoreIds?: number[];
+	/** Store subjects to search; every store with one of these subjects is searched. */
+	subjects?: string[];
 	inputRecordId?: string;
 	page?: number;
 	pageSize?: number;
@@ -36,6 +40,8 @@ export type KbSearchResult = {
 	source_title?: string;
 	source_filename?: string;
 	secondary_label?: string;
+	/** The searched stores this result's document belongs to. */
+	knowledge_store_ids?: number[];
 	[key: string]: unknown;
 };
 
@@ -58,6 +64,9 @@ export type KbSearchHistorySnapshot = {
 	currentLocale: string;
 	error: string;
 	payload: KbSearchResponse | null;
+	/** The stores and subjects the search covered. */
+	knowledgeStoreIds?: number[];
+	subjectsText?: string;
 };
 
 const KB_SEARCH_ENDPOINT = '/api/v1/kb/search';
@@ -124,6 +133,18 @@ export function matchesKbSearchHistorySnapshot(
 	);
 }
 
+/**
+ * Adds the stores and subjects a search covers (openspec knowledge-store-membership). Callers pass
+ * the store selected on the Knowledge page; a request with neither searches the server's default
+ * store during the transition.
+ */
+export function appendStoreScope(search: URLSearchParams, knowledgeStoreIds?: number[], subjects?: string[]) {
+	const ids = (knowledgeStoreIds ?? []).filter((id) => Number.isInteger(id) && id > 0);
+	const subjectList = (subjects ?? []).map((subject) => subject.trim()).filter(Boolean);
+	if (ids.length > 0) search.set('knowledge_store_ids', ids.join(','));
+	if (subjectList.length > 0) search.set('subjects', subjectList.join(','));
+}
+
 export function buildKbArtifactSearchUrl(
 	artifactType: KbSearchArtifactType,
 	params: KbSearchParams
@@ -161,6 +182,7 @@ export function buildKbArtifactSearchUrl(
 	if (params.relationType?.trim()) {
 		search.set('relation_type', params.relationType.trim());
 	}
+	appendStoreScope(search, params.knowledgeStoreIds, params.subjects);
 
 	return `${KB_SEARCH_ENDPOINT}?${search.toString()}`;
 }

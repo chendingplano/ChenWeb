@@ -25,6 +25,8 @@ export type KbInputRecord = {
 	type: string;
 	user_id?: string;
 	home_knowledge_store_id?: number;
+	/** Every store the document belongs to, home store included. */
+	knowledge_store_ids?: number[];
 	title?: string;
 	doc_no?: string;
 	doc_origin?: KbInputOrigin;
@@ -643,7 +645,8 @@ export type UploadKbInputsPayload = {
 	notes?: string;
 	parser_name: 'paddleocr' | 'opendata' | 'mineru' | 'docling';
 	processing_mode?: 'auto_offpeak' | 'auto' | 'upload_only' | 'pdf_parsing';
-	knowledge_store_id: number;
+	/** The stores the files go into, in order; the first is the home store of new documents. */
+	knowledge_store_ids: number[];
 	files: File[];
 };
 
@@ -651,6 +654,8 @@ export type UploadKbInputsResponse = {
 	status: boolean;
 	count: number;
 	ids: number[];
+	/** Existing documents with the same content, which gained the upload's stores instead. */
+	joined_ids?: number[];
 };
 
 export async function uploadKbInputs(
@@ -659,7 +664,9 @@ export async function uploadKbInputs(
 	const form = new FormData();
 	form.set('type', payload.type);
 	form.set('parser_name', payload.parser_name);
-	form.set('knowledge_store_id', String(payload.knowledge_store_id));
+	for (const storeId of payload.knowledge_store_ids) {
+		form.append('knowledge_store_ids', String(storeId));
+	}
 	form.set('processing_mode', payload.processing_mode ?? 'auto_offpeak');
 	if (payload.title?.trim()) form.set('title', payload.title.trim());
 	if (payload.doc_no?.trim()) form.set('doc_no', payload.doc_no.trim());
@@ -712,13 +719,16 @@ export type ClaimPendingFilesPayload = {
 	filenames: string[];
 	processing_mode?: 'auto_offpeak' | 'auto' | 'upload_only' | 'pdf_parsing';
 	parser_name: 'paddleocr' | 'opendata' | 'mineru' | 'docling';
-	knowledge_store_id: number;
+	/** The stores the files go into, in order; the first is the home store of new documents. */
+	knowledge_store_ids: number[];
 };
 
 export type ClaimPendingFilesResult = {
 	filename: string;
 	status: boolean;
 	id?: number;
+	/** True when the file's content was already a document, which gained the stores. */
+	joined?: boolean;
 	error_msg?: string;
 };
 
@@ -1277,6 +1287,12 @@ export type KnowledgeStoreRecord = {
 	private_info?: unknown;
 	create_time?: string;
 	modify_time?: string;
+	/** What the store is about; searches can name it instead of store IDs. */
+	subject?: string | null;
+	/** Roles that may search and upload into the store; empty means no one. */
+	access_role?: string[];
+	/** Whether the signed-in user may use the store. */
+	accessible?: boolean;
 };
 
 export type ListKnowledgeStoresResponse = {
@@ -1301,9 +1317,36 @@ export type CreateKnowledgeStorePayload = {
 	notes?: string | null;
 	public_info?: unknown;
 	private_info?: unknown;
+	subject?: string | null;
+	/** Only administrators may set this. */
+	access_role?: string[];
 };
 
 export type UpdateKnowledgeStorePayload = Partial<CreateKnowledgeStorePayload>;
+
+export type InputStoresResponse = {
+	status: boolean;
+	knowledge_store_ids: number[];
+};
+
+/** Replaces the stores a document belongs to; the list must keep its home store. */
+export async function updateKbInputStores(id: number, knowledgeStoreIds: number[]): Promise<InputStoresResponse> {
+	const response = await fetch(`${BASE}/inputs/${encodeURIComponent(String(id))}/stores`, {
+		method: 'PUT',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({ knowledge_store_ids: knowledgeStoreIds })
+	});
+	if (!response.ok) {
+		const parsed = await response.json().catch(() => null);
+		const msg =
+			parsed && typeof parsed.error_msg === 'string'
+				? parsed.error_msg
+				: `Failed to update document stores (${response.status})`;
+		throw new Error(msg);
+	}
+	return response.json() as Promise<InputStoresResponse>;
+}
 
 export async function listKnowledgeStores(): Promise<ListKnowledgeStoresResponse> {
 	return fetchOrThrow<ListKnowledgeStoresResponse>(
