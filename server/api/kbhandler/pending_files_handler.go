@@ -1,6 +1,7 @@
 package kbhandler
 
 import (
+	"context"
 	"crypto/md5"
 	"database/sql"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -164,7 +166,7 @@ type claimPendingFilesRequest struct {
 	Filenames         []string `json:"filenames"`
 	ProcessingMode    string   `json:"processing_mode"`
 	ParserName        string   `json:"parser_name"`
-	KnowledgeStoreID  int64    `json:"knowledge_store_id"`
+	KnowledgeStoreIDs []int64  `json:"knowledge_store_ids"`
 	TenantID          string   `json:"tenant_id"`
 	RequestedPipeline string   `json:"requested_pipeline"`
 }
@@ -173,6 +175,8 @@ type claimResult struct {
 	Filename string `json:"filename"`
 	Status   bool   `json:"status"`
 	ID       int64  `json:"id,omitempty"`
+	// Joined is true when the file's content was already a document, which gained the stores.
+	Joined   bool   `json:"joined,omitempty"`
 	ErrorMsg string `json:"error_msg,omitempty"`
 }
 
@@ -199,8 +203,9 @@ func ClaimPendingFiles(c echo.Context) error {
 	if len(req.Filenames) == 0 {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "at least one filename is required (CWB_KB_PF_012)"})
 	}
-	if req.KnowledgeStoreID <= 0 {
-		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "active knowledge store is required (CWB_KB_PF_013)"})
+	storeIDs, err := parseStoreIDList(int64Strings(req.KnowledgeStoreIDs))
+	if err != nil || len(storeIDs) == 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "at least one knowledge store is required in knowledge_store_ids (CWB_KB_PF_013)"})
 	}
 	// The active knowledge store's tenant_id is unrelated; kb.inputs.user_id
 	// records the authenticated requester.
@@ -227,6 +232,13 @@ func ClaimPendingFiles(c echo.Context) error {
 	if err != nil {
 		logger.Error("resolve kb input table failed", "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to resolve kb input table (CWB_KB_PF_018)"})
+	}
+	if err := requireUsableStores(c.Request().Context(), db, rc.IsAuthenticated(), storeIDs); err != nil {
+		if refused, ok := err.(*storeAccessError); ok {
+			return c.JSON(refused.Status, errorResponse{Status: false, ErrorMsg: refused.Message + " (CWB_KB_PF_019)"})
+		}
+		logger.Error("resolve claim knowledge stores failed", "knowledge_store_ids", storeIDs, "err", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to resolve knowledge stores (CWB_KB_PF_019)"})
 	}
 
 	requestedPipeline := normalizeOptionalString(req.RequestedPipeline)
@@ -255,9 +267,9 @@ func ClaimPendingFiles(c echo.Context) error {
 			continue
 		}
 
-		id, err := claimOnePendingFile(db, inputTable, uploadedInputInsert{
+		id, joined, err := claimOnePendingFile(db, inputTable, storeIDs, uploadedInputInsert{
 			UserID:               userID,
-			HomeKnowledgeStoreID: req.KnowledgeStoreID,
+			HomeKnowledgeStoreID: storeIDs[0],
 			Type:                 docType,
 			RequestedPipeline:    requestedPipeline,
 			ProcessingMode:       processingMode,
@@ -272,7 +284,7 @@ func ClaimPendingFiles(c echo.Context) error {
 			continue
 		}
 
-		results = append(results, claimResult{Filename: name, Status: true, ID: id})
+		results = append(results, claimResult{Filename: name, Status: true, ID: id, Joined: joined})
 	}
 
 	return c.JSON(http.StatusOK, claimPendingFilesResponse{Status: true, Results: results})
@@ -284,28 +296,62 @@ func ClaimPendingFiles(c echo.Context) error {
 // where service-pdf-parser's poller could see the renamed file before a
 // matching row exists. If the rename fails (already claimed, or gone), the
 // transaction is rolled back so no orphan row is left behind.
-func claimOnePendingFile(db *sql.DB, inputTable string, req uploadedInputInsert, pendingPath, finalPath string) (int64, error) {
+//
+// A file whose content is already a document joins it instead, like an upload: the document
+// gains the stores, and the pending file is removed (joined is true). ZIP archives are always
+// claimed as new documents.
+func claimOnePendingFile(db *sql.DB, inputTable string, storeIDs []int64, req uploadedInputInsert, pendingPath, finalPath string) (id int64, joined bool, err error) {
+	ctx := context.Background()
 	tx, err := db.Begin()
 	if err != nil {
-		return 0, fmt.Errorf("begin transaction failed: %w", err)
+		return 0, false, fmt.Errorf("begin transaction failed: %w", err)
 	}
 
-	id, err := insertUploadedInputRecord(tx, inputTable, req)
+	if req.Type != "zip" && req.MD5 != nil {
+		existingID, found, err := findInputByMD5(ctx, tx, *req.MD5)
+		if err == nil && found {
+			err = addStoreMemberships(ctx, tx, existingID, storeIDs, req.UserID)
+		}
+		if err != nil {
+			_ = tx.Rollback()
+			return 0, false, fmt.Errorf("join existing kb input failed: %w", err)
+		}
+		if found {
+			if err := tx.Commit(); err != nil {
+				return 0, false, fmt.Errorf("commit transaction failed: %w", err)
+			}
+			_ = os.Remove(pendingPath)
+			return existingID, true, nil
+		}
+	}
+
+	id, err = insertUploadedInputRecord(tx, inputTable, req)
+	if err == nil {
+		err = addStoreMemberships(ctx, tx, id, storeIDs, req.UserID)
+	}
 	if err != nil {
 		_ = tx.Rollback()
-		return 0, fmt.Errorf("insert kb input record failed: %w", err)
+		return 0, false, fmt.Errorf("insert kb input record failed: %w", err)
 	}
 
 	if err := os.Rename(pendingPath, finalPath); err != nil {
 		_ = tx.Rollback()
-		return 0, fmt.Errorf("file no longer available")
+		return 0, false, fmt.Errorf("file no longer available")
 	}
 
 	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit transaction failed: %w", err)
+		return 0, false, fmt.Errorf("commit transaction failed: %w", err)
 	}
 
-	return id, nil
+	return id, false, nil
+}
+
+func int64Strings(values []int64) []string {
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		out = append(out, strconv.FormatInt(v, 10))
+	}
+	return out
 }
 
 func fileMD5Hex(path string) (string, error) {

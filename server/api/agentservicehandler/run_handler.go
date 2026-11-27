@@ -153,6 +153,7 @@ func (h *RunHandler) Start(c echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, map[string]string{"error": "could not check knowledge access"})
 	}
+	stores = storesAllowedByRole(stores, agentUserRoles(c))
 	if len(stores) > 32 {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "knowledge scope is too broad"})
 	}

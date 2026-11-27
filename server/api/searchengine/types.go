@@ -44,9 +44,11 @@ type Filters struct {
 	RecordIDs          []int64  // only these records
 	ExcludeRecordIDs   []int64
 	ExcludeArtifactIDs []string
-	KnowledgeStoreID   string
-	DocumentGroup      string
-	Structural         StructuralFilters
+	// KnowledgeStoreIDs limits results to documents that belong to at least one of these
+	// active stores (openspec knowledge-store-membership).
+	KnowledgeStoreIDs []int64
+	DocumentGroup     string
+	Structural        StructuralFilters
 }
 
 // Keyword is a caller keyword. Weight (default 1) changes the keyword list's ranking only;

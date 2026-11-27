@@ -13,6 +13,7 @@ import (
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/labstack/echo/v4"
+	"github.com/lib/pq"
 )
 
 type metricSearchFilters struct {
@@ -21,6 +22,10 @@ type metricSearchFilters struct {
 	ValueClass       string `json:"value_class,omitempty"`
 	ValueDataType    string `json:"value_data_type,omitempty"`
 	MetricUnit       string `json:"metric_unit,omitempty"`
+
+	// KnowledgeStoreIDs limits metrics to documents in these stores; it is not a narrowing
+	// filter for hasAny, since every search names its stores.
+	KnowledgeStoreIDs []int64 `json:"knowledge_store_ids,omitempty"`
 }
 
 func (f metricSearchFilters) hasAny() bool {
@@ -61,6 +66,9 @@ type metricSearchResult struct {
 	Score               float64         `json:"score"`
 	Snippet             string          `json:"snippet"`
 	PrimaryLabel        string          `json:"primary_label"`
+
+	// KnowledgeStoreIDs are the searched stores this metric's document belongs to.
+	KnowledgeStoreIDs []int64 `json:"knowledge_store_ids,omitempty"`
 }
 
 type metricSearchResponse struct {
@@ -173,6 +181,12 @@ func SearchMetrics(c echo.Context) error {
 		})
 	}
 
+	storeIDs, err := searchStoreScope(c, rc.IsAuthenticated(), logger)
+	if err != nil {
+		return storeScopeErrorResponse(c, logger, err, "CWB_KB_MS_016")
+	}
+	filters.KnowledgeStoreIDs = storeIDs
+
 	total, err := countMetricSearchResults(ApiTypes.ProjectDBHandle, queryText, filters, cfg)
 	if err != nil {
 		logger.Error("count metric search failed", "err", err)
@@ -189,6 +203,18 @@ func SearchMetrics(c echo.Context) error {
 			Status:   false,
 			ErrorMsg: "failed to search metrics (CWB_KB_MS_014)",
 		})
+	}
+	inputIDs := make([]int64, 0, len(results))
+	for _, r := range results {
+		inputIDs = append(inputIDs, r.InputRecordID)
+	}
+	resultStores, err := lookupResultStores(c.Request().Context(), ApiTypes.ProjectDBHandle, inputIDs, storeIDs)
+	if err != nil {
+		logger.Error("load metric result knowledge stores failed", "err", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to load result stores (CWB_KB_MS_017)"})
+	}
+	for i := range results {
+		results[i].KnowledgeStoreIDs = resultStores[results[i].InputRecordID]
 	}
 
 	return c.JSON(http.StatusOK, metricSearchResponse{
@@ -411,6 +437,14 @@ func buildMetricSearchWhereClause(queryText string, filters metricSearchFilters,
 	if filters.InputRecordID != nil {
 		conditions = append(conditions, fmt.Sprintf("m.input_record_id = $%d", nextArg))
 		args = append(args, *filters.InputRecordID)
+		nextArg++
+	}
+	if len(filters.KnowledgeStoreIDs) > 0 {
+		conditions = append(conditions, fmt.Sprintf(`EXISTS (SELECT 1 FROM kb.knowledge_store_inputs store_member
+			JOIN kb.knowledge_stores member_store ON member_store.id = store_member.knowledge_store_id
+			WHERE store_member.input_id = m.input_record_id AND member_store.status = 'active'
+			  AND store_member.knowledge_store_id = ANY($%d))`, nextArg))
+		args = append(args, pq.Array(filters.KnowledgeStoreIDs))
 		nextArg++
 	}
 	if filters.IsExplicitMetric != nil {

@@ -436,6 +436,11 @@ WHERE id = $3`)
 	mock.ExpectQuery(storeMetadataQuery).
 		WithArgs(int64(10)).
 		WillReturnRows(sqlmock.NewRows([]string{"user_id", "home_knowledge_store_id"}).AddRow(nil, nil))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT knowledge_store_id FROM kb.knowledge_store_inputs WHERE input_id = $1 ORDER BY knowledge_store_id`)).
+		WithArgs(int64(10)).
+		WillReturnRows(sqlmock.NewRows([]string{"knowledge_store_id"}))
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	mock.ExpectQuery(updateSQL).
 		WithArgs("doc.pdf", sqlmock.AnyArg(), sqlmock.AnyArg()).
@@ -551,6 +556,11 @@ WHERE id = $3`)
 	mock.ExpectQuery(storeMetadataQuery).
 		WithArgs(int64(10)).
 		WillReturnRows(sqlmock.NewRows([]string{"user_id", "home_knowledge_store_id"}).AddRow("tenant-xyz", int64(42)))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT knowledge_store_id FROM kb.knowledge_store_inputs WHERE input_id = $1 ORDER BY knowledge_store_id`)).
+		WithArgs(int64(10)).
+		WillReturnRows(sqlmock.NewRows([]string{"knowledge_store_id"}).AddRow(int64(42)))
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	mock.ExpectQuery(updateSQL).
 		WithArgs("doc.pdf", sqlmock.AnyArg(), sqlmock.AnyArg()).
@@ -581,6 +591,9 @@ RETURNING id`)
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(11)))
 	mock.ExpectExec(finalizeSQL).
 		WithArgs(filepath.Join("Artifacts", "0", "11", "doc.pdf"), filepath.Join("backup", "doc.pdf"), int64(11)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO kb\.knowledge_store_inputs`).
+		WithArgs(sqlmock.AnyArg(), int64(11), "tenant-xyz").
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	if err := processStagingOnce(context.Background(), testLogger{}, db, stagingDir, backupDir, homeDir, nil, nil); err != nil {
@@ -676,6 +689,11 @@ WHERE id = $3`)
 	mock.ExpectQuery(storeMetadataQuery).
 		WithArgs(int64(10)).
 		WillReturnRows(sqlmock.NewRows([]string{"user_id", "home_knowledge_store_id"}).AddRow(nil, nil))
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT knowledge_store_id FROM kb.knowledge_store_inputs WHERE input_id = $1 ORDER BY knowledge_store_id`)).
+		WithArgs(int64(10)).
+		WillReturnRows(sqlmock.NewRows([]string{"knowledge_store_id"}))
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	mock.ExpectQuery(updateSQL).
 		WithArgs(childName, sqlmock.AnyArg(), sqlmock.AnyArg()).

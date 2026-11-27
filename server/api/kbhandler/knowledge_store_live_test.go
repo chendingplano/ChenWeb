@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strconv"
 	"testing"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/labstack/echo/v4"
+	"github.com/lib/pq"
 )
 
 // Live checks of the knowledge store handlers against a real database. They run
@@ -111,7 +113,7 @@ func liveListInputs(t *testing.T, query string) []map[string]any {
 
 func TestKnowledgeStoreLiveNames(t *testing.T) {
 	db := openKnowledgeStoreLiveDB(t)
-	stubUploadUser(t, "live-test-user")
+	stubStoreUser(t, "live-test-user", "admin")
 	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
 
 	store := liveCreateStore(t, db, `{"name":"live store `+stamp+`","description":"first","store_type":"test","sources":["a"]}`)
@@ -143,7 +145,7 @@ func TestKnowledgeStoreLiveNames(t *testing.T) {
 		t.Fatalf("store %d not listed", store.ID)
 	}
 
-	resp := liveUpload(t, map[string]string{"knowledge_store_id": strconv.FormatInt(store.ID, 10)}, "live-"+stamp+".pdf", "live content "+stamp, http.StatusOK)
+	resp := liveUpload(t, map[string]string{"knowledge_store_ids": strconv.FormatInt(store.ID, 10)}, "live-"+stamp+".pdf", "live content "+stamp, http.StatusOK)
 	if len(resp.IDs) != 1 {
 		t.Fatalf("upload ids = %v", resp.IDs)
 	}
@@ -160,3 +162,123 @@ func TestKnowledgeStoreLiveNames(t *testing.T) {
 		t.Fatalf("deleting a store that holds documents succeeded")
 	}
 }
+
+// TestKnowledgeStoreLiveMembership uploads into two stores, repeats the upload into one of
+// them, lists by membership and changes the document's stores (openspec
+// knowledge-store-membership).
+func TestKnowledgeStoreLiveMembership(t *testing.T) {
+	db := openKnowledgeStoreLiveDB(t)
+	stubStoreUser(t, "live-test-user", "admin")
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+
+	subject := "live subject " + stamp
+	a := liveCreateStore(t, db, `{"name":"live A `+stamp+`","subject":"`+subject+`","access_role":["admin"]}`)
+	b := liveCreateStore(t, db, `{"name":"live B `+stamp+`","subject":"  LIVE subject `+stamp+` ","access_role":["admin"]}`)
+	if b.Subject == nil || *b.Subject != "LIVE subject "+stamp || !b.Accessible {
+		t.Fatalf("store B = %+v", b)
+	}
+	// Documents whose home is B are removed before B itself.
+	t.Cleanup(func() {
+		_, _ = db.Exec(`DELETE FROM kb.inputs WHERE home_knowledge_store_id = ANY($1)`, pqInt64s(a.ID, b.ID))
+	})
+
+	ids := fmt.Sprintf("%d,%d", a.ID, b.ID)
+	content := "live membership content " + stamp
+	first := liveUpload(t, map[string]string{"knowledge_store_ids": ids}, "m-"+stamp+".pdf", content, http.StatusOK)
+	if len(first.IDs) != 1 || len(first.JoinedIDs) != 0 {
+		t.Fatalf("first upload = %+v", first)
+	}
+	doc := first.IDs[0]
+	var home int64
+	if err := db.QueryRow(`SELECT home_knowledge_store_id FROM kb.inputs WHERE id = $1`, doc).Scan(&home); err != nil || home != a.ID {
+		t.Fatalf("home store = %d err = %v, want %d", home, err, a.ID)
+	}
+
+	again := liveUpload(t, map[string]string{"knowledge_store_ids": strconv.FormatInt(b.ID, 10)}, "copy-"+stamp+".pdf", content, http.StatusOK)
+	if len(again.IDs) != 0 || len(again.JoinedIDs) != 1 || again.JoinedIDs[0] != doc {
+		t.Fatalf("repeat upload = %+v, want joined %d", again, doc)
+	}
+
+	rows := liveListInputs(t, fmt.Sprintf("knowledge_store_id=%d", b.ID))
+	if len(rows) != 1 || int64(rows[0]["id"].(float64)) != doc || len(rows[0]["knowledge_store_ids"].([]any)) != 2 {
+		t.Fatalf("documents in B = %v", rows)
+	}
+
+	c, rec := newInputStoresContext(t, strconv.FormatInt(doc, 10), fmt.Sprintf(`{"knowledge_store_ids":[%d]}`, a.ID))
+	if err := UpdateInputStores(c); err != nil {
+		t.Fatal(err)
+	}
+	liveJSON(t, rec, http.StatusOK, nil)
+	if rows := liveListInputs(t, fmt.Sprintf("knowledge_store_id=%d", b.ID)); len(rows) != 0 {
+		t.Fatalf("document still in B after removal: %v", rows)
+	}
+	c, rec = newInputStoresContext(t, strconv.FormatInt(doc, 10), fmt.Sprintf(`{"knowledge_store_ids":[%d]}`, b.ID))
+	if err := UpdateInputStores(c); err != nil {
+		t.Fatal(err)
+	}
+	liveJSON(t, rec, http.StatusBadRequest, nil)
+
+	got, err := resolveSearchStores(t.Context(), db, &ApiTypes.UserInfo{UserId: "live-test-user", Roles: []string{"admin"}}, nil, []string{subject}, nil)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("subject stores = %v err = %v, want stores %d and %d", got, err, a.ID, b.ID)
+	}
+
+	stubStoreUser(t, "live-guest", "guest")
+	liveUpload(t, map[string]string{"knowledge_store_ids": strconv.FormatInt(a.ID, 10)}, "g-"+stamp+".pdf", "guest "+stamp, http.StatusForbidden)
+}
+
+// TestKnowledgeStoreLiveSearchScope searches one existing store by keyword and checks that every
+// result belongs to it, through both the artifact and the metric search.
+func TestKnowledgeStoreLiveSearchScope(t *testing.T) {
+	db := openKnowledgeStoreLiveDB(t)
+	t.Setenv("SEARCH_SEMANTIC_ENABLED", "false")
+	t.Setenv("SEARCH_QUERY_KEYWORDS", "off")
+	stubStoreUser(t, "live-test-user", "admin")
+	if _, err := BackfillStoreAccessRoles(t.Context(), db, []string{"admin"}); err != nil {
+		t.Fatal(err)
+	}
+
+	var store int64
+	var word string
+	err := db.QueryRow(`
+SELECT m.knowledge_store_id, split_part(btrim(sa.primary_label), ' ', 1)
+FROM kb.search_artifacts sa JOIN kb.knowledge_store_inputs m ON m.input_id = sa.input_record_id
+JOIN kb.knowledge_stores s ON s.id = m.knowledge_store_id AND s.status = 'active' AND s.access_role ? 'admin'
+WHERE sa.artifact_type = 'metric' AND length(btrim(sa.primary_label)) > 3
+ORDER BY (SELECT count(*) FROM kb.knowledge_store_inputs x WHERE x.knowledge_store_id = m.knowledge_store_id), sa.artifact_id
+LIMIT 1`).Scan(&store, &word)
+	if err != nil {
+		t.Skipf("no store with metric pieces to search: %v", err)
+	}
+
+	for _, route := range []struct {
+		name string
+		call func(echo.Context) error
+	}{{"all", SearchAllArtifacts}, {"metrics", SearchMetrics}} {
+		e := echo.New()
+		q := url.Values{"q": {word}, "knowledge_store_ids": {strconv.FormatInt(store, 10)}}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/kb/search?"+q.Encode(), nil)
+		rec := httptest.NewRecorder()
+		if err := route.call(e.NewContext(req, rec)); err != nil {
+			t.Fatalf("%s: %v", route.name, err)
+		}
+		var resp struct {
+			Results []struct {
+				InputRecordID     int64   `json:"input_record_id"`
+				KnowledgeStoreIDs []int64 `json:"knowledge_store_ids"`
+			} `json:"results"`
+		}
+		liveJSON(t, rec, http.StatusOK, &resp)
+		if len(resp.Results) == 0 {
+			t.Fatalf("%s: no results for %q in store %d", route.name, word, store)
+		}
+		for _, r := range resp.Results {
+			if len(r.KnowledgeStoreIDs) != 1 || r.KnowledgeStoreIDs[0] != store {
+				t.Fatalf("%s: result of document %d carries stores %v, want only %d", route.name, r.InputRecordID, r.KnowledgeStoreIDs, store)
+			}
+		}
+		t.Logf("%s: %d results for %q in store %d", route.name, len(resp.Results), word, store)
+	}
+}
+
+func pqInt64s(ids ...int64) any { return pq.Array(ids) }

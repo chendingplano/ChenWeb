@@ -128,6 +128,7 @@ func TestListInputsSeparateBenchmarkEntries(t *testing.T) {
 				data.WithArgs("6.0.0", model, 50, 0)
 			}
 			data.WillReturnRows(rows)
+			expectDocumentStores(mock)
 			e := echo.New()
 			req := httptest.NewRequest(http.MethodGet, "/api/v1/kb/inputs?has_gold_metrics=true&gold_benchmark_entries=true&gold_skill_version=6.0.0&gold_model_name="+model, nil)
 			rec := httptest.NewRecorder()

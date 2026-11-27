@@ -377,6 +377,7 @@ FROM kb.inputs i
 	mock.ExpectQuery(dataQuery).
 		WithArgs("remote", "pdf", "%report%", 50, 0).
 		WillReturnRows(rows)
+	expectDocumentStores(mock, [2]int64{101, 7})
 
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/kb/inputs?doc_origin=remote&doc_type=pdf&parse_state=parsed_success&file_name=report&page=1&page_size=50", nil)
@@ -705,6 +706,7 @@ FROM kb.inputs i
 	mock.ExpectQuery(dataQuery).
 		WithArgs(int64(84), "pdf", "%Title%", "%GB/T%", "%Input%", "%std%", "%mineru%", "extract_metadata", "success", sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), 50, 0).
 		WillReturnRows(rows)
+	expectDocumentStores(mock, [2]int64{84, 7})
 
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/kb/inputs?record_id=84&doc_type=pdf&title=Title&doc_no=GB%2FT&name=Input&file_name=std&parser_name=mineru&operation=extract_metadata&proc_status=success&create_start_time=2026-04-10&create_end_time=2026-04-11&modify_start_time=2026-04-11&modify_end_time=2026-04-12&page=1&page_size=50", nil)

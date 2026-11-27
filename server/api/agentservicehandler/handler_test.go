@@ -13,8 +13,12 @@ import (
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/labstack/echo/v4"
+
+	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 )
 
+// withAgentUser signs in a user holding the role "k_engineer", which is also the only configured
+// role, so stores whose access roles list it pass the store access check.
 func withAgentUser(t *testing.T, id string) {
 	t.Helper()
 	previous := EchoFactory.DefaultAuthenticator
@@ -22,9 +26,14 @@ func withAgentUser(t *testing.T, id string) {
 		if id == "" {
 			return nil, nil
 		}
-		return &ApiTypes.UserInfo{UserId: id}, nil
+		return &ApiTypes.UserInfo{UserId: id, Roles: []string{"k_engineer"}}, nil
 	}
-	t.Cleanup(func() { EchoFactory.DefaultAuthenticator = previous })
+	previousRoles := appconfig.AppConfig.System.AccessRoles
+	appconfig.AppConfig.System.AccessRoles = []string{"k_engineer"}
+	t.Cleanup(func() {
+		EchoFactory.DefaultAuthenticator = previous
+		appconfig.AppConfig.System.AccessRoles = previousRoles
+	})
 }
 
 func testAgentProfileRegistry() *ProfileRegistry {

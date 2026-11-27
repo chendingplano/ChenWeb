@@ -52,18 +52,19 @@ func TestListKnowledgeStoresSuccess(t *testing.T) {
 SELECT
     id, tenant_id, store_type, name, description, sync_mode,
     sources, status, notes, error_msg, public_info, private_info,
-    create_time, modify_time
+    create_time, modify_time, subject, access_role
 FROM kb.knowledge_stores
 ORDER BY modify_time DESC, id DESC
 `)
 	rows := sqlmock.NewRows([]string{
 		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
 		"sources", "status", "notes", "error_msg", "public_info", "private_info",
-		"create_time", "modify_time",
+		"create_time", "modify_time", "subject", "access_role",
 	}).AddRow(
 		int64(7), "tenant-a", "reference", "Standards Store", "Core standards", "manual",
 		`{"docs","specs"}`, "active", "notes", "", `{"visibility":"team"}`, `{"secret":true}`,
 		time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC), time.Date(2026, 4, 20, 9, 0, 0, 0, time.UTC),
+		nil, []byte(`["admin"]`),
 	)
 	mock.ExpectQuery(query).WillReturnRows(rows)
 
@@ -107,32 +108,34 @@ func TestCreateKnowledgeStoreSuccess(t *testing.T) {
 
 	insertQuery := regexp.QuoteMeta(`
 INSERT INTO kb.knowledge_stores (
-    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info
+    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info,
+    subject, access_role
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb
 )
 RETURNING id
 `)
 	mock.ExpectQuery(insertQuery).
-		WithArgs("tenant-a", "reference", "Standards Store", "Core standards", "manual", sqlmock.AnyArg(), "active", "notes", `{"visibility":"team"}`, `{}`).
+		WithArgs("tenant-a", "reference", "Standards Store", "Core standards", "manual", sqlmock.AnyArg(), "active", "notes", `{"visibility":"team"}`, `{}`, nil, sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
 
 	selectQuery := regexp.QuoteMeta(`
 SELECT
     id, tenant_id, store_type, name, description, sync_mode,
     sources, status, notes, error_msg, public_info, private_info,
-    create_time, modify_time
+    create_time, modify_time, subject, access_role
 FROM kb.knowledge_stores
 WHERE id = $1
 `)
 	rows := sqlmock.NewRows([]string{
 		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
 		"sources", "status", "notes", "error_msg", "public_info", "private_info",
-		"create_time", "modify_time",
+		"create_time", "modify_time", "subject", "access_role",
 	}).AddRow(
 		int64(7), "tenant-a", "reference", "Standards Store", "Core standards", "manual",
 		`{"docs","specs"}`, "active", "notes", "", `{"visibility":"team"}`, `{}`,
 		time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC), time.Date(2026, 4, 20, 9, 0, 0, 0, time.UTC),
+		nil, []byte(`["admin"]`),
 	)
 	mock.ExpectQuery(selectQuery).WithArgs(int64(7)).WillReturnRows(rows)
 
@@ -181,32 +184,34 @@ func TestCreateKnowledgeStoreDefaultsTenantIDToNull(t *testing.T) {
 
 	insertQuery := regexp.QuoteMeta(`
 INSERT INTO kb.knowledge_stores (
-    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info
+    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info,
+    subject, access_role
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb
 )
 RETURNING id
 `)
 	mock.ExpectQuery(insertQuery).
-		WithArgs(nil, nil, "Default Tenant Store", nil, "manual", sqlmock.AnyArg(), "active", nil, `{}`, `{}`).
+		WithArgs(nil, nil, "Default Tenant Store", nil, "manual", sqlmock.AnyArg(), "active", nil, `{}`, `{}`, nil, sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(8)))
 
 	selectQuery := regexp.QuoteMeta(`
 SELECT
     id, tenant_id, store_type, name, description, sync_mode,
     sources, status, notes, error_msg, public_info, private_info,
-    create_time, modify_time
+    create_time, modify_time, subject, access_role
 FROM kb.knowledge_stores
 WHERE id = $1
 `)
 	rows := sqlmock.NewRows([]string{
 		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
 		"sources", "status", "notes", "error_msg", "public_info", "private_info",
-		"create_time", "modify_time",
+		"create_time", "modify_time", "subject", "access_role",
 	}).AddRow(
 		int64(8), nil, nil, "Default Tenant Store", nil, "manual",
 		`{}`, "active", nil, nil, `{}`, `{}`,
 		time.Date(2026, 4, 25, 14, 0, 0, 0, time.UTC), time.Date(2026, 4, 25, 14, 0, 0, 0, time.UTC),
+		nil, []byte(`["admin"]`),
 	)
 	mock.ExpectQuery(selectQuery).WithArgs(int64(8)).WillReturnRows(rows)
 
@@ -245,18 +250,19 @@ func TestUpdateKnowledgeStoreSuccess(t *testing.T) {
 SELECT
     id, tenant_id, store_type, name, description, sync_mode,
     sources, status, notes, error_msg, public_info, private_info,
-    create_time, modify_time
+    create_time, modify_time, subject, access_role
 FROM kb.knowledge_stores
 WHERE id = $1
 `)
 	rows := sqlmock.NewRows([]string{
 		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
 		"sources", "status", "notes", "error_msg", "public_info", "private_info",
-		"create_time", "modify_time",
+		"create_time", "modify_time", "subject", "access_role",
 	}).AddRow(
 		int64(7), "tenant-a", "reference", "Standards Store", "Updated description", "manual",
 		`{"docs","specs","archive"}`, "suspended", "notes", "", `{"visibility":"team"}`, nil,
 		time.Date(2026, 4, 1, 10, 0, 0, 0, time.UTC), time.Date(2026, 4, 22, 9, 0, 0, 0, time.UTC),
+		nil, []byte(`["admin"]`),
 	)
 	mock.ExpectQuery(selectQuery).WithArgs(int64(7)).WillReturnRows(rows)
 

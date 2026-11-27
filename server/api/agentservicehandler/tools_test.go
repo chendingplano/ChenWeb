@@ -218,8 +218,8 @@ func TestSQLKnowledgeBackendSearchShapesBoundedEvidence(t *testing.T) {
 	defer db.Close()
 	// The search engine runs the keyword list (scope filters inside it), then loads the display fields
 	// of the kept artifacts; the agent backend then reads the source details of each hit.
-	mock.ExpectQuery(`(?s)SELECT sa\.artifact_type, sa\.artifact_id, .*FROM kb\.search_artifacts sa WHERE .*agent_store\.id::text=\$2.*agent_input\.type=\$3`).
-		WithArgs("pump", "7", "manual").
+	mock.ExpectQuery(`(?s)SELECT sa\.artifact_type, sa\.artifact_id, .*FROM kb\.search_artifacts sa WHERE .*store_member\.knowledge_store_id = ANY\(\$2\).*agent_input\.type=\$3`).
+		WithArgs("pump", sqlmock.AnyArg(), "manual").
 		WillReturnRows(sqlmock.NewRows([]string{"artifact_type", "artifact_id", "score"}).AddRow("metric", "metric-7", 1.0))
 	mock.ExpectQuery(`(?s)JOIN unnest\(\$1::text\[\], \$2::text\[\]\)`).
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "pump").

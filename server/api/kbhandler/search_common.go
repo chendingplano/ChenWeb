@@ -9,7 +9,7 @@ import (
 
 type artifactSearchFilters struct {
 	InputRecordID     *int64   `json:"input_record_id,omitempty"`
-	KnowledgeStoreID  string   `json:"-"`
+	KnowledgeStoreIDs []int64  `json:"knowledge_store_ids,omitempty"`
 	DocumentGroup     string   `json:"-"`
 	ArtifactTypes     []string `json:"artifact_types,omitempty"`
 	CategoryPath      string   `json:"category_path,omitempty"`
@@ -39,6 +39,9 @@ type artifactSearchResult struct {
 	SourceLineSpans json.RawMessage `json:"source_line_spans,omitempty"`
 	SemanticPayload json.RawMessage `json:"semantic_payload,omitempty"`
 	Keywords        []string        `json:"keywords,omitempty"`
+
+	// KnowledgeStoreIDs are the searched stores this result's document belongs to.
+	KnowledgeStoreIDs []int64 `json:"knowledge_store_ids,omitempty"`
 }
 
 type artifactSearchResponse struct {

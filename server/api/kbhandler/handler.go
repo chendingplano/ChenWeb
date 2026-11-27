@@ -40,6 +40,7 @@ type inputRecord struct {
 	Type                 string                     `json:"type"`
 	UserID               *string                    `json:"user_id,omitempty"`
 	HomeKnowledgeStoreID *int64                     `json:"home_knowledge_store_id,omitempty"`
+	KnowledgeStoreIDs    []int64                    `json:"knowledge_store_ids,omitempty"`
 	Title                *string                    `json:"title,omitempty"`
 	DocNo                *string                    `json:"doc_no,omitempty"`
 	DocOrigin            string                     `json:"doc_origin"`
@@ -400,6 +401,22 @@ func ListInputs(c echo.Context) error {
 		total -= int64(fixedCount)
 		if total < 0 {
 			total = 0
+		}
+	}
+
+	// Each listed document carries every store it belongs to.
+	if len(results) > 0 {
+		ids := make([]int64, 0, len(results))
+		for _, rec := range results {
+			ids = append(ids, rec.ID)
+		}
+		memberships, err := storeMemberships(c.Request().Context(), db, ids)
+		if err != nil {
+			logger.Error("load document stores failed", "err", err)
+			return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to load document stores (CWB_KB_016)"})
+		}
+		for i := range results {
+			results[i].KnowledgeStoreIDs = memberships[results[i].ID]
 		}
 	}
 
@@ -952,7 +969,7 @@ func buildWhereClause(filters listInputsFilters, nameColumnExprs ...string) (str
 		whereParts = append(whereParts, fmt.Sprintf("i.id = %s", nextArg(*filters.RecordID)))
 	}
 	if filters.KnowledgeStoreID != nil {
-		whereParts = append(whereParts, fmt.Sprintf("i.home_knowledge_store_id = %s", nextArg(*filters.KnowledgeStoreID)))
+		whereParts = append(whereParts, fmt.Sprintf("EXISTS (SELECT 1 FROM kb.knowledge_store_inputs m WHERE m.input_id = i.id AND m.knowledge_store_id = %s)", nextArg(*filters.KnowledgeStoreID)))
 	}
 
 	docType := strings.TrimSpace(strings.ToLower(filters.DocType))

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chendingplano/deepdoc/server/api/pageconfighandler"
+	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/chendingplano/shared/go/api/loggerutil"
 	"github.com/labstack/echo/v4"
@@ -55,6 +57,29 @@ func agentUserID(c echo.Context) (string, bool) {
 		return "", false
 	}
 	return user.UserId, true
+}
+
+// agentUserRoles returns the signed-in user's roles.
+func agentUserRoles(c echo.Context) []string {
+	rc := EchoFactory.NewFromEcho(c, "20261127-523")
+	defer rc.Close()
+	if user := rc.IsAuthenticated(); user != nil {
+		return user.Roles
+	}
+	return nil
+}
+
+// storesAllowedByRole keeps the granted stores whose access roles allow one of the user's roles;
+// a grant alone is not enough (openspec knowledge-store-membership).
+func storesAllowedByRole(stores []GrantedKnowledgeStore, userRoles []string) []GrantedKnowledgeStore {
+	valid := appconfig.GetAccessRoles(nil)
+	out := make([]GrantedKnowledgeStore, 0, len(stores))
+	for _, store := range stores {
+		if store.AccessRole != nil && pageconfighandler.RoleAllowed(store.AccessRole, userRoles, valid) {
+			out = append(out, store)
+		}
+	}
+	return out
 }
 
 func (h *ConversationHandler) ListServices(c echo.Context) error {

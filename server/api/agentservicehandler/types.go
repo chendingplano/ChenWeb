@@ -37,7 +37,8 @@ func (a CurrentSourceAccessChecker) CheckSourceWithGroups(ctx context.Context, u
 	err := a.DB.QueryRowContext(ctx, `SELECT EXISTS (
 SELECT 1 FROM kb.agentic_knowledge_grants g
 JOIN kb.knowledge_stores ks ON ks.id=g.knowledge_store_id
-JOIN kb.inputs i ON i.home_knowledge_store_id=ks.id
+JOIN kb.knowledge_store_inputs m ON m.knowledge_store_id=ks.id
+JOIN kb.inputs i ON i.id=m.input_id
 WHERE g.user_id=$1 AND ks.name=ANY($2) AND i.id::text=$3
   AND ks.status='active' AND g.active AND (g.expires_at IS NULL OR g.expires_at>now())
   AND (g.document_id IS NULL OR g.document_id=i.id)
@@ -62,7 +63,8 @@ func (a CurrentSourceAccessChecker) CheckDocumentAccess(ctx context.Context, use
 	err := a.DB.QueryRowContext(ctx, `SELECT EXISTS (
 SELECT 1 FROM kb.agentic_knowledge_grants g
 JOIN kb.knowledge_stores ks ON ks.id=g.knowledge_store_id
-JOIN kb.inputs i ON i.home_knowledge_store_id=ks.id
+JOIN kb.knowledge_store_inputs m ON m.knowledge_store_id=ks.id
+JOIN kb.inputs i ON i.id=m.input_id
 WHERE g.user_id=$1 AND ks.name=ANY($2) AND i.id::text=$3
   AND ks.status='active' AND g.active AND (g.expires_at IS NULL OR g.expires_at>now())
   AND (g.document_id IS NULL OR g.document_id=i.id)

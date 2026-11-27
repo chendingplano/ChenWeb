@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -64,7 +65,7 @@ func buildUploadMultipartBody(t *testing.T, fields map[string]string, files map[
 }
 
 func TestUploadInputsSuccess(t *testing.T) {
-	stubUploadUser(t, "user-alpha")
+	stubStoreUser(t, "user-alpha", "k_engineer")
 	stagingDir := t.TempDir()
 	oldStagingDir := os.Getenv("UPLOAD_FILE_STAGING_DIR")
 	t.Setenv("UPLOAD_FILE_STAGING_DIR", stagingDir)
@@ -81,10 +82,11 @@ func TestUploadInputsSuccess(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	expectResolveInputTablePlural(mock)
-	mock.ExpectQuery(regexp.QuoteMeta(`SELECT id FROM kb.knowledge_stores WHERE id = $1`)).
-		WithArgs(int64(7)).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(7)))
+	expectStoreAccess(mock, storeAccessRows().AddRow(int64(7), "Standards", "active", "", []byte(`["k_engineer"]`)))
 	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WithArgs("5eb63bbbe01eeed093cb22bb8f5acdc3").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 
 	insertQuery := regexp.QuoteMeta(`INSERT INTO kb.inputs (
     user_id,
@@ -141,19 +143,22 @@ RETURNING id`)
 			"5eb63bbbe01eeed093cb22bb8f5acdc3",
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(81)))
+	mock.ExpectExec(`INSERT INTO kb\.knowledge_store_inputs`).
+		WithArgs(sqlmock.AnyArg(), int64(81), "user-alpha").
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
 	body, contentType := buildUploadMultipartBody(t, map[string]string{
-		"type":               "pdf",
-		"title":              "Doc Title",
-		"doc_no":             "DOC-42",
-		"authors":            "Alice;Bob",
-		"public_info":        "public text",
-		"private_info":       "private text",
-		"notes":              "note body",
-		"parser_name":        "docling",
-		"knowledge_store_id": "7",
-		"requested_pipeline": "narrative_default",
+		"type":                "pdf",
+		"title":               "Doc Title",
+		"doc_no":              "DOC-42",
+		"authors":             "Alice;Bob",
+		"public_info":         "public text",
+		"private_info":        "private text",
+		"notes":               "note body",
+		"parser_name":         "docling",
+		"knowledge_store_ids": "7",
+		"requested_pipeline":  "narrative_default",
 	}, map[string]string{
 		"sample.pdf": "hello world",
 	})
@@ -248,5 +253,81 @@ func TestUploadInputsRequiresStagingDir(t *testing.T) {
 	}
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500, got %d, body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestUploadInputsJoinsExistingDocumentWithSameContent(t *testing.T) {
+	stubStoreUser(t, "user-alpha", "k_engineer")
+	t.Setenv("UPLOAD_FILE_STAGING_DIR", t.TempDir())
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New failed: %v", err)
+	}
+	defer db.Close()
+	oldDB := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = db
+	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
+
+	expectResolveInputTablePlural(mock)
+	expectStoreAccess(mock, storeAccessRows().
+		AddRow(int64(7), "Standards", "active", "", []byte(`["k_engineer"]`)).
+		AddRow(int64(8), "Customer A", "active", "", []byte(`["k_engineer"]`)))
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WithArgs("5eb63bbbe01eeed093cb22bb8f5acdc3").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(41)))
+	mock.ExpectExec(`INSERT INTO kb\.knowledge_store_inputs`).
+		WithArgs(sqlmock.AnyArg(), int64(41), "user-alpha").
+		WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectCommit()
+
+	body, contentType := buildUploadMultipartBody(t, map[string]string{
+		"type": "pdf", "parser_name": "docling", "knowledge_store_ids": "8,7",
+	}, map[string]string{"sample.pdf": "hello world"})
+	c, rec := newUploadInputsContext(t, body, contentType)
+	if err := UploadInputs(c); err != nil {
+		t.Fatalf("UploadInputs returned error: %v", err)
+	}
+	var payload uploadInputsResponse
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &payload) != nil {
+		t.Fatalf("status %d body %s", rec.Code, rec.Body.String())
+	}
+	if len(payload.IDs) != 0 || len(payload.JoinedIDs) != 1 || payload.JoinedIDs[0] != 41 {
+		t.Fatalf("payload = %+v, want joined 41 and no new document", payload)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("expectations: %v", err)
+	}
+}
+
+func TestUploadInputsRefusesStoreTheUserMayNotUse(t *testing.T) {
+	stubStoreUser(t, "user-alpha", "guest")
+	t.Setenv("UPLOAD_FILE_STAGING_DIR", t.TempDir())
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New failed: %v", err)
+	}
+	defer db.Close()
+	oldDB := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = db
+	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
+
+	expectResolveInputTablePlural(mock)
+	expectStoreAccess(mock, storeAccessRows().
+		AddRow(int64(7), "Standards", "active", "", []byte(`["guest"]`)).
+		AddRow(int64(9), "Customer B", "active", "", []byte(`["admin"]`)))
+
+	body, contentType := buildUploadMultipartBody(t, map[string]string{
+		"type": "pdf", "parser_name": "docling", "knowledge_store_ids": "7,9",
+	}, map[string]string{"sample.pdf": "hello world"})
+	c, rec := newUploadInputsContext(t, body, contentType)
+	if err := UploadInputs(c); err != nil {
+		t.Fatalf("UploadInputs returned error: %v", err)
+	}
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "knowledge store 9") {
+		t.Fatalf("status %d body %s, want 403 naming store 9", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("expectations: %v", err)
 	}
 }

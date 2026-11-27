@@ -12,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
@@ -53,6 +52,9 @@ type uploadInputsResponse struct {
 	Status bool    `json:"status"`
 	Count  int     `json:"count"`
 	IDs    []int64 `json:"ids"`
+	// JoinedIDs are existing documents with the same content; the upload added its stores to
+	// them instead of creating new documents.
+	JoinedIDs []int64 `json:"joined_ids"`
 }
 
 // UploadInputs handles POST /api/v1/kb/inputs/upload.
@@ -93,19 +95,20 @@ func UploadInputs(c echo.Context) error {
 		})
 	}
 
-	knowledgeStoreID, err := strconv.ParseInt(strings.TrimSpace(c.FormValue("knowledge_store_id")), 10, 64)
-	if err != nil || knowledgeStoreID <= 0 {
-		return c.JSON(http.StatusBadRequest, errorResponse{
-			Status:   false,
-			ErrorMsg: "active knowledge store is required (CWB_KB_U_013)",
-		})
-	}
-
 	form, err := c.MultipartForm()
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{
 			Status:   false,
 			ErrorMsg: "invalid multipart form (CWB_KB_U_015)",
+		})
+	}
+
+	// The stores the files go into, in order; the first is the home store of new documents.
+	storeIDs, err := parseStoreIDList(form.Value["knowledge_store_ids"])
+	if err != nil || len(storeIDs) == 0 {
+		return c.JSON(http.StatusBadRequest, errorResponse{
+			Status:   false,
+			ErrorMsg: "at least one knowledge store is required in knowledge_store_ids (CWB_KB_U_013)",
 		})
 	}
 
@@ -135,15 +138,15 @@ func UploadInputs(c echo.Context) error {
 		})
 	}
 
-	var activeStoreID int64
-	if err := db.QueryRow(
-		`SELECT id FROM `+knowledgeStoresTable+` WHERE id = $1`,
-		knowledgeStoreID,
-	).Scan(&activeStoreID); err != nil {
-		logger.Error("resolve active knowledge store failed", "knowledge_store_id", knowledgeStoreID, "err", err)
+	ctx := c.Request().Context()
+	if err := requireUsableStores(ctx, db, user, storeIDs); err != nil {
+		if refused, ok := err.(*storeAccessError); ok {
+			return c.JSON(refused.Status, errorResponse{Status: false, ErrorMsg: refused.Message + " (CWB_KB_U_026)"})
+		}
+		logger.Error("resolve upload knowledge stores failed", "knowledge_store_ids", storeIDs, "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{
 			Status:   false,
-			ErrorMsg: "failed to resolve active knowledge store (CWB_KB_U_026)",
+			ErrorMsg: "failed to resolve knowledge stores (CWB_KB_U_026)",
 		})
 	}
 
@@ -185,6 +188,7 @@ func UploadInputs(c echo.Context) error {
 
 	savedPaths := make([]string, 0, len(files))
 	recordIDs := make([]int64, 0, len(files))
+	joinedIDs := make([]int64, 0)
 	rollback := func() {
 		_ = tx.Rollback()
 		for _, path := range savedPaths {
@@ -202,6 +206,30 @@ func UploadInputs(c echo.Context) error {
 				ErrorMsg: "failed to save uploaded file (CWB_KB_U_022)",
 			})
 		}
+		// A file whose content is already a document joins that document: it gains this
+		// upload's stores and is not parsed, processed or indexed again. ZIP archives are
+		// always extracted, since a second archive may hold other files.
+		if docType != "zip" {
+			existingID, found, err := findInputByMD5(ctx, tx, fileMD5)
+			if err == nil && found {
+				err = addStoreMemberships(ctx, tx, existingID, storeIDs, userID)
+			}
+			if err != nil {
+				_ = os.Remove(destPath)
+				rollback()
+				logger.Error("join existing kb input failed", "filename", fileHeader.Filename, "md5", fileMD5, "err", err)
+				return c.JSON(http.StatusInternalServerError, errorResponse{
+					Status:   false,
+					ErrorMsg: "failed to add stores to the existing document (CWB_KB_U_029)",
+				})
+			}
+			if found {
+				_ = os.Remove(destPath)
+				logger.Info("upload joined existing kb input", "filename", fileHeader.Filename, "input_id", existingID, "knowledge_store_ids", storeIDs)
+				joinedIDs = append(joinedIDs, existingID)
+				continue
+			}
+		}
 		savedPaths = append(savedPaths, destPath)
 
 		recordID, err := insertUploadedInputRecord(
@@ -209,7 +237,7 @@ func UploadInputs(c echo.Context) error {
 			inputTable,
 			uploadedInputInsert{
 				UserID:               userID,
-				HomeKnowledgeStoreID: knowledgeStoreID,
+				HomeKnowledgeStoreID: storeIDs[0],
 				Type:                 docType,
 				Title:                title,
 				DocNo:                docNo,
@@ -225,6 +253,9 @@ func UploadInputs(c echo.Context) error {
 				MD5:                  &fileMD5,
 			},
 		)
+		if err == nil {
+			err = addStoreMemberships(ctx, tx, recordID, storeIDs, userID)
+		}
 		if err != nil {
 			rollback()
 			logger.Error("insert uploaded kb input failed", "filename", fileHeader.Filename, "err", err)
@@ -246,9 +277,10 @@ func UploadInputs(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, uploadInputsResponse{
-		Status: true,
-		Count:  len(recordIDs),
-		IDs:    recordIDs,
+		Status:    true,
+		Count:     len(recordIDs),
+		IDs:       recordIDs,
+		JoinedIDs: joinedIDs,
 	})
 }
 
@@ -268,6 +300,27 @@ type uploadedInputInsert struct {
 	StagingName          string
 	StagingAbsPath       string
 	MD5                  *string
+}
+
+// findInputByMD5 finds the document with this content, preferring one that is not itself
+// stamped as a duplicate, then the oldest.
+func findInputByMD5(ctx context.Context, tx *sql.Tx, md5Hex string) (int64, bool, error) {
+	if strings.TrimSpace(md5Hex) == "" {
+		return 0, false, nil
+	}
+	var id int64
+	err := tx.QueryRowContext(ctx, `
+SELECT id FROM kb.inputs
+WHERE md5 = $1
+ORDER BY (COALESCE(status, '[]'::jsonb) @> '[{"proc_status":"duplicated"}]'::jsonb), id
+LIMIT 1`, md5Hex).Scan(&id)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return id, true, nil
 }
 
 func insertUploadedInputRecord(tx *sql.Tx, inputTable string, req uploadedInputInsert) (int64, error) {

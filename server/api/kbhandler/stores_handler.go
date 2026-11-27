@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -14,6 +15,8 @@ import (
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/labstack/echo/v4"
 	"github.com/lib/pq"
+
+	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 )
 
 // knowledgeStoresTable holds the knowledge stores (openspec knowledge-store-naming).
@@ -34,6 +37,12 @@ type knowledgeStoreRecord struct {
 	PrivateInfo json.RawMessage `json:"private_info,omitempty"`
 	CreateTime  time.Time       `json:"create_time"`
 	ModifyTime  time.Time       `json:"modify_time"`
+	// Subject says what the store is about; searches can name it instead of store IDs.
+	Subject *string `json:"subject,omitempty"`
+	// AccessRole lists the roles that may use the store; empty allows no one.
+	AccessRole []string `json:"access_role"`
+	// Accessible says whether the requesting user may use the store.
+	Accessible bool `json:"accessible"`
 }
 
 type listKnowledgeStoresResponse struct {
@@ -52,7 +61,7 @@ func fetchKnowledgeStoreByID(db *sql.DB, id int64) (knowledgeStoreRecord, error)
 SELECT
     id, tenant_id, store_type, name, description, sync_mode,
     sources, status, notes, error_msg, public_info, private_info,
-    create_time, modify_time
+    create_time, modify_time, subject, access_role
 FROM %s
 WHERE id = $1
 `, knowledgeStoresTable)
@@ -63,15 +72,17 @@ WHERE id = $1
 		sources             pq.StringArray
 		publicInfoNullable  sql.NullString
 		privateInfoNullable sql.NullString
+		accessRole          []byte
 	)
 	if err := row.Scan(
 		&record.ID, &record.TenantID, &record.StoreType, &record.Name, &record.Description, &record.SyncMode,
 		&sources, &record.Status, &record.Notes, &record.ErrorMsg, &publicInfoNullable, &privateInfoNullable,
-		&record.CreateTime, &record.ModifyTime,
+		&record.CreateTime, &record.ModifyTime, &record.Subject, &accessRole,
 	); err != nil {
 		return knowledgeStoreRecord{}, err
 	}
 	record.Sources = []string(sources)
+	record.AccessRole = decodeAccessRole(accessRole)
 	if publicInfoNullable.Valid && strings.TrimSpace(publicInfoNullable.String) != "" {
 		record.PublicInfo = json.RawMessage([]byte(publicInfoNullable.String))
 	}
@@ -79,6 +90,42 @@ WHERE id = $1
 		record.PrivateInfo = json.RawMessage([]byte(privateInfoNullable.String))
 	}
 	return record, nil
+}
+
+// decodeSubjectValue reads a subject: spaces trimmed and collapsed; empty or null clears it.
+func decodeSubjectValue(raw json.RawMessage) (any, error) {
+	if strings.TrimSpace(string(raw)) == "null" {
+		return nil, nil
+	}
+	var value string
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return nil, fmt.Errorf("must be a string or null")
+	}
+	value = strings.Join(strings.Fields(value), " ")
+	if value == "" {
+		return nil, nil
+	}
+	return value, nil
+}
+
+// decodeAccessRoleValue reads an access-role list: trimmed, lower-case, without duplicates.
+// null means an empty list (no one).
+func decodeAccessRoleValue(raw json.RawMessage) ([]string, error) {
+	if strings.TrimSpace(string(raw)) == "null" {
+		return []string{}, nil
+	}
+	var values []string
+	if err := json.Unmarshal(raw, &values); err != nil {
+		return nil, fmt.Errorf("must be string[] or null")
+	}
+	out := []string{}
+	for _, v := range values {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v != "" && !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out, nil
 }
 
 func decodeStringArrayValue(raw json.RawMessage) (*[]string, error) {
@@ -104,13 +151,14 @@ func ListKnowledgeStores(c echo.Context) error {
 	rc := EchoFactory.NewFromEcho(c, "CWB_KB_S_001")
 	defer rc.Close()
 	logger := rc.GetLogger()
+	user := rc.IsAuthenticated()
 
 	db := ApiTypes.ProjectDBHandle
 	query := fmt.Sprintf(`
 SELECT
     id, tenant_id, store_type, name, description, sync_mode,
     sources, status, notes, error_msg, public_info, private_info,
-    create_time, modify_time
+    create_time, modify_time, subject, access_role
 FROM %s
 ORDER BY modify_time DESC, id DESC
 `, knowledgeStoresTable)
@@ -129,16 +177,19 @@ ORDER BY modify_time DESC, id DESC
 			sources             pq.StringArray
 			publicInfoNullable  sql.NullString
 			privateInfoNullable sql.NullString
+			accessRole          []byte
 		)
 		if err := rows.Scan(
 			&record.ID, &record.TenantID, &record.StoreType, &record.Name, &record.Description, &record.SyncMode,
 			&sources, &record.Status, &record.Notes, &record.ErrorMsg, &publicInfoNullable, &privateInfoNullable,
-			&record.CreateTime, &record.ModifyTime,
+			&record.CreateTime, &record.ModifyTime, &record.Subject, &accessRole,
 		); err != nil {
 			logger.Error("scan knowledge store failed", "err", err)
 			return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to scan knowledge stores (CWB_KB_S_012)"})
 		}
 		record.Sources = []string(sources)
+		record.AccessRole = decodeAccessRole(accessRole)
+		record.Accessible = canUseStore(user, storeAccess{Status: derefString(record.Status), AccessRole: record.AccessRole})
 		if publicInfoNullable.Valid && strings.TrimSpace(publicInfoNullable.String) != "" {
 			record.PublicInfo = json.RawMessage([]byte(publicInfoNullable.String))
 		}
@@ -163,6 +214,7 @@ func CreateKnowledgeStore(c echo.Context) error {
 	rc := EchoFactory.NewFromEcho(c, "CWB_KB_S_100")
 	defer rc.Close()
 	logger := rc.GetLogger()
+	user := rc.IsAuthenticated()
 
 	var payload map[string]json.RawMessage
 	if err := json.NewDecoder(c.Request().Body).Decode(&payload); err != nil {
@@ -181,6 +233,8 @@ func CreateKnowledgeStore(c echo.Context) error {
 		notes       any
 		publicInfo  any = "{}"
 		privateInfo any = "{}"
+		subject     any
+		accessRole  = appconfig.GetAccessRoles(nil)
 	)
 
 	if raw, ok := payload["tenant_id"]; ok {
@@ -278,22 +332,46 @@ func CreateKnowledgeStore(c echo.Context) error {
 		}
 	}
 
+	if raw, ok := payload["subject"]; ok {
+		value, err := decodeSubjectValue(raw)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid subject: %v (CWB_KB_S_115)", err)})
+		}
+		subject = value
+	}
+	if raw, ok := payload["access_role"]; ok {
+		if !canManageStoreAccess(user) {
+			return c.JSON(http.StatusForbidden, errorResponse{Status: false, ErrorMsg: "only administrators may set access_role (CWB_KB_S_116)"})
+		}
+		roles, err := decodeAccessRoleValue(raw)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid access_role: %v (CWB_KB_S_117)", err)})
+		}
+		accessRole = roles
+	}
+	accessRoleJSON, err := json.Marshal(accessRole)
+	if err != nil {
+		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid access_role: %v (CWB_KB_S_117)", err)})
+	}
+
 	query := fmt.Sprintf(`
 INSERT INTO %s (
-    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info
+    tenant_id, store_type, name, description, sync_mode, sources, status, notes, public_info, private_info,
+    subject, access_role
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb
 )
 RETURNING id
 `, knowledgeStoresTable)
 
 	var id int64
-	if err := db.QueryRow(query, tenantID, storeType, name, description, syncMode, sources, status, notes, publicInfo, privateInfo).Scan(&id); err != nil {
+	if err := db.QueryRow(query, tenantID, storeType, name, description, syncMode, sources, status, notes, publicInfo, privateInfo, subject, string(accessRoleJSON)).Scan(&id); err != nil {
 		logger.Error("insert knowledge store failed", "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to create knowledge store (CWB_KB_S_113)"})
 	}
 
 	record, err := fetchKnowledgeStoreByID(db, id)
+	record.Accessible = canUseStore(user, storeAccess{Status: derefString(record.Status), AccessRole: record.AccessRole})
 	if err != nil {
 		logger.Error("fetch created knowledge store failed", "id", id, "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to retrieve created knowledge store (CWB_KB_S_114)"})
@@ -306,6 +384,7 @@ func UpdateKnowledgeStore(c echo.Context) error {
 	rc := EchoFactory.NewFromEcho(c, "CWB_KB_S_200")
 	defer rc.Close()
 	logger := rc.GetLogger()
+	user := rc.IsAuthenticated()
 
 	idStr := strings.TrimSpace(c.Param("id"))
 	id, err := strconv.ParseInt(idStr, 10, 64)
@@ -365,6 +444,23 @@ func UpdateKnowledgeStore(c echo.Context) error {
 			} else {
 				addSet(field, pq.Array(*value))
 			}
+		case "subject":
+			value, err := decodeSubjectValue(raw)
+			if err != nil {
+				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid subject: %v (CWB_KB_S_213)", err)})
+			}
+			addSet(field, value)
+		case "access_role":
+			if !canManageStoreAccess(user) {
+				return c.JSON(http.StatusForbidden, errorResponse{Status: false, ErrorMsg: "only administrators may change access_role (CWB_KB_S_214)"})
+			}
+			roles, err := decodeAccessRoleValue(raw)
+			if err != nil {
+				return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("invalid access_role: %v (CWB_KB_S_215)", err)})
+			}
+			encoded, _ := json.Marshal(roles)
+			args = append(args, string(encoded))
+			sets = append(sets, fmt.Sprintf("access_role = $%d::jsonb", len(args)))
 		case "public_info", "private_info":
 			if strings.TrimSpace(string(raw)) == "null" {
 				addSet(field, nil)
@@ -399,6 +495,7 @@ func UpdateKnowledgeStore(c echo.Context) error {
 	}
 
 	record, err := fetchKnowledgeStoreByID(db, id)
+	record.Accessible = canUseStore(user, storeAccess{Status: derefString(record.Status), AccessRole: record.AccessRole})
 	if err != nil {
 		logger.Error("fetch updated knowledge store failed", "id", id, "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to retrieve updated knowledge store (CWB_KB_S_212)"})

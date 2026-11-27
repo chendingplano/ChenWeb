@@ -104,6 +104,12 @@ func searchRegistryArtifacts(c echo.Context, artifactType string) error {
 		}
 	}
 
+	storeIDs, err := searchStoreScope(c, rc.IsAuthenticated(), logger)
+	if err != nil {
+		return storeScopeErrorResponse(c, logger, err, "CWB_KB_GSR_017")
+	}
+	filters.KnowledgeStoreIDs = storeIDs
+
 	if effort != searchEffortLow {
 		return searchRegistryArtifactsWithEffort(c, logger, artifactType, queryText, filters, page, pageSize, cfg, effort)
 	}
@@ -124,6 +130,10 @@ func searchRegistryArtifacts(c echo.Context, artifactType string) error {
 			Status:   false,
 			ErrorMsg: "failed to search artifacts (CWB_KB_GSR_013)",
 		})
+	}
+	if err := attachArtifactResultStores(c.Request().Context(), ApiTypes.ProjectDBHandle, results, storeIDs); err != nil {
+		logger.Error("load result knowledge stores failed", "err", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to load result stores (CWB_KB_GSR_018)"})
 	}
 
 	return c.JSON(http.StatusOK, artifactSearchResponse{
@@ -151,6 +161,10 @@ func searchRegistryArtifactsWithEffort(c echo.Context, logger ApiTypes.JimoLogge
 	}
 	from := min(len(results), (page-1)*pageSize)
 	to := min(len(results), from+pageSize)
+	if err := attachArtifactResultStores(c.Request().Context(), ApiTypes.ProjectDBHandle, results[from:to], filters.KnowledgeStoreIDs); err != nil {
+		logger.Error("load result knowledge stores failed", "err", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to load result stores (CWB_KB_GSR_018)"})
+	}
 	return c.JSON(http.StatusOK, artifactSearchResponse{
 		Status:         true,
 		Query:          queryText,

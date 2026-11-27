@@ -23,6 +23,10 @@ var ErrKnowledgeContextUnavailable = errors.New("knowledge context prompt is una
 type GrantedKnowledgeStore struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+
+	// AccessRole is the store's access-role list; nil when never set. A run offers the store
+	// only when the user's roles also allow it (openspec knowledge-store-membership).
+	AccessRole []string `json:"-"`
 }
 
 // AgentKnowledgeContext is the run-scoped knowledge context sent to the selected adapter.

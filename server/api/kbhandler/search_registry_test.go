@@ -161,6 +161,7 @@ type searchCallRecord struct {
 func stubRegistrySearch(t *testing.T, total int64, results []artifactSearchResult) *searchCallRecord {
 	t.Helper()
 	rec := &searchCallRecord{}
+	stubSearchStoreScope(t, []int64{3}, nil)
 	oldCount, oldQuery := registrySearchCount, registrySearchQuery
 	t.Cleanup(func() { registrySearchCount, registrySearchQuery = oldCount, oldQuery })
 	registrySearchCount = func(_ *sql.DB, artifactType, query string, filters artifactSearchFilters, _ registrySearchConfig) (int64, error) {

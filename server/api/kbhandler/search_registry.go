@@ -125,9 +125,9 @@ func engineConfig(cfg registrySearchConfig) searchengine.Config {
 // filters.ArtifactTypes, as before.
 func engineFilters(artifactType string, f artifactSearchFilters) searchengine.Filters {
 	out := searchengine.Filters{
-		ArtifactTypes:    f.ArtifactTypes,
-		KnowledgeStoreID: f.KnowledgeStoreID,
-		DocumentGroup:    f.DocumentGroup,
+		ArtifactTypes:     f.ArtifactTypes,
+		KnowledgeStoreIDs: f.KnowledgeStoreIDs,
+		DocumentGroup:     f.DocumentGroup,
 		Structural: searchengine.StructuralFilters{
 			CategoryPath: f.CategoryPath, TopicType: f.TopicType, SceneType: f.SceneType,
 			ProvisionType: f.ProvisionType, ProductType: f.ProductType, RelationType: f.RelationType,

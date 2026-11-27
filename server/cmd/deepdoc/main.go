@@ -222,6 +222,14 @@ func main() {
 	}
 	logger.Info("migrations completed successfully")
 
+	// Stores that existed before store access roles get the configured roles, so their users
+	// keep access (openspec knowledge-store-membership).
+	if filled, err := kbhandler.BackfillStoreAccessRoles(context.Background(), project_db, config.GetAccessRoles(nil)); err != nil {
+		logger.Error("backfill knowledge store access roles failed", "error", err)
+	} else if filled > 0 {
+		logger.Info("filled knowledge store access roles", "stores", filled)
+	}
+
 	// On the deploy machine, record the release this build is (openspec release-versioning).
 	if wd, wdErr := os.Getwd(); wdErr == nil {
 		dir := config.GetConfigDir()

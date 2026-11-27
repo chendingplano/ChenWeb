@@ -42,13 +42,14 @@ func TestSearchMetricsReturnsRankedHybridResults(t *testing.T) {
 	oldDB := ApiTypes.ProjectDBHandle
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
+	stubSearchStoreScope(t, []int64{3}, map[int64][]int64{7: {3}})
 
 	mock.ExpectQuery("SELECT COUNT\\(\\*\\) FROM kb.metrics m WHERE").
-		WithArgs("energy", int64(7), true, "performance", "number", "kWh/m2").
+		WithArgs("energy", int64(7), sqlmock.AnyArg(), true, "performance", "number", "kWh/m2").
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(1)))
 
 	mock.ExpectQuery("WITH query_input AS").
-		WithArgs("energy", int64(7), true, "performance", "number", "kWh/m2", 20, 0).
+		WithArgs("energy", int64(7), sqlmock.AnyArg(), true, "performance", "number", "kWh/m2", 20, 0).
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "metric_id", "input_record_id", "input_filename", "metric_name", "metric_name_en",
 			"metric_subject", "metric_subject_en", "metric_value", "metric_unit", "metric_unit_en",

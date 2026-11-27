@@ -72,12 +72,16 @@ func TestClaimOnePendingFile_InsertsRowAndRenames(t *testing.T) {
 	}
 
 	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectQuery(`INSERT INTO kb\.inputs`).
 		WithArgs(
 			"tenant-alpha", int64(7), nil, "auto", "pdf", nil, nil, nil, nil, nil, nil,
 			"opendata", "report.pdf", finalPath, sqlmock.AnyArg(),
 		).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(99)))
+	mock.ExpectExec(`INSERT INTO kb\.knowledge_store_inputs`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectCommit()
 
 	md5Hex, err := fileMD5Hex(pendingPath)
@@ -85,7 +89,7 @@ func TestClaimOnePendingFile_InsertsRowAndRenames(t *testing.T) {
 		t.Fatalf("fileMD5Hex: %v", err)
 	}
 
-	id, err := claimOnePendingFile(db, "kb.inputs", uploadedInputInsert{
+	id, _, err := claimOnePendingFile(db, "kb.inputs", []int64{7}, uploadedInputInsert{
 		UserID:               "tenant-alpha",
 		HomeKnowledgeStoreID: 7,
 		Type:                 "pdf",
@@ -125,12 +129,16 @@ func TestClaimOnePendingFile_RollsBackWhenFileAlreadyGone(t *testing.T) {
 	finalPath := filepath.Join(stagingDir, "report.pdf")
 
 	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
 	mock.ExpectQuery(`INSERT INTO kb\.inputs`).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(100)))
+	mock.ExpectExec(`INSERT INTO kb\.knowledge_store_inputs`).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectRollback()
 
 	md5Hex := "deadbeef"
-	_, err = claimOnePendingFile(db, "kb.inputs", uploadedInputInsert{
+	_, _, err = claimOnePendingFile(db, "kb.inputs", []int64{7}, uploadedInputInsert{
 		UserID:               "tenant-alpha",
 		HomeKnowledgeStoreID: 7,
 		Type:                 "pdf",

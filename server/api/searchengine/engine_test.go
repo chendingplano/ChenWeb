@@ -134,11 +134,11 @@ func TestFilterClausesApplyExclusionsAndSelf(t *testing.T) {
 		ArtifactTypes:      []string{"provision"},
 		ExcludeRecordIDs:   []int64{416},
 		ExcludeArtifactIDs: []string{"x"},
-		KnowledgeStoreID:   "ks-1",
+		KnowledgeStoreIDs:  []int64{7, 9},
 	}, &ArtifactRef{"provision", "416_prv_24"}, true)
 	sqlText := strings.Join(c, " AND ")
 	for _, want := range []string{"sa.artifact_type = ANY($1)", "NOT (sa.input_record_id = ANY($2))", "NOT (sa.artifact_id = ANY($3))",
-		"NOT (sa.artifact_type = $4 AND sa.artifact_id = $5)", "agent_store.id::text=$6"} {
+		"NOT (sa.artifact_type = $4 AND sa.artifact_id = $5)", "store_member.knowledge_store_id = ANY($6)", "member_store.status='active'"} {
 		if !strings.Contains(sqlText, want) {
 			t.Errorf("missing %q in %s", want, sqlText)
 		}

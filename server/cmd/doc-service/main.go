@@ -32,6 +32,7 @@ import (
 	"github.com/chendingplano/shared/go/api/loggerutil"
 	"github.com/fsnotify/fsnotify"
 	"github.com/joho/godotenv"
+	"github.com/lib/pq"
 	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
@@ -879,11 +880,27 @@ func ingestZipChildren(
 			continue
 		}
 
+		// A child whose content is already a document joins it: the document gains the
+		// archive's stores and is not parsed or processed again (openspec
+		// knowledge-store-membership).
+		if joinedID, joined, err := joinExistingInputByContent(ctx, db, tmpFile.Name(), metadata); err != nil {
+			_ = os.Remove(tmpFile.Name())
+			logger.Error("failed to join zip child to existing document", "zip", zipHomePath, "entry", entryName, "error", err)
+			continue
+		} else if joined {
+			_ = os.Remove(tmpFile.Name())
+			logger.Info("zip child joined existing document", "zip", zipHomePath, "entry", entryName, "record_id", joinedID, "knowledge_store_ids", metadata.KnowledgeStoreIDs)
+			continue
+		}
+
 		recordID, updated, homePath, _, fileType, err := ingestInputFile(ctx, db, homeDir, backupDir, filepath.Base(entryName), tmpFile.Name(), metadata.UserID.String, metadata)
 		_ = os.Remove(tmpFile.Name())
 		if err != nil {
 			logger.Error("failed to ingest zip child", "zip", zipHomePath, "entry", entryName, "error", err)
 			continue
+		}
+		if err := addInputStoreMemberships(ctx, db, recordID, metadata); err != nil {
+			logger.Error("failed to add zip child to the archive's stores", "zip", zipHomePath, "entry", entryName, "record_id", recordID, "error", err)
 		}
 		if processingMode != "auto" {
 			if err := setProcessingMode(ctx, db, recordID, processingMode); err != nil {
@@ -910,10 +927,49 @@ func ingestZipChildren(
 	return nil
 }
 
+// joinExistingInputByContent adds the archive's stores to the document whose content equals the
+// file at path, if there is one, preferring a document not stamped as a duplicate.
+func joinExistingInputByContent(ctx context.Context, db *sql.DB, path string, metadata inputStoreMetadata) (int64, bool, error) {
+	md5Hex, err := fileMD5Hex(path)
+	if err != nil {
+		return 0, false, fmt.Errorf("calculate file md5 failed: %w", err)
+	}
+	var existingID int64
+	err = db.QueryRowContext(ctx, `
+SELECT id FROM kb.inputs
+WHERE md5 = $1
+ORDER BY (COALESCE(status, '[]'::jsonb) @> '[{"proc_status":"duplicated"}]'::jsonb), id
+LIMIT 1`, md5Hex).Scan(&existingID)
+	if err == sql.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	if err := addInputStoreMemberships(ctx, db, existingID, metadata); err != nil {
+		return 0, false, err
+	}
+	return existingID, true, nil
+}
+
+// addInputStoreMemberships makes the document a member of every store of the archive.
+func addInputStoreMemberships(ctx context.Context, db *sql.DB, inputID int64, metadata inputStoreMetadata) error {
+	if len(metadata.KnowledgeStoreIDs) == 0 {
+		return nil
+	}
+	_, err := db.ExecContext(ctx, `
+INSERT INTO kb.knowledge_store_inputs (knowledge_store_id, input_id, added_by)
+SELECT unnest($1::bigint[]), $2, NULLIF($3, '')
+ON CONFLICT DO NOTHING`, pq.Array(metadata.KnowledgeStoreIDs), inputID, metadata.UserID.String)
+	return err
+}
+
 type inputStoreMetadata struct {
 	Provided             bool
 	UserID               sql.NullString
 	HomeKnowledgeStoreID sql.NullInt64
+	// KnowledgeStoreIDs are all stores of the archive; every child joins them.
+	KnowledgeStoreIDs []int64
 }
 
 // loadInputStoreMetadata reads the metadata of an already-inserted kb.inputs
@@ -925,6 +981,23 @@ func loadInputStoreMetadata(ctx context.Context, db *sql.DB, recordID int64) (in
 		`SELECT user_id, home_knowledge_store_id FROM kb.inputs WHERE id = $1`,
 		recordID,
 	).Scan(&metadata.UserID, &metadata.HomeKnowledgeStoreID); err != nil {
+		return inputStoreMetadata{}, err
+	}
+	rows, err := db.QueryContext(ctx,
+		`SELECT knowledge_store_id FROM kb.knowledge_store_inputs WHERE input_id = $1 ORDER BY knowledge_store_id`,
+		recordID)
+	if err != nil {
+		return inputStoreMetadata{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var storeID int64
+		if err := rows.Scan(&storeID); err != nil {
+			return inputStoreMetadata{}, err
+		}
+		metadata.KnowledgeStoreIDs = append(metadata.KnowledgeStoreIDs, storeID)
+	}
+	if err := rows.Err(); err != nil {
 		return inputStoreMetadata{}, err
 	}
 	metadata.Provided = true

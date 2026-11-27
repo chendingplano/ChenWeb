@@ -29,18 +29,19 @@ func expectDefaultStoreFetch(mock sqlmock.Sqlmock, id int64, ksName string) {
 SELECT
     id, tenant_id, store_type, name, description, sync_mode,
     sources, status, notes, error_msg, public_info, private_info,
-    create_time, modify_time
+    create_time, modify_time, subject, access_role
 FROM kb.knowledge_stores
 WHERE id = $1
 `)
 	rows := sqlmock.NewRows([]string{
 		"id", "tenant_id", "store_type", "name", "description", "sync_mode",
 		"sources", "status", "notes", "error_msg", "public_info", "private_info",
-		"create_time", "modify_time",
+		"create_time", "modify_time", "subject", "access_role",
 	}).AddRow(
 		id, "tenant-a", "research", ksName, "Personal research store", "manual",
 		`{"Research"}`, "active", nil, nil, `{}`, `{}`,
 		time.Date(2026, 4, 25, 15, 9, 18, 0, time.UTC), time.Date(2026, 4, 25, 15, 9, 18, 0, time.UTC),
+		nil, []byte(`["admin"]`),
 	)
 	mock.ExpectQuery(query).WithArgs(id).WillReturnRows(rows)
 }

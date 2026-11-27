@@ -4,7 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"os"
+	"strconv"
+	"strings"
 
+	"github.com/chendingplano/shared/go/api/loggerutil"
 	"github.com/lib/pq"
 )
 
@@ -47,7 +51,32 @@ SELECT artifact_type, artifact_id, MIN(distance) AS distance FROM (
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order"); err != nil {
+
+	// A store-scoped search whose stores hold few pieces compares the query with each of them
+	// directly: the index walk stops after hnsw.max_scan_tuples pieces and can come back short
+	// when the stores are a small share of the index (openspec knowledge-store-membership).
+	exact := false
+	if maxRows := exactVectorMaxRows(); len(f.KnowledgeStoreIDs) > 0 && maxRows > 0 {
+		n, err := countVectorSelection(ctx, tx, f, self, maxRows+1)
+		if err != nil {
+			return nil, err
+		}
+		exact = n <= maxRows
+	}
+	if exact {
+		q = fmt.Sprintf(`
+WITH selected AS MATERIALIZED (
+	SELECT sa.artifact_type AS artifact_type, sa.artifact_id AS artifact_id, sa.embedding AS embedding
+	FROM kb.search_artifacts sa WHERE sa.embedding IS NOT NULL%[2]s
+	UNION ALL
+	SELECT sa.artifact_type, sa.artifact_id, cw.embedding
+	FROM kb.chunk_search_windows cw
+	JOIN kb.search_artifacts sa ON sa.artifact_type = 'chunk' AND sa.artifact_id = cw.artifact_id
+	WHERE cw.embedding IS NOT NULL%[2]s
+)
+SELECT artifact_type, artifact_id, MIN(embedding <=> %[1]s::vector) AS distance
+FROM selected GROUP BY artifact_type, artifact_id ORDER BY distance, artifact_id LIMIT %[3]d`, v, filter, limit)
+	} else if _, err := tx.ExecContext(ctx, "SET LOCAL hnsw.iterative_scan = relaxed_order"); err != nil {
 		return nil, err
 	}
 	rows, err := tx.QueryContext(ctx, q, a.vals...)
@@ -63,7 +92,50 @@ SELECT artifact_type, artifact_id, MIN(distance) AS distance FROM (
 		}
 		hits = append(hits, h)
 	}
-	return hits, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if !exact && len(f.KnowledgeStoreIDs) > 0 && len(hits) < limit {
+		loggerutil.CreateDefaultLogger("20261127-418").Warn("meaning index returned fewer candidates than requested for a store-scoped search",
+			"knowledge_store_ids", f.KnowledgeStoreIDs, "requested", limit, "returned", len(hits))
+	}
+	return hits, nil
+}
+
+// exactVectorMaxRows reads SEARCH_EXACT_VECTOR_MAX_ROWS (default 20,000; 0 turns exact search
+// off): the most pieces with a meaning entry that a store-scoped search compares directly.
+func exactVectorMaxRows() int {
+	raw := strings.TrimSpace(os.Getenv("SEARCH_EXACT_VECTOR_MAX_ROWS"))
+	if raw == "" {
+		return 20000
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 0 {
+		return 20000
+	}
+	return n
+}
+
+// countVectorSelection counts the pieces with a meaning entry (rows and chunk windows) that the
+// filters select, stopping at stopAt.
+func countVectorSelection(ctx context.Context, tx *sql.Tx, f Filters, self *ArtifactRef, stopAt int) (int, error) {
+	a := argList{}
+	filter := ""
+	if c := filterClauses(&a, f, self, true); len(c) > 0 {
+		filter = " AND " + andJoin(c)
+	}
+	q := fmt.Sprintf(`
+SELECT count(*) FROM (
+	(SELECT 1 FROM kb.search_artifacts sa WHERE sa.embedding IS NOT NULL%[1]s)
+	UNION ALL
+	(SELECT 1 FROM kb.chunk_search_windows cw
+	 JOIN kb.search_artifacts sa ON sa.artifact_type = 'chunk' AND sa.artifact_id = cw.artifact_id
+	 WHERE cw.embedding IS NOT NULL%[1]s)
+	LIMIT %[2]d
+) selected`, filter, stopAt)
+	var n int
+	err := tx.QueryRowContext(ctx, q, a.vals...).Scan(&n)
+	return n, err
 }
 
 // cosines returns the cosine similarity of each candidate to the query vector (best window for a

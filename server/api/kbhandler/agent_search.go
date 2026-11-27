@@ -37,7 +37,11 @@ func SearchAgentKnowledge(ctx context.Context, db *sql.DB, query, storeID, docum
 	if db == nil || strings.TrimSpace(query) == "" || strings.TrimSpace(storeID) == "" || limit < 1 || limit > 20 {
 		return nil, fmt.Errorf("invalid bounded agent search")
 	}
-	filters := artifactSearchFilters{KnowledgeStoreID: strings.TrimSpace(storeID), DocumentGroup: strings.TrimSpace(documentGroup)}
+	storeIDNum, err := strconv.ParseInt(strings.TrimSpace(storeID), 10, 64)
+	if err != nil || storeIDNum <= 0 {
+		return nil, fmt.Errorf("invalid knowledge store id")
+	}
+	filters := artifactSearchFilters{KnowledgeStoreIDs: []int64{storeIDNum}, DocumentGroup: strings.TrimSpace(documentGroup)}
 	if strings.TrimSpace(documentID) != "" {
 		id, err := strconv.ParseInt(strings.TrimSpace(documentID), 10, 64)
 		if err != nil || id <= 0 {
@@ -64,10 +68,11 @@ i.modify_time::text, COALESCE(NULLIF(i.md5, ''), 'input:' || i.id::text || ':' |
 COALESCE(NULLIF(sa.semantic_payload->>'validation_status', ''), 'unreviewed')
 FROM kb.search_artifacts sa
 JOIN kb.inputs i ON i.id=sa.input_record_id
-JOIN kb.knowledge_stores ks ON ks.id=i.home_knowledge_store_id
+JOIN kb.knowledge_store_inputs m ON m.input_id=i.id
+JOIN kb.knowledge_stores ks ON ks.id=m.knowledge_store_id
 WHERE sa.artifact_type=$1 AND sa.artifact_id=$2 AND i.id=$3
   AND ks.status='active' AND ks.id::text=$4 AND ($5='' OR i.type=$5)`,
-			hit.ArtifactType, hit.ArtifactID, hit.InputRecordID, filters.KnowledgeStoreID, filters.DocumentGroup).
+			hit.ArtifactType, hit.ArtifactID, hit.InputRecordID, strconv.FormatInt(storeIDNum, 10), filters.DocumentGroup).
 			Scan(&item.KnowledgeStoreID, &item.DocumentGroup, &item.SourceTitle, &item.SourceVersion, &item.SourceFingerprint, &item.ValidationStatus)
 		if err != nil {
 			return nil, err

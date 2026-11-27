@@ -171,7 +171,7 @@ func (f *fakeRunStore) ListGrantedStores(context.Context, string, []string) ([]G
 	if f.noStores {
 		return nil, nil
 	}
-	return []GrantedKnowledgeStore{{ID: "7", Name: "Research"}}, nil
+	return []GrantedKnowledgeStore{{ID: "7", Name: "Research", AccessRole: []string{"k_engineer"}}}, nil
 }
 func (f *fakeRunStore) CreateRunAttempt(_ context.Context, _, _, _ string, run RunHarness) (ResponseAttempt, bool, error) {
 	f.runHarness = &run
@@ -364,9 +364,10 @@ func TestGrantedStoreScopeUsesCurrentUserGrantsAndStableIDs(t *testing.T) {
 	defer db.Close()
 	mock.ExpectQuery(`(?s)FROM kb.agentic_knowledge_grants g.*g.user_id=\$1.*ks.name=ANY\(\$2\)`).
 		WithArgs("user-1", sqlmock.AnyArg()).
-		WillReturnRows(sqlmock.NewRows([]string{"store_id", "name"}).AddRow("7", "Research").AddRow("9", "Research"))
+		WillReturnRows(sqlmock.NewRows([]string{"store_id", "name", "access_role"}).AddRow("7", "Research", []byte(`["admin"]`)).AddRow("9", "Research", nil))
 	stores, err := NewStore(db).ListGrantedStores(context.Background(), "user-1", []string{"Research"})
-	if err != nil || len(stores) != 2 || stores[0] != (GrantedKnowledgeStore{ID: "7", Name: "Research"}) || stores[1].ID != "9" {
+	if err != nil || len(stores) != 2 || stores[0].ID != "7" || stores[0].Name != "Research" || len(stores[0].AccessRole) != 1 ||
+		stores[1].ID != "9" || stores[1].AccessRole != nil {
 		t.Fatalf("stores=%v err=%v", stores, err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {

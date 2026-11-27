@@ -64,12 +64,13 @@ func filterClauses(a *argList, f Filters, self *ArtifactRef, withTypes bool) []s
 	if self != nil {
 		c = append(c, fmt.Sprintf("NOT (sa.artifact_type = %s AND sa.artifact_id = %s)", a.add(self.Type), a.add(self.ID)))
 	}
-	if f.KnowledgeStoreID != "" {
+	if len(f.KnowledgeStoreIDs) > 0 {
 		c = append(c, fmt.Sprintf(`EXISTS (
-			SELECT 1 FROM kb.inputs agent_input
-			JOIN kb.knowledge_stores agent_store ON agent_store.id=agent_input.home_knowledge_store_id
-			WHERE agent_input.id=sa.input_record_id AND agent_store.status='active' AND agent_store.id::text=%s
-		)`, a.add(f.KnowledgeStoreID)))
+			SELECT 1 FROM kb.knowledge_store_inputs store_member
+			JOIN kb.knowledge_stores member_store ON member_store.id=store_member.knowledge_store_id
+			WHERE store_member.input_id=sa.input_record_id AND member_store.status='active'
+			  AND store_member.knowledge_store_id = ANY(%s)
+		)`, a.add(pq.Array(f.KnowledgeStoreIDs))))
 	}
 	if f.DocumentGroup != "" {
 		c = append(c, fmt.Sprintf(`EXISTS (
