@@ -41,8 +41,8 @@
 
 ## 6. Verification and documentation
 
-- [ ] 6.1 `go build`, `go vet`, `go test` for changed packages
-- [ ] 6.2 Against the copy database: upload into two stores, repeat upload joins, search by store and subject, access refused for a role outside the list, home membership check query returns nothing
-- [ ] 6.3 Update the Artifact Search module row and doc; register `ChipPicker` and the role check with `create-reusable-module`; run the catalogue check
-- [ ] 6.4 Update devdoc `2026112701-devdoc-knowledge-stores` to describe built behavior
-- [ ] 6.5 Record a release item (`new feature`)
+- [x] 6.1 `go build`, `go vet`, `go test` for changed packages (only failures that also occur on the parent revision remain)
+- [x] 6.2 Against the copy database: upload into two stores, repeat upload joins, search by store and subject, access refused for a role outside the list, home membership check query returns nothing (live tests `TestKnowledgeStoreLiveMembership`, `TestKnowledgeStoreLiveSearchScope`, `TestVectorListLiveStoreScope`)
+- [ ] 6.3 Update the Artifact Search module row and doc; register `ChipPicker` and the role check with `create-reusable-module`; run the catalogue check (after the merge: catalogue rows point at files under `ChenWeb/`)
+- [x] 6.4 Update devdoc `2026112701-devdoc-knowledge-stores` to describe built behavior
+- [ ] 6.5 Record a release item (`new feature`) (after the merge, so the notes do not list unmerged work)

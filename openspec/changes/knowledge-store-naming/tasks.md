@@ -28,4 +28,4 @@
 - [x] 5.1 Grep check: old names appear only in migrations, the view and change documents
 - [x] 5.2 Check the handlers against the copy database: list, create, edit and delete a store; upload a file; list inputs by store (live test `TestKnowledgeStoreLiveNames`, run with `KNOWLEDGE_STORE_LIVE_DSN`; a full server was not started because its background workers would act on the copy database)
 - [x] 5.3 Add the naming rule to ChenWeb `CLAUDE.md`
-- [ ] 5.4 Record a release item (`improvement`)
+- [ ] 5.4 Record a release item (`improvement`) (after the merge, so the notes do not list unmerged work)
