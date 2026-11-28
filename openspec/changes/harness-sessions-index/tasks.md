@@ -34,7 +34,7 @@
 
 ## 6. Verification
 
-- [ ] 6.1 Run a sync against the four live gateways and check counts against each harness's own list (done for Claude Code: 211 listed, 211 indexed, and Codex: 1065 listed, 574 within the 90-day window; Pi and DeepSeek Harness were not running, so open)
+- [x] 6.1 Run a sync against the four live gateways and check counts against each harness's own list (Claude Code: 212 listed, all indexed; Codex: 1069 listed, 574 within the 90-day window; DeepSeek Harness: 6 of 6; Pi: 5 of 9, the other 4 are older than 90 days). The first run found that Pi and DeepSeek Harness send fractional millisecond times, which the reader rejected; fixed with a test.
 - [x] 6.2 Sessions started outside ChenWeb appear after a sync (the VS Code session this work ran in was indexed as a Claude Code session; Codex's 574 include CLI and VS Code threads)
 - [x] 6.3 Chinese and English search on live data: a Chinese word found in Claude Code sessions, a two-word English query found sessions of both Claude Code and Codex
 

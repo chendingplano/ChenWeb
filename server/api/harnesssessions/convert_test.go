@@ -95,3 +95,13 @@ func TestSanitizeJSONRejectsNonJSON(t *testing.T) {
 		t.Fatal("non-JSON accepted")
 	}
 }
+
+func TestListedSessionAcceptsFractionalMilliseconds(t *testing.T) {
+	var got listedSession
+	if err := json.Unmarshal([]byte(`{"sessionId":"s","lastModified":1792544034846.8462}`), &got); err != nil {
+		t.Fatal(err)
+	}
+	if int64(got.LastModified) != 1792544034846 {
+		t.Fatalf("got %d", got.LastModified)
+	}
+}

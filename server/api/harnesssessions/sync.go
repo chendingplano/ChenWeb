@@ -71,10 +71,25 @@ func NewSyncer(db *sql.DB, hosts Hosts, retentionDays int) *Syncer {
 }
 
 type listedSession struct {
-	SessionID    string `json:"sessionId"`
-	Title        string `json:"title"`
-	FirstPrompt  string `json:"firstPrompt"`
-	LastModified int64  `json:"lastModified"` // milliseconds since the epoch
+	SessionID    string      `json:"sessionId"`
+	Title        string      `json:"title"`
+	FirstPrompt  string      `json:"firstPrompt"`
+	LastModified epochMillis `json:"lastModified"` // milliseconds since the epoch
+}
+
+// epochMillis reads a time in milliseconds that a gateway may send with a
+// fraction (Pi and DeepSeek Harness send a file's modified time as
+// 1792544034846.8462). The fraction is dropped, so the same value is kept
+// on every sync.
+type epochMillis int64
+
+func (e *epochMillis) UnmarshalJSON(b []byte) error {
+	var f float64
+	if err := json.Unmarshal(b, &f); err != nil {
+		return err
+	}
+	*e = epochMillis(f)
+	return nil
 }
 
 type indexedSession struct {
@@ -130,10 +145,10 @@ func (s *Syncer) SyncHarness(ctx context.Context, name string) (err error) {
 			continue
 		}
 		listedIDs[ls.SessionID] = true
-		if !cutoff.IsZero() && ls.LastModified > 0 && ls.LastModified < cutoff.UnixMilli() {
+		if !cutoff.IsZero() && ls.LastModified > 0 && int64(ls.LastModified) < cutoff.UnixMilli() {
 			continue // older than the retention window: the harness keeps it, the index does not
 		}
-		if have, ok := existing[ls.SessionID]; ok && have.sourceMS == ls.LastModified && ls.LastModified != 0 {
+		if have, ok := existing[ls.SessionID]; ok && have.sourceMS == int64(ls.LastModified) && ls.LastModified != 0 {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
@@ -374,7 +389,7 @@ func (s *Syncer) syncSession(ctx context.Context, harness string, host *harnessf
 	title, first = clip(title, 200), clip(first, 2000)
 	updated := s.now()
 	if ls.LastModified > 0 {
-		updated = time.UnixMilli(ls.LastModified)
+		updated = time.UnixMilli(int64(ls.LastModified))
 	}
 	model = sanitizeText(strings.TrimSpace(model))
 
