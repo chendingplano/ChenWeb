@@ -7,19 +7,19 @@ export type FrontendPermissionMode = typeof PERMISSION_MODES[number];
 
 export interface TurnRequest { sessionId?: string; message: string; permissionMode?: FrontendPermissionMode; model?: string }
 /** A model the harness offers, as its own model picker shows it. */
-export interface ModelOption { value: string; resolvedModel?: string; displayName: string; description: string }
+export interface ModelOption { value: string; resolvedModel?: string; displayName: string; description: string; provider?: string; plan?: string }
 export interface Decision { behavior: "allow" | "deny"; updatedInput?: Record<string, unknown>; message?: string }
 
 /** One event of a turn, written to ChenWeb as a line of NDJSON. */
 export type HarnessEvent =
-  | { type: "session"; sessionId: string; model: string; cwd: string; permissionMode: string }
+  | { type: "session"; sessionId: string; model: string; cwd: string; permissionMode: string; provider?: string }
   | { type: "text"; text: string }
   | { type: "tool_use"; id: string; name: string; input: unknown; parentToolUseId: string | null }
   | { type: "tool_result"; toolUseId: string; isError: boolean; text: string }
   | { type: "permission_request"; requestId: string; toolName: string; input: unknown; title?: string; description?: string; reason?: string }
   | { type: "status"; status: "retrying"; attempt: number }
   | { type: "result"; status: "completed" | "interrupted" | "max_turns" | "error"; sessionId: string; durationMs: number; numTurns: number; costUsd: number; usage: Usage; text?: string }
-  | { type: "error"; message: string };
+  | { type: "error"; message: string; provider?: string };
 
 export interface Usage { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number }
 

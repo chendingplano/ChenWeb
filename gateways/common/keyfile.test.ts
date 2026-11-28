@@ -53,3 +53,15 @@ describe("key file", () => {
     expect(() => keys.set("PROVIDER_A_B_KEY", "")).toThrow(KeyFileError);
   });
 });
+
+test("two gateway loaders observe key changes and preserve the other's keys", () => {
+  const path = join(mkdtempSync(join(tmpdir(), "shared-keys-")), "keys.env");
+  const first = new KeyFile(path), second = new KeyFile(path);
+  first.set("PROVIDER_ACME_PAYG_KEY", "first");
+  expect(second.get("PROVIDER_ACME_PAYG_KEY")).toBe("first");
+  second.set("PROVIDER_OTHER_PAYG_KEY", "second");
+  expect(first.has("PROVIDER_OTHER_PAYG_KEY")).toBe(true);
+  first.remove("PROVIDER_ACME_PAYG_KEY");
+  expect(second.get("PROVIDER_ACME_PAYG_KEY")).toBeUndefined();
+  expect(new KeyFile(path).get("PROVIDER_OTHER_PAYG_KEY")).toBe("second");
+});

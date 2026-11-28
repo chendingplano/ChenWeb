@@ -39,7 +39,7 @@ Per-thread environment is impossible inside one process, and `env_key` is read f
 A provider's process starts as `codex app-server -c model_providers.<id>.name=… -c model_providers.<id>.base_url=… -c model_providers.<id>.env_key=… -c model_providers.<id>.wire_api="responses"` plus `-c model_catalog_json=<generated file>`. `~/.codex/config.toml` is never written, so VS Code and terminal Codex are unaffected. Confirmed on 2026-11-26 with Codex 0.163.0 (a temporary `CODEX_HOME`, no turn run): `config/read` shows a provider given with `-c model_providers.<id>.*`.
 
 **D2a. Provider table in ChenWeb's database, pushed to the gateway; plans; keys written through the gateway.**
-Same as the Claude Code change (its D2 and D2a): definitions (providers, plans, models) live in ChenWeb's database and are edited on the admin page of `harness-provider-admin`; ChenWeb sends the table to the gateway (`PUT /v1/providers`) and the gateway keeps the last valid copy on disk. Each provider has ordered plans (base URL, key name, billing kind, optional model list); the active plan is the first with a key present, subscription before pay-as-you-go. Keys are sent to the gateway (`PUT /v1/providers/:id/plans/:plan/key`), written to the owner-only key file, and never read back. The process for a provider is configured from its active plan when it starts; a changed table or key takes effect for new processes (idle processes are restarted on the next use).
+Same as the Claude Code change (its D2 and D2a): definitions (providers, plans, models) live in ChenWeb's database and are edited on the admin page of `harness-provider-admin`; ChenWeb sends the table to the gateway (`PUT /v1/providers`) and the gateway keeps the last valid copy on disk. Each provider has ordered plans (base URL, key name, billing kind, optional model list); the active plan is the first with a key present, subscription before pay-as-you-go. Keys are sent to the gateway (`PUT /v1/providers/:id/plans/:plan/key`), written to the owner-only key file, and never read back. The process for a provider is configured from its active plan when it starts; a changed table or key creates a new process configuration for new threads; previous configurations remain only until their loaded threads drain.
 
 **D3. Model values are `<provider>:<alias>`; OpenAI models keep Codex's own values.**
 Same convention as the Claude Code change; the Go model pattern already accepts it. An unknown prefix is an error, never a fall back to OpenAI.
@@ -84,10 +84,32 @@ Provider failures come through Codex's error items; the gateway adds the provide
 
 ## Open Questions
 
-- Does `codex app-server` also honour `-c model_catalog_json=…`? (Task 1.1.) Provider overrides and the explicit `modelProvider` were confirmed on 2026-11-26.
-- Does Codex's default shell policy hide `env_key` variables from model-run commands? (Spike.)
+- Resolved 2026-11-28: Codex 0.163.0 honours `model_catalog_json`; synthetic catalogue entries appear in `model/list`, and `thread/read` reports the chosen provider.
+- Resolved 2026-11-28: the gateway explicitly sets core environment inheritance, secret-name exclusions and an empty explicit-set map. Both provider live checks confirmed that the key is absent from model-run shell commands.
 - None of Qwen, Kimi or Z.ai has a subscription yet, so they start with pay-as-you-go plans; a subscription plan is added when one is bought.
 
 ## Reused modules
 
 Searched the catalogue (all capabilities; words: provider, model, endpoint, harness, gateway, env, secrets) and the code. No catalogued module applies. Not extended: `decisionmodel/provider.go` and `.models.toml` (direct LLM calls from Go); `server/cmd/switch-models` (global file switch, the source of the hazard above); `gateways/deepseek-harness` and `gateways/pi` (different harnesses). The key-file loader in `gateways/common/` (shared with the Claude Code gateway, decided) is new; registered if reusable (task 7.2).
+
+
+## Implementation findings (2026-11-28)
+
+The catalogue parser requires `support_verbosity`, `experimental_supported_tools` and either `base_instructions` or `model_messages.instructions_template`. Empty instructions would discard the harness instructions. The gateway instead copies Codex’s own instruction metadata from its local model cache, selected by `CODEX_PROVIDER_CATALOG_SOURCE` or the normal `CODEX_HOME` cache path. The generated metadata uses shell commands, text input and no reasoning levels unless configured. An absent instruction cache fails with a configuration message. No harness prompt or model name is embedded in gateway code.
+
+The shared key-file loader now reloads before reads and writes. Sequential edits through either gateway preserve the other gateway’s keys. The table validator, disk store, plan choice and provider routes moved into `gateways/common/`, registered as Harness Provider Configuration (`20261128-01`). Claude Code keeps its existing imports through re-exports. Simultaneous key-file writes from separate processes still need serialization by the future admin service.
+
+A saved thread’s provider is read through the native app-server’s local `thread/read`; resume goes to that provider’s process without a model override when the client omits the model. The resumed upstream model is checked against the active plan before a turn starts. Session events restore the namespaced picker value. Model changes inside a provider preserve the thread. Process failure unloads only that provider’s threads. Table/key edits create a new provider process configuration for new threads; loaded threads retain their original process, plan, key and model definitions. Older process configurations close when their loaded threads unload. History is scrubbed using the current key file and retained live-thread keys before it is returned.
+
+Live results on Codex 0.163.0:
+
+| Provider | Model checked | Endpoint | Result |
+|---|---|---|---|
+| DeepSeek | `deepseek-flash` | `https://api.deepseek.com` | Listing, read, shell key absence, approved write passed; read/write about 6/9 seconds |
+| Qwen | `qwen3.8-max` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Same checks passed; read/write about 60/28 seconds |
+| OpenAI | Native picker default | Machine’s normal login | Same checks passed; read/write about 7/5 seconds |
+| Kimi, Z.ai | None | Not configured | No keys present; not offered; checks pending |
+
+The operator table records each provider result and enables DeepSeek and Qwen. The additional DeepSeek model is listed but has not had its own tool check. The admin page remains in `harness-provider-admin`. Long sessions, compaction, images and MCP remain unverified for third-party providers. Endpoint definitions were checked against [DeepSeek’s Codex guide](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/) and [Model Studio’s Responses guide](https://help.aliyun.com/en/model-studio/compatibility-with-openai-responses-api). The old global switch scripts and manual are deleted after the successful live checks.
+
+Review follow-up: provider process generations are necessary when configuration changes while threads remain loaded. A provider may temporarily have an old and a new process; this preserves existing sessions while ensuring new sessions use the plan advertised by the picker. Regression tests cover plan changes, provider/key removal, startup uses and history redaction after restart.

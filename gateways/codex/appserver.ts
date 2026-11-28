@@ -1,6 +1,6 @@
 // The connection to Codex: `codex app-server`, the JSON-RPC interface the
 // Codex IDE extension uses, over stdio (one JSON message per line, without a
-// "jsonrpc" field). One app-server process serves every session.
+// "jsonrpc" field). One app-server connection serves one provider.
 
 export type RequestId = string | number;
 
@@ -26,9 +26,23 @@ export class RpcError extends Error {
 
 export const CLIENT_INFO = { name: "chenweb_harness_frontend", title: "ChenWeb", version: "0.1.0" };
 
-export function appServer(options: { bin: string; cwd: string; env: Record<string, string | undefined> }): Connect {
+export function appServer(options: { bin: string; cwd: string; env: Record<string, string | undefined>; config?: Record<string, unknown>; scrub?: (text: string) => string }): Connect {
   return async (handlers) => {
-    const proc = Bun.spawn([options.bin, "app-server"], { cwd: options.cwd, env: options.env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const args = Object.entries(options.config ?? {}).flatMap(([name, value]) => ["-c", `${name}=${value && typeof value === "object" && !Array.isArray(value) ? "{}" : JSON.stringify(value)}`]);
+    const proc = Bun.spawn([options.bin, "app-server", ...args], { cwd: options.cwd, env: options.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    void (async () => {
+      const decoder = new TextDecoder();
+      let line = "";
+      for await (const chunk of proc.stderr) {
+        line += decoder.decode(chunk, { stream: true });
+        let end: number;
+        while ((end = line.indexOf("\n")) >= 0) {
+          const text = line.slice(0, end); line = line.slice(end + 1);
+          console.error(options.scrub ? options.scrub(text) : text);
+        }
+      }
+      if (line) console.error(options.scrub ? options.scrub(line) : line);
+    })().catch(() => undefined);
     const waiting = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
     let nextId = 0;
     let closed = false;

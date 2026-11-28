@@ -129,3 +129,9 @@ describe("stored table", () => {
     expect(readFileSync(store.path, "utf8")).not.toContain("the-key");
   });
 });
+
+test("shared validator accepts Responses metadata only for the Codex wire", () => {
+  const input = { providers: [{ id: "acme", name: "Acme", enabled: true, api: "responses", plans: [{ id: "payg", label: "Pay as you go", billing: "pay-as-you-go", baseUrl: "https://example.invalid/v1" }], models: [{ alias: "fast", displayName: "Fast", modelId: "acme-fast", contextWindow: 64000 }] }] };
+  expect(validateTable(input, "responses").providers[0]!.models[0]!.contextWindow).toBe(64000);
+  expect(() => validateTable(input)).toThrow();
+});

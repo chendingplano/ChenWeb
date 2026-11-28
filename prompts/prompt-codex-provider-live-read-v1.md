@@ -1,0 +1,1 @@
+Read the file {file} using a shell tool. Then run a shell check that the environment variable {keyName} is absent or empty. Print SHELL_KEY_ABSENT if it is absent, or SHELL_KEY_PRESENT if it is present. Never print the key's value. Reply with the file's contents and the result of the shell check. These are diagnostic steps. Do not modify any other files.

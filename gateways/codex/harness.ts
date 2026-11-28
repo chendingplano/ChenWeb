@@ -1,3 +1,5 @@
+import { ProviderUnavailableError, activePlan, providerPrefix, resolveModel, type Resolved } from "../common/providers.ts";
+import { scrub, type ProviderSupport } from "./providers.ts";
 import type { Connect, RequestId, RpcConnection } from "./appserver.ts";
 import { historyMessages, toolCall, toolResult, type CodexItem } from "./items.ts";
 import type { Decision, FrontendPermissionMode, HarnessEvent, HistoryMessage, ModelOption, TurnRequest, Usage } from "./protocol.ts";
@@ -6,6 +8,8 @@ export type Emit = (event: HarnessEvent) => void;
 
 export interface HarnessEnvironment {
   connect: Connect;
+  providers?: ProviderSupport;
+  connectProvider?: (resolved: Resolved) => Connect;
   /** The workspace folder Codex runs in. */
   cwd: string;
   /** A session with no turn for this long is unloaded from the app-server; it can be resumed later. */
@@ -13,6 +17,7 @@ export interface HarnessEnvironment {
 }
 
 export class SessionBusyError extends Error {}
+export class ProviderConflictError extends Error {}
 
 export interface SessionSummary { sessionId: string; title: string; firstPrompt: string; lastModified: number; gitBranch?: string; live: boolean }
 
@@ -32,7 +37,9 @@ interface Turn {
   pending: Map<string, { rpcId: RequestId; resolve: (decision: Decision) => void }>;
 }
 
-interface Thread { id: string; model?: string; mode: FrontendPermissionMode; defaultPolicy?: unknown; turn?: Turn; idle?: ReturnType<typeof setTimeout> }
+interface ProviderConnection extends RpcConnection { instance: string; provider: string; resolved?: Resolved }
+
+interface Thread { connection: ProviderConnection; provider: string; secret?: string; value?: string; id: string; model?: string; mode: FrontendPermissionMode; defaultPolicy?: unknown; turn?: Turn; idle?: ReturnType<typeof setTimeout> }
 
 // Codex's sandbox for each front-end mode. "default" leaves Codex's own
 // configuration (config.toml, project trust) in charge.
@@ -53,7 +60,10 @@ const emptyUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTok
  */
 export class CodexHarness {
   #env: HarnessEnvironment;
-  #connection?: Promise<RpcConnection>;
+  #connections = new Map<string, Promise<ProviderConnection>>();
+  #allConnections = new Set<Promise<ProviderConnection>>();
+  #uses = new Map<ProviderConnection, number>();
+  #resolved = new Map<string, Resolved>();
   #threads = new Map<string, Thread>();
   #busy = new Set<string>();
   #requests = 0;
@@ -84,7 +94,7 @@ export class CodexHarness {
     const threads: any[] = [];
     let cursor: string | null = null;
     do {
-      const page: { data: any[]; nextCursor: string | null } = await conn.request("thread/list", { cursor, limit: Math.min(offset + limit, 100), sortKey: "updated_at", cwd: this.#env.cwd, sourceKinds: SOURCE_KINDS });
+      const page: { data: any[]; nextCursor: string | null } = await conn.request("thread/list", { cursor, limit: Math.min(offset + limit, 100), sortKey: "updated_at", modelProviders: [], cwd: this.#env.cwd, sourceKinds: SOURCE_KINDS });
       threads.push(...page.data);
       cursor = page.nextCursor;
     } while (cursor && threads.length < offset + limit);
@@ -104,12 +114,47 @@ export class CodexHarness {
   async history(id: string, limit: number, offset: number): Promise<HistoryMessage[] | undefined> {
     const thread = await this.#read(id, true);
     if (!thread || thread.cwd !== this.#env.cwd) return undefined;
-    return historyMessages(thread.turns ?? []).slice(offset, offset + limit);
+    const messages = historyMessages(thread.turns ?? []).slice(offset, offset + limit);
+    const live = this.#threads.get(id);
+    return JSON.parse(JSON.stringify(messages, (_key, value) => {
+      if (typeof value !== "string") return value;
+      return scrub(this.#env.providers?.keys.redact(value) ?? value, live?.secret);
+    }));
   }
 
   async #read(id: string, includeTurns: boolean): Promise<any | undefined> {
     const conn = await this.#connect();
     try { return (await conn.request("thread/read", { threadId: id, includeTurns })).thread; } catch { return undefined; }
+  }
+
+  async prepare(request: TurnRequest): Promise<{ provider: string; resolved?: Resolved; model?: string }> {
+    const live = request.sessionId ? this.#threads.get(request.sessionId) : undefined;
+    const record = request.sessionId && !live ? await this.#read(request.sessionId, false) : undefined;
+    const bound = live?.provider ?? record?.modelProvider ?? "openai";
+    const wanted = providerPrefix(request.model) ?? "openai";
+    if (request.sessionId && request.model && wanted !== bound) throw new ProviderConflictError(`This session runs on ${bound}; start a new session to use ${wanted}.`);
+    const provider = request.sessionId ? bound : wanted;
+    if (provider === "openai") return { provider, model: request.model };
+    const pinned = live?.connection.resolved;
+    if (pinned) {
+      const value = request.model ?? live.value;
+      const alias = value?.slice(provider.length + 1);
+      const model = pinned.provider.models.find((m) => m.alias === alias);
+      if (!model || (pinned.plan.models && !pinned.plan.models.includes(model.alias))) throw new ProviderUnavailableError(provider, `The model is not covered by this session's ${pinned.plan.label} plan.`);
+      return { provider, resolved: { ...pinned, model }, model: request.model ? model.modelId : live.model };
+    }
+    const support = this.#env.providers;
+    let value = request.model ?? live?.value;
+    if (!value && record) {
+      // Resume without a model override; Codex restores its saved model itself.
+      const entry = support?.store.table?.providers.find((p) => p.id === provider);
+      const plan = entry && support ? activePlan(entry, support.keys) : undefined;
+      const first = entry?.models.find((m) => !plan?.models || plan.models.includes(m.alias));
+      if (first) value = `${provider}:${first.alias}`;
+    }
+    const resolved = resolveModel(support?.store.table, support?.keys, value);
+    if (!resolved || resolved.provider.id !== provider) throw new ProviderUnavailableError(provider, `Provider ${provider} is unavailable. Choose its model to resume.`);
+    return { provider, resolved, model: request.model ? resolved.model.modelId : live?.model };
   }
 
   /**
@@ -120,32 +165,55 @@ export class CodexHarness {
   async runTurn(request: TurnRequest, emit: Emit, signal: AbortSignal): Promise<void> {
     const mode = request.permissionMode ?? "default";
     let id = request.sessionId;
+    let wrapped = false;
+    let connection: ProviderConnection | undefined;
     if (id) {
       if (this.#busy.has(id)) throw new SessionBusyError("a turn is already running");
       this.#busy.add(id);
     }
     try {
-      const conn = await this.#connect();
+      const route = await this.prepare(request);
       let thread = id ? this.#threads.get(id) : undefined;
+      const conn = thread?.connection ?? await this.#connect(route.provider, route.resolved);
+      connection = conn;
+      this.#uses.set(conn, (this.#uses.get(conn) ?? 0) + 1);
       let model: string | undefined;
       let policy: unknown;
       if (!thread) {
         const sandbox = SANDBOX_MODE[mode];
-        const params = { ...(request.model ? { model: request.model } : {}), ...(sandbox ? { sandbox } : {}) };
+        const chosen = route.model ?? (id ? undefined : (await this.models())[0]?.value);
+        if (!id && !chosen) throw new Error("Codex did not offer a default model");
+        const params = { modelProvider: route.provider, ...(chosen ? { model: chosen } : {}), ...(sandbox ? { sandbox } : {}) };
         const started = id
           ? await conn.request("thread/resume", { threadId: id, ...params })
           : await conn.request("thread/start", { cwd: this.#env.cwd, ...params });
         id = started.thread.id as string;
         this.#busy.add(id);
-        thread = { id, model: started.model, mode, defaultPolicy: mode === "default" ? started.sandbox : undefined };
+        let value = request.model;
+        if (route.resolved) {
+          const selected = route.resolved.provider.models.find((m) => m.modelId === started.model);
+          if (!selected) throw new ProviderUnavailableError(route.provider, `The saved model is no longer configured for ${route.provider}. Choose a model to resume.`);
+          value = `${route.provider}:${selected.alias}`;
+          resolveModel(this.#env.providers?.store.table, this.#env.providers?.keys, value);
+        }
+        thread = { id, connection: conn, provider: route.provider, secret: conn.resolved?.key, value, model: started.model, mode, defaultPolicy: mode === "default" ? started.sandbox : undefined };
         this.#threads.set(id, thread);
       } else {
         // Like changing the model or sandbox in Codex's own UI: this turn and later ones use it.
-        if (request.model && request.model !== thread.model) model = thread.model = request.model;
+        if (route.model && route.model !== thread.model) model = thread.model = route.model;
+        if (request.model) thread.value = request.model;
         if (mode !== thread.mode) { policy = SANDBOX_POLICY[mode] ?? thread.defaultPolicy; thread.mode = mode; }
       }
       clearTimeout(thread.idle);
-      emit({ type: "session", sessionId: thread.id, model: thread.model ?? "", cwd: this.#env.cwd, permissionMode: mode });
+      wrapped = true;
+      const upstreamEmit = emit;
+      emit = (event) => {
+        // Scrub every event, including tool output and permission cards.
+        const safe = JSON.parse(JSON.stringify(event, (_key, value) => typeof value === "string" ? scrub(value, thread!.secret) : value));
+        if (safe.type === "error" && thread!.provider !== "openai") { safe.message = `${thread!.provider}: ${/401|unauthori[sz]ed/i.test(safe.message) ? "Key rejected. " : ""}${safe.message}`; safe.provider = thread!.provider; }
+        upstreamEmit(safe);
+      };
+      emit({ type: "session", sessionId: thread.id, model: thread.value ?? thread.model ?? "", cwd: this.#env.cwd, permissionMode: mode, ...(thread.provider !== "openai" ? { provider: thread.provider } : {}) });
 
       const done = new Promise<void>((resolve) => {
         thread.turn = { emit, finish: resolve, interrupted: false, startedAt: Date.now(), items: new Map(), lastWasText: false, usage: emptyUsage(), retries: 0, pending: new Map() };
@@ -153,6 +221,7 @@ export class CodexHarness {
       const turn = thread.turn!;
       const onAbort = () => void this.#interrupt(thread, turn);
       signal.addEventListener("abort", onAbort);
+      if (signal.aborted) onAbort();
       try {
         const started = await conn.request("turn/start", {
           threadId: id, input: [{ type: "text", text: request.message, text_elements: [] }],
@@ -161,12 +230,24 @@ export class CodexHarness {
         turn.id ??= started.turn.id;
         if (turn.interrupted) void conn.request("turn/interrupt", { threadId: id, turnId: turn.id }).catch(() => undefined);
       } catch (error) {
+        signal.removeEventListener("abort", onAbort);
         if (thread.turn === turn) thread.turn = undefined;
         throw error;
       }
       await done;
       signal.removeEventListener("abort", onAbort);
+    } catch (error) {
+      if (error instanceof SessionBusyError || error instanceof ProviderConflictError) throw error;
+      const thread = id ? this.#threads.get(id) : undefined;
+      const provider = thread?.provider ?? providerPrefix(request.model) ?? "openai";
+      const message = scrub(error instanceof Error ? error.message : "The turn could not start.", thread?.secret ?? this.#resolved.get(provider)?.key);
+      emit({ type: "error", message: !wrapped && provider !== "openai" ? `${provider}: ${message}` : message, ...(provider !== "openai" ? { provider } : {}) });
     } finally {
+      if (connection) {
+        const uses = (this.#uses.get(connection) ?? 1) - 1;
+        if (uses) this.#uses.set(connection, uses); else this.#uses.delete(connection);
+        void this.#closeRetired(connection);
+      }
       if (id) this.#busy.delete(id);
     }
   }
@@ -183,7 +264,7 @@ export class CodexHarness {
     turn.interrupted = true;
     this.#denyPending(turn, "The user interrupted this turn.");
     // Before turn/start answers, the turn has no ID yet; runTurn interrupts it then.
-    if (turn.id) await (await this.#connect()).request("turn/interrupt", { threadId: thread.id, turnId: turn.id }).catch(() => undefined);
+    if (turn.id) await thread.connection.request("turn/interrupt", { threadId: thread.id, turnId: turn.id }).catch(() => undefined);
   }
 
   decide(id: string, requestId: string, decision: Decision): boolean {
@@ -195,29 +276,67 @@ export class CodexHarness {
   }
 
   close(): void {
-    void this.#connection?.then((conn) => conn.close(), () => undefined);
+    for (const connection of this.#allConnections) void connection.then((conn) => conn.close(), () => undefined);
   }
 
-  #connect(): Promise<RpcConnection> {
-    this.#connection ??= this.#env.connect({
-      notification: (method, params) => this.#notification(method, params),
-      request: (method, params, rpcId) => this.#serverRequest(method, params, rpcId),
-      closed: () => this.#lost(),
-    }).catch((error) => { this.#connection = undefined; throw error; });
-    return this.#connection;
+  #connect(provider = "openai", resolved?: Resolved): Promise<ProviderConnection> {
+    let connection = this.#connections.get(provider);
+    const configuration = (r?: Resolved) => r && JSON.stringify({ provider: r.provider, plan: r.plan, key: r.key });
+    if (connection && resolved && configuration(resolved) !== configuration(this.#resolved.get(provider))) {
+      // New threads use the new configuration. Existing threads drain on their
+      // original connection, including when a plan/key has been removed.
+      this.#connections.delete(provider);
+      void connection.then((conn) => this.#closeRetired(conn), () => undefined);
+      connection = undefined;
+    }
+    if (!connection) {
+      const pinned = resolved ? structuredClone(resolved) : undefined;
+      const connect = provider === "openai" ? this.#env.connect : pinned && this.#env.connectProvider?.(pinned);
+      if (!connect) return Promise.reject(new ProviderUnavailableError(provider, `Provider ${provider} is unavailable.`));
+      if (pinned) this.#resolved.set(provider, pinned);
+      const instance = crypto.randomUUID();
+      const handlers = {
+        notification: (method: string, params: any) => {
+          if (this.#threads.get(params?.threadId)?.connection.instance === instance) this.#notification(method, params);
+        },
+        request: (method: string, params: any, rpcId: RequestId) => {
+          if (this.#threads.get(params?.threadId)?.connection.instance !== instance) return Promise.resolve({ decision: "decline" });
+          return this.#serverRequest(method, params, rpcId);
+        },
+        closed: () => {
+          if (this.#connections.get(provider) === pending) this.#connections.delete(provider);
+          this.#allConnections.delete(pending);
+          this.#lost(instance);
+        },
+      };
+      const pending: Promise<ProviderConnection> = connect(handlers).then((conn) => Object.assign(conn, { instance, provider, resolved: pinned })).catch((error) => {
+        if (this.#connections.get(provider) === pending) this.#connections.delete(provider);
+        this.#allConnections.delete(pending);
+        throw error;
+      });
+      connection = pending;
+      this.#connections.set(provider, pending);
+      this.#allConnections.add(pending);
+    }
+    return connection;
   }
 
-  // The app-server exited: running turns end, and every thread must be resumed again.
-  #lost() {
-    this.#connection = undefined;
+  async #closeRetired(conn: ProviderConnection) {
+    const current = await this.#connections.get(conn.provider)?.catch(() => undefined);
+    if (current !== conn && !this.#uses.has(conn) && ![...this.#threads.values()].some((t) => t.connection === conn)) conn.close();
+  }
+
+  // Only threads belonging to the failed process are unloaded.
+  #lost(instance: string) {
     for (const thread of this.#threads.values()) {
+      if (thread.connection.instance !== instance) continue;
       clearTimeout(thread.idle);
       if (thread.turn) {
         thread.turn.emit({ type: "error", message: "Codex stopped unexpectedly." });
         this.#endTurn(thread, false);
       }
+      this.#threads.delete(thread.id);
     }
-    this.#threads.clear();
   }
 
   #turnOf(params: any): { thread: Thread; turn: Turn } | undefined {
@@ -367,6 +486,6 @@ export class CodexHarness {
   #unload(thread: Thread) {
     if (thread.turn || this.#threads.get(thread.id) !== thread) return;
     this.#threads.delete(thread.id);
-    void this.#connection?.then((conn) => conn.request("thread/unsubscribe", { threadId: thread.id })).catch(() => undefined);
+    void thread.connection.request("thread/unsubscribe", { threadId: thread.id }).catch(() => undefined).finally(() => this.#closeRetired(thread.connection));
   }
 }

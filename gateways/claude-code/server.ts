@@ -1,10 +1,11 @@
+import { providerRoutes } from "../common/provider-routes.ts";
 import { getSessionInfo, getSessionMessages, listSessions, query } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { toHistoryMessage, isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, type ModelOption } from "./protocol.ts";
 import { ManagedEnvError, checkAnthropicSettings } from "./settingscheck.ts";
 import { LiveSession, SessionBusyError, claudeCodeOptions, type SessionEnvironment, type SessionProvider } from "./session.ts";
-import { KeyFile, KeyFileError, keyName } from "../common/keyfile.ts";
-import { Bindings, ProviderStore, ProviderUnavailableError, TableError, activePlan, providerPrefix, providerSettingsEnv, resolveModel, writeSessionSettings, type Provider } from "./providers.ts";
+import { KeyFile, keyName } from "../common/keyfile.ts";
+import { Bindings, ProviderStore, ProviderUnavailableError, activePlan, providerPrefix, providerSettingsEnv, resolveModel, writeSessionSettings } from "./providers.ts";
 import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -34,19 +35,6 @@ export async function claudeCodeModels(env: SessionEnvironment): Promise<ModelOp
   } finally {
     abort.abort();
   }
-}
-
-/** What the admin page sees of one provider: plans with key status, never a key. */
-function providerView(provider: Provider, keys: KeyFile) {
-  const active = activePlan(provider, keys);
-  return {
-    id: provider.id, name: provider.name, enabled: provider.enabled, api: provider.api, models: provider.models,
-    ...(provider.lastCheck ? { lastCheck: provider.lastCheck } : {}),
-    plans: provider.plans.map((plan) => {
-      const name = keyName(provider.id, plan.id);
-      return { id: plan.id, label: plan.label, billing: plan.billing, baseUrl: plan.baseUrl, models: plan.models, keySet: keys.has(name), ...(keys.setAt(name) ? { keySetAt: keys.setAt(name) } : {}), active: active?.id === plan.id };
-    }),
-  };
 }
 
 /** Provider models that can be used now: enabled, with a key, and covered by the active plan. */
@@ -97,40 +85,6 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     return session;
   };
 
-  async function providerRoutes(request: Request, path: string, support: ProviderSupport): Promise<Response> {
-    if (request.method === "GET" && path === "/v1/providers") {
-      return json(200, { providers: (support.store.table?.providers ?? []).map((p) => providerView(p, support.keys)), api: "anthropic-messages" });
-    }
-    if (request.method === "PUT" && path === "/v1/providers") {
-      let body; try { body = await readJSON(request, 256 * 1024); } catch { return json(400, { error: "invalid request" }); }
-      try {
-        const table = support.store.replace(body);
-        return json(200, { status: "ok", providers: table.providers.length });
-      } catch (error) {
-        if (error instanceof TableError) return json(400, { error: error.message, entry: error.entry });
-        throw error;
-      }
-    }
-    const key = path.match(/^\/v1\/providers\/([^/]+)\/plans\/([^/]+)\/key$/);
-    if (key && (request.method === "PUT" || request.method === "DELETE")) {
-      const providerId = decodeURIComponent(key[1]!), planId = decodeURIComponent(key[2]!);
-      const provider = support.store.table?.providers.find((p) => p.id === providerId);
-      if (!provider?.plans.some((plan) => plan.id === planId)) return json(404, { error: "no such provider plan" });
-      const name = keyName(providerId, planId);
-      try {
-        if (request.method === "DELETE") { support.keys.remove(name); return json(200, { keySet: false }); }
-        let body; try { body = (await readJSON(request, 16 * 1024)) as { key?: unknown }; } catch { return json(400, { error: "invalid request" }); }
-        if (typeof body?.key !== "string") return json(400, { error: "key is required" });
-        support.keys.set(name, body.key);
-        return json(200, { keySet: true, keySetAt: support.keys.setAt(name) });
-      } catch (error) {
-        // The message never includes the key.
-        if (error instanceof KeyFileError) return json(400, { error: error.message });
-        throw error;
-      }
-    }
-    return json(404, { error: "not found" });
-  }
 
   return async (request) => {
     if (!options.secret || request.headers.get("authorization") !== `Bearer ${options.secret}`) return json(401, { error: "unauthorized" });

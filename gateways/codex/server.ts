@@ -1,13 +1,18 @@
+import { homedir } from "node:os";
+import { KeyFile } from "../common/keyfile.ts";
+import { ProviderStore, ProviderUnavailableError } from "../common/providers.ts";
+import { providerRoutes } from "../common/provider-routes.ts";
+import { providerModels, providerProcess, scrub, type ProviderSupport } from "./providers.ts";
 import { realpathSync } from "node:fs";
 import { readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { appServer } from "./appserver.ts";
-import { CodexHarness, SessionBusyError } from "./harness.ts";
+import { CodexHarness, SessionBusyError, ProviderConflictError } from "./harness.ts";
 import { isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, type ModelOption } from "./protocol.ts";
 
 // Harness front-end protocol v1 for Codex. ChenWeb is the only client; every
 // route requires the gateway secret.
-export interface GatewayOptions { secret: string; harness: CodexHarness; models?: () => Promise<ModelOption[]> }
+export interface GatewayOptions { secret: string; harness: CodexHarness; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport }
 
 const MODELS_TTL_MS = 10 * 60_000;
 
@@ -31,6 +36,11 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const path = url.pathname;
     if (request.method === "GET" && path === "/health") return json(200, { status: "ok", harness: "codex", cwd: harness.cwd });
 
+    if (path === "/v1/providers" || path.startsWith("/v1/providers/")) {
+      if (!options.providers) return json(404, { error: "providers are not configured on this gateway" });
+      return providerRoutes(request, path, options.providers);
+    }
+
     if (request.method === "GET" && path === "/v1/skills") {
       try {
         const root = join(harness.cwd, ".agents", "skills");
@@ -46,10 +56,12 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     }
 
     if (request.method === "GET" && path === "/v1/models") {
+      const provided = providerModels(options.providers);
+      let unavailable = false;
       if (!models || models.expires < Date.now()) {
-        try { models = { list: await listModels(), expires: Date.now() + MODELS_TTL_MS }; } catch { return json(502, { error: "Codex did not list its models" }); }
+        try { models = { list: await listModels(), expires: Date.now() + MODELS_TTL_MS }; } catch { unavailable = true; if (!provided.length) return json(502, { error: "Codex did not list its models" }); }
       }
-      return json(200, { models: models.list });
+      return json(200, { models: [...(unavailable ? [] : models?.list ?? []), ...provided], ...(options.providers ? { openai: unavailable ? "unavailable" : "ok" } : {}) });
     }
 
     if (request.method === "GET" && path === "/v1/sessions") {
@@ -85,6 +97,12 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     if (turn.sessionId && !harness.isLive(turn.sessionId)) {
       let found; try { found = await known(turn.sessionId); } catch { return json(502, { error: "Codex is unavailable" }); }
       if (!found) return json(404, { error: "session not found" });
+    }
+
+    try { await harness.prepare(turn); } catch (error) {
+      if (error instanceof ProviderConflictError) return json(409, { error: error.message });
+      if (error instanceof ProviderUnavailableError) return json(422, { error: error.message, provider: error.providerId });
+      return json(502, { error: "Codex is unavailable" });
     }
 
     const encoder = new TextEncoder();
@@ -130,13 +148,19 @@ if (import.meta.main) {
   // Codex records each thread's folder as a resolved path.
   const cwd = realpathSync(process.env.CODEX_WORKSPACE);
   const idleMinutes = Number(process.env.CODEX_SESSION_IDLE_MINUTES ?? "30");
+  const stateDir = process.env.CODEX_GATEWAY_STATE_DIR ?? join(homedir(), ".config", "chenweb", "codex-gateway");
+  const providers: ProviderSupport = { store: new ProviderStore(join(stateDir, "providers.json"), "responses"), keys: new KeyFile(process.env.CODEX_PROVIDER_KEYS_FILE ?? join(homedir(), ".config", "chenweb", "provider-keys.env")), stateDir };
+  const bin = process.env.CODEX_BIN || "codex";
+  const env = codexEnv(process.env);
   const harness = new CodexHarness({
+    providers,
+    connectProvider: (r) => appServer({ bin, cwd, ...providerProcess(r, stateDir, env), scrub: (text) => scrub(text, r.key) }),
     connect: appServer({ bin: process.env.CODEX_BIN || "codex", cwd, env: codexEnv(process.env) }),
     cwd, idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
   });
   const hostname = process.env.CODEX_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.CODEX_GATEWAY_PORT ?? "4319");
-  Bun.serve({ hostname, port, fetch: createGatewayHandler({ secret, harness }), idleTimeout: 0 });
+  Bun.serve({ hostname, port, fetch: createGatewayHandler({ secret, harness, providers }), idleTimeout: 0 });
   process.on("SIGINT", () => { harness.close(); process.exit(0); });
   process.on("SIGTERM", () => { harness.close(); process.exit(0); });
   console.log(`Codex gateway listening on http://${hostname}:${port} (workspace ${cwd})`);

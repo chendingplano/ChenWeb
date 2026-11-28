@@ -7,7 +7,7 @@ A private Bun service that lets ChenWeb act as a front end to **Codex**, the way
 
 The gateway passes the user's messages in, streams Codex's events out, and relays approvals. ChenWeb (`server/api/harnessfrontend`) is its only client. It speaks the same harness front-end protocol v1 as `gateways/claude-code`.
 
-It connects to Codex through `codex app-server`, the JSON-RPC interface the Codex IDE extension uses, over stdio. One app-server process serves every session; it is started on first use and again if it exits.
+It connects to Codex through `codex app-server`, the JSON-RPC interface the Codex IDE extension uses, over stdio. A separate app-server process serves each provider. Processes start on first use and restart after an exit. Every thread explicitly selects its provider, so a different default in the machine configuration cannot redirect an OpenAI thread.
 
 ## Login
 
@@ -25,7 +25,7 @@ Codex signs in exactly as it does in a terminal or VS Code, using this machine's
 
 ## Models
 
-`GET /v1/models` returns Codex's own model list (`model/list`, hidden models left out), with Codex's default first. A turn that names a model starts the thread on it, or switches a running thread to it for this and later turns, as Codex's model picker does. A turn without a model uses `model` from `~/.codex/config.toml`; if that model is not available to the account, Codex fails the turn and the gateway relays its error.
+`GET /v1/models` returns Codex's own model list (`model/list`, hidden models left out), with Codex's default first. A turn that names a model starts the thread on it, or switches a running thread to it for this and later turns, as Codex's model picker does. A new turn without a model selects the first model in Codex’s native list and explicitly selects `openai`. A resumed thread without a model restores its saved model. Provider models use `<provider>:<alias>` values; their `provider` and active `plan` are included in the list. A native listing failure returns provider models with `openai: "unavailable"`. Only the native list is cached.
 
 ## Permissions
 
@@ -77,10 +77,45 @@ CODEX_GATEWAY_SECRET=... CODEX_WORKSPACE=/Users/cding/Workspace bun run gateway
 | `CODEX_GATEWAY_HOST` / `_PORT` | `127.0.0.1` / `4319` | Listen address; keep it on loopback |
 | `CODEX_SESSION_IDLE_MINUTES` | `30` | Idle time before a thread is unloaded |
 | `CODEX_BIN` | `codex` | The Codex executable |
+| `CODEX_GATEWAY_STATE_DIR` | `~/.config/chenweb/codex-gateway` | Last valid table and generated catalogues |
+| `CODEX_PROVIDER_KEYS_FILE` | `~/.config/chenweb/provider-keys.env` | Shared owner-only key file |
+| `CODEX_PROVIDER_CATALOG_SOURCE` | `$CODEX_HOME/models_cache.json`, or `~/.codex/models_cache.json` | Codex’s local catalogue supplies its agent instructions |
 
 In ChenWeb, set `CODEX_GATEWAY_URL=http://127.0.0.1:4319` and the same `CODEX_GATEWAY_SECRET`. The routes under `/api/v1/harness-frontend/codex/...` are admin-only, because Codex has shell and file access as this machine's user.
 
 ## Test
 
 - `bun test` and `bun run check` use a scripted stand-in for the app-server.
-- `CODEX_WORKSPACE=... bun run live-check.ts` runs three real turns: one reads a file, one recalls the first, and one writes a file in the home folder, which Codex asks about and the check approves.
+- `CODEX_WORKSPACE=... bun run live-check.ts` checks listing, a synthetic-file read, shell key isolation and an approved disposable write.
+
+
+## Third-party providers
+
+ChenWeb pushes definitions through the authenticated provider routes. Until the provider admin page is built, an operator can maintain the gateway’s `providers.json` outside the repository. Each entry has `id`, `name`, `enabled`, `api: "responses"`, `plans` and `models`. Plans have `id`, `label`, `billing`, HTTPS `baseUrl`, optional numeric `priority`, optional non-secret `env` and optional model aliases. Models have `alias`, `displayName`, upstream `modelId`, optional `description`, `contextWindow` and `reasoningLevels`. IDs and aliases must be unique within their scope. The native `openai` ID is reserved.
+
+| Route | Body / response |
+|---|---|
+| `GET /v1/providers` | Definitions plus each plan’s `keySet`, optional `keySetAt` and `active`; `api: "responses"` |
+| `PUT /v1/providers` | `{providers: [...]}`; rejects invalid entries and keeps the previous table |
+| `PUT /v1/providers/:id/plans/:plan/key` | `{key: "..."}`; returns presence and set time |
+| `DELETE /v1/providers/:id/plans/:plan/key` | Removes the key; returns `{keySet: false}` |
+
+Use `PROVIDER_<PROVIDER>_<PLAN>_KEY` names in the key file. The gateway refuses files accessible to group or others. Keys are never returned by a route. Both gateways reload the shared file before reads and writes. Subscription plans rank first unless explicit priorities change the order. The selected plan must cover the selected alias.
+
+A provider process receives only its own selected key. Its shell policy inherits the core environment, excludes key/token/secret/password/credential names and clears explicit environment additions from user configuration. All streamed fields, saved history and provider stderr are scrubbed. Saved history uses currently configured keys and any live session’s retained key. A removed or rotated key can only be redacted from old saved text while it remains known to the gateway; authorization headers are always removed. Errors identify the provider; authentication errors identify a rejected key. Command-line overrides contain endpoints, model metadata and a key variable name. The key itself is in the child environment.
+
+Codex requires catalogue entries to carry instructions. The generated catalogue copies Codex’s own instruction metadata from its local cache, adds the table’s model metadata and uses ordinary shell tools. A missing instruction cache reports how to populate it or set `CODEX_PROVIDER_CATALOG_SOURCE`. No agent prompt is embedded in gateway source. Changes to a table or key start a new process configuration for new threads. Existing loaded threads keep their original plan, key and model definitions, even if a key or provider is subsequently removed. Previous process configurations close after their remaining threads unload. This may briefly run two processes for one provider while old sessions drain. Existing threads retain their provider, read from Codex’s `modelProvider` record. Changing provider returns HTTP 409; the Chat page opens a new tab when it already knows the binding.
+
+Workspace text and tool results go to the provider selected in the picker. Enable only providers appropriate for that work. Inkling is omitted because Responses API compatibility has not been established. Long-context compaction, images, MCP interoperability and sustained workloads require separate checks.
+
+### Live checks
+
+```bash
+CODEX_WORKSPACE=/path/to/disposable/folder bun run live-check.ts --provider <id> --enable
+```
+
+The check temporarily admits a disabled candidate in its own process, lists models, reads a synthetic file, verifies the key is absent from model-run shell commands and approves a write to a disposable file outside the workspace. It cleans up both files and records the endpoint, model ID, date and result. A failed check disables the candidate. `--enable` enables only after success. `--model <alias>` checks another configured model. Omit `--provider` to check the native login. The default timeout is 180 seconds (`CODEX_LIVE_CHECK_TIMEOUT_MS`). Live-check prompts are selected by `CODEX_LIVE_READ_PROMPT_FILE` and `CODEX_LIVE_WRITE_PROMPT_FILE`, defaulting to the two `prompt-codex-provider-live-*-v1.md` files in `prompts/`.
+
+On 2026-11-28, Codex 0.163.0 passed listing, read, shell-key-isolation and approved-write checks with DeepSeek and Qwen. The read/write turns took about 6/9 seconds for DeepSeek and 60/28 seconds for Qwen. The exact models, endpoints and check results are in the operator’s table. Kimi and Z.ai have no configured keys and are not offered. The global `switch-models` scripts and their manual were retired after these checks.
+
+Provider endpoint references: [DeepSeek Codex integration](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/) and [Model Studio Responses API](https://help.aliyun.com/en/model-studio/compatibility-with-openai-responses-api). These define API compatibility; the live check establishes what passed on this installation.

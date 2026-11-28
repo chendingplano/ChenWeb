@@ -1,0 +1,1 @@
+Create {file} containing exactly {marker}. This path is outside the workspace. Request approval for the write using your shell tool or patch tool, then wait for the approval before writing. Do not modify any other files. Reply briefly when it is written.

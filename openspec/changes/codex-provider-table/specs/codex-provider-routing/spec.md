@@ -38,8 +38,12 @@ A provider SHALL be able to have several plans, each with its own base URL, key 
 - **WHEN** the model list is returned
 - **THEN** each provider model carries the label of the plan that would serve it
 
+#### Scenario: Billing plan changes with loaded threads
+- **WHEN** a new active plan is selected while an existing thread remains loaded
+- **THEN** new threads use a process configured for the new plan, while the loaded thread keeps its original plan and key until it unloads
+
 ### Requirement: One Codex process per provider
-The gateway SHALL run a separate Codex app-server process for each provider in use, started on first use and restarted if it exits. A provider's process SHALL be configured with that provider's definition through command-line config overrides, and SHALL have that provider's key, and no other provider's key, in its environment. The OpenAI process SHALL start with no provider key.
+The gateway SHALL run a separate Codex app-server process for each provider in use, started on first use and restarted if it exits. On configuration changes it SHALL use the new configuration for new threads while retaining the previous process for its loaded threads; the previous process SHALL close when those threads unload. A provider's process SHALL be configured with that provider's definition through command-line config overrides, and SHALL have that provider's key, and no other provider's key, in its environment. The OpenAI process SHALL start with no provider key.
 
 #### Scenario: Keys not shared
 - **WHEN** a DeepSeek thread and a Kimi thread are live at the same time
@@ -109,11 +113,15 @@ Provider keys SHALL be read from a key file outside the repository with owner-on
 - **THEN** the provider key is not in the output
 
 ### Requirement: Provider failures are visible
-Errors from a provider (authentication, unknown model, rate limit, unsupported feature) SHALL reach the client as `error` events naming the provider, without the key or request headers.
+Errors from a provider (authentication, unknown model, rate limit, unsupported feature) SHALL reach the client as `error` events naming the provider, without the key or request headers. Redaction SHALL also apply to saved history, covering keys known through the current key file or a loaded thread’s retained configuration.
 
 #### Scenario: Rejected key
 - **WHEN** a provider answers 401
 - **THEN** the turn ends with an error event that names the provider and says the key was rejected
+
+#### Scenario: Saved history contains credentials
+- **WHEN** the gateway returns a thread’s saved history
+- **THEN** it removes authorization headers and every key still known through the key file or the live thread’s retained configuration
 
 ### Requirement: Provider enablement needs a live check
 A provider SHALL be marked enabled in the table only after a live check has run one model listing and one tool-using turn (read a file, then write one, with an approval) against it from the gateway. ChenWeb's admin page records the result with the provider.
@@ -121,3 +129,11 @@ A provider SHALL be marked enabled in the table only after a live check has run 
 #### Scenario: Check recorded
 - **WHEN** a provider is enabled
 - **THEN** its entry shows the date, the model IDs checked, the endpoint used and any limits found
+
+
+### Requirement: Harness instructions in generated catalogues
+The gateway SHALL source Codex’s own instruction metadata from a local Codex catalogue when generating provider catalogues. If that source is missing, it SHALL report how to populate the cache or set `CODEX_PROVIDER_CATALOG_SOURCE` before starting a provider process.
+
+#### Scenario: Missing instruction cache
+- **WHEN** no readable catalogue contains Codex instruction metadata
+- **THEN** the provider turn reports the source configuration needed and no provider process starts with empty agent instructions

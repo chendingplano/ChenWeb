@@ -40,21 +40,30 @@ export class KeyFile {
     }
   }
 
-  has(name: string): boolean { return this.#values.has(name); }
+  has(name: string): boolean { this.#load(); return this.#values.has(name); }
   /** When the key was last set, or undefined for a key set by hand. */
-  setAt(name: string): string | undefined { return this.#values.has(name) ? this.#setAt.get(name) : undefined; }
+  setAt(name: string): string | undefined { this.#load(); return this.#values.has(name) ? this.#setAt.get(name) : undefined; }
   /** The key itself: for building a session's environment only. */
-  get(name: string): string | undefined { return this.#values.get(name); }
+  get(name: string): string | undefined { this.#load(); return this.#values.get(name); }
+
+  /** Removes all currently configured key values without exposing their list. */
+  redact(text: string): string {
+    this.#load();
+    for (const value of this.#values.values()) text = text.split(value).join("[key]");
+    return text;
+  }
 
   set(name: string, value: string, now = new Date()): void {
     if (!NAME.test(name)) throw new KeyFileError("invalid key name");
     if (!value || value.length > MAX_KEY || /[\u0000-\u001f\u007f\s]/.test(value)) throw new KeyFileError("a key must be one line of visible characters, at most 4096 long");
+    this.#load();
     this.#values.set(name, value);
     this.#setAt.set(name, now.toISOString());
     this.#save();
   }
 
   remove(name: string): boolean {
+    this.#load();
     const had = this.#values.delete(name);
     this.#setAt.delete(name);
     if (had) this.#save();
