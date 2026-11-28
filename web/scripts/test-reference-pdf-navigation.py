@@ -33,7 +33,7 @@ with sync_playwright() as p:
    route.continue_();return
   payload={'status':True,'results':[]}
   if path.endswith('/416/file'):route.fulfill(content_type='application/pdf',body=data);return
-  if path.endswith('/stores'):payload['results']=[{'id':1,'ks_name':'Navigation fixture','description':'Fixture','is_active':True}]
+  if path.endswith('/stores'):payload['results']=[{'id':1,'name':'Navigation fixture','description':'Fixture','is_active':True}]
   elif path.endswith('/inputs/416'):payload['record']=record
   elif path.endswith('/inputs'):payload.update(results=[record],total=1)
   elif path.endswith('/references'):payload['results']=refs
