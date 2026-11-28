@@ -126,4 +126,4 @@ chip picker plus a subject field; results show their stores.
 
 The 16 storeless documents in the running development database were assigned its configured default store on 2026-11-28 using its existing schema; zero remain. The startup backfill provides the same behavior after deployment. No main-database schema migration or server restart was performed.
 
-The isolated workspace is rebased onto the latest committed provider work. Main still contains unrelated uncommitted Import Inputs edits; merge those with `knowledgeStoreId` naming before switching workspaces. Browser checks, catalogue registration and release items remain integration tasks.
+The isolated workspace is rebased onto the latest committed provider work. Main’s uncommitted Import Inputs edits have been copied into the isolated workspace with `knowledgeStoreId` naming. The default workspace originals and unrelated HowTo edit remain untouched; preserve them when activating the reconciled code. Browser checks, catalogue registration and release items remain integration tasks.

@@ -444,7 +444,7 @@
 		if (activeSection === 'kb-markdown-files' && knowledgeStoreState.activeStore) markdownVisited = true;
 	});
 	$effect(() => {
-		if (activeSection === 'kb-import') importVisited = true;
+		if (activeSection === 'kb-import' && knowledgeStoreState.activeStore) importVisited = true;
 	});
 	$effect(() => {
 		if ((activeSection === 'kb-chunk-view' || activeSection === 'kb-chunks') && knowledgeStoreState.activeStore) {
@@ -951,7 +951,11 @@
 				</div>
 			{/if}
 			{#if importVisited}
-				<div class="h-full" hidden={activeSection !== 'kb-import'} inert={activeSection !== 'kb-import'}>
+				<div
+					class="h-full"
+					hidden={activeSection !== 'kb-import' || !knowledgeStoreState.activeStore}
+					inert={activeSection !== 'kb-import' || !knowledgeStoreState.activeStore}
+				>
 					<KbImportView {darkMode} />
 				</div>
 			{/if}

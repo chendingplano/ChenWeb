@@ -54,4 +54,5 @@
 - [x] 7.3 Scope object search by source-document memberships, before pagination; return searched store memberships; live two-store object test
 - [x] 7.4 Agent multi-store/name/subject union, current grant checks during expansion, subject context, Pi gateway schema and tests
 - [x] 7.5 Rebase onto committed provider work; update specs and devdoc
-- [ ] 7.6 Integrate main's uncommitted Import Inputs edits, coordinate schema migration/server restart, browser checks, catalogue and release items
+- [x] 7.6 Prepare main’s Import Inputs edits in the isolated workspace, adapted to `knowledgeStoreId`; keep default workspace originals untouched
+- [ ] 7.7 Activate reconciled code in the default workspace, coordinate schema migration/server restart, browser checks, catalogue and release items

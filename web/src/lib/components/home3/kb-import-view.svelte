@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import SquareIcon from '@lucide/svelte/icons/square';
 	import CheckSquareIcon from '@lucide/svelte/icons/check-square';
 	import { shouldShowOverflowScrollbar } from '$lib/components/home3/kb-import-status-dialog.js';
 	import { formatInputStatus } from '$lib/components/home3/kb-import-status-summary.js';
+	import { resolveKbImportListParams } from '$lib/components/home3/kb-import-filters.js';
 	import { selectedPageIds, togglePageRecord, togglePageSelection } from './kb-input-selection';
 	import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
 	import type { KbInputRecord, KnowledgeStoreRecord, ParseState } from '$lib/services/kbService';
@@ -560,8 +561,14 @@
 		}
 	}
 
+	function selectedStoreId(): number | null {
+		return knowledgeStoreState.activeStoreId ?? knowledgeStoreState.activeStore?.id ?? null;
+	}
+
 	function currentFilterParams(): Omit<ListKbInputsParams, 'page' | 'pageSize'> {
+		const knowledgeStoreId = selectedStoreId();
 		return {
+			...(knowledgeStoreId != null ? { knowledgeStoreId } : {}),
 			docType,
 			parseState,
 			fileName,
@@ -603,22 +610,36 @@
 		loadRecords();
 	}
 
+	let loadRequestSeq = 0;
+
 	async function loadRecords() {
+		const requestSeq = ++loadRequestSeq;
 		selectedRecordIds = new Set();
+		const params = resolveKbImportListParams(
+			currentFilterParams(),
+			selectedStoreId(),
+			page,
+			pageSize
+		);
+		if (!params) {
+			records = [];
+			total = 0;
+			loading = false;
+			error = '';
+			return;
+		}
 		loading = true;
 		error = '';
 		try {
-			const result = await listKbInputs({
-				...currentFilterParams(),
-				page,
-				pageSize
-			});
+			const result = await listKbInputs(params);
+			if (requestSeq !== loadRequestSeq) return;
 			records = result.results ?? [];
 			total = result.total ?? 0;
 		} catch (err) {
+			if (requestSeq !== loadRequestSeq) return;
 			error = err instanceof Error ? err.message : m.kb_import_failed_to_load_records();
 		} finally {
-			loading = false;
+			if (requestSeq === loadRequestSeq) loading = false;
 		}
 	}
 
@@ -840,6 +861,7 @@
 
 	async function processInputs(selectedOnly = false, failedOnly = false) {
 		if (processingParsed) return;
+		if (selectedStoreId() == null) return;
 		if (selectedOnly && selectedRecordIds.size === 0) return;
 		const anchor = processMenuButton.getBoundingClientRect();
 		processingParsed = true;
@@ -1133,6 +1155,18 @@
 		return flattenNestedForDisplay(filtered);
 	});
 
+	let lastLoadedStoreId: number | null | undefined = undefined;
+
+	$effect(() => {
+		const storeId = selectedStoreId();
+		if (storeId === lastLoadedStoreId) return;
+		lastLoadedStoreId = storeId;
+		untrack(() => {
+			page = 1;
+			void loadRecords();
+		});
+	});
+
 	$effect(() => {
 		if (!autoRefreshMs) return;
 		const id = setInterval(() => loadRecords(), autoRefreshMs);
@@ -1148,7 +1182,6 @@
 		} catch {
 			// Ignore invalid saved widths and use the defaults.
 		}
-		loadRecords();
 		loadUsers();
 		listKnowledgeStores()
 			.then((result) => {
@@ -1742,6 +1775,7 @@
 </div>
 
 <KbInputSearchDialog initialFilters={{ ...createDefaultRecordBrowserFilters(), searchDocOrigin: docOrigin }}
+	scopeToActiveStore={true}
 	bind:open={searchOpen}
 	{darkMode}
 	onSelect={applySearchFilters}
