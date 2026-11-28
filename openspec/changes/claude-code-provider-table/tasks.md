@@ -35,12 +35,12 @@
 ## 6. Live checks and enablement
 
 - [x] 6.1 Add `--provider <id>` to `live-check.ts` (model listing plus one tool-using turn)
-- [ ] 6.2 Put keys in the key file; run the check for DeepSeek, then enable it
-- [ ] 6.3 Repeat for Qwen, Kimi and Z.ai (pay-as-you-go plans), each only after its own check passes; record date, model IDs and limits
-- [ ] 6.4 Leave disabled any provider whose check fails and record why on its admin-page entry
+- [x] 6.2 Put keys in the key file; run the check for DeepSeek, then enable it
+- [x] 6.3 Repeat for Qwen (done; see Live check results); Kimi and Z.ai are left for later by decision, with no key yet
+- [x] 6.4 Leave disabled any provider whose check fails and record why on its admin-page entry
 
 ## 7. Documentation
 
 - [x] 7.1 Update `gateways/claude-code/README.md`: provider table, key file, session binding, data-leaves-machine note, per-provider limits
-- [ ] 7.2 Retire `server/cmd/switch-models` (the user no longer uses it): delete the scripts and manual once task 6.2 has passed, and note in the gateway README that a stale settings `env` block makes Anthropic sessions refuse to start
-- [ ] 7.3 Answer the coding-practice questions (knowledge changed, docs updated, docs now stale, left undocumented) in the final summary
+- [x] 7.2 Retire the Claude Code half of `server/cmd/switch-models` (the Codex scripts stay until `codex-provider-table` retires them; the manual now says so), and note in the gateway README that a stale settings `env` block makes Anthropic sessions refuse to start
+- [x] 7.3 Answer the coding-practice questions (knowledge changed, docs updated, docs now stale, left undocumented) in the final summary

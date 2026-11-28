@@ -76,6 +76,17 @@ Provider sessions pass `ANTHROPIC_BASE_URL`, the key, `ANTHROPIC_MODEL`, the tie
 - **Data leaves the machine to more parties.** Each provider receives the workspace content Claude Code sends. → Listed in the README; the picker labels third-party models; only configured providers appear.
 - **Providers added later by hand (for example Inkling, a beta endpoint).** → The admin page's live check is the gate; a provider that fails stays disabled.
 
+## Live check results
+
+Run 2026-11-28 through the gateway on the real Claude Code (SDK 0.3.304), one tool-using turn each (read the first line of a file, answer from it) and one model listing. All passed: a `Read` tool call, a correct answer, result `completed`.
+
+| Provider | Base URL | Plan | Model alias → provider model ID | Notes |
+| --- | --- | --- | --- | --- |
+| DeepSeek | `https://api.deepseek.com/anthropic` | pay-as-you-go | `flash` → `deepseek-flash`; `pro` → `deepseek-v4-pro` | About 4-6 s for the turn. |
+| Qwen | `https://dashscope.aliyuncs.com/apps/anthropic` (Beijing; the key is a Beijing key) | pay-as-you-go | `max` → `qwen3.8-max` | About 21 s for the turn (thinking enabled). The cost Claude Code prints is its estimate at Anthropic prices, not the provider's bill, for every provider. |
+
+Kimi and Z.ai: no key yet, not checked, not in the table. Limits seen: none beyond the above. Not yet tested: long sessions that trigger compaction, image input, MCP tools.
+
 ## Migration Plan
 
 1. Land the gateway change with an empty provider table; nothing changes for Anthropic sessions.
