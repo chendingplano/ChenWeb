@@ -1,6 +1,7 @@
 import { getSessionInfo, getSessionMessages, listSessions, query } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { toHistoryMessage, isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, type ModelOption } from "./protocol.ts";
+import { ManagedEnvError, checkAnthropicSettings } from "./settingscheck.ts";
 import { LiveSession, SessionBusyError, claudeCodeOptions, type SessionEnvironment } from "./session.ts";
 
 // Harness front-end protocol v1 for Claude Code. ChenWeb is the only client;
@@ -98,6 +99,13 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
     let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch { return json(400, { error: "invalid turn request" }); }
     let session = turn.sessionId ? live.get(turn.sessionId) : undefined;
+    if (!session) {
+      // A session about to start must not be redirected by a stale settings `env` block.
+      try { checkAnthropicSettings({ cwd: env.cwd, env: env.env }); } catch (error) {
+        if (error instanceof ManagedEnvError) return json(422, { error: error.message });
+        throw error;
+      }
+    }
     if (turn.sessionId && !session) {
       if (!(await known(turn.sessionId))) return json(404, { error: "session not found" });
       session = openSession(turn.sessionId, turn.permissionMode ?? "default", turn.model);

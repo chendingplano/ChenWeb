@@ -1,7 +1,7 @@
 ## 1. Settings precedence (decision D10)
 
-- [ ] 1.1 Test with a throwaway key that SDK flag-settings `env` outranks a `~/.claude/settings.json` `env` block (use a copied config folder, not the real one); record the result in design.md
-- [ ] 1.2 Implement the pre-start check for managed variables in user, project and local settings and the refusal error
+- [x] 1.1 Test with a throwaway key that SDK flag-settings `env` outranks a `~/.claude/settings.json` `env` block (use a copied config folder, not the real one); record the result in design.md
+- [x] 1.2 Implement the pre-start check for managed variables in user, project and local settings and the refusal error
 
 ## 2. Provider table and keys
 

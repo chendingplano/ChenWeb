@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { CanUseTool, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { claudeCodeEnv, createGatewayHandler, type SessionStoreApi } from "./server.ts";
 import type { QueryFn } from "./session.ts";
 import type { ModelOption } from "./protocol.ts";
@@ -53,9 +56,12 @@ const store = (sessions: string[] = [SESSION]): SessionStoreApi => ({
   ]) as unknown as SessionStoreApi["getSessionMessages"],
 });
 
-function gateway(step: Step, options: { sessions?: string[]; idleMs?: number; models?: () => Promise<ModelOption[]> } = {}) {
+// An empty config folder, so the tests never read the developer's own Claude Code settings.
+const emptyConfigDir = () => mkdtempSync(join(tmpdir(), "gw-cfg-"));
+
+function gateway(step: Step, options: { sessions?: string[]; idleMs?: number; models?: () => Promise<ModelOption[]>; configDir?: string } = {}) {
   const claude = fakeClaude(step);
-  const handler = createGatewayHandler({ secret: SECRET, sessions: store(options.sessions), models: options.models, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin" }, idleMs: options.idleMs ?? 60_000 } });
+  const handler = createGatewayHandler({ secret: SECRET, sessions: store(options.sessions), models: options.models, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin", CLAUDE_CONFIG_DIR: options.configDir ?? emptyConfigDir() }, idleMs: options.idleMs ?? 60_000 } });
   const call = (method: string, path: string, body?: unknown, secret = SECRET) =>
     handler(new Request(`http://gateway.test${path}`, { method, headers: { authorization: `Bearer ${secret}` }, body: body === undefined ? undefined : JSON.stringify(body) }));
   const events = async (response: Response) => (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
@@ -206,5 +212,21 @@ describe("sessions and history", () => {
       { uuid: "a1", role: "assistant", parentToolUseId: null, blocks: [{ type: "text", text: "Done." }, { type: "tool_use", id: "t1", name: "Bash", input: { command: "make" } }] },
     ]);
     expect((await call("GET", `/v1/sessions/${OTHER}/messages`)).status).toBe(404);
+  });
+});
+
+describe("settings that would redirect a session", () => {
+  test("a turn is refused, naming file and variable, and Claude Code is not started", async () => {
+    const configDir = emptyConfigDir();
+    writeFileSync(join(configDir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://stale.invalid", ANTHROPIC_AUTH_TOKEN: "stale-key" } }));
+    const { claude, call } = gateway(answer, { configDir });
+    const response = await call("POST", "/v1/turns", { message: "hi" });
+    expect(response.status).toBe(422);
+    const body = JSON.stringify(await response.json());
+    expect(body).toContain("settings.json");
+    expect(body).toContain("ANTHROPIC_BASE_URL");
+    expect(body).not.toContain("stale-key");
+    expect(body).not.toContain("stale.invalid");
+    expect(claude.calls).toHaveLength(0);
   });
 });
