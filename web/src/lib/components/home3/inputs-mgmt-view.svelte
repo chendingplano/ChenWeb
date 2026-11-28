@@ -120,7 +120,7 @@
 		'markdown',
 		'typst'
 	];
-	const procStatusOptions = ['all', 'success', 'fail'];
+	const procStatusOptions = ['all', 'success', 'failed'];
 
 	function toPositiveInt(v: unknown): number | null {
 		const n = typeof v === 'string' ? Number(v.trim()) : Number(v);

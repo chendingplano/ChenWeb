@@ -78,7 +78,7 @@
 
 	const docTypeOptions = ['all', 'pdf', 'doc', 'excel', 'ppt', 'text', 'markdown'];
 	const parserNameOptions = ['', 'mineru', 'opendata', 'paddleocr', 'docling'];
-	const procStatusOptions = ['all', 'success', 'fail'];
+	const procStatusOptions = ['all', 'success', 'failed'];
 	const operationOptions = [
 		{ value: '', label: m.kb_input_search_dialog_all() },
 		{ value: 'parsed_success', label: m.kb_input_search_dialog_parsed() },

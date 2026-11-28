@@ -47,7 +47,7 @@
 		{ value: 'parsed_failed', label: m.kb_import_parsed_failed() }
 	];
 	const uploadParserOptions = ['paddleocr', 'opendata', 'mineru', 'docling'] as const;
-	const procStatusOptions = ['all', 'success', 'fail'];
+	const procStatusOptions = ['all', 'success', 'failed'];
 
 	let docType = $state('all');
 	let parseState = $state<ParseState>('all');
