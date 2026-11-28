@@ -19,6 +19,10 @@ type StartDocProcessingEvent struct {
 	All            string
 	DocProcessors  []string
 	FailedProcOnly bool
+	// RunScope is the explicit run scope ("" when the request set none). It is
+	// separate from FailedProcOnly, which defaults on whenever a processor list
+	// is present.
+	RunScope       string
 	AllowRemoteDoc bool
 }
 
@@ -65,6 +69,11 @@ func ParseStartDocProcessingEvent(payload []byte) (StartDocProcessingEvent, erro
 		failedProcOnly = b
 	}
 
+	runScope, err := runScopeFromRaw(raw)
+	if err != nil {
+		return StartDocProcessingEvent{}, err
+	}
+
 	allowRemote, _ := raw["allow_remote_doc"].(bool)
 	return StartDocProcessingEvent{
 		RecordIDs:      recordIDs,
@@ -73,25 +82,9 @@ func ParseStartDocProcessingEvent(payload []byte) (StartDocProcessingEvent, erro
 		All:            all,
 		DocProcessors:  parseOperations(firstPresentValue(raw, "doc-processors", "doc_processors", "operation")),
 		FailedProcOnly: failedProcOnly,
+		RunScope:       runScope,
 		AllowRemoteDoc: allowRemote,
 	}, nil
-}
-
-// explicitFailedProcOnly reports whether the payload sets failed-proc-only (or
-// failed_proc_only) to true. Unlike ParseStartDocProcessingEvent, it does not
-// default the flag on when an operation list is present, so callers can tell a
-// deliberate "run failed only" request from a plain processor run.
-func explicitFailedProcOnly(payload []byte) bool {
-	raw, err := decodeEventPayload(payload)
-	if err != nil {
-		return false
-	}
-	v, ok := firstPresent(raw, "failed-proc-only", "failed_proc_only")
-	if !ok {
-		return false
-	}
-	b, err := asBool(v, false)
-	return err == nil && b
 }
 
 func parseRecordIDs(raw map[string]any) ([]int64, error) {

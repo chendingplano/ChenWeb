@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/DATA-DOG/go-sqlmock"
+	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1938,16 +1940,140 @@ func TestHandleDefaultSubjectEvent_AutoModeFailedProcOnlyRerunsFailedProcessorOn
 	}
 }
 
-func TestExplicitFailedProcOnly(t *testing.T) {
-	cases := map[string]bool{
-		`{"record_id":"1","operation":["a"],"failed-proc-only":true}`:  true,
-		`{"record_id":"1","operation":["a"],"failed_proc_only":true}`:  true,
-		`{"record_id":"1","operation":["a"],"failed-proc-only":false}`: false,
-		`{"record_id":"1","operation":["a"]}`:                          false,
+func TestRunScopeFromRaw(t *testing.T) {
+	cases := []struct {
+		payload string
+		want    string
+		wantErr bool
+	}{
+		{`{"run_scope":"failed"}`, RunScopeFailed, false},
+		{`{"run_scope":"unfinished"}`, RunScopeUnfinished, false},
+		{`{"run_scope":"unfinished_failed"}`, RunScopeUnfinishedFailed, false},
+		{`{"run_scope":"force"}`, RunScopeForce, false},
+		{`{"run_scope":"bogus"}`, "", true},
+		{`{"failed-proc-only":true}`, RunScopeFailed, false},
+		{`{"failed-proc-only":false}`, "", false},
+		{`{"operation":["extract_metrics"]}`, "", false},
 	}
-	for payload, want := range cases {
-		if got := explicitFailedProcOnly([]byte(payload)); got != want {
-			t.Errorf("explicitFailedProcOnly(%s)=%v, want %v", payload, got, want)
+	for _, c := range cases {
+		got, err := explicitRunScope([]byte(c.payload))
+		if (err != nil) != c.wantErr {
+			t.Fatalf("explicitRunScope(%s) err=%v, wantErr=%v", c.payload, err, c.wantErr)
 		}
+		if got != c.want {
+			t.Errorf("explicitRunScope(%s)=%q, want %q", c.payload, got, c.want)
+		}
+	}
+}
+
+func TestScopedRunProcessorNames(t *testing.T) {
+	status := `[
+		{"operation":"extract_metrics","proc_status":"success"},
+		{"operation":"extract_products","proc_status":"failed"},
+		{"operation":"generate_topics","proc_status":"stopped"},
+		{"operation":"generate_summaries","proc_status":"running"}
+	]`
+	requested := []string{"extract_metrics", "extract_products", "generate_topics", "generate_summaries", "extract_provisions"}
+	cases := map[string][]string{
+		RunScopeFailed:           {"extract_products", "generate_topics"},
+		RunScopeUnfinished:       {"generate_summaries", "extract_provisions"},
+		RunScopeUnfinishedFailed: {"extract_products", "generate_topics", "generate_summaries", "extract_provisions"},
+	}
+	for scope, want := range cases {
+		got := scopedRunProcessorNames(requested, nil, status, scope)
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("scope %s: got %v, want %v", scope, got, want)
+		}
+	}
+}
+
+func TestHandleDefaultSubjectEvent_AutoModeUnfinishedRunsOnlyUnfinished(t *testing.T) {
+	t.Setenv("RUN_DOC_PROCESSOR_CONCURRENT", "false")
+	dir := t.TempDir()
+	writeLineFile(t, filepath.Join(dir, "source_opendata.txt"))
+	got := make([]string, 0, 2)
+	store := &fakeDocProcessingCommandStore{
+		records: map[int64]DocMetadataInputRecord{
+			11: {ID: 11, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[
+				{"operation":"extract_metrics","proc_status":"success"}
+			]`},
+		},
+	}
+	svc := &ControlService{
+		InputStore:       store,
+		DocProcessorMode: DocProcessorModeAuto,
+		Processors: []Processor{
+			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_products", calls: &got},
+		},
+	}
+	err := svc.handleDefaultSubjectEvent(context.Background(), []byte(`{
+		"user_id": "test-user",
+		"record_id": "11",
+		"operation": ["extract_metrics", "extract_products"],
+		"run_scope": "unfinished"
+	}`))
+	if err != nil {
+		t.Fatalf("handleDefaultSubjectEvent: %v", err)
+	}
+	want := []string{"extract_products"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("calls=%v, want %v", got, want)
+	}
+}
+
+func TestClearForcedOutputs_DeletesRowsOnlyForProcessorsWithRule(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectExec(`DELETE FROM kb.topics WHERE input_record_id = \$1`).
+		WithArgs(int64(42)).WillReturnResult(sqlmock.NewResult(0, 3))
+
+	cleared, err := clearForcedOutputs(context.Background(), db, 42, "generate_topics")
+	if err != nil || !cleared {
+		t.Fatalf("clear generate_topics: cleared=%v err=%v", cleared, err)
+	}
+
+	cleared, err = clearForcedOutputs(context.Background(), db, 42, "chunking")
+	if err != nil || cleared {
+		t.Fatalf("chunking must have no clear rule: cleared=%v err=%v", cleared, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unexpected SQL: %v", err)
+	}
+}
+
+// A forced run clears the rows of processors that have a clear rule and drops
+// the rest from the run, so upstream steps such as chunking are never cleared.
+func TestClearForcedProcessorOutputs_DropsProcessorsWithoutRule(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	defer db.Close()
+	old := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = db
+	t.Cleanup(func() { ApiTypes.ProjectDBHandle = old })
+
+	mock.ExpectExec(`DELETE FROM kb.topics WHERE input_record_id = \$1`).
+		WithArgs(int64(5)).WillReturnResult(sqlmock.NewResult(0, 1))
+
+	var got []string
+	svc := &ControlService{}
+	kept, err := svc.clearForcedProcessorOutputs(context.Background(), 5, []Processor{
+		fakeProcessor{name: "chunking", calls: &got},
+		fakeProcessor{name: "generate_topics", calls: &got},
+	})
+	if err != nil {
+		t.Fatalf("clearForcedProcessorOutputs: %v", err)
+	}
+	if len(kept) != 1 || kept[0].Name() != "generate_topics" {
+		t.Fatalf("kept=%v, want only generate_topics", kept)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unexpected SQL: %v", err)
 	}
 }

@@ -29,6 +29,10 @@ type LineFileGeneratedEvent struct {
 	Type             string
 	Status           string
 	Operations       []string
+	// RunScope is the manual launch's run scope (see run_scope.go). Only
+	// RunScopeForce changes handleEvent: it clears the selected processors'
+	// rows before they run.
+	RunScope         string
 	PipelineOverride string
 	// ProcessorGateOverrides carries run-scoped processor-gate overrides
 	// (processor name -> effect: "require"|"enable"|"skip"|"defer"), parsed
@@ -75,7 +79,13 @@ func ParseLineFileGeneratedEvent(payload []byte) (LineFileGeneratedEvent, error)
 		return LineFileGeneratedEvent{}, fmt.Errorf("invalid processor_gate_overrides: %w", gateErr)
 	}
 
+	runScope, err := runScopeFromRaw(raw)
+	if err != nil {
+		return LineFileGeneratedEvent{}, err
+	}
+
 	return LineFileGeneratedEvent{
+		RunScope:               runScope,
 		RecordID:               rid,
 		UserID:                 strings.TrimSpace(asString(raw["user_id"])),
 		Filename:               firstNonEmptyTrimmed(asString(raw["filename"]), asString(raw["line_file_filename"])),

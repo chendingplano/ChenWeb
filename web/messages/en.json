@@ -5831,6 +5831,8 @@
 	"doc_processor_dashboard_next": "Next →",
 	"doc_processor_dashboard_confirm_launch": "Confirm launch",
 	"doc_processor_dashboard_launch_processing_for_record": "Launch processing for {selectedRecordsCount} record{plural}:",
+	"doc_processor_dashboard_steps_to_run_note": "Only the steps listed for each record run. Steps that already succeeded are skipped.",
+	"doc_processor_dashboard_force_clear_notice": "Force Run deletes the selected processors’ existing results for these records before it runs them.",
 	"doc_processor_dashboard_processors": "Processors",
 	"doc_processor_dashboard_triggers_parse_convert_all_doc": "Triggers parse → convert → all doc processors (auto chain).",
 	"doc_processor_dashboard_triggers_convert_all_doc_processors": "Triggers convert → all doc processors (auto chain).",

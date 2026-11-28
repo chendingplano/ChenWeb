@@ -234,10 +234,14 @@ func (s *ControlService) handleDefaultSubjectEvent(ctx context.Context, payload 
 	}
 	switch mode {
 	case DocProcessorModeAuto:
-		// "Run failed only" needs the per-record failed-processor selection, which
-		// lives in HandleStartDocProcessingEvent. handleEvent would run every
-		// requested processor, including the ones that already succeeded.
-		if explicitFailedProcOnly(payload) {
+		// The failed, unfinished and unfinished_failed scopes select processors per
+		// record, which lives in HandleStartDocProcessingEvent. handleEvent would
+		// run every requested processor, including the ones that already succeeded.
+		scope, err := explicitRunScope(payload)
+		if err != nil {
+			return err
+		}
+		if scope != "" && scope != RunScopeForce {
 			return s.HandleStartDocProcessingEvent(ctx, payload)
 		}
 		return s.handleEvent(ctx, payload)
@@ -301,21 +305,32 @@ func (s *ControlService) HandleStartDocProcessingEvent(ctx context.Context, payl
 
 	for _, rec := range records {
 		ops := append([]string(nil), cmd.DocProcessors...)
-		if len(ops) == 0 && cmd.FailedProcOnly {
-			ops = failedDocProcessorNames(rec.StatusRaw)
-		} else if cmd.FailedProcOnly {
-			ops = intersectProcessorNames(ops, failedDocProcessorNames(rec.StatusRaw))
+		scoped := false
+		switch cmd.RunScope {
+		case RunScopeFailed, RunScopeUnfinished, RunScopeUnfinishedFailed:
+			scoped = true
+			ops = scopedRunProcessorNames(cmd.DocProcessors, s.configuredProcessorNames(), rec.StatusRaw, cmd.RunScope)
+		case RunScopeForce:
+			// Force runs the requested processors as selected, after clearing them.
+		default:
+			if len(ops) == 0 && cmd.FailedProcOnly {
+				ops = failedDocProcessorNames(rec.StatusRaw)
+			} else if cmd.FailedProcOnly {
+				ops = intersectProcessorNames(ops, failedDocProcessorNames(rec.StatusRaw))
+			}
+			scoped = cmd.FailedProcOnly
 		}
-		if cmd.FailedProcOnly && len(ops) == 0 {
+		if scoped && len(ops) == 0 {
 			if s.Logger != nil {
-				s.Logger.Info("doc processor skipped record, no failed processors selected",
+				s.Logger.Info("doc processor skipped record, no processors match the run scope",
 					"record_id", rec.ID,
+					"run_scope", cmd.RunScope,
 					"requested_processors", cmd.DocProcessors,
 				)
 			}
 			continue
 		}
-		eventPayload, err := buildLineFileGeneratedPayload(rec.ID, cmd.Filename, ops, cmd.UserID, cmd.AllowRemoteDoc)
+		eventPayload, err := buildLineFileGeneratedPayload(rec.ID, cmd.Filename, ops, cmd.UserID, cmd.AllowRemoteDoc, cmd.RunScope)
 		if err == nil {
 			eventPayload, err = llmrun.Inherit(payload, eventPayload)
 		}
@@ -389,13 +404,16 @@ func (s *ControlService) resolveStartDocProcessingRecords(ctx context.Context, c
 	return records, nil
 }
 
-func buildLineFileGeneratedPayload(recordID int64, filename string, operations []string, userID string, allowRemoteDoc bool) ([]byte, error) {
+func buildLineFileGeneratedPayload(recordID int64, filename string, operations []string, userID string, allowRemoteDoc bool, runScope string) ([]byte, error) {
 	body := map[string]any{"record_id": strconv.FormatInt(recordID, 10)}
 	if strings.TrimSpace(filename) != "" {
 		body["filename"] = strings.TrimSpace(filename)
 	}
 	if len(operations) > 0 {
 		body["operation"] = operations
+	}
+	if runScope != "" {
+		body["run_scope"] = runScope
 	}
 	if strings.TrimSpace(userID) != "" {
 		body["user_id"] = strings.TrimSpace(userID)
@@ -1160,6 +1178,14 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 			s.emitAlarmAuditEvent(ctx, evt.RecordID, runID, plan.PipelineSpec().Name, plan.PipelineSpec().Version, alarm)
 		}
 		s.recordRoutingDecisionEvents(ctx, evt.RecordID, runID, plan.PipelineSpec().Name, plan.PipelineSpec().Version, routingResult)
+	}
+	if evt.RunScope == RunScopeForce && len(processors) > 0 {
+		// A forced run clears each selected processor's rows before it runs.
+		cleared, err := s.clearForcedProcessorOutputs(ctx, evt.RecordID, processors)
+		if err != nil {
+			return err
+		}
+		processors = cleared
 	}
 	if len(processors) > 0 {
 		s.resetProcessorStatuses(ctx, evt.RecordID, processors)

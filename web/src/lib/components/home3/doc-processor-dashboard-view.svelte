@@ -330,7 +330,17 @@
 	let launchToast = $state<{ kind: 'success' | 'error'; msg: string } | null>(null);
 	type RunMode = 'unfinished' | 'failed' | 'unfinished_failed' | 'force';
 	let runMode = $state<RunMode>('failed');
-	let forceClear = $state(false);
+	// Records the confirm dialog lists. Force Run uses the window selection; the
+	// other modes ignore the window and use the records the search finds.
+	let launchCandidates = $state<KbInputRecord[]>([]);
+	let confirmRecords = $derived(runMode === 'force' ? selectedRecords : launchCandidates);
+	let runStageIds = $derived(
+		new Set<string>([
+			...(parseFileChecked ? ['parsing'] : []),
+			...(convertChecked ? ['converting'] : []),
+			...selectableProcessorIds.filter((p) => processors[p])
+		])
+	);
 	let maxRecords = $state<number>(5);
 	let noEligibleDialog = $state<{
 		recordCount: number;
@@ -574,7 +584,8 @@
 		procs: Record<string, boolean>,
 		reParse: boolean,
 		reConvert: boolean,
-		allowRemote: boolean
+		allowRemote: boolean,
+		scope: RunMode | null
 	) {
 		const chosen = selectableProcessorIds.filter((p) => procs[p]);
 		if (!allowRemote && reParse) {
@@ -603,12 +614,12 @@
 			record.id,
 			selectedProcessorPackage,
 			chosen,
-			runMode === 'force',
-			forceClear
+			scope === 'force',
+			scope === 'force'
 		);
 		await publishEvent('kb.pdf.start-doc-processing', {
 			...payload,
-			...(runMode === 'failed' ? { 'failed-proc-only': true } : {}),
+			...(scope ? { run_scope: scope } : {}),
 			...(allowRemote ? { allow_remote_doc: true } : {})
 		});
 	}
@@ -622,15 +633,18 @@
 			const hasProcessor = selectableProcessorIds.some((id) => selectedStageIds.has(id));
 			return records.filter((record) => record.doc_origin !== 'remote' || hasProcessor);
 		}
-		return records.filter((rec) => {
-			const relevantStages = computeStages(rec, selectableProcessorIds).filter((s) =>
-				selectedStageIds.has(s.id) && (rec.doc_origin !== 'remote' || !['parsing', 'converting'].includes(s.id))
-			);
-			return relevantStages.some((s) => {
-				if (mode === 'unfinished') return s.status === 'pending' || s.status === 'in-progress';
-				if (mode === 'failed') return s.status === 'failed';
-				return s.status === 'pending' || s.status === 'in-progress' || s.status === 'failed';
-			});
+		return records.filter((rec) => stepsToRun(rec, mode, selectedStageIds).length > 0);
+	}
+
+	// The steps a run in this mode executes on one record: the selected stages
+	// whose status matches the mode.
+	function stepsToRun(rec: KbInputRecord, mode: RunMode, selectedStageIds: Set<string>) {
+		return computeStages(rec, selectableProcessorIds).filter((s) => {
+			if (!selectedStageIds.has(s.id)) return false;
+			if (rec.doc_origin === 'remote' && ['parsing', 'converting'].includes(s.id)) return false;
+			if (mode === 'unfinished') return s.status === 'pending' || s.status === 'in-progress';
+			if (mode === 'failed') return s.status === 'failed';
+			return s.status === 'pending' || s.status === 'in-progress' || s.status === 'failed';
 		});
 	}
 
@@ -693,7 +707,7 @@
 				return;
 			}
 
-			selectedRecords = eligible;
+			launchCandidates = eligible;
 			showConfirm = true;
 		} catch (err) {
 			launchError = err instanceof Error ? err.message : m.doc_processor_dashboard_search_failed();
@@ -703,16 +717,18 @@
 	}
 
 	async function handleLaunchClick() {
-		if (selectedRecords.length === 0) {
-			await searchAndLaunch();
-		} else {
+		// Force Run launches the records selected in the window. The other modes
+		// ignore the window and launch what the search finds.
+		if (runMode === 'force' && selectedRecords.length > 0) {
 			launchError = '';
 			showConfirm = true;
+		} else {
+			await searchAndLaunch();
 		}
 	}
 
 	async function confirmLaunch(event: MouseEvent) {
-		if (!selectedRecords.length || launching) return;
+		if (!confirmRecords.length || launching) return;
 		const anchor = (event.currentTarget as HTMLButtonElement).getBoundingClientRect();
 		launching = true;
 		launchError = '';
@@ -722,7 +738,7 @@
 				...(convertChecked ? ['converting'] : []),
 				...selectableProcessorIds.filter((p) => processors[p])
 			]);
-			let eligible = filterByRunMode(selectedRecords, runMode, selectedStageIds).slice(
+			let eligible = filterByRunMode(confirmRecords, runMode, selectedStageIds).slice(
 				0,
 				maxRecords
 			);
@@ -734,7 +750,7 @@
 						: runMode === 'failed'
 							? m.doc_processor_dashboard_mode_failed()
 							: m.doc_processor_dashboard_mode_unfinished_or_failed();
-				noEligibleDialog = { recordCount: selectedRecords.length, modeLabel };
+				noEligibleDialog = { recordCount: confirmRecords.length, modeLabel };
 				return;
 			}
 			const remoteCount = eligible.filter((record) => record.doc_origin === 'remote').length;
@@ -746,7 +762,7 @@
 			showConfirm = false;
 			if (eligible.length === 0) return;
 			const results = await Promise.allSettled(
-				eligible.map((record) => doLaunch(record, processors, parseFileChecked, convertChecked, record.doc_origin === 'remote'))
+				eligible.map((record) => doLaunch(record, processors, parseFileChecked, convertChecked, record.doc_origin === 'remote', runMode))
 			);
 			const failures = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
 			if (failures.length === 0) {
@@ -785,7 +801,7 @@
 		try {
 			const remote = target.doc_origin === 'remote';
 			if (remote && await remoteConfirmation.ask(anchor, 1, 1) !== 'include') return;
-			await doLaunch(target, restartProcessors, restartParseFile, restartConvert, remote);
+			await doLaunch(target, restartProcessors, restartParseFile, restartConvert, remote, null);
 			showRestartDialog = false;
 			restartTarget = null;
 			launchToast = { kind: 'success', msg: m.doc_processor_dashboard_restart_triggered() };
@@ -1819,21 +1835,6 @@
 							{opt.label}
 						</label>
 					{/each}
-					<label
-						class="flex items-center gap-1.5"
-						style="cursor:pointer; font-size:12px; color:{textSecondary}; user-select:none;"
-						title={m.doc_processor_dashboard_when_re_running_extract_metrics()}
-					>
-						<input
-							type="checkbox"
-							checked={forceClear}
-							onchange={(e) => {
-								forceClear = (e.target as HTMLInputElement).checked;
-							}}
-							style="accent-color:{accent};"
-						/>
-						{m.doc_processor_dashboard_force_clear_metrics_only_wipes()}
-					</label>
 					<div class="flex items-center gap-1.5" style="margin-left:8px;">
 						<span style="font-size:12px; color:{textSecondary}; white-space:nowrap;"
 							>{m.doc_processor_dashboard_max()}</span
@@ -2429,7 +2430,7 @@
 <!-- ════════════════════════════════════════════════════════════
      Confirm Launch Dialog
 ══════════════════════════════════════════════════════════════ -->
-{#if showConfirm && selectedRecords.length > 0}
+{#if showConfirm && confirmRecords.length > 0}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="fixed inset-0 z-40 flex items-center justify-center"
@@ -2450,19 +2451,37 @@
 			</h3>
 			<p style="font-size:13px; color:{textSecondary}; margin:0 0 12px; line-height:1.5;">
 				{m.doc_processor_dashboard_launch_processing_for_record({
-					selectedRecordsCount: selectedRecords.length,
-					plural: selectedRecords.length !== 1 ? 's' : ''
+					selectedRecordsCount: confirmRecords.length,
+					plural: confirmRecords.length !== 1 ? 's' : ''
 				})}
 			</p>
-			<div class="mb-4 flex flex-wrap gap-1.5">
-				{#each selectedRecords as rec (rec.id)}
-					<span
-						style="font-family:monospace; font-size:11px; padding:2px 8px; border-radius:999px;
-						       background:{accentTint}; color:{accent}; border:1px solid {accent}30;"
-						title={recordTitle(rec)}>#{rec.id}</span
-					>
+			<div class="mb-4 flex flex-col gap-1.5">
+				{#each confirmRecords as rec (rec.id)}
+					<div class="flex flex-wrap items-center gap-1.5">
+						<span
+							style="font-family:monospace; font-size:11px; padding:2px 8px; border-radius:999px;
+							       background:{accentTint}; color:{accent}; border:1px solid {accent}30;"
+							title={recordTitle(rec)}>#{rec.id}</span
+						>
+						{#if runMode !== 'force'}
+							<span style="font-size:12px; color:{textSecondary};">
+								{stepsToRun(rec, runMode, runStageIds)
+									.map((st) => processorLabels[st.id] ?? st.id)
+									.join(', ')}
+							</span>
+						{/if}
+					</div>
 				{/each}
 			</div>
+			{#if runMode !== 'force'}
+				<p style="font-size:11px; color:{textMuted}; margin:0 0 12px;">
+					{m.doc_processor_dashboard_steps_to_run_note()}
+				</p>
+			{:else}
+				<p style="font-size:11px; color:{textMuted}; margin:0 0 12px;">
+					{m.doc_processor_dashboard_force_clear_notice()}
+				</p>
+			{/if}
 
 			<!-- Processors summary -->
 			<div
