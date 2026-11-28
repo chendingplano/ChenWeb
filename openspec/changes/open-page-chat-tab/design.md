@@ -210,6 +210,18 @@ what the user had open in the page, such as an open dialog or typed values.
   mount they are restored. The frame opens at its last address, and the conversation is
   reloaded with `getHarnessMessages`, as the Sessions menu does today. Reads and writes
   are wrapped in `try`/`catch`; without storage, tabs simply do not come back.
+- **Whole Chat view (added later):** the Chat page also saves its whole view in
+  `sessionStorage` under `chenweb.chat.view.v1:<user id>`. The view holds every tab, page
+  tabs included, in order: id, title, harness, provider, harness session ID, and for a
+  page tab its address and Show IDs. It also holds the active tab, the agent and model,
+  the draft, the result format, the skill, the info panel (open, tab, width) and each
+  conversation's scroll position. When it exists, it replaces the startup tabs, so an
+  unavailable API cannot erase it. Conversations are reloaded from the harnesses, and
+  stored chats from the chat API. Without it, the older `chenweb.chat.pageTabs.v1`
+  restore still runs. Running turns are not resumed.
+- **Startup race (fixed later):** stored chats from the chat API no longer replace harness
+  tabs created while settings were loading. `/open-page` is parsed before the check for
+  an active tab, so it never needs **New Session** first.
 
 ### Check script
 
@@ -229,6 +241,29 @@ largest `r-` number anywhere plus one for a reusable component, or the largest `
 in its page files plus one. The badge layer still catches conflicts that the static check
 cannot see.
 
+### Assign IDs asks the tab's harness (added later)
+
+Older pages have no IDs. **Assign IDs**, placed just before Show IDs, sends a fixed
+request to the tab's own harness session, through the same send path as a typed message,
+so the page context (current address, view and child) is added. The request text is
+`prompts/prompt-assign-component-ids-v*.md`, bundled at build time with
+`import.meta.glob` and chosen by `VITE_ASSIGN_COMPONENT_IDS_PROMPT` (default
+`prompt-assign-component-ids-v1.md`). Clicking it:
+
+- reads the frame's current address, opens the conversation strip and turns on Show IDs;
+- leaves the composer draft untouched;
+- is disabled before the frame's first load, while a turn runs, while the tab is not
+  active, or when the prompt file or the callback is missing.
+
+The prompt tells the harness to follow the ID rules in the check script, to use `--next`,
+never to renumber or reuse an ID, and to keep reusable components' `r-` IDs. A page
+with `r-` IDs only in a reusable component it contains still needs its own `p-` IDs. If
+the page already has its IDs, the harness reports that and edits nothing. The usual
+reload or Reload highlight follows the turn.
+
+*Alternative:* number the elements in the browser. Rejected: the IDs must be in the
+source, and choosing which parts deserve an ID takes judgement.
+
 ### Pilot page
 
 The Deployment page (`view=system-admin`, `child=sysadmin-system-deployment`,
@@ -244,8 +279,9 @@ file had uncommitted changes on 2026-11-25.
 | `web/src/lib/page-tabs/open-page-command.ts` | Parse `/open-page` (pure) |
 | `web/src/lib/page-tabs/component-ids.ts` | Parse and format IDs; find visible elements; resolve the source line; build the page context (pure functions over element-like objects) |
 | `web/src/lib/page-tabs/edit-tools.ts` | Decide whether a turn edited files |
-| `web/src/lib/page-tabs/page-tab-store.ts` | Save and restore page tabs |
-| `web/src/lib/page-tabs/PageTab.svelte` | Page bar, frame, conversation strip |
+| `web/src/lib/page-tabs/page-tab-store.ts` | Save and restore page tabs and the whole Chat view |
+| `web/src/lib/page-tabs/PageTab.svelte` | Page bar (including Assign IDs), frame, conversation strip |
+| `prompts/prompt-assign-component-ids-v1.md` | The Assign IDs request |
 | `web/src/lib/page-tabs/IdOverlay.svelte` | Show IDs badges and click-to-insert |
 | `web/scripts/check-component-ids.ts` | The check script |
 

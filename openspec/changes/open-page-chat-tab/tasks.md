@@ -48,3 +48,11 @@
 - [x] 8.2 Register the `page-tabs` modules and the check script with `create-reusable-module` as `under-dev`, and run the catalogue check
 - [x] 8.3 Record a release item (`new feature`, component ChenWeb) with `release-tool add-item`
 - [x] 8.4 Commit with explicit paths through `jj` (ChenWeb, then KnowledgeStore), confirm `jj log` is linear
+
+## 9. Added after the first build
+
+- [x] 9.1 Startup race: keep harness tabs when stored chats finish loading; parse `/open-page` before requiring an active tab; browser test scenario "Stored conversations arrive after settings"
+- [x] 9.2 Assign IDs: `prompts/prompt-assign-component-ids-v1.md`, `VITE_ASSIGN_COMPONENT_IDS_PROMPT`, the button in `PageTab.svelte` before Show IDs, sending in the tab's own session (`sendHarnessMessage(request, session.id)`), three Paraglide keys in both languages
+- [x] 9.3 Browser test for Assign IDs: button position, request reaches the tab's session with the page context, draft kept, Show IDs on, current child used after navigating inside the frame
+- [x] 9.4 Whole Chat view across browser reloads and backend restarts: `saveChatState` / `loadChatState` in `page-tab-store.ts` with unit tests; restore in `chatter-01.svelte`; browser test in `scripts/test-harness-sessions-page.py`
+- [ ] 9.5 Live check of Assign IDs with a real harness on a page without IDs, for example the Doc Processor page, which contains the System Monitor

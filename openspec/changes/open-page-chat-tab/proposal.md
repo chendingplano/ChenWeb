@@ -48,6 +48,15 @@ same parts to production for customers' problem reports (see [Later work](#later
   the System Monitor component it contains, which the System Monitor page also uses.
 - Page tabs survive leaving the Chat page through the menu and coming back, and a browser
   reload, within the same browser tab.
+- Added after the first build:
+  - **Assign IDs** in the page bar sends the assignment prompt
+    (`prompts/prompt-assign-component-ids-v1.md`, chosen by
+    `VITE_ASSIGN_COMPONENT_IDS_PROMPT`) to the tab's harness. The harness then adds the
+    missing `p-` IDs to the page open in the frame and keeps all existing IDs.
+  - A browser reload now restores the whole Chat view, not only page tabs: ordinary
+    conversation tabs, their order, the active tab, the draft, the panels and reading
+    positions. The saved view is kept per user and per browser tab.
+  - `/open-page` works while stored chat conversations are still loading at startup.
 
 Development only: source locations exist only in development builds, and the harness
 features are admin-only.
@@ -74,6 +83,8 @@ is: page context is plain text inside the message, so all four harnesses work un
   page `home3/deployment-view.svelte` and `home3/system-monitor-view.svelte` (pilot IDs),
   `web/messages/en.json` and `zh-cn.json` (new labels).
 - New script `web/scripts/check-component-ids.ts`, run from `bun run check`.
+- New prompt `prompts/prompt-assign-component-ids-v1.md`, read at build time; the
+  frontend setting `VITE_ASSIGN_COMPONENT_IDS_PROMPT` selects the file.
 - Backend, database and harness gateways: no change. No new IDs are stored, so the ID
   manager is not involved.
 - Reusable modules: searched the catalogue for iframe/page embedding, element overlays and
