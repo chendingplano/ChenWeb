@@ -130,6 +130,14 @@ func newComplianceReviewer(client LLMJSONExtractor, logger ApiTypes.JimoLogger, 
 		language:       docReviewReportLanguagesFromEnv()[0],
 		duplicateIDs:   func(ctx context.Context, id int64) ([]int64, error) { return sameMD5RecordIDs(ctx, db, id) },
 		search: func(ctx context.Context, req searchengine.Request) (*searchengine.Response, error) {
+			if len(req.Filters.ExcludeRecordIDs) == 0 {
+				return nil, fmt.Errorf("review search requires the reviewed document ID")
+			}
+			stores, err := resolveReviewSearchStores(ctx, db, req.Filters.ExcludeRecordIDs[0])
+			if err != nil {
+				return nil, err
+			}
+			req.Filters.KnowledgeStoreIDs = stores
 			return searchengine.Search(ctx, db, cfg, req)
 		},
 		loadArtifacts: func(ctx context.Context, refs []searchengine.ArtifactRef) ([]searchengine.Result, error) {

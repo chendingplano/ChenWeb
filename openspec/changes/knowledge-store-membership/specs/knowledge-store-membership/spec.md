@@ -66,3 +66,10 @@ store, and each listed document SHALL carry its `knowledge_store_ids`.
 #### Scenario: List a store's documents
 - **WHEN** document 41 (home store 3) is a member of store 8 and a user lists inputs with `knowledge_store_id=8`
 - **THEN** document 41 is listed, with `knowledge_store_ids` 3 and 8
+
+### Requirement: Documents without a home store receive the default
+At startup, documents with no home store SHALL receive the configured default home store and its membership, and the server SHALL log how many were assigned. An absent, ambiguous or inactive default SHALL leave documents unchanged and report an error. Existing home stores SHALL be preserved.
+
+#### Scenario: Legacy documents without stores
+- **WHEN** startup finds 16 documents with no home store and the default resolves to one active store
+- **THEN** those 16 documents receive that home store and membership, and subsequent starts assign none

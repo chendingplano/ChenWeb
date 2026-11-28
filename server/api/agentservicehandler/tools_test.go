@@ -225,8 +225,8 @@ func TestSQLKnowledgeBackendSearchShapesBoundedEvidence(t *testing.T) {
 		WithArgs(sqlmock.AnyArg(), sqlmock.AnyArg(), "pump").
 		WillReturnRows(sqlmock.NewRows([]string{"artifact_type", "artifact_id", "input_record_id", "primary_label", "secondary_label", "source_title", "source_filename", "source_line_spans", "semantic_payload", "keywords", "snippet"}).
 			AddRow("metric", "metric-7", int64(42), "Flow", "Nominal", "Pump guide", "pump.pdf", []byte(`[{"page":3,"line_start":10,"line_end":12}]`), []byte(`{"validation_status":"reviewed"}`), "{pump,flow}", "Pump flow"))
-	mock.ExpectQuery(`(?s)FROM kb\.search_artifacts sa.*sa\.artifact_type=\$1.*ks\.id::text=\$4`).
-		WithArgs("metric", "metric-7", int64(42), "7", "manual").
+	mock.ExpectQuery(`(?s)FROM kb\.search_artifacts sa.*sa\.artifact_type=\$1.*ks\.id=ANY\(\$4\)`).
+		WithArgs("metric", "metric-7", int64(42), "{7}", "manual").
 		WillReturnRows(sqlmock.NewRows([]string{"ks_id", "type", "source_title", "source_version", "source_fingerprint", "validation_status"}).
 			AddRow("7", "manual", "Pump guide", "2026-09-14", "abc123", "reviewed"))
 	out, err := NewSQLKnowledgeToolBackend(db).Execute(context.Background(), "search_knowledge", ToolInput{Query: "pump", KnowledgeStoreID: "7", DocumentGroup: "manual", Limit: 2})
@@ -282,5 +282,25 @@ func TestFirstLocationSupportsRepositorySpanShapes(t *testing.T) {
 		if page != tc.page || start != tc.start || end != tc.end {
 			t.Fatalf("firstLocation(%s)=(%d,%d,%d), want (%d,%d,%d)", tc.raw, page, start, end, tc.page, tc.start, tc.end)
 		}
+	}
+}
+
+func TestSearchToolAcceptsSeveralStoresAndSubjects(t *testing.T) {
+	in := ToolInput{Query: "pump", KnowledgeStoreIDs: []string{"Research", "9"}, Subjects: []string{"Safety"}}
+	if err := validateToolInput("search_knowledge", &in); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateToolInput("read_source_passages", &in); err == nil {
+		t.Fatal("non-search tools require a single store")
+	}
+}
+
+func TestSearchRejectsEvidenceOutsideSelectedStores(t *testing.T) {
+	claims := RunCapabilityClaims{UserID: "u", ProfileSlug: "p", ProfileVersion: "v1", RunID: "r", AllowedTools: []string{"search_knowledge"}, KnowledgeStoreIDs: []string{"store-1", "store-2"}, MaxEvidenceBytes: 65536}
+	service := NewKnowledgeToolService(backendFunc(func(context.Context, string, ToolInput) (ToolOutput, error) {
+		return ToolOutput{Items: []EvidenceItem{{KnowledgeStoreID: "store-2", DocumentID: "doc-1"}}}, nil
+	}), &mutableAccessChecker{allowed: true})
+	if _, err := service.Execute(context.Background(), claims, "search_knowledge", ToolInput{Query: "pump", KnowledgeStoreID: "store-1"}); !errors.Is(err, ErrKnowledgeAccessDenied) {
+		t.Fatalf("err=%v", err)
 	}
 }

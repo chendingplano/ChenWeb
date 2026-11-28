@@ -670,6 +670,10 @@ WHERE m.inventory_item_id = ANY($1)`
 const inventoryCategorySiblingLimit = 500
 
 func (r *inventoryItemsReviewer) loadCategorySiblings(ctx context.Context, recordID int64, cats []string) ([]resolvedInventoryItem, error) {
+	scope, stores, err := reviewPeerScope(ctx, r.db, recordID, "m.input_record_id", 4)
+	if err != nil {
+		return nil, err
+	}
 	q := `
 SELECT ` + inventoryItemColumns + `, m.input_record_id, COALESCE(i.staging_filename, ''),
        COALESCE(i.title, ''), COALESCE(i.doc_metadata->>'doc_no', '')
@@ -677,9 +681,10 @@ FROM kb.inventory_items m
 LEFT JOIN kb.inputs i ON i.id = m.input_record_id
 WHERE m.input_record_id <> $1
   AND m.item_categories ?| $2
+` + scope + `
 ORDER BY m.id
 LIMIT $3`
-	rows, err := r.db.QueryContext(ctx, q, recordID, pq.Array(cats), inventoryCategorySiblingLimit)
+	rows, err := r.db.QueryContext(ctx, q, recordID, pq.Array(cats), inventoryCategorySiblingLimit, pq.Array(stores))
 	if err != nil {
 		return nil, err
 	}

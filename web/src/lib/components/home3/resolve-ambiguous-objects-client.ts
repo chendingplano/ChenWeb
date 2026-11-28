@@ -291,12 +291,13 @@ export function mergeObjectNodes(
 }
 
 export function findArtifactObjectsByObjectNode(
-	objectId: string
+	objectId: string,
+ activeStoreId?: number | null
 ): Promise<{ status: boolean; table: 'artifact_objects'; rows: LinkedArtifactObjectSummary[] }> {
 	return req('/api/v1/kb/objects/search', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ table: 'artifact_objects', object_id: objectId, page_size: 200 })
+		body: JSON.stringify({ table: 'artifact_objects', object_id: objectId, page_size: 200, ...(activeStoreId ? {knowledge_store_ids:[activeStoreId]} : {}) })
 	});
 }
 

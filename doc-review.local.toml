@@ -1,3 +1,6 @@
+# Cross-document reviewer search scope: store names; empty uses the reviewed document memberships.
+# knowledge_stores = ["Research"]
+
 # Document Review configuration (global, loaded once at startup).
 #
 # Two sections:

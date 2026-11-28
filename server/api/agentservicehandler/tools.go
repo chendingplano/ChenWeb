@@ -278,14 +278,16 @@ type LineRange struct {
 }
 
 type ToolInput struct {
-	Query            string      `json:"query,omitempty"`
-	KnowledgeStoreID string      `json:"knowledge_store_id"`
-	DocumentGroup    string      `json:"document_group,omitempty"`
-	DocumentID       string      `json:"document_id,omitempty"`
-	ArtifactID       string      `json:"artifact_id,omitempty"`
-	ArtifactType     string      `json:"artifact_type,omitempty"`
-	Ranges           []LineRange `json:"ranges,omitempty"`
-	Limit            int         `json:"limit,omitempty"`
+	KnowledgeStoreIDs []string    `json:"knowledge_store_ids,omitempty"`
+	Subjects          []string    `json:"subjects,omitempty"`
+	Query             string      `json:"query,omitempty"`
+	KnowledgeStoreID  string      `json:"knowledge_store_id"`
+	DocumentGroup     string      `json:"document_group,omitempty"`
+	DocumentID        string      `json:"document_id,omitempty"`
+	ArtifactID        string      `json:"artifact_id,omitempty"`
+	ArtifactType      string      `json:"artifact_type,omitempty"`
+	Ranges            []LineRange `json:"ranges,omitempty"`
+	Limit             int         `json:"limit,omitempty"`
 }
 
 type EvidenceItem struct {
@@ -358,7 +360,19 @@ JOIN kb.knowledge_store_inputs m ON m.input_id = i.id
 JOIN kb.knowledge_stores ks ON ks.id = m.knowledge_store_id`
 
 func (b *SQLKnowledgeToolBackend) search(ctx context.Context, in ToolInput) (ToolOutput, error) {
-	hits, err := kbhandler.SearchAgentKnowledge(ctx, b.DB, in.Query, in.KnowledgeStoreID, in.DocumentGroup, in.DocumentID, in.ArtifactType, in.Limit)
+	ids := in.KnowledgeStoreIDs
+	if len(ids) == 0 {
+		ids = []string{in.KnowledgeStoreID}
+	}
+	storeIDs := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		n, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || n <= 0 {
+			return ToolOutput{}, ErrInvalidToolInput
+		}
+		storeIDs = append(storeIDs, n)
+	}
+	hits, err := kbhandler.SearchAgentKnowledgeStores(ctx, b.DB, in.Query, storeIDs, in.DocumentGroup, in.DocumentID, in.ArtifactType, in.Limit)
 	if err != nil {
 		return ToolOutput{}, err
 	}
@@ -567,6 +581,22 @@ func (s *KnowledgeToolService) Execute(ctx context.Context, claims RunCapability
 	if err := validateToolInput(tool, &input); err != nil {
 		return ToolOutput{}, err
 	}
+	if tool == "search_knowledge" && (len(input.KnowledgeStoreIDs) > 0 || len(input.Subjects) > 0) {
+		resolver, ok := s.backend.(interface {
+			ResolveSearchStores(context.Context, RunCapabilityClaims, ToolInput, func(string) bool) ([]string, error)
+		})
+		if !ok {
+			return ToolOutput{}, ErrInvalidToolInput
+		}
+		ids, err := resolver.ResolveSearchStores(ctx, claims, input, func(id string) bool {
+			return s.access.CheckKnowledgeAccess(ctx, KnowledgeAccessRequest{UserID: claims.UserID, ProfileSlug: claims.ProfileSlug, ProfileVersion: claims.ProfileVersion, ToolName: tool, KnowledgeStoreID: id, DocumentGroup: input.DocumentGroup, DocumentID: input.DocumentID}) == nil
+		})
+		if err != nil {
+			return ToolOutput{}, err
+		}
+		input.KnowledgeStoreIDs = ids
+		input.KnowledgeStoreID = ids[0]
+	}
 	if !scopeAllows(claims.KnowledgeStoreIDs, input.KnowledgeStoreID) ||
 		(len(claims.DocumentIDs) > 0 && input.DocumentID == "") ||
 		(input.DocumentID != "" && len(claims.DocumentIDs) > 0 && !scopeAllows(claims.DocumentIDs, input.DocumentID)) ||
@@ -576,8 +606,18 @@ func (s *KnowledgeToolService) Execute(ctx context.Context, claims RunCapability
 	}
 	req := KnowledgeAccessRequest{UserID: claims.UserID, ProfileSlug: claims.ProfileSlug, ProfileVersion: claims.ProfileVersion,
 		ToolName: tool, KnowledgeStoreID: input.KnowledgeStoreID, DocumentGroup: input.DocumentGroup, DocumentID: input.DocumentID}
-	if err := s.access.CheckKnowledgeAccess(ctx, req); err != nil {
-		return ToolOutput{}, ErrKnowledgeAccessDenied
+	stores := input.KnowledgeStoreIDs
+	if len(stores) == 0 {
+		stores = []string{input.KnowledgeStoreID}
+	}
+	for _, id := range stores {
+		if !scopeAllows(claims.KnowledgeStoreIDs, id) {
+			return ToolOutput{}, ErrKnowledgeAccessDenied
+		}
+		req.KnowledgeStoreID = id
+		if err := s.access.CheckKnowledgeAccess(ctx, req); err != nil {
+			return ToolOutput{}, ErrKnowledgeAccessDenied
+		}
 	}
 	out, err := s.backend.Execute(docprocessing.WithLLMUserID(ctx, claims.UserID), tool, input)
 	if err != nil {
@@ -591,7 +631,7 @@ func (s *KnowledgeToolService) Execute(ctx context.Context, claims RunCapability
 		if item.DocumentID == "" {
 			item.DocumentID = input.DocumentID
 		}
-		if !scopeAllows(claims.KnowledgeStoreIDs, item.KnowledgeStoreID) || (len(claims.DocumentIDs) > 0 && !scopeAllows(claims.DocumentIDs, item.DocumentID)) {
+		if !scopeAllows(stores, item.KnowledgeStoreID) || !scopeAllows(claims.KnowledgeStoreIDs, item.KnowledgeStoreID) || (len(claims.DocumentIDs) > 0 && !scopeAllows(claims.DocumentIDs, item.DocumentID)) {
 			return ToolOutput{}, ErrKnowledgeAccessDenied
 		}
 		if len(claims.DocumentGroups) > 0 && !scopeAllows(claims.DocumentGroups, item.DocumentGroup) {
@@ -622,7 +662,14 @@ func (s *KnowledgeToolService) Execute(ctx context.Context, claims RunCapability
 }
 
 func validateToolInput(tool string, input *ToolInput) error {
-	if strings.TrimSpace(input.KnowledgeStoreID) == "" || !stringIn(knowledgeToolNames, tool) {
+	if tool != "search_knowledge" && (len(input.KnowledgeStoreIDs) > 0 || len(input.Subjects) > 0) {
+		return ErrInvalidToolInput
+	}
+	hasSearchScope := tool == "search_knowledge" && (len(input.KnowledgeStoreIDs) > 0 || len(input.Subjects) > 0)
+	if len(input.KnowledgeStoreIDs) > 100 || len(input.Subjects) > 100 {
+		return ErrInvalidToolInput
+	}
+	if (strings.TrimSpace(input.KnowledgeStoreID) == "" && !hasSearchScope) || !stringIn(knowledgeToolNames, tool) {
 		return ErrInvalidToolInput
 	}
 	if len(input.Query) > MaxToolQueryBytes || len(input.Ranges) > MaxToolRanges {

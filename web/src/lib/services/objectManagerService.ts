@@ -39,6 +39,7 @@ async function postJson<T>(url: string, body: unknown, fallback: string): Promis
 export type ObjectSearchTable = 'object_nodes' | 'artifact_objects';
 
 export interface ObjectNodeSummary {
+ knowledge_store_ids?: number[];
 	id: number;
 	object_id: string;
 	canonical_name: string;
@@ -48,6 +49,7 @@ export interface ObjectNodeSummary {
 }
 
 export interface ArtifactObjectSummary {
+ knowledge_store_ids?: number[];
 	id: number;
 	artifact_type: string;
 	artifact_id: string;
@@ -58,6 +60,8 @@ export interface ArtifactObjectSummary {
 }
 
 export interface ObjectSearchRequest {
+ knowledge_store_ids?: number[];
+ subjects?: string[];
 	table?: ObjectSearchTable;
 	query?: string;
 	record_id?: number;

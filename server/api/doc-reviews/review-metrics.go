@@ -791,7 +791,11 @@ WHERE m.ref_mention_id IS NULL AND m.metric_id = ANY($1)`
 const metricCategorySiblingLimit = 500
 
 func (r *metricsReviewer) loadCategorySiblings(ctx context.Context, recordID int64, cats []string) ([]resolvedMetric, error) {
-	const q = `
+	scope, stores, err := reviewPeerScope(ctx, r.db, recordID, "m.input_record_id", 4)
+	if err != nil {
+		return nil, err
+	}
+	q := `
 SELECT COALESCE(m.metric_id, ''), m.input_record_id, COALESCE(m.metric_name, ''),
        COALESCE(m.metric_subject, ''), COALESCE(m.metric_name_en, ''), COALESCE(m.metric_subject_en, ''),
        COALESCE(m.metric_desc, ''), COALESCE(m.metric_desc_en, ''), COALESCE(m.metric_context, ''),
@@ -806,9 +810,10 @@ FROM kb.metrics m
 LEFT JOIN kb.inputs i ON i.id = m.input_record_id
 WHERE m.ref_mention_id IS NULL AND m.input_record_id <> $1
   AND COALESCE(NULLIF(m.metric_categories, '')::jsonb, '[]'::jsonb) ?| $2
+` + scope + `
 ORDER BY m.id
 LIMIT $3`
-	rows, err := r.db.QueryContext(ctx, q, recordID, pq.Array(cats), metricCategorySiblingLimit)
+	rows, err := r.db.QueryContext(ctx, q, recordID, pq.Array(cats), metricCategorySiblingLimit, pq.Array(stores))
 	if err != nil {
 		return nil, err
 	}

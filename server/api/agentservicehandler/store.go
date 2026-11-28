@@ -314,7 +314,7 @@ RETURNING id, conversation_id, idempotency_key, status, error_code, error_messag
 // ListGrantedStores returns the active knowledge stores, among the profile's
 // allowed store names, that userID holds an unexpired grant for.
 func (s *Store) ListGrantedStores(ctx context.Context, userID string, allowedStoreNames []string) ([]GrantedKnowledgeStore, error) {
-	const query = `SELECT DISTINCT ks.id::text, ks.name, ks.access_role
+	const query = `SELECT DISTINCT ks.id::text, ks.name, ks.access_role, COALESCE(ks.subject, '')
 FROM kb.agentic_knowledge_grants g
 JOIN kb.knowledge_stores ks ON ks.id=g.knowledge_store_id
 WHERE g.user_id=$1 AND ks.name=ANY($2) AND ks.status='active'
@@ -331,7 +331,7 @@ ORDER BY ks.id::text`
 			store GrantedKnowledgeStore
 			role  []byte
 		)
-		if err := rows.Scan(&store.ID, &store.Name, &role); err != nil {
+		if err := rows.Scan(&store.ID, &store.Name, &role, &store.Subject); err != nil {
 			return nil, err
 		}
 		if role != nil {

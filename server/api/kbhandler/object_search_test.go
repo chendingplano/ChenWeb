@@ -52,6 +52,7 @@ func newSearchPostContext(body string) (echo.Context, *httptest.ResponseRecorder
 }
 
 func TestSearchObjectsListsObjectNodesByDefault(t *testing.T) {
+	stubSearchStoreScope(t, []int64{3}, nil)
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock: %v", err)
@@ -62,10 +63,11 @@ func TestSearchObjectsListsObjectNodesByDefault(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	mock.ExpectQuery("FROM kb.object_nodes").
-		WithArgs(50, 0).
+		WithArgs(50, 0, sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "object_id", "canonical_name", "canonical_name_en", "object_type", "reconcile_status"}).
 			AddRow(int64(1), "O1", "Pump", "Pump", "equipment", "active"))
 
+	mock.ExpectQuery(`SELECT DISTINCT .*knowledge_store_id`).WillReturnRows(sqlmock.NewRows([]string{"id", "knowledge_store_id"}).AddRow(1, 3).AddRow(42, 3))
 	c, rec := newSearchPostContext(`{}`)
 	if err := SearchObjects(c); err != nil {
 		t.Fatalf("SearchObjects: %v", err)
@@ -85,6 +87,7 @@ func TestSearchObjectsListsObjectNodesByDefault(t *testing.T) {
 }
 
 func TestSearchObjectsFetchesArtifactObjectByRecordID(t *testing.T) {
+	stubSearchStoreScope(t, []int64{3}, nil)
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock: %v", err)
@@ -95,10 +98,11 @@ func TestSearchObjectsFetchesArtifactObjectByRecordID(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	mock.ExpectQuery("FROM kb.artifact_objects").
-		WithArgs(int64(42)).
+		WithArgs(int64(42), sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "artifact_type", "artifact_id", "object_name", "object_name_en", "object_id", "reconcile_status"}).
 			AddRow(int64(42), "metric", "M1", "Pressure", "Pressure", "O1", "matched"))
 
+	mock.ExpectQuery(`SELECT DISTINCT .*knowledge_store_id`).WillReturnRows(sqlmock.NewRows([]string{"id", "knowledge_store_id"}).AddRow(1, 3).AddRow(42, 3))
 	c, rec := newSearchPostContext(`{"table":"artifact_objects","record_id":42}`)
 	if err := SearchObjects(c); err != nil {
 		t.Fatalf("SearchObjects: %v", err)
@@ -118,6 +122,7 @@ func TestSearchObjectsFetchesArtifactObjectByRecordID(t *testing.T) {
 }
 
 func TestSearchObjectsFindsArtifactObjectsByObjectID(t *testing.T) {
+	stubSearchStoreScope(t, []int64{3}, nil)
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock: %v", err)
@@ -128,10 +133,11 @@ func TestSearchObjectsFindsArtifactObjectsByObjectID(t *testing.T) {
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
 	mock.ExpectQuery("FROM kb.artifact_objects").
-		WithArgs("obj_master", 200, 0).
+		WithArgs("obj_master", 200, 0, sqlmock.AnyArg()).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "artifact_type", "artifact_id", "object_name", "object_name_en", "object_id", "reconcile_status"}).
 			AddRow(int64(42), "metric", "M1", "Pressure", "Pressure", "obj_master", "matched"))
 
+	mock.ExpectQuery(`SELECT DISTINCT .*knowledge_store_id`).WillReturnRows(sqlmock.NewRows([]string{"id", "knowledge_store_id"}).AddRow(1, 3).AddRow(42, 3))
 	c, rec := newSearchPostContext(`{"table":"artifact_objects","object_id":"obj_master","page_size":200}`)
 	if err := SearchObjects(c); err != nil {
 		t.Fatalf("SearchObjects: %v", err)

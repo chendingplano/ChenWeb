@@ -19,9 +19,13 @@ func findSimilarMatches(ctx context.Context, db *sql.DB, artifactType, artifactI
 	if maxMatches <= 0 {
 		maxMatches = searchengine.ConnectMaxLinks()
 	}
+	stores, err := resolveReviewSearchStores(ctx, db, recordID)
+	if err != nil {
+		return nil, err
+	}
 	response, err := searchengine.Search(ctx, db, searchengine.LoadConfig(), searchengine.Request{
 		Query:    searchengine.Query{Ref: &searchengine.ArtifactRef{Type: artifactType, ID: artifactID}},
-		Filters:  searchengine.Filters{ArtifactTypes: []string{artifactType}, ExcludeRecordIDs: []int64{recordID}},
+		Filters:  searchengine.Filters{KnowledgeStoreIDs: stores, ArtifactTypes: []string{artifactType}, ExcludeRecordIDs: []int64{recordID}},
 		Criteria: searchengine.Criteria{MinCosine: searchengine.ConnectMinCosine()},
 		Options:  searchengine.Options{Limit: maxMatches},
 	})

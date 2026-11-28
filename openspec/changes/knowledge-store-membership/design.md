@@ -16,12 +16,8 @@ duplicate and skips it. One search index serves every store; devdoc
 
 **Non-Goals:**
 - Store management access and plan limits (separate topic). Only the interim access-role check.
-- Agent search across several stores in one call; the tool keeps one store per call.
-- Scoping reviewers' and clustering steps' own similarity searches to stores (open decision; they
-  call the engine directly and keep searching every store).
+- Scoping clustering steps’ own similarity searches to stores.
 - Index groups, half-size or 1-bit vectors, index-size monitoring.
-- Object search (`/kb/objects/search`). Objects are merged across documents, so "which store is an
-  object in" needs its own rule (for example: any of its source documents); it stays unscoped.
 - Deleting existing duplicate records; they stay, and their originals gain the memberships.
 
 ## Decisions
@@ -50,7 +46,7 @@ second archive may hold different files; `doc-service` applies the same MD5 join
 **Store lists in requests.** Upload and claim take `knowledge_store_ids` (ordered; first is home).
 Search takes `knowledge_store_ids` and `subjects`. One resolver in `kbhandler` turns them into store
 IDs and applies the rules in the `knowledge-store-search-scope` spec; all search handlers call it,
-and so does the agent search with its single store.
+and the agent search accepts a union of store IDs or names and subjects, bounded by its run capability and current grants.
 
 **Access check.** `pageconfighandler.RoleAllowed(store.access_role, user.Roles,
 appconfig.GetAccessRoles(nil))`, the same call document groups make, plus `status = 'active'`. No
@@ -79,8 +75,7 @@ Otherwise it runs the existing iterative index scan and logs a warning when it r
 candidates than asked.
 
 **Transition rule.** Only the HTTP search handlers apply it: a request without stores or subjects
-searches the default store and logs `knowledge store transition` with route and referer. Internal
-engine callers are untouched, so reviewers keep their current behavior.
+searches the default store and logs `knowledge store transition` with route and referer. Reviewers separately resolve the reviewed document’s memberships, or the top-level `knowledge_stores` names in `doc-review.local.toml`. Grouping steps retain their current behavior.
 
 **Web.** A `ChipPicker` component (chips with remove buttons, an add pull-down, optional "home"
 mark on the first chip, minimum count) generalizes the page-config role editor's pattern and serves
@@ -120,7 +115,15 @@ chip picker plus a subject field; results show their stores.
 3. Rollback: goose down; memberships added after deployment are lost (documents keep their home
    store).
 
-## Open Questions
+## Decisions approved on 2026-11-28
 
-- Reviewers' similarity searches: scope to the reviewed document's stores after a before/after
-  comparison (devdoc open decision).
+- At startup, documents with no home store receive the configured default home store; the membership trigger adds their membership. Log the affected count. An absent, ambiguous or inactive default fails the backfill without assigning documents elsewhere.
+- Reviewer cross-document searches use the document memberships by default. Top-level `knowledge_stores = ["Research", "Manuals"]` in `doc-review.local.toml` overrides the scope by exact store name. Empty means default. Unknown, ambiguous or inactive configured stores fail the review. Similarity searches, name/category siblings, object-anchored peers and compliance retrieval all apply scope before bounded retrieval. Grouping steps are unchanged. Reviewer source-context and document-metadata tools enforce the same scope on cross-document reads. Existing stored reports are not regenerated.
+- An object belongs to every store holding at least one `kb.artifact_objects.source_record_id` linked to its object ID. Object search uses the shared store/subject access resolver, filters before pagination, and returns the matched searched stores. Mention rows use their own source document. Global statistics, connectivity and graph-detail APIs retain their existing contracts.
+- Agent `search_knowledge` accepts `knowledge_store_ids` (string IDs or exact names) and `subjects` arrays, optionally alongside legacy `knowledge_store_id`. Resolve the union once and rank once. Explicit forbidden stores fail; subjects skip stores outside the run capability or current grants. Returned evidence retains one authorized store ID for subsequent citation and read calls. Other knowledge tools retain one store per call. The granted-store prompt lists each store subject.
+
+## Verification and integration limits
+
+The 16 storeless documents in the running development database were assigned its configured default store on 2026-11-28 using its existing schema; zero remain. The startup backfill provides the same behavior after deployment. No main-database schema migration or server restart was performed.
+
+The isolated workspace is rebased onto the latest committed provider work. Main still contains unrelated uncommitted Import Inputs edits; merge those with `knowledgeStoreId` naming before switching workspaces. Browser checks, catalogue registration and release items remain integration tasks.

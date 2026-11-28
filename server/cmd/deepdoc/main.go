@@ -230,6 +230,12 @@ func main() {
 		logger.Info("filled knowledge store access roles", "stores", filled)
 	}
 
+	if filled, err := kbhandler.BackfillStorelessInputs(context.Background(), project_db, config.GetDefaultKnowledgeStoreName()); err != nil {
+		logger.Error("backfill document home stores failed", "error", err)
+	} else if filled > 0 {
+		logger.Info("assigned default home store to documents", "documents", filled)
+	}
+
 	// On the deploy machine, record the release this build is (openspec release-versioning).
 	if wd, wdErr := os.Getwd(); wdErr == nil {
 		dir := config.GetConfigDir()

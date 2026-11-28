@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import { browser } from '$app/environment';
 	import { onMount } from 'svelte';
@@ -153,7 +154,7 @@
 		loadingList = true;
 		searchError = '';
 		try {
-			const resp = await searchObjects({ table, page: p, page_size: PAGE_SIZE });
+			const resp = await searchObjects({ knowledge_store_ids: knowledgeStoreState.activeStoreId ? [knowledgeStoreState.activeStoreId] : [], table, page: p, page_size: PAGE_SIZE });
 			rows = resp.rows;
 			page = p;
 			hasMore = resp.rows.length === PAGE_SIZE;
@@ -183,7 +184,7 @@
 		searchError = '';
 		try {
 			const recordId = recordIdInput.trim() ? Number(recordIdInput.trim()) : undefined;
-			const resp = await searchObjects({
+			const resp = await searchObjects({ knowledge_store_ids: knowledgeStoreState.activeStoreId ? [knowledgeStoreState.activeStoreId] : [],
 				table,
 				query: searchQuery.trim() || undefined,
 				record_id: recordId && recordId > 0 ? recordId : undefined,

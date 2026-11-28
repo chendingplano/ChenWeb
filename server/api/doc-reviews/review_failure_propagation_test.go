@@ -75,6 +75,7 @@ func TestReviewSearchMissingIndexIsAnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	mock.ExpectQuery(`FROM kb.knowledge_stores`).WithArgs(int64(19)).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(3))
 	mock.ExpectQuery("SELECT COALESCE\\(search_document").WithArgs("provision", "19_p_1").WillReturnRows(sqlmock.NewRows([]string{"search_document", "keywords", "embedding"}))
 	hits, err := findSimilarMatches(context.Background(), db, "provision", "19_p_1", 19, 10)
 	if !errors.Is(err, searchengine.ErrReferenceNotIndexed) || len(hits) != 0 {

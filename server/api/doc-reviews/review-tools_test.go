@@ -151,7 +151,7 @@ func TestGetDocumentMetadataToolReturnsCompactMetadata(t *testing.T) {
 			[]byte(`{"doc_no":"GB/T 50316-2000","publish_date":"2000-01-01","implementation_date":"2000-07-01","language":"zh-cn","metadata":{"jurisdiction":"CN"}}`),
 		))
 
-	res, err := tool.Execute(context.Background(), 1, map[string]any{"record_id": float64(2002)})
+	res, err := tool.Execute(context.Background(), 2002, map[string]any{"record_id": float64(2002)})
 	if err != nil {
 		t.Fatalf("Execute: %v", err)
 	}

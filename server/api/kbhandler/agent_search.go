@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/lib/pq"
 	"strconv"
 	"strings"
 
@@ -34,14 +35,19 @@ type AgentKnowledgeSearchResult struct {
 // fallback as ChenWeb's normal artifact search, while applying agent scope in
 // every candidate query before ranking.
 func SearchAgentKnowledge(ctx context.Context, db *sql.DB, query, storeID, documentGroup, documentID, artifactType string, limit int) ([]AgentKnowledgeSearchResult, error) {
-	if db == nil || strings.TrimSpace(query) == "" || strings.TrimSpace(storeID) == "" || limit < 1 || limit > 20 {
-		return nil, fmt.Errorf("invalid bounded agent search")
-	}
 	storeIDNum, err := strconv.ParseInt(strings.TrimSpace(storeID), 10, 64)
 	if err != nil || storeIDNum <= 0 {
 		return nil, fmt.Errorf("invalid knowledge store id")
 	}
-	filters := artifactSearchFilters{KnowledgeStoreIDs: []int64{storeIDNum}, DocumentGroup: strings.TrimSpace(documentGroup)}
+	return SearchAgentKnowledgeStores(ctx, db, query, []int64{storeIDNum}, documentGroup, documentID, artifactType, limit)
+}
+
+// SearchAgentKnowledgeStores applies the union of authorized stores before ranking once.
+func SearchAgentKnowledgeStores(ctx context.Context, db *sql.DB, query string, storeIDs []int64, documentGroup, documentID, artifactType string, limit int) ([]AgentKnowledgeSearchResult, error) {
+	if db == nil || strings.TrimSpace(query) == "" || len(storeIDs) == 0 || limit < 1 || limit > 20 {
+		return nil, fmt.Errorf("invalid bounded agent search")
+	}
+	filters := artifactSearchFilters{KnowledgeStoreIDs: storeIDs, DocumentGroup: strings.TrimSpace(documentGroup)}
 	if strings.TrimSpace(documentID) != "" {
 		id, err := strconv.ParseInt(strings.TrimSpace(documentID), 10, 64)
 		if err != nil || id <= 0 {
@@ -71,8 +77,8 @@ JOIN kb.inputs i ON i.id=sa.input_record_id
 JOIN kb.knowledge_store_inputs m ON m.input_id=i.id
 JOIN kb.knowledge_stores ks ON ks.id=m.knowledge_store_id
 WHERE sa.artifact_type=$1 AND sa.artifact_id=$2 AND i.id=$3
-  AND ks.status='active' AND ks.id::text=$4 AND ($5='' OR i.type=$5)`,
-			hit.ArtifactType, hit.ArtifactID, hit.InputRecordID, strconv.FormatInt(storeIDNum, 10), filters.DocumentGroup).
+  AND ks.status='active' AND ks.id=ANY($4) AND ($5='' OR i.type=$5) ORDER BY ks.id LIMIT 1`,
+			hit.ArtifactType, hit.ArtifactID, hit.InputRecordID, pq.Array(storeIDs), filters.DocumentGroup).
 			Scan(&item.KnowledgeStoreID, &item.DocumentGroup, &item.SourceTitle, &item.SourceVersion, &item.SourceFingerprint, &item.ValidationStatus)
 		if err != nil {
 			return nil, err

@@ -4,43 +4,50 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/labstack/echo/v4"
+	"github.com/lib/pq"
 )
 
 const objectSearchDefaultPageSize = 50
 const objectSearchMaxPageSize = 200
 
 type objectSearchRequest struct {
-	Table    string `json:"table"`
-	Query    string `json:"query"`
-	ObjectID string `json:"object_id"`
-	RecordID int64  `json:"record_id"`
-	Page     int    `json:"page"`
-	PageSize int    `json:"page_size"`
+	StoreIDs          []int64  `json:"-"`
+	KnowledgeStoreIDs []int64  `json:"knowledge_store_ids"`
+	Subjects          []string `json:"subjects"`
+	Table             string   `json:"table"`
+	Query             string   `json:"query"`
+	ObjectID          string   `json:"object_id"`
+	RecordID          int64    `json:"record_id"`
+	Page              int      `json:"page"`
+	PageSize          int      `json:"page_size"`
 }
 
 type objectNodeSummaryDTO struct {
-	ID              int64  `json:"id"`
-	ObjectID        string `json:"object_id"`
-	CanonicalName   string `json:"canonical_name"`
-	CanonicalNameEn string `json:"canonical_name_en"`
-	ObjectType      string `json:"object_type"`
-	ReconcileStatus string `json:"reconcile_status"`
+	ID                int64   `json:"id"`
+	ObjectID          string  `json:"object_id"`
+	CanonicalName     string  `json:"canonical_name"`
+	CanonicalNameEn   string  `json:"canonical_name_en"`
+	ObjectType        string  `json:"object_type"`
+	ReconcileStatus   string  `json:"reconcile_status"`
+	KnowledgeStoreIDs []int64 `json:"knowledge_store_ids"`
 }
 
 type artifactObjectSummaryRowDTO struct {
-	ID              int64  `json:"id"`
-	ArtifactType    string `json:"artifact_type"`
-	ArtifactID      string `json:"artifact_id"`
-	ObjectName      string `json:"object_name"`
-	ObjectNameEn    string `json:"object_name_en"`
-	ObjectID        string `json:"object_id"`
-	ReconcileStatus string `json:"reconcile_status"`
+	ID                int64   `json:"id"`
+	ArtifactType      string  `json:"artifact_type"`
+	ArtifactID        string  `json:"artifact_id"`
+	ObjectName        string  `json:"object_name"`
+	ObjectNameEn      string  `json:"object_name_en"`
+	ObjectID          string  `json:"object_id"`
+	ReconcileStatus   string  `json:"reconcile_status"`
+	KnowledgeStoreIDs []int64 `json:"knowledge_store_ids"`
 }
 
 // normalizeSearchTable validates the requested table, defaulting to
@@ -83,6 +90,16 @@ func searchObjectNodes(ctx context.Context, db *sql.DB, req objectSearchRequest,
 		query = base + ` ORDER BY id LIMIT $1 OFFSET $2`
 		args = []any{pageSize, offset}
 	}
+	if len(req.StoreIDs) == 0 {
+		return nil, fmt.Errorf("object search requires knowledge stores")
+	}
+	clause := fmt.Sprintf(`EXISTS (SELECT 1 FROM kb.artifact_objects source_object JOIN kb.knowledge_store_inputs source_member ON source_member.input_id = source_object.source_record_id WHERE source_object.object_id = kb.object_nodes.object_id AND source_member.knowledge_store_id = ANY($%d))`, len(args)+1)
+	if strings.Contains(query, " WHERE ") {
+		query = strings.Replace(query, " WHERE ", " WHERE "+clause+" AND ", 1)
+	} else {
+		query = strings.Replace(query, " ORDER BY ", " WHERE "+clause+" ORDER BY ", 1)
+	}
+	args = append(args, pq.Array(req.StoreIDs))
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -119,6 +136,16 @@ func searchArtifactObjects(ctx context.Context, db *sql.DB, req objectSearchRequ
 		query = base + ` ORDER BY id LIMIT $1 OFFSET $2`
 		args = []any{pageSize, offset}
 	}
+	if len(req.StoreIDs) == 0 {
+		return nil, fmt.Errorf("object search requires knowledge stores")
+	}
+	clause := fmt.Sprintf(`EXISTS (SELECT 1 FROM kb.knowledge_store_inputs source_member WHERE source_member.input_id = kb.artifact_objects.source_record_id AND source_member.knowledge_store_id = ANY($%d))`, len(args)+1)
+	if strings.Contains(query, " WHERE ") {
+		query = strings.Replace(query, " WHERE ", " WHERE "+clause+" AND ", 1)
+	} else {
+		query = strings.Replace(query, " ORDER BY ", " WHERE "+clause+" ORDER BY ", 1)
+	}
+	args = append(args, pq.Array(req.StoreIDs))
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -165,12 +192,33 @@ func SearchObjects(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "db not initialized (CWB_KB_OSR_010)"})
 	}
 	ctx := c.Request().Context()
+	var scopeErr error
+	// Resolve both POST body selectors and the shared query-string selectors.
+	if len(req.KnowledgeStoreIDs) > 0 || len(req.Subjects) > 0 {
+		req.StoreIDs, scopeErr = resolveSearchStores(ctx, db, rc.IsAuthenticated(), req.KnowledgeStoreIDs, parseSubjectList(req.Subjects), nil)
+	} else {
+		req.StoreIDs, scopeErr = searchStoreScope(c, rc.IsAuthenticated(), logger)
+	}
+	if scopeErr != nil {
+		return storeScopeErrorResponse(c, logger, scopeErr, "CWB_KB_OSR_013")
+	}
 
 	if table == "artifact_objects" {
 		rows, err := searchArtifactObjects(ctx, db, req, pageSize, offset)
 		if err != nil {
 			logger.Error("search artifact objects failed", "err", err)
 			return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to search artifact objects (CWB_KB_OSR_011)"})
+		}
+		objectIDs := make([]int64, 0, len(rows))
+		for _, row := range rows {
+			objectIDs = append(objectIDs, row.ID)
+		}
+		stores, err := objectResultStores(ctx, db, table, objectIDs, req.StoreIDs)
+		if err != nil {
+			return storeScopeErrorResponse(c, logger, err, "CWB_KB_OSR_014")
+		}
+		for i := range rows {
+			rows[i].KnowledgeStoreIDs = stores[rows[i].ID]
 		}
 		return c.JSON(http.StatusOK, map[string]any{"status": true, "table": table, "rows": rows})
 	}
@@ -180,5 +228,40 @@ func SearchObjects(c echo.Context) error {
 		logger.Error("search object nodes failed", "err", err)
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to search object nodes (CWB_KB_OSR_012)"})
 	}
+	objectIDs := make([]int64, 0, len(rows))
+	for _, row := range rows {
+		objectIDs = append(objectIDs, row.ID)
+	}
+	stores, err := objectResultStores(ctx, db, table, objectIDs, req.StoreIDs)
+	if err != nil {
+		return storeScopeErrorResponse(c, logger, err, "CWB_KB_OSR_014")
+	}
+	for i := range rows {
+		rows[i].KnowledgeStoreIDs = stores[rows[i].ID]
+	}
 	return c.JSON(http.StatusOK, map[string]any{"status": true, "table": table, "rows": rows})
+}
+
+func objectResultStores(ctx context.Context, db *sql.DB, table string, ids, storeIDs []int64) (map[int64][]int64, error) {
+	out := map[int64][]int64{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	query := `SELECT DISTINCT n.id, m.knowledge_store_id FROM kb.object_nodes n JOIN kb.artifact_objects ao ON ao.object_id=n.object_id JOIN kb.knowledge_store_inputs m ON m.input_id=ao.source_record_id WHERE n.id=ANY($1) AND m.knowledge_store_id=ANY($2) ORDER BY n.id,m.knowledge_store_id`
+	if table == "artifact_objects" {
+		query = `SELECT DISTINCT ao.id, m.knowledge_store_id FROM kb.artifact_objects ao JOIN kb.knowledge_store_inputs m ON m.input_id=ao.source_record_id WHERE ao.id=ANY($1) AND m.knowledge_store_id=ANY($2) ORDER BY ao.id,m.knowledge_store_id`
+	}
+	rows, err := db.QueryContext(ctx, query, pq.Array(ids), pq.Array(storeIDs))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, store int64
+		if err := rows.Scan(&id, &store); err != nil {
+			return nil, err
+		}
+		out[id] = append(out[id], store)
+	}
+	return out, rows.Err()
 }

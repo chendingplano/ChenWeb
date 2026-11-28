@@ -1,4 +1,5 @@
 <script lang="ts">
+ import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { onMount } from 'svelte';
@@ -435,7 +436,7 @@
 		findLoading = true;
 		findError = '';
 		try {
-			const res = await findArtifactObjectsByObjectNode(node.object_id);
+			const res = await findArtifactObjectsByObjectNode(node.object_id, knowledgeStoreState.activeStoreId);
 			findContext = {
 				sourceObjectID: node.object_id,
 				sourceLabel: node.canonical_name || node.object_id,

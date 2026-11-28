@@ -1129,7 +1129,9 @@
 			{:else if activeSection === 'kb-inventory-items'}
 				<InventoryItemsView {darkMode} onFocusModeChange={handleExtractionFocusMode} />
 			{:else if activeSection === 'kb-object-manager'}
-				<ObjectManagerView {darkMode} />
+				{#key knowledgeStoreState.activeStoreId}
+					<ObjectManagerView {darkMode} />
+				{/key}
 			{:else if activeSection === 'kb-semantic-projections'}
 				<SemanticProjectionsView {darkMode} onFocusModeChange={handleExtractionFocusMode} />
 			{:else if isUnderConstructionKnowledgeSection(activeSection)}

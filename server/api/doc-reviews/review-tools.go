@@ -536,7 +536,7 @@ func (t toolDB) getArtifactContextTool() ReviewTool {
 			`"record_id":{"type":"integer","description":"the artifact's source_record_id"},` +
 			`"artifact_id":{"type":"string","description":"the artifact id (metric_id, prov_id, inventory_item_id, or entity_id)"}},` +
 			`"required":["record_id","artifact_id"]}`),
-		Execute: func(ctx context.Context, _ int64, args map[string]any) (any, error) {
+		Execute: func(ctx context.Context, recordID int64, args map[string]any) (any, error) {
 			targetRecord := int64(intArg(args, "record_id"))
 			artifactID := argString(args, "artifact_id")
 			if targetRecord <= 0 {
@@ -544,6 +544,9 @@ func (t toolDB) getArtifactContextTool() ReviewTool {
 			}
 			if artifactID == "" {
 				return nil, fmt.Errorf("get_artifact_context: artifact_id is required")
+			}
+			if err := checkReviewRecordScope(ctx, t.db, recordID, targetRecord); err != nil {
+				return nil, err
 			}
 			spans, artifactType, err := t.lookupArtifactSpans(ctx, targetRecord, artifactID)
 			if err != nil {
@@ -598,10 +601,13 @@ func (t toolDB) getDocumentMetadataTool() ReviewTool {
 		Parameters: json.RawMessage(`{"type":"object","properties":{` +
 			`"record_id":{"type":"integer","description":"the kb.inputs record id"}},` +
 			`"required":["record_id"]}`),
-		Execute: func(ctx context.Context, _ int64, args map[string]any) (any, error) {
+		Execute: func(ctx context.Context, recordID int64, args map[string]any) (any, error) {
 			targetRecord := int64(intArg(args, "record_id"))
 			if targetRecord <= 0 {
 				return nil, fmt.Errorf("get_document_metadata: record_id is required")
+			}
+			if err := checkReviewRecordScope(ctx, t.db, recordID, targetRecord); err != nil {
+				return nil, err
 			}
 			const q = `
 SELECT id, COALESCE(title, ''), COALESCE(doc_no, ''), COALESCE(staging_filename, ''),

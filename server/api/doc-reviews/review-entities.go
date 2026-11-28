@@ -428,7 +428,11 @@ WHERE e.entity_id = ANY($1)`
 const entityNameSiblingLimit = 500
 
 func (r *entitiesReviewer) loadNameSiblings(ctx context.Context, recordID int64, names []string) ([]resolvedEntity, error) {
-	const q = `
+	scope, stores, err := reviewPeerScope(ctx, r.db, recordID, "e.input_record_id", 4)
+	if err != nil {
+		return nil, err
+	}
+	q := `
 SELECT COALESCE(e.entity_id, ''), COALESCE(e.entity, ''), COALESCE(e.entity_en, ''),
        COALESCE(e.entity_type, ''), COALESCE(e.entity_type_en, ''),
        COALESCE(e.aliases, '[]'::jsonb), COALESCE(e.aliases_en, '[]'::jsonb),
@@ -438,9 +442,10 @@ FROM kb.entities e
 LEFT JOIN kb.inputs i ON i.id = e.input_record_id
 WHERE e.input_record_id <> $1
   AND (lower(e.entity) = ANY($2) OR lower(e.entity_en) = ANY($2))
+` + scope + `
 ORDER BY e.id
 LIMIT $3`
-	rows, err := r.db.QueryContext(ctx, q, recordID, pq.Array(names), entityNameSiblingLimit)
+	rows, err := r.db.QueryContext(ctx, q, recordID, pq.Array(names), entityNameSiblingLimit, pq.Array(stores))
 	if err != nil {
 		return nil, err
 	}

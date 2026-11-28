@@ -271,3 +271,23 @@ func BackfillStoreAccessRoles(ctx context.Context, db *sql.DB, roles []string) (
 	}
 	return res.RowsAffected()
 }
+
+// BackfillStorelessInputs assigns the configured default home store to legacy documents.
+// The home-membership trigger adds membership atomically with each update.
+func BackfillStorelessInputs(ctx context.Context, db *sql.DB, defaultName string) (int64, error) {
+	if db == nil {
+		return 0, fmt.Errorf("db not initialized")
+	}
+	store, err := resolveDefaultKnowledgeStore(db, defaultName)
+	if err != nil {
+		return 0, err
+	}
+	if derefString(store.Status) != "active" {
+		return 0, fmt.Errorf("default knowledge store is not active")
+	}
+	result, err := db.ExecContext(ctx, `UPDATE kb.inputs SET home_knowledge_store_id = $1 WHERE home_knowledge_store_id IS NULL`, store.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}

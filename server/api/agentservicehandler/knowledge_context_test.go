@@ -77,3 +77,15 @@ func TestBuildKnowledgeContextFailsClosedWithoutTemplate(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestKnowledgeContextIncludesSubject(t *testing.T) {
+	tmpl, err := loadKnowledgeContextTemplate("../../../prompts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &ProfileRegistry{knowledgeContext: tmpl}
+	out, err := r.BuildKnowledgeContext([]GrantedKnowledgeStore{{ID: "7", Name: "Research", Subject: "Food safety"}}, "7")
+	if err != nil || !strings.Contains(out.PromptContext, "subject: Food safety") || out.Stores[0].Subject != "Food safety" {
+		t.Fatalf("context=%+v err=%v", out, err)
+	}
+}

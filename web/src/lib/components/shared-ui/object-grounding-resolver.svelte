@@ -1,4 +1,5 @@
 <script lang="ts">
+ import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
 	import { untrack } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import { movableDialog } from './movable-dialog';
@@ -62,9 +63,13 @@
 			let result: GroundingSearchResult;
 			if (searchHost) result = await searchHost(query.trim(), selected);
 			else {
-				const plain = await searchObjects({ table: 'object_nodes', query: query.trim(), page: 1, page_size: 50 });
+				const plain = await searchObjects({ knowledge_store_ids: knowledgeStoreState.activeStoreId ? [knowledgeStoreState.activeStoreId] : [], table: 'object_nodes', query: query.trim(), page: 1, page_size: 50 });
 				if (!plain.status) throw new Error();
-				result = { rows: plain.rows as GroundingCandidate[] };
+				result = { rows: plain.rows.filter((row) => 'canonical_name' in row).map((row) => ({
+     object_id: row.object_id, canonical_name: row.canonical_name,
+     canonical_name_en: row.canonical_name_en, object_type: row.object_type,
+     reconcile_status: row.reconcile_status
+    })) };
 			}
 			if (version === searchVersion) { candidates = result.rows; semanticUsed = result.semantic; semanticMissing = result.semantic_missing ?? []; }
 		} catch {

@@ -21,8 +21,9 @@ var ErrKnowledgeContextUnavailable = errors.New("knowledge context prompt is una
 // GrantedKnowledgeStore is a knowledge store the user holds an active grant
 // for, within the stores the profile allows.
 type GrantedKnowledgeStore struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Subject string `json:"subject"`
 
 	// AccessRole is the store's access-role list; nil when never set. A run offers the store
 	// only when the user's roles also allow it (openspec knowledge-store-membership).
@@ -83,7 +84,7 @@ func (r *ProfileRegistry) BuildKnowledgeContext(stores []GrantedKnowledgeStore, 
 	}
 	safe := make([]GrantedKnowledgeStore, 0, len(stores))
 	for _, store := range stores {
-		safe = append(safe, GrantedKnowledgeStore{ID: store.ID, Name: promptSafeStoreName(store.Name)})
+		safe = append(safe, GrantedKnowledgeStore{ID: store.ID, Name: promptSafeStoreName(store.Name), Subject: promptSafeStoreName(store.Subject)})
 	}
 	var out bytes.Buffer
 	data := struct {

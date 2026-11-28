@@ -122,6 +122,8 @@ func pickLocale(locale, en, zhCN string) string {
 
 // DocReviewConfig is the parsed doc-review.local.toml.
 type DocReviewConfig struct {
+	KnowledgeStores []string `toml:"knowledge_stores"` // Names; unset uses the reviewed document memberships.
+
 	MaxFindings []int                          `toml:"max_findings"`
 	MaxAnalyses []int                          `toml:"max_analyses"`
 	Packages    map[string]ReviewPackageConfig `toml:"packages"`

@@ -70,5 +70,5 @@ requirements do not change)
   `pageconfighandler.RoleAllowed` (uncatalogued, already shared with document groups; registered
   by this change). Content-hash detection reuses the MD5 that uploads already compute.
 - **IDs:** no new IDs; the membership table's key is the pair of existing IDs.
-- **Not in this change:** agent search across several stores in one call, scoping reviewers' own
-  similarity searches to stores (open decision), index-size monitoring, index groups.
+- **Not in this change:** scoping grouping steps, global object statistics and graph APIs, index-size monitoring, index groups.
+- **2026-11-28 continuation:** default home store backfill, reviewer scope with a configuration override, source-document membership for object search, and agent search across store names/IDs and subjects.

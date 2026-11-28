@@ -46,3 +46,12 @@
 - [ ] 6.3 Update the Artifact Search module row and doc; register `ChipPicker` and the role check with `create-reusable-module`; run the catalogue check (after the merge: catalogue rows point at files under `ChenWeb/`)
 - [x] 6.4 Update devdoc `2026112701-devdoc-knowledge-stores` to describe built behavior
 - [ ] 6.5 Record a release item (`new feature`) (after the merge, so the notes do not list unmerged work)
+
+## 7. Approved continuation (2026-11-28)
+
+- [x] 7.1 Assign the 16 storeless development documents to the default store; add startup backfill and focused tests
+- [x] 7.2 Scope reviewer similarity, deterministic sibling/object retrieval and compliance searches; add top-level `knowledge_stores` override and tests
+- [x] 7.3 Scope object search by source-document memberships, before pagination; return searched store memberships; live two-store object test
+- [x] 7.4 Agent multi-store/name/subject union, current grant checks during expansion, subject context, Pi gateway schema and tests
+- [x] 7.5 Rebase onto committed provider work; update specs and devdoc
+- [ ] 7.6 Integrate main's uncommitted Import Inputs edits, coordinate schema migration/server restart, browser checks, catalogue and release items

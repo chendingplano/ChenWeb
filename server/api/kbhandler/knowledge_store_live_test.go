@@ -282,3 +282,41 @@ LIMIT 1`).Scan(&store, &word)
 }
 
 func pqInt64s(ids ...int64) any { return pq.Array(ids) }
+
+func TestKnowledgeStoreLiveObjectSourceMembership(t *testing.T) {
+	db := openKnowledgeStoreLiveDB(t)
+	stubStoreUser(t, "live-test-user", "admin")
+	stamp := strconv.FormatInt(time.Now().UnixNano(), 10)
+	a := liveCreateStore(t, db, `{"name":"object A `+stamp+`","access_role":["admin"]}`)
+	b := liveCreateStore(t, db, `{"name":"object B `+stamp+`","access_role":["admin"]}`)
+	objectID := "live_object_" + stamp
+	var nodeID int64
+	if err := db.QueryRow(`INSERT INTO kb.object_nodes(object_id,canonical_name) VALUES($1,'Shared pump') RETURNING id`, objectID).Scan(&nodeID); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _, _ = db.Exec(`DELETE FROM kb.object_nodes WHERE id=$1`, nodeID) })
+	for _, store := range []int64{a.ID, b.ID} {
+		uploaded := liveUpload(t, map[string]string{"knowledge_store_ids": strconv.FormatInt(store, 10)}, "object-"+stamp+".pdf", fmt.Sprintf("object source %s %d", stamp, store), http.StatusOK)
+		if len(uploaded.IDs) != 1 {
+			t.Fatalf("upload=%+v", uploaded)
+		}
+		docID := uploaded.IDs[0]
+		if _, err := db.Exec(`INSERT INTO kb.artifact_objects(input_record_id,source_record_id,artifact_type,artifact_id,object_id,object_name) VALUES($1,$1,'metric',$2,$3,'Shared pump')`, docID, fmt.Sprintf("%v_live", docID), objectID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, stores := range [][]int64{{a.ID}, {b.ID}, {a.ID, b.ID}} {
+		rows, err := searchObjectNodes(t.Context(), db, objectSearchRequest{RecordID: nodeID, StoreIDs: stores}, 50, 0)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("stores=%v rows=%v err=%v", stores, rows, err)
+		}
+		memberships, err := objectResultStores(t.Context(), db, "object_nodes", []int64{nodeID}, stores)
+		if err != nil || len(memberships[nodeID]) != len(stores) {
+			t.Fatalf("memberships=%v err=%v", memberships, err)
+		}
+	}
+	rows, err := searchObjectNodes(t.Context(), db, objectSearchRequest{RecordID: nodeID, StoreIDs: []int64{-1}}, 50, 0)
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("unrelated store: rows=%v err=%v", rows, err)
+	}
+}

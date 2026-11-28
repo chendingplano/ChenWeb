@@ -509,7 +509,7 @@ func TestGetArtifactContextToolArgsAndUnknownID(t *testing.T) {
 	mock.ExpectQuery("SELECT 'metric'").
 		WithArgs(int64(2), "nope").
 		WillReturnRows(sqlmock.NewRows([]string{"artifact_type", "spans"}))
-	out, err := tool.Execute(context.Background(), 1, map[string]any{"record_id": float64(2), "artifact_id": "nope"})
+	out, err := tool.Execute(context.Background(), 2, map[string]any{"record_id": float64(2), "artifact_id": "nope"})
 	if err != nil {
 		t.Fatalf("unknown id: err = %v, want found=false result", err)
 	}

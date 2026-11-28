@@ -53,7 +53,11 @@ func loadObjectAnchoredPeerIDs(
 		return out, nil
 	}
 
-	comparableByObject, err := loadComparableObjectIDs(ctx, db, objectIDs)
+	stores, err := resolveReviewSearchStores(ctx, db, recordID)
+	if err != nil {
+		return nil, err
+	}
+	comparableByObject, err := loadComparableObjectIDs(ctx, db, objectIDs, stores)
 	if err != nil {
 		return nil, err
 	}
@@ -71,11 +75,37 @@ func loadObjectAnchoredPeerIDs(
 		return nil, err
 	}
 
+	// Object edges aggregate artifacts across documents; keep only peers in the review scope.
+	candidateIDs := []string{}
+	for _, ids := range peerIDsByObject {
+		candidateIDs = append(candidateIDs, ids...)
+	}
+	rows, err := db.QueryContext(ctx, `SELECT DISTINCT sa.artifact_id FROM kb.search_artifacts sa
+ WHERE sa.artifact_type = $1 AND sa.artifact_id = ANY($3) AND EXISTS (SELECT 1 FROM kb.knowledge_store_inputs m
+ WHERE m.input_id = sa.input_record_id AND m.knowledge_store_id = ANY($2))`, artifactType, pq.Array(stores), pq.Array(candidateIDs))
+	if err != nil {
+		return nil, err
+	}
+	allowed := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		allowed[id] = true
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return nil, err
+	}
+
 	for _, anchor := range anchors {
 		seen := make(map[string]struct{})
 		appendIDs := func(objectID string) {
 			for _, peerID := range peerIDsByObject[objectID] {
-				if peerID == "" {
+				if peerID == "" || !allowed[peerID] {
 					continue
 				}
 				if _, ok := seen[peerID]; ok {
@@ -141,7 +171,7 @@ WHERE source_record_id = $1
 	return anchors, sortedStringKeys(objectSet), nil
 }
 
-func loadComparableObjectIDs(ctx context.Context, db *sql.DB, objectIDs []string) (map[string][]string, error) {
+func loadComparableObjectIDs(ctx context.Context, db *sql.DB, objectIDs []string, storeIDs []int64) (map[string][]string, error) {
 	out := make(map[string][]string)
 	if len(objectIDs) == 0 {
 		return out, nil
@@ -186,10 +216,12 @@ WHERE reconcile_status <> 'rejected'
   AND object_type = $1
   AND object_id <> $2
   AND normalized_names ?| $3
+  AND EXISTS (SELECT 1 FROM kb.artifact_objects ao JOIN kb.knowledge_store_inputs m ON m.input_id=ao.source_record_id
+   WHERE ao.object_id=kb.object_nodes.object_id AND m.knowledge_store_id=ANY($5))
 ORDER BY object_id
 LIMIT $4`
 	for _, n := range nodes {
-		compRows, err := db.QueryContext(ctx, compQ, n.objType, n.objectID, pq.Array(n.names), objectAnchorComparableLimit)
+		compRows, err := db.QueryContext(ctx, compQ, n.objType, n.objectID, pq.Array(n.names), objectAnchorComparableLimit, pq.Array(storeIDs))
 		if err != nil {
 			return nil, fmt.Errorf("(MID_26070507) load comparable object ids: %w", err)
 		}
