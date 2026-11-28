@@ -120,3 +120,11 @@ The check temporarily admits a disabled candidate in its own process, lists mode
 On 2026-11-28, Codex 0.163.0 passed listing, read, shell-key-isolation and approved-write checks with DeepSeek and Qwen. The read/write turns took about 6/9 seconds for DeepSeek and 60/28 seconds for Qwen. The exact models, endpoints and check results are in the operator’s table. Kimi and Z.ai have no configured keys and are not offered. The global `switch-models` scripts and their manual were retired after these checks.
 
 Provider endpoint references: [DeepSeek Codex integration](https://api-docs.deepseek.com/quick_start/agent_integrations/codex/) and [Model Studio Responses API](https://help.aliyun.com/en/model-studio/compatibility-with-openai-responses-api). These define API compatibility; the live check establishes what passed on this installation.
+
+The provider administration check route runs the existing `live-check.ts` against
+a disposable copy of the candidate table in a synthetic workspace. It checks a
+disabled provider without rewriting the live table, suppresses subprocess output,
+and has a 180-second deadline. A pass is bound to the definition and active
+credential; pushed `lastCheck` fields cannot enable a provider. Key and definition
+edits invalidate the check. Previously working enabled tables remain available
+when loaded unchanged at startup.

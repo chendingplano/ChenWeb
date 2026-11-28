@@ -1,4 +1,5 @@
 import { TurnRelay } from "../common/turnrelay.ts";
+import { runProviderCheck } from "../common/provider-check.ts";
 import { homedir } from "node:os";
 import { KeyFile } from "../common/keyfile.ts";
 import { ProviderStore, ProviderUnavailableError } from "../common/providers.ts";
@@ -40,7 +41,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
 
     if (path === "/v1/providers" || path.startsWith("/v1/providers/")) {
       if (!options.providers) return json(404, { error: "providers are not configured on this gateway" });
-      return providerRoutes(request, path, options.providers);
+      return providerRoutes(request, path, { ...options.providers, check: (provider) => runProviderCheck("codex", provider, options.providers!.keys) });
     }
 
     if (request.method === "GET" && path === "/v1/skills") {

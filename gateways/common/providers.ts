@@ -6,7 +6,7 @@ export type Billing = "subscription" | "pay-as-you-go";
 export interface Plan { id: string; label: string; billing: Billing; baseUrl: string; priority?: number; env: Record<string, string>; models?: string[] }
 export interface Tiers { opus?: string; sonnet?: string; haiku?: string; subagent?: string }
 export interface ProviderModel { alias: string; displayName: string; modelId: string; description?: string; tiers?: Tiers; contextWindow?: number; reasoningLevels?: string[] }
-export interface Provider { id: string; name: string; enabled: boolean; api: "anthropic-messages" | "responses"; plans: Plan[]; models: ProviderModel[]; lastCheck?: Record<string, unknown> }
+export interface Provider { id: string; name: string; enabled: boolean; api: "anthropic-messages" | "responses" | "openai-responses" | "openai-completions"; plans: Plan[]; models: ProviderModel[]; lastCheck?: Record<string, unknown> }
 export interface Table { providers: Provider[] }
 
 /** A rejected table; `entry` says which provider, plan or model is at fault. */
@@ -98,7 +98,7 @@ export function validateTable(input: unknown, api: Provider["api"] = "anthropic-
     seen.add(p.id);
     if (!text(p.name, 80)) throw new TableError(entry, "name is required");
     if (typeof p.enabled !== "boolean") throw new TableError(entry, "enabled must be true or false");
-    if (p.api !== undefined && p.api !== api) throw new TableError(entry, `This gateway speaks only the ${api} wire`);
+    if (p.api !== undefined && p.api !== api && !(api === "responses" && p.api === "openai-responses")) throw new TableError(entry, `This gateway speaks only the ${api} wire`);
     if (!Array.isArray(p.plans) || p.plans.length === 0) throw new TableError(entry, "at least one plan is required");
     if (!Array.isArray(p.models) || p.models.length === 0) throw new TableError(entry, "at least one model is required");
     const plans = p.plans.map((plan) => validatePlan(plan, entry));
@@ -130,6 +130,13 @@ export function activePlan(provider: Provider, keys: KeyFile): Plan | undefined 
   return planOrder(provider).find((plan) => keys.has(keyName(provider.id, plan.id)));
 }
 
+/** Bind a server check to the complete definition and active credential without persisting the credential. */
+export function providerCheckBinding(provider: Provider, keys: KeyFile): string {
+  const plan = activePlan(provider, keys);
+  const definition = JSON.stringify({ ...provider, enabled: undefined, lastCheck: undefined });
+  return new Bun.CryptoHasher("sha256").update(definition + "\n" + (plan ? plan.id + "\n" + keys.get(keyName(provider.id, plan.id)) : "")).digest("hex");
+}
+
 export interface Resolved { provider: Provider; plan: Plan; model: ProviderModel; key: string }
 
 /** The provider prefix of a model value, or undefined for an Anthropic model. */
@@ -144,6 +151,7 @@ export function resolveModel(table: Table | undefined, keys: KeyFile | undefined
   if (!prefix) return undefined;
   const provider = table?.providers.find((p) => p.id === prefix);
   if (!provider) throw new ProviderUnavailableError(prefix, `Unknown provider "${prefix}" in model ${value}.`);
+  if (provider.lastCheck?.binding && keys && provider.lastCheck.binding !== providerCheckBinding(provider, keys)) throw new ProviderUnavailableError(provider.id, `Provider ${provider.name} needs another live check after its active plan or key changed.`);
   if (!provider.enabled) throw new ProviderUnavailableError(provider.id, `Provider ${provider.name} is not enabled.`);
   const alias = value!.slice(prefix.length + 1);
   const model = provider.models.find((m) => m.alias === alias);

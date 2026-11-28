@@ -11,6 +11,7 @@
 //       CLAUDE_CODE_PROVIDER_KEYS_FILE), as set up through ChenWeb's admin
 //       page. Exit code 0 only when both steps passed.
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { KeyFile } from "../common/keyfile.ts";
@@ -56,7 +57,7 @@ if (providerId) {
   const result = lines.find((e) => e.type === "result");
   const answer = lines.filter((e) => e.type === "text").map((e) => e.text).join("");
   console.log(`  tool used: ${used}; result: ${result?.status}; answer ${answer.trim() ? "present" : "empty"}`);
-  if (!used || result?.status !== "completed" || !answer.trim()) { console.log("  FAIL"); ok = false; }
+  if (!used || result?.status !== "completed" || !answer.includes(readFileSync(join(cwd, "go.mod"), "utf8").split("\n")[0]!.replace(/^module\s+/, "").trim())) { console.log("  FAIL"); ok = false; }
   console.log(ok ? "PASS" : "FAIL");
   process.exit(ok ? 0 : 1);
 }

@@ -94,3 +94,26 @@ In ChenWeb, set `PI_HARNESS_GATEWAY_URL=http://127.0.0.1:4321` and the same `PI_
 
 - `bun test` and `bun run check` use a scripted stand-in for `pi --mode rpc` and fixture session files.
 - `PI_HARNESS_WORKSPACE=... bun run live-check.ts` runs four real turns: one reads a file, one recalls the first, one writes a file in the home folder, and one recalls again after the session is resumed in a new Pi process. Since Pi asks before nothing, the check loads a probe extension (`-e`, for the check only) that asks before that write; the check approves only it.
+
+## Provider administration
+
+The authenticated `/v1/providers` routes read Pi's `models.json` and `auth.json`
+from `PI_CODING_AGENT_DIR` (default `~/.pi/agent`). Existing profiles are shown
+read-only; their raw `apiKey`, headers and OAuth data are never returned. New
+page-managed providers have `chenweb-<provider>--<plan>` profile IDs and metadata
+under the top-level `chenweb` property. Only the highest-priority keyed plan of
+an enabled provider gets runtime models; disabled plans retain their definitions
+in that metadata. Unknown root/provider fields and unrelated credentials survive
+writes. Each atomic replacement retains a timestamped owner-only backup.
+
+Keys are written as Pi `api_key` credentials, never to ChenWeb. A passed check is
+bound to the definition and active credential; edits invalidate it. The check
+uses a temporary agent directory and synthetic file, enables only the read tool,
+disables extension and skill discovery, and ends after 120 seconds. The existing
+Pi model-runtime loads `models.json` when a new process starts, so changes apply
+to new sessions. Existing live sessions keep their process and configuration.
+The probe requires `prompts/prompt-provider-live-read-v1.md`.
+
+This adapter supports Anthropic Messages, OpenAI Responses and OpenAI Chat
+Completions profiles. Per-plan environment overrides are rejected because Pi's
+profile format has no equivalent field.

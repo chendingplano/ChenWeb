@@ -130,8 +130,8 @@ test("provider routes validate wire, retain good table, and expose only key stat
   const view = await (await s.call("GET", "/v1/providers")).text();
   expect(view).not.toContain("private-acme-key"); expect(view).not.toContain("new-subscription-key");
   expect(JSON.parse(view).providers[0].plans[1]).toMatchObject({ keySet: true, active: true });
-  await s.turn("acme:fast");
-  expect(s.processes.find((p) => p.provider === "acme")!.process!.env.PROVIDER_ACME_SUB_KEY).toBe("new-subscription-key");
+  expect(JSON.parse(view).providers[0].enabled).toBe(false);
+  expect((await s.turn("acme:fast")).status).toBe(422);
   await s.call("DELETE", "/v1/providers/acme/plans/sub/key");
 });
 

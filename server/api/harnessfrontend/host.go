@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -23,10 +24,11 @@ import (
 
 // Host is a protocol-v1 client for one harness gateway.
 type Host struct {
-	name    string
-	baseURL string
-	secret  string
-	client  *http.Client
+	name        string
+	baseURL     string
+	secret      string
+	client      *http.Client
+	adminClient *http.Client
 }
 
 func NewHost(name, rawURL, secret string, client *http.Client) *Host {
@@ -34,7 +36,9 @@ func NewHost(name, rawURL, secret string, client *http.Client) *Host {
 		// No overall timeout: a turn streams for as long as the harness works.
 		client = &http.Client{}
 	}
-	return &Host{name: name, baseURL: strings.TrimRight(strings.TrimSpace(rawURL), "/"), secret: secret, client: client}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = nil // Credentials must never reach an environment-configured HTTP proxy.
+	return &Host{name: name, baseURL: strings.TrimRight(strings.TrimSpace(rawURL), "/"), secret: secret, client: client, adminClient: &http.Client{Transport: transport}}
 }
 
 func (h *Host) Name() string { return h.name }
@@ -194,4 +198,17 @@ func (r *Registry) Names() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// ProviderAdmin forwards the provider contract. The path suffix is constructed
+// only from validated provider/plan IDs by the admin handler. Credentials are
+// never sent through model-usage capture or an HTTP proxy.
+func (h *Host) ProviderAdmin(ctx context.Context, method, suffix string, body any) (Response, error) {
+	u, err := url.Parse(h.baseURL)
+	if err != nil || (u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()) {
+		return Response{}, errors.New("provider administration requires a loopback gateway")
+	}
+	safe := *h
+	safe.client = h.adminClient
+	return safe.relay(ctx, method, "/v1/providers"+suffix, body)
 }

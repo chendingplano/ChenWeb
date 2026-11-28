@@ -1,3 +1,4 @@
+import { runProviderCheck } from "../common/provider-check.ts";
 import { providerRoutes } from "../common/provider-routes.ts";
 import { getSessionInfo, getSessionMessages, listSessions, query } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -106,7 +107,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
 
     if (path === "/v1/providers" || path.startsWith("/v1/providers/")) {
       if (!support) return json(404, { error: "providers are not configured on this gateway" });
-      return providerRoutes(request, path, support);
+      return providerRoutes(request, path, { ...support, check: (provider) => runProviderCheck("claude-code", provider, support.keys) });
     }
 
     if (request.method === "GET" && path === "/v1/sessions") {

@@ -310,8 +310,8 @@ describe("provider routes", () => {
   test("a table and keys can be set; keys are never returned", async () => {
     const providers = support([], {});
     const { call } = gateway(answer, { providers });
-    expect(await (await call("GET", "/v1/providers")).json()).toEqual({ providers: [], api: "anthropic-messages" });
-    expect((await call("PUT", "/v1/providers", { providers: [acme] })).status).toBe(200);
+    expect(await (await call("GET", "/v1/providers")).json()).toEqual({ providers: [], api: "anthropic-messages", checkAvailable: true });
+    expect((await call("PUT", "/v1/providers", { providers: [{ ...acme, enabled: false }] })).status).toBe(200);
     const put = await call("PUT", "/v1/providers/acme/plans/payg/key", { key: "super-secret-key" });
     expect(await put.json()).toMatchObject({ keySet: true });
     const view = JSON.stringify(await (await call("GET", "/v1/providers")).json());

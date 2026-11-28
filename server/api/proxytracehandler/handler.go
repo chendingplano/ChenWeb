@@ -3,7 +3,9 @@ package proxytracehandler
 import (
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -61,12 +63,31 @@ func IngestMitmExchange(c echo.Context) error {
 		})
 	}
 
+	if providerKeyExchange(req) {
+		return c.JSON(http.StatusAccepted, map[string]any{"status": true})
+	}
 	normalized := normalizeExchange(req)
 	recordProxyExchangeSpan(c.Request().Context(), normalized)
 	return c.JSON(http.StatusAccepted, map[string]any{"status": true})
 }
 
+var providerKeyPath = regexp.MustCompile(`^/(?:api/v1/harness-providers/[^/]+|v1/providers)/[^/]+/plans/[^/]+/key/?$`)
+
+func providerKeyExchange(in IngestRequest) bool {
+	path := strings.Split(in.Path, "?")[0]
+	if u, err := url.Parse(in.URL); err == nil && u.Path != "" {
+		path = u.Path
+	}
+	return providerKeyPath.MatchString(path)
+}
 func normalizeExchange(in IngestRequest) normalizedExchange {
+	if providerKeyExchange(in) {
+		in.RequestBody = ""
+		in.ResponseBody = ""
+		in.RequestHeaders = nil
+		in.ResponseHeaders = nil
+		in.Error = ""
+	}
 	out := normalizedExchange{IngestRequest: in}
 	out.Source = defaultString(strings.TrimSpace(out.Source), "mitmproxy")
 	out.Method = defaultString(strings.ToUpper(strings.TrimSpace(out.Method)), http.MethodPost)

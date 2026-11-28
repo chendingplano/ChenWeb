@@ -94,3 +94,11 @@ In ChenWeb, set `CLAUDE_CODE_GATEWAY_URL=http://127.0.0.1:4318` and the same `CL
 - `bun test` and `bun run check` use a scripted stand-in for Claude Code.
 - `CLAUDE_CODE_WORKSPACE=... bun run live-check.ts` runs two real turns; add `--provider <id> [--model <alias>]` to check a third-party provider.
 - The Go test `go test -tags live -run TestLive ./api/harnessfrontend/` checks the whole chain through ChenWeb against a running gateway, including a real permission prompt.
+
+The provider administration check route runs `live-check.ts` against a disposable
+copy of the candidate table in a synthetic workspace. Disabled candidates can be
+checked without enabling them in the live gateway. The subprocess output is never
+returned, and the check has a 180-second deadline. Successful results are bound to
+the definition and active credential; arbitrary pushed `lastCheck` values cannot
+enable a provider. Key and definition edits invalidate the check. Previously
+working enabled tables are preserved when loaded unchanged at startup.

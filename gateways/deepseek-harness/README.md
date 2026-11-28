@@ -86,3 +86,12 @@ In ChenWeb, set `DEEPSEEK_HARNESS_GATEWAY_URL=http://127.0.0.1:4320` and the sam
 
 - `bun test` and `bun run check` use a scripted stand-in for dsh's ACP server and fixture session logs.
 - `DEEPSEEK_HARNESS_WORKSPACE=... DEEPSEEK_HARNESS_BIN=... bun run live-check.ts` runs three real turns: one reads a file, one recalls the first, and one writes a file in the home folder, which dsh asks about; the check approves only that write.
+
+## Provider administration
+
+The provider tab currently returns `readOnly: true`. The local installation's ACP
+profile composes bundle defaults with `cordis.patch.yml`; the provider plugin's
+settings persistence and reload interface have not been verified. Provider writes,
+key writes and live checks therefore return an explicit unsupported response.
+Manage these profiles with the harness's own configuration tools. The gateway
+continues to expose its harness model list for inspection and changes no dsh files.

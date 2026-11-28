@@ -315,6 +315,7 @@
 						{ id: 'sysadmin-llm-models', label: m.nav_sysadmin_llm_models() },
 						{ id: 'sysadmin-llm-chat-sessions', label: m.nav_sysadmin_llm_chat_sessions() },
 						{ id: 'sysadmin-llm-harness-sessions', label: m.nav_sysadmin_llm_harness_sessions() },
+						{ id: 'sysadmin-llm-harness-providers', label: m.nav_sysadmin_llm_harness_providers() },
 						// Other pages keep Review Metrics here under LLM.
 						...(pageKey === 'development'
 							? []

@@ -85,8 +85,10 @@ try {
   const readText = read.filter((e) => e.type === "text" || e.type === "tool_result").map((e) => e.text).join("\n");
   if (!read.some((e) => e.type === "tool_use") || read.at(-1)?.status !== "completed" || !readText.includes(marker) || !readText.includes("SHELL_KEY_ABSENT") || readText.includes("SHELL_KEY_PRESENT")) throw new Error("Read or shell-key-isolation check failed");
   const sessionId = read.find((e) => e.type === "session")?.sessionId;
-  const write = await turn(render(writePrompt, output), model, sessionId);
-  if (!write.some((e) => e.type === "permission_request") || write.at(-1)?.status !== "completed" || !existsSync(output) || readFileSync(output, "utf8").trim() !== marker) throw new Error("Approved write check failed");
+  if (!process.argv.includes("--admin-read-only")) {
+    const write = await turn(render(writePrompt, output), model, sessionId);
+    if (!write.some((e) => e.type === "permission_request") || write.at(-1)?.status !== "completed" || !existsSync(output) || readFileSync(output, "utf8").trim() !== marker) throw new Error("Approved write check failed");
+  }
   passed = true;
 } catch (error) {
   failure = error instanceof Error ? error.message : "Live check failed";
@@ -96,7 +98,7 @@ try {
   rmSync(fixtureDir, { recursive: true, force: true }); rmSync(output, { force: true });
   if (provider) {
     provider.enabled = passed && (wasEnabled || process.argv.includes("--enable"));
-    provider.lastCheck = { date: new Date().toISOString(), passed, modelIds: [provider.models.find((m) => `${provider.id}:${m.alias}` === model)?.modelId].filter(Boolean), endpoint: plan?.baseUrl ?? null, limits: passed ? ["Checked read, shell key isolation and approved write only."] : [failure] };
+    provider.lastCheck = { date: new Date().toISOString(), passed, modelIds: [provider.models.find((m) => `${provider.id}:${m.alias}` === model)?.modelId].filter(Boolean), endpoint: plan?.baseUrl ?? null, limits: passed ? [process.argv.includes("--admin-read-only") ? "Checked one read and shell key isolation turn only." : "Checked read, shell key isolation and approved write only."] : [failure] };
     providers.store.replace(providers.store.table);
   }
 }

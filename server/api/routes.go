@@ -52,6 +52,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/dspyhandler"
 	"github.com/chendingplano/deepdoc/server/api/flowhandler"
 	"github.com/chendingplano/deepdoc/server/api/harnessfrontend"
+	"github.com/chendingplano/deepdoc/server/api/harnessproviders"
 	"github.com/chendingplano/deepdoc/server/api/harnesssessions"
 	"github.com/chendingplano/deepdoc/server/api/imagehandler"
 	"github.com/chendingplano/deepdoc/server/api/jetstreamhandler"
@@ -404,6 +405,9 @@ func RegisterRoutes(e *echo.Echo) error {
 		}
 	}
 	harnessfrontend.RegisterRoutes(apiGroup.Group("/harness-frontend"), harnessFrontendHandler)
+	providerAdmin := harnessproviders.NewHandler(&harnessproviders.Store{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }}, harnessFrontends)
+	harnessproviders.RegisterRoutes(apiGroup.Group("/harness-providers"), providerAdmin)
+	go providerAdmin.Run(context.Background())
 	agentServiceGroup := apiGroup.Group("/agent-services")
 	agentservicehandler.RegisterConversationRoutes(agentServiceGroup,
 		agentservicehandler.NewConversationHandler(agentStore, profileRegistry, agentSources).WithHarnesses(harnesses))

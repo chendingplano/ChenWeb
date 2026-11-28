@@ -136,3 +136,13 @@ func TestMain(m *testing.M) {
 	_ = os.Unsetenv("MITM_TRACE_OTEL_INCLUDE_CONTENT")
 	os.Exit(code)
 }
+
+func TestProviderKeyExchangesExcludeCredentialBodiesAndHeaders(t *testing.T) {
+	for _, path := range []string{"/api/v1/harness-providers/codex/acme/plans/payg/key", "/v1/providers/acme/plans/payg/key"} {
+		got := normalizeExchange(IngestRequest{URL: "http://localhost" + path, RequestBody: `{"key":"private-value"}`, ResponseBody: `{"key":"private-value"}`, RequestHeaders: map[string]string{"Authorization": "private-value"}, Error: "private-value"})
+		raw, _ := json.Marshal(got)
+		if bytes.Contains(raw, []byte("private-value")) {
+			t.Fatalf("key exchange captured: %s", raw)
+		}
+	}
+}

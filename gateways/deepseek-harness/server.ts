@@ -1,4 +1,5 @@
 import { TurnRelay } from "../common/turnrelay.ts";
+import { readOnlyProfiles } from "../common/pi-ai-profile.ts";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -30,6 +31,8 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const url = new URL(request.url);
     const path = url.pathname;
     if (request.method === "GET" && path === "/health") return json(200, { status: "ok", harness: "deepseek-harness", cwd: harness.cwd });
+
+    if (path === "/v1/providers" || path.startsWith("/v1/providers/")) return readOnlyProfiles(request, listModels);
 
     if (request.method === "GET" && path === "/v1/models") {
       if (!models || models.expires < Date.now()) {

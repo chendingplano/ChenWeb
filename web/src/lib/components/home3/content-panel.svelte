@@ -42,6 +42,7 @@
 	import LLMModelsView from '$lib/components/home3/llm-models-view.svelte';
 	import DecisionPlaygroundView from '$lib/components/home3/decision-playground-view.svelte';
 	import ChadSessionsView from '$lib/components/home3/chad-sessions-view.svelte';
+	import HarnessProvidersView from '$lib/components/home3/harness-providers-view.svelte';
 	import HarnessSessionsView from '$lib/components/home3/harness-sessions-view.svelte';
 	import MetricReviewView from '$lib/components/home3/metric-review-view.svelte';
 	import MetricScoreView from '$lib/components/home3/metric-score-view.svelte';
@@ -570,6 +571,8 @@
 			<LLMModelsView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-chat-sessions'}
 			<ChadSessionsView {darkMode} />
+		{:else if activeMenu?.childId === 'sysadmin-llm-harness-providers'}
+			<HarnessProvidersView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-harness-sessions'}
 			<HarnessSessionsView {darkMode} {onOpenChat} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-decision-models-playground'}

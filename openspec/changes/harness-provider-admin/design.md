@@ -70,3 +70,18 @@ Admin only. Every change (who, when, harness, provider, kind of change, never th
 ## Reused modules
 
 Reuses **Property Editor** (20261102-01) and its value editors for the forms. Pi and DeepSeek Harness share the `pi-ai` profile mapping module in `gateways/common/`. Searched the catalogue and code for an existing provider or model configuration backend: none. `server/api/llmadminhandler` edits Go-side `.models.toml` profiles and is a different store; `pi-harness-admin-view.svelte` manages Knowledge Desk profiles. The backend and the gateway contract are new; registration of the contract as a module is task 6.3.
+
+
+## Implementation findings (2026-11-28)
+
+The admin page reuses Property Editor and the shared Harness Provider Configuration module (20261128-01). Claude Code and Codex use database definitions and their gateway key files. Pi safely manages entries tagged under `models.json.chenweb`; unmanaged profiles are projected read-only, never copied wholesale into API replies. Its installed model loader accepted the emitted schema and metadata. Pi rereads configuration for new CLI sessions. The accepted API wires are anthropic-messages, openai-responses and openai-completions.
+
+The installed DeepSeek Harness uses bundle-composed profiles and a patch layer. A stable writable provider-plugin settings section has not been established. Its tab lists available models grouped as read-only providers and explains that changes must use the harness's configuration tools. This is the planned read-only fallback rather than an unverified file writer.
+
+A fourth table, `kb.harness_provider_state`, stores first-import and push status separately from provider rows. This is needed so that removing every provider does not cause a later reconnect to reimport the gateway's stale table. On first successful connection the backend imports existing definitions before pushing, preserving working configuration. The migration seeds only disabled empty placeholders; model IDs remain operator configuration. The same SQL schema is embedded for idempotent `database.CreateTables` initialization, without rerunning seeds.
+
+Checks run in a disposable workspace with a short read-only tool probe, a timeout and process-group cleanup. Public check results exclude the gateway's private binding, which covers the definition, active plan and key. Clients cannot forge a pass. Key/definition changes invalidate the result; stale results from another gateway's shared-key edit are reconciled into the database. Legacy already-enabled imports can remain enabled unchanged, but a disabled provider cannot be enabled without a fresh check.
+
+Provider key requests use a dedicated loopback-only HTTP client with proxying disabled. The application persists only definition data and check metadata, audits the actor and operation kind, strips key-route responses to status fields, and discards provider-key exchanges before proxy trace recording. Password inputs are DOM-only and clear at request start or navigation. Page drafts persist only whitelisted nonsecret definition fields per browser tab.
+
+Verification: gateway suites, TypeScript checks, Go handler validation and authorization tests, proxy-trace exclusion tests, and frontend diagnostics. The migration passed up/down/up in a rolled-back isolated schema. Browser checks exercised provider add/save/remove, dummy key set/remove, draft navigation restoration and password clearing. Codex/DeepSeek completed a real admin live check. Claude Code's loaded session was preserved; its running gateway needs an idle restart to load the new check route. Pi live provider enablement remains unverified with a real provider key. DeepSeek Harness intentionally has no write/check actions.

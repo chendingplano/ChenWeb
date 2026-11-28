@@ -1,4 +1,6 @@
 import { TurnRelay } from "../common/turnrelay.ts";
+import { PiProfiles } from "../common/pi-ai-profile.ts";
+import { runPiProviderCheck } from "../common/provider-check.ts";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +11,7 @@ import { sessionDir, UnsupportedSessionError } from "./sessionfile.ts";
 
 // Harness front-end protocol v1 for Pi. ChenWeb is the only client; every
 // route requires the gateway secret.
-export interface GatewayOptions { secret: string; harness: PiHarness; models?: () => Promise<ModelOption[]>; detachMs?: number }
+export interface GatewayOptions { secret: string; harness: PiHarness; models?: () => Promise<ModelOption[]>; providers?: PiProfiles; detachMs?: number }
 
 const MODELS_TTL_MS = 10 * 60_000;
 
@@ -22,6 +24,7 @@ const intParam = (url: URL, name: string, fallback: number, max: number) => {
 export function createGatewayHandler(options: GatewayOptions): (request: Request) => Promise<Response> {
   const harness = options.harness;
   const relay = new TurnRelay(options.detachMs);
+  const profiles = options.providers ?? new PiProfiles(undefined, runPiProviderCheck);
   const listModels = options.models ?? (() => harness.models());
   let models: { list: ModelOption[]; expires: number } | undefined;
 
@@ -30,6 +33,12 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const url = new URL(request.url);
     const path = url.pathname;
     if (request.method === "GET" && path === "/health") return json(200, { status: "ok", harness: "pi", cwd: harness.cwd });
+
+    if (path === "/v1/providers" || path.startsWith("/v1/providers/")) {
+      const response = await profiles.route(request, path);
+      if (request.method !== "GET") models = undefined;
+      return response;
+    }
 
     if (request.method === "GET" && path === "/v1/models") {
       if (!models || models.expires < Date.now()) {
