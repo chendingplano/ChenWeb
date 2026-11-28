@@ -2,7 +2,9 @@ package docprocessing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1006,5 +1008,75 @@ func TestHandleEvent_SkippedEventCreatesNoRun(t *testing.T) {
 	defer runStore.mu.Unlock()
 	if len(runStore.creates) != 0 {
 		t.Fatalf("creates=%d, want 0 for a skipped/failed-to-parse event", len(runStore.creates))
+	}
+}
+
+// cancelingProcessor cancels the event context and fails with the cancellation,
+// the way an in-flight step does when the service stops (ChenWeb#13).
+type cancelingProcessor struct{ cancel context.CancelFunc }
+
+func (p cancelingProcessor) Name() string { return "extract_metrics" }
+
+func (p cancelingProcessor) HandleEvent(_ context.Context, _ []byte) error {
+	p.cancel()
+	return fmt.Errorf("(MID_26062702) chunk batch load record: %w", context.Canceled)
+}
+
+// statusHasFailedDocProcessing reports whether a status JSON document carries a
+// doc_processing entry with proc_status "failed", the value that makes
+// kb.inputs.pipeline_state "failed".
+func statusHasFailedDocProcessing(t *testing.T, statusRaw string) bool {
+	t.Helper()
+	if strings.TrimSpace(statusRaw) == "" {
+		return false
+	}
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(statusRaw), &entries); err != nil {
+		t.Fatalf("status JSON: %v", err)
+	}
+	for _, e := range entries {
+		if e["operation"] == "doc_processing" && e["proc_status"] == "failed" {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHandleEvent_ShutdownCancelDoesNotMarkPipelineFailed(t *testing.T) {
+	t.Setenv("RUN_DOC_PROCESSOR_CONCURRENT", "false")
+	dir := t.TempDir()
+	inputPath := filepath.Join(dir, "input.txt")
+	if err := os.WriteFile(inputPath, []byte("1\t1\tparagraph\tFont\t10\t[0,0,1,1]\ttext\n"), 0o644); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+
+	store := &fakeDocMetadataStore{
+		rec: DocMetadataInputRecord{
+			ID:              4822,
+			ParserName:      "opendata",
+			ResultFilename:  "result.json",
+			StagingFilename: inputPath,
+			StatusRaw:       "[]",
+		},
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := &ControlService{
+		InputStore: store,
+		RunStore:   &fakeRunStore{},
+		Processors: []Processor{cancelingProcessor{cancel: cancel}},
+	}
+
+	_ = svc.handleEvent(ctx, []byte(`{
+		"user_id":"test-user",
+		"record_id":"4822",
+		"filename":"`+inputPath+`",
+		"operation":["extract_metrics"]
+	}`))
+
+	for _, u := range store.statusUpdates() {
+		if statusHasFailedDocProcessing(t, u.StatusRaw) {
+			t.Fatalf("shutdown cancellation recorded a failed pipeline status: %s", u.StatusRaw)
+		}
 	}
 }

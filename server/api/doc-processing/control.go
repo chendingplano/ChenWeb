@@ -1178,7 +1178,16 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 		} else if requestFailed {
 			status = "failed"
 		}
-		s.persistPipelineStatusWithPlan(context.Background(), evt.RecordID, status, "", firstErr, ProductionPlanFacts{}, nil, ProductionPipelineSelection{}, ProductionPipelineBindingResolution{}, ProductionPipelineSpec{}, nil)
+		if status == "failed" && ctx.Err() != nil {
+			// The service is stopping and cancelled this in-flight work. That is not a
+			// document failure: keep the running status so doc-recovery resumes the
+			// record (ChenWeb#13).
+			if s.Logger != nil {
+				s.Logger.Info("doc pipeline status not persisted: interrupted by shutdown (ChenWeb#13) (MID-20261128-86)", "record_id", evt.RecordID)
+			}
+		} else {
+			s.persistPipelineStatusWithPlan(context.Background(), evt.RecordID, status, "", firstErr, ProductionPlanFacts{}, nil, ProductionPipelineSelection{}, ProductionPipelineBindingResolution{}, ProductionPipelineSpec{}, nil)
+		}
 		if requestStopped && s.StopStore != nil {
 			_ = s.StopStore.ClearStopRequested(context.Background(), evt.RecordID)
 		}
