@@ -334,11 +334,18 @@
 	// other modes ignore the window and use the records the search finds.
 	let launchCandidates = $state<KbInputRecord[]>([]);
 	let confirmRecords = $derived(runMode === 'force' ? selectedRecords : launchCandidates);
+	// The processors a run uses. Force Run uses the checkboxes the user set. The
+	// other modes always use the package's configured processors, so checkbox
+	// edits do not change which steps they run.
+	let configuredSelection = $derived(
+		processorSelectionForPackage(selectedProcessorPackage, processorPackages, selectableProcessorIds)
+	);
+	let activeSelection = $derived(runMode === 'force' ? processors : configuredSelection);
 	let runStageIds = $derived(
 		new Set<string>([
 			...(parseFileChecked ? ['parsing'] : []),
 			...(convertChecked ? ['converting'] : []),
-			...selectableProcessorIds.filter((p) => processors[p])
+			...selectableProcessorIds.filter((p) => activeSelection[p])
 		])
 	);
 	let maxRecords = $state<number>(5);
@@ -688,7 +695,7 @@
 			const selectedStageIds = new Set<string>([
 				...(parseFileChecked ? ['parsing'] : []),
 				...(convertChecked ? ['converting'] : []),
-				...selectableProcessorIds.filter((p) => processors[p])
+				...selectableProcessorIds.filter((p) => activeSelection[p])
 			]);
 
 			const eligible = filterByRunMode(fetchedRecords, runMode, selectedStageIds).slice(
@@ -736,7 +743,7 @@
 			const selectedStageIds = new Set<string>([
 				...(parseFileChecked ? ['parsing'] : []),
 				...(convertChecked ? ['converting'] : []),
-				...selectableProcessorIds.filter((p) => processors[p])
+				...selectableProcessorIds.filter((p) => activeSelection[p])
 			]);
 			let eligible = filterByRunMode(confirmRecords, runMode, selectedStageIds).slice(
 				0,
@@ -762,7 +769,7 @@
 			showConfirm = false;
 			if (eligible.length === 0) return;
 			const results = await Promise.allSettled(
-				eligible.map((record) => doLaunch(record, processors, parseFileChecked, convertChecked, record.doc_origin === 'remote', runMode))
+				eligible.map((record) => doLaunch(record, activeSelection, parseFileChecked, convertChecked, record.doc_origin === 'remote', runMode))
 			);
 			const failures = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
 			if (failures.length === 0) {
@@ -2512,7 +2519,7 @@
 							>{processorLabels[stage.id] ?? stage.label}</span
 						>
 					{/each}
-					{#each selectableProcessorIds.filter((p) => processors[p]) as p}
+					{#each selectableProcessorIds.filter((p) => activeSelection[p]) as p}
 						<span
 							style="font-family:monospace; background:{accentTint}; border:1px solid {accent}30; padding:1px 8px; border-radius:999px; font-size:11px; color:{accent};"
 							>{processorLabels[p] ?? p}</span

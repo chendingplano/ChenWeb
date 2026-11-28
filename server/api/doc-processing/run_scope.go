@@ -170,10 +170,30 @@ var forceClearers = map[string]func(ctx context.Context, db *sql.DB, recordID in
 		_, err := SemanticProjectionsSQLStore{DB: db}.DeleteSemanticProjectionsByInputRecordID(ctx, recordID)
 		return err
 	},
+	// Document metadata lives in one JSON column on the input record. The rerun
+	// rewrites it, so the clear sets it back to NULL.
+	"extract_doc_metadata": func(ctx context.Context, db *sql.DB, recordID int64) error {
+		_, err := db.ExecContext(ctx, `UPDATE kb.inputs SET doc_metadata = NULL WHERE id = $1`, recordID)
+		return err
+	},
+	// Classification and the two facet tiers share the record's facet rows, so
+	// a forced run of any of them clears all of the record's facets.
+	"classify_document":  clearDocFacets,
+	"facet_tier1":        clearDocFacets,
+	"facet_tier2":        clearDocFacets,
 	"generate_summaries": deleteByInputRecord("kb.summaries"),
 	"generate_topics":    deleteByInputRecord("kb.topics"),
 	"extract_summaries":  deleteByInputRecord("kb.ex_summaries"),
 	"extract_references": deleteByInputRecord("kb.ref_mentions"),
+}
+
+// clearDocFacets removes the facet rows of one record.
+func clearDocFacets(ctx context.Context, db *sql.DB, recordID int64) error {
+	if _, err := db.ExecContext(ctx, `DELETE FROM kb.doc_facet_values WHERE record_id = $1`, recordID); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `DELETE FROM kb.doc_facets WHERE record_id = $1`, recordID)
+	return err
 }
 
 // deleteByInputRecord builds a clearer that deletes every row of table for the record.

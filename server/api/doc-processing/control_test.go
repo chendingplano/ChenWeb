@@ -2077,3 +2077,28 @@ func TestClearForcedProcessorOutputs_DropsProcessorsWithoutRule(t *testing.T) {
 		t.Fatalf("unexpected SQL: %v", err)
 	}
 }
+
+func TestClearForcedOutputs_DocMetadataAndFacets(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectExec(`UPDATE kb.inputs SET doc_metadata = NULL WHERE id = \$1`).
+		WithArgs(int64(8)).WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`DELETE FROM kb.doc_facet_values WHERE record_id = \$1`).
+		WithArgs(int64(8)).WillReturnResult(sqlmock.NewResult(0, 2))
+	mock.ExpectExec(`DELETE FROM kb.doc_facets WHERE record_id = \$1`).
+		WithArgs(int64(8)).WillReturnResult(sqlmock.NewResult(0, 1))
+
+	for _, name := range []string{"extract_doc_metadata", "facet_tier1"} {
+		cleared, err := clearForcedOutputs(context.Background(), db, 8, name)
+		if err != nil || !cleared {
+			t.Fatalf("clear %s: cleared=%v err=%v", name, cleared, err)
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unexpected SQL: %v", err)
+	}
+}
