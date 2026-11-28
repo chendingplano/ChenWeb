@@ -112,7 +112,7 @@ Page tabs, their frames and running turns SHALL survive leaving the Chat page th
 menu and returning. After a browser reload in the same browser tab, page tabs SHALL be
 restored with their title, harness session and last address, and their conversation
 SHALL be reloaded from the harness. Without browser storage the Chat page SHALL still
-work, without restoring tabs.
+work, without restoring tabs. Chat SHALL also restore ordinary conversation tabs, their order, the active tab, the composer draft, panel settings and conversation reading positions. The saved view SHALL be scoped to the user and browser tab and survive backend restarts; startup defaults or failed API requests SHALL NOT erase it.
 
 #### Scenario: Leave and return through the menu
 - **WHEN** a page tab has a running turn, the user opens another menu page and returns to Chat

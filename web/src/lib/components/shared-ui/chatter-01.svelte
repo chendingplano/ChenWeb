@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { onMount } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import { appAuthStore } from '@chendingplano/shared';
 	import {
 		chatterService,
@@ -34,7 +34,7 @@
 	import { OPEN_PAGE_COMMAND, parseOpenPage, type OpenPageCommand } from '$lib/page-tabs/open-page-command';
 	import { withPageContext } from '$lib/page-tabs/component-ids';
 	import { afterTurn } from '$lib/page-tabs/edit-tools';
-	import { loadPageTabs, savePageTabs, type SavedPageTab } from '$lib/page-tabs/page-tab-store';
+	import { loadPageTabs, savePageTabs, type SavedPageTab, loadChatState, saveChatState, type SavedChatState } from '$lib/page-tabs/page-tab-store';
 	import AppWindowIcon from '@lucide/svelte/icons/app-window';
 
 	import BotIcon from '@lucide/svelte/icons/bot';
@@ -227,6 +227,10 @@
 	const pageTabs = new Map<string, PageTabApi>();
 	let pageTabsRestored = false;
 	let savedPageTabsJson = '';
+	let stateUserId = '';
+	let scrollPositions = $state<Record<string, number>>({});
+	let conversationPane: HTMLDivElement;
+	let restoringScroll = false;
 
 	// Keeps page tabs across a browser reload (after the saved ones are restored).
 	$effect(() => {
@@ -250,8 +254,37 @@
 		savePageTabs(tabs);
 	});
 
+	// Persist the view independently of the API; never overwrite it with startup defaults.
+	$effect(() => {
+		if (!chatReady) return;
+		saveChatState(stateUserId, {
+			sessions: sessions.map((session) => ({
+				id: session.id, title: session.title, harness: session.harness,
+				harnessSessionId: session.harnessSessionId, provider: session.provider,
+				page: session.page ? { address: session.page.address, showIds: session.page.showIds } : undefined
+			})),
+			activeSessionId, agent: selectedAgent, model: selectedModel, draft,
+			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, scrollPositions
+		});
+	});
+
+	$effect(() => {
+		const id = activeSession?.id;
+		const itemCount = activeSession?.items?.length;
+		const dialogCount = activeSession?.dialogs.length;
+		if (!chatReady || !id || !conversationPane) return;
+		const top = untrack(() => scrollPositions[id] ?? 0);
+		restoringScroll = true;
+		void tick().then(() => {
+			conversationPane.scrollTop = top;
+			requestAnimationFrame(() => { restoringScroll = false; });
+		});
+	});
+
 	onMount(async () => {
 		const userId = appAuthStore.getUser()?.id;
+		stateUserId = String(userId ?? 'anonymous');
+		const savedView = loadChatState(stateUserId);
 		if (userId) {
 			selectionStorageKey = `chenweb:chatter:${userId}:selection`;
 			try {
@@ -262,8 +295,14 @@
 				}
 			} catch { /* Ignore unavailable or invalid browser storage. */ }
 		}
+		if (savedView) {
+			savedAgent = savedView.agent;
+			selectedModel = savedView.model;
+			savedModels[savedView.agent] = savedView.model;
+		}
 		await Promise.all([loadSettings(), loadPrompts(), loadSlashCommands(), loadSessions()]);
-		await restorePageTabs();
+		if (savedView) await restoreChatView(savedView);
+		else await restorePageTabs();
 		chatReady = true;
 	});
 
@@ -426,6 +465,35 @@
 				}
 			})
 		);
+	}
+
+	async function restoreChatView(saved: SavedChatState) {
+		// Replace startup tabs, keeping the saved order, even if the API is temporarily down.
+		sessions = saved.sessions.map((tab) => ({
+			id: tab.id, title: tab.title, harness: tab.harness, harnessSessionId: tab.harnessSessionId, provider: tab.provider,
+			dialogs: [], items: [], running: false,
+			page: tab.page ? { startAddress: tab.page.address, ...tab.page, reloadHint: false } : undefined
+		}));
+		activeSessionId = saved.activeSessionId;
+		draft = saved.draft;
+		selectedResult = saved.result;
+		selectedSkill = saved.skill;
+		infoOpen = saved.infoOpen;
+		infoTab = saved.infoTab;
+		infoWidth = saved.infoWidth;
+		scrollPositions = saved.scrollPositions;
+		pageTabsRestored = true;
+		ensureActiveTab();
+		await Promise.all(sessions.map(async (tab) => {
+			if (tab.harness && tab.harnessSessionId) {
+				try {
+					const messages = await getHarnessMessages(tab.harness, tab.harnessSessionId);
+					updateSession(tab.id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
+				} catch (error) {
+					addNotice(tab.id, error instanceof Error ? error.message : String(error));
+				}
+			} else if (!tab.harness && !tab.id.startsWith('local-')) await loadDialogs(tab.id);
+		}));
 	}
 
 	// Show IDs: a clicked badge's ID goes into the message box at the cursor.
@@ -823,6 +891,7 @@
 			{#each visibleSessions as session (session.id)}
 				<button
 					class="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-1.5 text-xs"
+					aria-pressed={session.id === activeSession?.id}
 					style="background:{activeSessionId === session.id
 						? accentTint
 						: cardBg}; border:1px solid {borderColor}; color:{activeSessionId === session.id
@@ -869,7 +938,12 @@
 			{/if}
 		{/each}
 
-		<div class="flex-1 overflow-y-auto px-4 py-4" style="scrollbar-width:thin;" hidden={!!activeSession?.page}>
+		<div class="flex-1 overflow-y-auto px-4 py-4" style="scrollbar-width:thin;" hidden={!!activeSession?.page}
+			bind:this={conversationPane} data-chat-conversation
+			onscroll={() => {
+				if (chatReady && activeSession && !restoringScroll) scrollPositions[activeSession.id] = conversationPane.scrollTop;
+			}}
+		>
 			{#if activeSession?.harness && (activeSession.items?.length || activeSession.running)}
 				<HarnessDialog
 					items={activeSession.items ?? []}

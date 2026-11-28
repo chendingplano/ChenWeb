@@ -65,3 +65,59 @@ function toTab(value: unknown): SavedPageTab[] {
 		}
 	];
 }
+
+/** Tab references only: conversation history remains owned by its harness. */
+export type SavedChatSession = {
+	provider?: string;
+	id: string;
+	title: string;
+	harness?: string;
+	harnessSessionId?: string;
+	page?: { address: string; showIds: boolean };
+};
+
+export type SavedChatState = {
+	sessions: SavedChatSession[];
+	activeSessionId: string;
+	agent: string;
+	model: string;
+	draft: string;
+	result: string;
+	skill: string;
+	infoOpen: boolean;
+	infoTab: 'dialog' | 'context' | 'settings';
+	infoWidth: number;
+	scrollPositions: Record<string, number>;
+};
+
+// sessionStorage survives reloads and server restarts while keeping browser tabs independent.
+const CHAT_STATE_KEY = 'chenweb.chat.view.v1:';
+
+export function saveChatState(userId: string, state: SavedChatState, storage = sessionStore()): void {
+	try {
+		storage?.setItem(CHAT_STATE_KEY + userId, JSON.stringify(state));
+	} catch {
+		// Chat remains usable when storage is blocked or full.
+	}
+}
+
+export function loadChatState(userId: string, storage = sessionStore()): SavedChatState | null {
+	try {
+		const state = JSON.parse(storage?.getItem(CHAT_STATE_KEY + userId) ?? 'null');
+		if (!state || !Array.isArray(state.sessions)) return null;
+		if (!['activeSessionId', 'agent', 'model', 'draft', 'result', 'skill'].every((key) => typeof state[key] === 'string')) return null;
+		if (typeof state.infoOpen !== 'boolean' || !['dialog', 'context', 'settings'].includes(state.infoTab)) return null;
+		if (!Number.isFinite(state.infoWidth) || state.infoWidth < 280 || state.infoWidth > 560) return null;
+		if (!state.scrollPositions || typeof state.scrollPositions !== 'object' || Array.isArray(state.scrollPositions)
+			|| !Object.values(state.scrollPositions).every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) return null;
+		if (!state.sessions.every((s: SavedChatSession) => s && typeof s.id === 'string' && s.id && typeof s.title === 'string'
+			&& (s.harness === undefined || typeof s.harness === 'string')
+			&& (s.provider === undefined || typeof s.provider === 'string')
+			&& (s.harnessSessionId === undefined || typeof s.harnessSessionId === 'string')
+			&& (!s.page || (s.harness && typeof s.page.address === 'string' && s.page.address.startsWith('/')
+				&& !s.page.address.startsWith('//') && typeof s.page.showIds === 'boolean')))) return null;
+		return state as SavedChatState;
+	} catch {
+		return null;
+	}
+}

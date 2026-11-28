@@ -89,6 +89,12 @@ The page SHALL show a session's messages with tool calls collapsed, SHALL offer 
 - **WHEN** a harness session is active in Chat, including after changing sessions or leaving Chat and returning
 - **THEN** the top toolbar shows the harness name from that active session in the current interface language
 
+#### Scenario: Refresh and backend restart
+- **WHEN** the user refreshes Chat after opening harness sessions, including while the backend restarts
+- **THEN** the open session tabs, their order, active session, selected harness and model, composer draft, panel settings and conversation reading positions are restored from storage scoped to that user and browser tab
+- **AND** conversation history is loaded again from the harness; a failed history request does not remove the saved tabs or draft
+- **AND** a tab the user closed stays closed after refresh
+
 #### Scenario: Delete from index
 - **WHEN** an administrator deletes a session from the index
 - **THEN** the harness still holds the session and a later sync may add it back

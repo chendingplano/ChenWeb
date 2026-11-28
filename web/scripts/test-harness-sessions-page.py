@@ -49,7 +49,7 @@ def run(browser, locale, theme):
     context.add_init_script(f"localStorage.setItem('chenweb-theme', '{theme}')")
     page = context.new_page()
     errors, lists, deletes, syncs = [], [], [], []
-    state = {'removed': set(), 'running': False, 'polls': 0}
+    state = {'removed': set(), 'running': False, 'polls': 0, 'offline': False}
     # The dev server's hot-reload socket can fail to open; that is not the page.
     page.on('pageerror', lambda err: errors.append(str(err)) if 'WebSocket' not in str(err) else None)
 
@@ -95,17 +95,30 @@ def run(browser, locale, theme):
 
     def frontend(route):
         url = route.request.url
+        if state['offline']:
+            route.fulfill(status=503, json={'error': 'restarting'})
+            return
         if '/messages' in url:
             opened.append(url)
-            route.fulfill(json={'messages': [{'uuid': 'u', 'role': 'user', 'parentToolUseId': None, 'blocks': [{'type': 'text', 'text': 'please run the tests'}]}]})
+            route.fulfill(json={'messages': [{'uuid': 'u', 'role': 'user', 'parentToolUseId': None, 'blocks': [{'type': 'text', 'text': '\n\n'.join(f'History line {i}' for i in range(100))}]}]})
         elif '/sessions' in url:
-            route.fulfill(json={'sessions': []})
+            route.fulfill(json={'sessions': [{'sessionId': 'c2', 'title': 'Second conversation', 'lastModified': NOW, 'live': False}]})
         elif '/models' in url:
             route.fulfill(json={'models': []})
         else:
             route.fulfill(json={})
 
     context.route('**/api/v1/harness-frontend/**', frontend)
+    def chatter(route):
+        if state['offline']:
+            route.fulfill(status=503, json={'error': 'restarting'})
+        elif route.request.url.endswith('/settings'):
+            route.fulfill(json={'settings': {'agents': ['Claude Code', 'Codex', 'pi'], 'models': []}})
+        elif route.request.url.endswith('/sessions'):
+            route.fulfill(json={'sessions': []})
+        else:
+            route.fulfill(json={'prompts': [], 'commands': [], 'dialogs': []})
+    context.route('**/api/v1/chatter/**', chatter)
     context.route('**/api/v1/page-config/**', lambda r: r.fulfill(json={'entries': [], 'hidden': []}))
     context.route('**/api/v1/releases**', lambda r: r.fulfill(json={'next_build': '', 'pending': []}))
 
@@ -144,6 +157,43 @@ def run(browser, locale, theme):
     page.get_by_role('button', name='Chat' if locale == 'en' else '对话', exact=True).click()
     expect(page.locator('[data-session-harness]')).to_be_visible()
     expect(page.locator('[data-session-harness]')).to_have_attribute('data-session-harness', 'claude-code')
+
+    # Both open conversations, the active tab, draft and reading position survive reload.
+    sessions_label = 'Sessions' if locale == 'en' else '会话'
+    page.get_by_role('button', name=sessions_label, exact=True).click()
+    page.get_by_role('menuitem', name='Second conversation', exact=False).click()
+    page.get_by_role('button', name='Review the supply agreement', exact=True).click()
+    composer = page.locator('textarea').first
+    composer.fill('Draft to keep across restart')
+    pane = page.locator('[data-chat-conversation]')
+    pane.evaluate('(el) => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => { el.scrollTop = 350; el.dispatchEvent(new Event("scroll")); resolve(); })))')
+    page.wait_for_timeout(100)
+    page.reload()
+    expect(page.locator('[data-session-harness]')).to_have_text(
+        'Harness: Claude Code' if locale == 'en' else 'Harness：Claude Code')
+    expect(composer).to_have_value('Draft to keep across restart')
+    expect(page.get_by_role('button', name='Second conversation', exact=True)).to_be_visible()
+    expect(page.get_by_role('button', name='Review the supply agreement', exact=True)).to_have_attribute('aria-pressed', 'true')
+    expect(pane).to_contain_text('History line 99')
+    page.wait_for_timeout(200)
+    assert abs(pane.evaluate('(el) => el.scrollTop') - 350) < 2, page.evaluate('({top: document.querySelector("[data-chat-conversation]").scrollTop, saved: sessionStorage.getItem("chenweb.chat.view.v1:anonymous")})')
+
+    # Refresh during backend downtime retains references and drafts; recovery reloads history.
+    state['offline'] = True
+    page.reload()
+    expect(composer).to_have_value('Draft to keep across restart')
+    expect(page.locator('[data-session-harness]')).to_be_visible()
+    expect(page.get_by_role('button', name='Second conversation', exact=True)).to_be_visible()
+    state['offline'] = False
+    page.reload()
+    expect(pane).to_contain_text('History line 99')
+    expect(composer).to_have_value('Draft to keep across restart')
+    # Closing a tab updates the saved set rather than resurrecting it on refresh.
+    page.get_by_role('button', name='Second conversation', exact=True).locator('svg').click()
+    page.reload()
+    expect(page.get_by_role('button', name='Second conversation', exact=True)).to_have_count(0)
+    expect(page.get_by_role('button', name='Review the supply agreement', exact=True)).to_have_attribute('aria-pressed', 'true')
+
     page.goto(BASE + PAGE)
     expect(page.get_by_role('heading', name=L['title'], exact=True)).to_be_visible(timeout=30000)
     rows.nth(0).click()

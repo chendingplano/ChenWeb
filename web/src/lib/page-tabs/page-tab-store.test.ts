@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { loadPageTabs, PAGE_TABS_KEY, savePageTabs, type SavedPageTab } from './page-tab-store';
+import { loadPageTabs, PAGE_TABS_KEY, savePageTabs, type SavedPageTab, loadChatState, saveChatState, type SavedChatState } from './page-tab-store';
 
 function memory() {
 	const data = new Map<string, string>();
@@ -63,5 +63,48 @@ describe('page tab store', () => {
 		expect(loadPageTabs(throwing)).toEqual([]);
 		expect(() => savePageTabs([tab], throwing)).not.toThrow();
 		expect(() => savePageTabs([tab], undefined)).not.toThrow();
+	});
+});
+
+describe('chat view state', () => {
+	const state: SavedChatState = {
+		sessions: [
+			{ id: 'chat-1', title: 'Review', harness: 'codex', harnessSessionId: 'thread-1', provider: 'example-provider' },
+			{ id: tab.id, title: tab.title, harness: tab.harness, harnessSessionId: tab.harnessSessionId,
+				page: { address: tab.address, showIds: true } },
+			{ id: 'empty', title: 'New session', harness: 'pi' }
+		],
+		activeSessionId: 'chat-1', agent: 'Codex', model: 'configured-model', draft: 'unsent draft',
+		result: 'JSON', skill: 'pdf', infoOpen: false, infoTab: 'context', infoWidth: 420,
+		scrollPositions: { 'chat-1': 123 }
+	};
+
+	test('restores open conversations, page tabs, active session and draft for the same user', () => {
+		const storage = memory();
+		saveChatState('user-a', state, storage);
+		expect(loadChatState('user-a', storage)).toEqual(state);
+		expect(loadChatState('user-b', storage)).toBeNull();
+		expect(loadChatState('user-a', memory())).toBeNull();
+	});
+
+	test('closed tabs stay closed and an empty draft replaces the old one', () => {
+		const storage = memory();
+		saveChatState('user-a', state, storage);
+		const next = { ...state, sessions: [], activeSessionId: '', draft: '' };
+		saveChatState('user-a', next, storage);
+		expect(loadChatState('user-a', storage)).toEqual(next);
+	});
+
+	test('invalid state and blocked storage do not prevent opening Chat', () => {
+		const storage = memory();
+		saveChatState('user-a', state, storage);
+		const key = [...storage.data.keys()][0];
+		for (const raw of ['bad json', 'null', '{}', JSON.stringify({ ...state, sessions: [null] })]) {
+			storage.setItem(key, raw);
+			expect(loadChatState('user-a', storage)).toBeNull();
+		}
+		const blocked = { getItem() { throw Error('blocked'); }, setItem() { throw Error('blocked'); }, removeItem() {} };
+		expect(loadChatState('user-a', blocked)).toBeNull();
+		expect(() => saveChatState('user-a', state, blocked)).not.toThrow();
 	});
 });
