@@ -53,6 +53,24 @@ export async function listHarnessModels(
 	return body.models ?? [];
 }
 
+/** Harnesses whose skills are invoked by typing `/name`; Codex uses `$name`. */
+const SLASH_SKILL_HARNESSES = new Set(['claude-code']);
+
+/** The character that starts a skill invocation in this harness. */
+export function skillPrefix(harness: string): string {
+	return SLASH_SKILL_HARNESSES.has(harness) ? '/' : '$';
+}
+
+/**
+ * Chat's skill picker types `$name`. Claude Code treats `$name` as plain text,
+ * so the model may try to call the Skill tool itself, which user-only skills
+ * (disable-model-invocation) refuse. Rewrite a leading `$name` to `/name`.
+ */
+export function toHarnessSkillSyntax(harness: string, message: string): string {
+	if (skillPrefix(harness) !== '/') return message;
+	return message.replace(/^(\s*)\$([a-zA-Z0-9_:-]+)(?=\s|$)/, '$1/$2');
+}
+
 export async function listHarnessSkills(harness: string): Promise<string[]> {
 	const res = await fetch(`${BASE}/${encodeURIComponent(harness)}/skills`, { credentials: 'same-origin', cache: 'no-store' });
 	if (!res.ok) throw new Error(`Skill list unavailable (${res.status})`);

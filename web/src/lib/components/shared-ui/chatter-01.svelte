@@ -18,6 +18,8 @@
 		interruptHarnessTurn,
 		listHarnessModels,
 		listHarnessSkills,
+		skillPrefix,
+		toHarnessSkillSyntax,
 		listHarnessSessions,
 		streamHarnessTurn,
 		type HarnessDecision,
@@ -135,6 +137,7 @@
 	let draft = $state('');
 	let composer: HTMLTextAreaElement;
 	let skillNames = $state<string[]>([]);
+	let skillNamesHarness = '';
 	let skillStatus = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
 	let skillQuery = $state<string | null>(null);
 	let skillStart = 0;
@@ -151,15 +154,17 @@
 		skillEnd = end;
 		skillQuery = match[1];
 		skillIndex = 0;
-		if (skillStatus === 'idle' || skillStatus === 'error') {
+		const harness = selectedHarness ?? 'codex';
+		if (skillStatus === 'idle' || skillStatus === 'error' || skillNamesHarness !== harness) {
 			skillStatus = 'loading';
-			try { skillNames = await listHarnessSkills('codex'); skillStatus = 'ready'; }
+			skillNamesHarness = harness;
+			try { skillNames = await listHarnessSkills(harness); skillStatus = 'ready'; }
 			catch { skillStatus = 'error'; }
 		}
 	}
 
 	function insertSkill(name: string) {
-		const inserted = `$${name} `;
+		const inserted = `${skillPrefix(selectedHarness ?? 'codex')}${name} `;
 		draft = draft.slice(0, skillStart) + inserted + draft.slice(skillEnd);
 		skillQuery = null;
 		requestAnimationFrame(() => { composer.focus(); composer.setSelectionRange(skillStart + inserted.length, skillStart + inserted.length); });
@@ -563,6 +568,7 @@
 			return sendHarnessMessage(input, fresh);
 		}
 		const { id, harness } = tab;
+		input = toHarnessSkillSyntax(harness, input);
 		// A page tab adds the page and the source lines of the IDs mentioned.
 		const pageTab = tab.page ? pageTabs.get(id) : undefined;
 		const message = pageTab ? withPageContext(input, pageTab.pageContext(input)) : input;
