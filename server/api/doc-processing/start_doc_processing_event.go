@@ -77,6 +77,23 @@ func ParseStartDocProcessingEvent(payload []byte) (StartDocProcessingEvent, erro
 	}, nil
 }
 
+// explicitFailedProcOnly reports whether the payload sets failed-proc-only (or
+// failed_proc_only) to true. Unlike ParseStartDocProcessingEvent, it does not
+// default the flag on when an operation list is present, so callers can tell a
+// deliberate "run failed only" request from a plain processor run.
+func explicitFailedProcOnly(payload []byte) bool {
+	raw, err := decodeEventPayload(payload)
+	if err != nil {
+		return false
+	}
+	v, ok := firstPresent(raw, "failed-proc-only", "failed_proc_only")
+	if !ok {
+		return false
+	}
+	b, err := asBool(v, false)
+	return err == nil && b
+}
+
 func parseRecordIDs(raw map[string]any) ([]int64, error) {
 	v, ok := firstPresent(raw, "record_ids", "record-ids")
 	if !ok {

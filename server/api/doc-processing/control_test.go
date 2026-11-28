@@ -1898,3 +1898,56 @@ func TestHandleStartDocProcessingEventRefusesMissingUserID(t *testing.T) {
 		t.Fatalf("expected one missing-user-id alarm, got %+v", alarms.alarms)
 	}
 }
+
+// Production runs DOC_PROCESSOR_MODE=auto. A "run failed only" request in auto
+// mode must rerun just the failed processor, not every processor it lists.
+func TestHandleDefaultSubjectEvent_AutoModeFailedProcOnlyRerunsFailedProcessorOnly(t *testing.T) {
+	t.Setenv("RUN_DOC_PROCESSOR_CONCURRENT", "false")
+	dir := t.TempDir()
+	writeLineFile(t, filepath.Join(dir, "source_opendata.txt"))
+	got := make([]string, 0, 2)
+	store := &fakeDocProcessingCommandStore{
+		records: map[int64]DocMetadataInputRecord{
+			9: {ID: 9, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[
+				{"operation":"extract_metrics","proc_status":"success"},
+				{"operation":"extract_products","proc_status":"failed"}
+			]`},
+		},
+	}
+	svc := &ControlService{
+		InputStore:       store,
+		DocProcessorMode: DocProcessorModeAuto,
+		Processors: []Processor{
+			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_products", calls: &got},
+		},
+	}
+
+	err := svc.handleDefaultSubjectEvent(context.Background(), []byte(`{
+		"user_id": "test-user",
+		"record_id": "9",
+		"operation": ["extract_metrics", "extract_products"],
+		"failed-proc-only": true
+	}`))
+	if err != nil {
+		t.Fatalf("handleDefaultSubjectEvent: %v", err)
+	}
+	want := []string{"extract_products"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("calls=%v, want %v", got, want)
+	}
+}
+
+func TestExplicitFailedProcOnly(t *testing.T) {
+	cases := map[string]bool{
+		`{"record_id":"1","operation":["a"],"failed-proc-only":true}`:  true,
+		`{"record_id":"1","operation":["a"],"failed_proc_only":true}`:  true,
+		`{"record_id":"1","operation":["a"],"failed-proc-only":false}`: false,
+		`{"record_id":"1","operation":["a"]}`:                          false,
+	}
+	for payload, want := range cases {
+		if got := explicitFailedProcOnly([]byte(payload)); got != want {
+			t.Errorf("explicitFailedProcOnly(%s)=%v, want %v", payload, got, want)
+		}
+	}
+}

@@ -234,6 +234,12 @@ func (s *ControlService) handleDefaultSubjectEvent(ctx context.Context, payload 
 	}
 	switch mode {
 	case DocProcessorModeAuto:
+		// "Run failed only" needs the per-record failed-processor selection, which
+		// lives in HandleStartDocProcessingEvent. handleEvent would run every
+		// requested processor, including the ones that already succeeded.
+		if explicitFailedProcOnly(payload) {
+			return s.HandleStartDocProcessingEvent(ctx, payload)
+		}
 		return s.handleEvent(ctx, payload)
 	case DocProcessorModeDev:
 		return s.HandleStartDocProcessingEvent(ctx, payload)

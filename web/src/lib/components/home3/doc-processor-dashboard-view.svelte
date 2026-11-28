@@ -608,6 +608,7 @@
 		);
 		await publishEvent('kb.pdf.start-doc-processing', {
 			...payload,
+			...(runMode === 'failed' ? { 'failed-proc-only': true } : {}),
 			...(allowRemote ? { allow_remote_doc: true } : {})
 		});
 	}
