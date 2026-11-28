@@ -158,6 +158,7 @@ RETURNING id`)
 		"notes":               "note body",
 		"parser_name":         "docling",
 		"knowledge_store_ids": "7",
+		"processing_mode":     "auto",
 		"requested_pipeline":  "narrative_default",
 	}, map[string]string{
 		"sample.pdf": "hello world",

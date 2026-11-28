@@ -37,15 +37,15 @@
 - [x] 5.4 Import Inputs shows each document's stores and lets the user change them
 - [x] 5.5 Knowledge Stores view edits subject and access roles (access roles for administrators only)
 - [x] 5.6 Search lab and metric searches send stores and subjects, and show each result's stores
-- [x] 5.7 English and Chinese messages; `bun run check`: no errors in changed files (23 existing errors elsewhere), i18n and component-ID checks pass; affected `bun test` files pass. Not exercised in a browser: a full server would start background workers against the copy database
+- [x] 5.7 English and Chinese messages; integrated `bun run check` passes (zero errors/warnings); affected unit tests pass. Authenticated browser checks: two-store upload, repeat upload joins, store editing with home protection, subject/access-role editing, denied access, store/subject search, metric requests and Search Lab scope/persistence. Synthetic records removed.
 
 ## 6. Verification and documentation
 
 - [x] 6.1 `go build`, `go vet`, `go test` for changed packages (only failures that also occur on the parent revision remain)
 - [x] 6.2 Against the copy database: upload into two stores, repeat upload joins, search by store and subject, access refused for a role outside the list, home membership check query returns nothing (live tests `TestKnowledgeStoreLiveMembership`, `TestKnowledgeStoreLiveSearchScope`, `TestVectorListLiveStoreScope`)
-- [ ] 6.3 Update the Artifact Search module row and doc; register `ChipPicker` and the role check with `create-reusable-module`; run the catalogue check (after the merge: catalogue rows point at files under `ChenWeb/`)
+- [x] 6.3 Update the Artifact Search module row and doc; register `ChipPicker` and the role check with `create-reusable-module`; run the catalogue check (registered Chip Picker `20261128-02`, Role Access Check `20261128-03`; Artifact Search `20261111-01` is version 2.0.0; 51 rows in sync)
 - [x] 6.4 Update devdoc `2026112701-devdoc-knowledge-stores` to describe built behavior
-- [ ] 6.5 Record a release item (`new feature`) (after the merge, so the notes do not list unmerged work)
+- [x] 6.5 Record a release item (`new feature`) (pending release item 121)
 
 ## 7. Approved continuation (2026-11-28)
 
@@ -55,4 +55,12 @@
 - [x] 7.4 Agent multi-store/name/subject union, current grant checks during expansion, subject context, Pi gateway schema and tests
 - [x] 7.5 Rebase onto committed provider work; update specs and devdoc
 - [x] 7.6 Prepare main’s Import Inputs edits in the isolated workspace, adapted to `knowledgeStoreId`; keep default workspace originals untouched
-- [ ] 7.7 Activate reconciled code in the default workspace, coordinate schema migration/server restart, browser checks, catalogue and release items
+- [x] 7.7 Activate reconciled code in the default workspace, coordinate schema migration/server restart, browser checks, catalogue and release items
+
+## Integration verification (2026-11-28)
+
+- Default workspace now contains the knowledge-store line and preserves unrelated uncommitted provider/chat/HowTo edits. No new branch was created.
+- `miner` migrated through both knowledge-store migrations. Startup access-role backfill completed. Zero storeless inputs, zero missing home memberships and zero unset role lists.
+- API, document service and document processor were rebuilt and restarted. Frontend build completed; Go build/vet and focused scope tests passed. Earlier broad-suite baseline failures remain recorded in the private hand-off.
+- Release item 120 records naming; item 121 records membership and reviewer/object/agent search scope.
+- Browser testing found and fixed home removal in a draft and the missing Search Lab selectors. Search Lab navigation persists controls only, then re-fetches results under current authentication. Comma-only subjects cannot invoke the default-store transition.

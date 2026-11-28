@@ -1666,7 +1666,10 @@
 											<ChipPicker
 												options={storeChipOptions(editingStoreIds)}
 												value={editingStoreIds}
-												onChange={(next) => (editingStoreIds = next)}
+												onChange={(next) => {
+												const home = record.home_knowledge_store_id;
+												editingStoreIds = home ? [home, ...next.filter((id) => Number(id) !== home)] : next;
+											}}
 												minItems={1}
 												firstBadge={m.kb_import_home_store()}
 												addLabel={m.kb_import_add_store()}
