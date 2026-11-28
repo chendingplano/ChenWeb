@@ -5832,6 +5832,8 @@
 	"doc_processor_dashboard_confirm_launch": "确认启动",
 	"doc_processor_dashboard_launch_processing_for_record": "为 {selectedRecordsCount} 条记录启动处理：",
 	"doc_processor_dashboard_steps_to_run_note": "每条记录只运行列出的步骤，已成功的步骤会跳过。",
+	"doc_processor_dashboard_full_rerun_warning": "已勾选解析文件或转换解析结果。每条记录会重新解析或转换，然后运行所有已配置的处理器，包括已成功的处理器。",
+	"doc_processor_dashboard_full_rerun_confirm": "我已确认：为这些记录重新运行所有已配置的处理器。",
 	"doc_processor_dashboard_force_clear_notice": "强制运行会先删除这些记录中所选处理器已有的结果，再运行它们。",
 	"doc_processor_dashboard_processors": "处理器",
 	"doc_processor_dashboard_triggers_parse_convert_all_doc": "触发 解析 → 转换 → 所有文档处理器（自动链式执行）。",

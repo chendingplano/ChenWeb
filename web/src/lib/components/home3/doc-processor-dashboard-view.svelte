@@ -341,6 +341,10 @@
 		processorSelectionForPackage(selectedProcessorPackage, processorPackages, selectableProcessorIds)
 	);
 	let activeSelection = $derived(runMode === 'force' ? processors : configuredSelection);
+	// Parse File or Convert re-runs the record's parse or convert and then every
+	// configured processor. The user must confirm that before launching.
+	let fullRerun = $derived(parseFileChecked || convertChecked);
+	let fullRerunConfirmed = $state(false);
 	let runStageIds = $derived(
 		new Set<string>([
 			...(parseFileChecked ? ['parsing'] : []),
@@ -715,6 +719,7 @@
 			}
 
 			launchCandidates = eligible;
+			fullRerunConfirmed = false;
 			showConfirm = true;
 		} catch (err) {
 			launchError = err instanceof Error ? err.message : m.doc_processor_dashboard_search_failed();
@@ -728,6 +733,7 @@
 		// ignore the window and launch what the search finds.
 		if (runMode === 'force' && selectedRecords.length > 0) {
 			launchError = '';
+			fullRerunConfirmed = false;
 			showConfirm = true;
 		} else {
 			await searchAndLaunch();
@@ -736,6 +742,7 @@
 
 	async function confirmLaunch(event: MouseEvent) {
 		if (!confirmRecords.length || launching) return;
+		if (fullRerun && !fullRerunConfirmed) return;
 		const anchor = (event.currentTarget as HTMLButtonElement).getBoundingClientRect();
 		launching = true;
 		launchError = '';
@@ -2472,9 +2479,17 @@
 						>
 						{#if runMode !== 'force'}
 							<span style="font-size:12px; color:{textSecondary};">
-								{stepsToRun(rec, runMode, runStageIds)
-									.map((st) => processorLabels[st.id] ?? st.id)
-									.join(', ')}
+								{fullRerun
+									? [
+											...(parseFileChecked ? [m.doc_processor_dashboard_parse_file_2()] : []),
+											...(convertChecked ? [m.doc_processor_dashboard_convert_parse_result_2()] : []),
+											...selectableProcessorIds
+												.filter((p) => activeSelection[p])
+												.map((p) => processorLabels[p] ?? p)
+										].join(', ')
+									: stepsToRun(rec, runMode, runStageIds)
+											.map((st) => processorLabels[st.id] ?? st.id)
+											.join(', ')}
 							</span>
 						{/if}
 					</div>
@@ -2537,6 +2552,19 @@
 				{/if}
 			</div>
 
+			{#if fullRerun}
+				<div
+					class="mb-4 rounded-lg px-3 py-2.5"
+					style="background:{surface2}; border:1px solid {colorError}60; font-size:12px; color:{textSecondary};"
+				>
+					<p style="margin:0 0 8px; line-height:1.5;">{m.doc_processor_dashboard_full_rerun_warning()}</p>
+					<label class="flex items-center gap-2" style="cursor:pointer; color:{textPrimary};">
+						<input type="checkbox" bind:checked={fullRerunConfirmed} style="accent-color:{accent};" />
+						{m.doc_processor_dashboard_full_rerun_confirm()}
+					</label>
+				</div>
+			{/if}
+
 			{#if launchError}
 				<div style="font-size:12px; color:{colorError}; margin-bottom:12px;">{launchError}</div>
 			{/if}
@@ -2558,16 +2586,17 @@
 				>
 				<button
 					onclick={confirmLaunch}
-					disabled={launching}
+					disabled={launching || (fullRerun && !fullRerunConfirmed)}
 					class="flex items-center gap-2 rounded-lg px-4 py-2"
-					style="background:{accent}; color:white; font-size:13px; font-weight:600; border:none; cursor:{launching
+					style="background:{accent}; color:white; font-size:13px; font-weight:600; border:none; cursor:{launching ||
+					(fullRerun && !fullRerunConfirmed)
 						? 'not-allowed'
-						: 'pointer'}; opacity:{launching ? '0.7' : '1'};"
+						: 'pointer'}; opacity:{launching || (fullRerun && !fullRerunConfirmed) ? '0.5' : '1'};"
 					onmouseenter={(e) => {
 						if (!launching) (e.currentTarget as HTMLElement).style.opacity = '0.88';
 					}}
 					onmouseleave={(e) => {
-						(e.currentTarget as HTMLElement).style.opacity = launching ? '0.7' : '1';
+						(e.currentTarget as HTMLElement).style.opacity = launching || (fullRerun && !fullRerunConfirmed) ? '0.5' : '1';
 					}}
 				>
 					<PlayIcon class="h-4 w-4" />

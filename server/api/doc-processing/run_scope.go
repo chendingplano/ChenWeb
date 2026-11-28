@@ -185,6 +185,39 @@ var forceClearers = map[string]func(ctx context.Context, db *sql.DB, recordID in
 	"generate_topics":    deleteByInputRecord("kb.topics"),
 	"extract_summaries":  deleteByInputRecord("kb.ex_summaries"),
 	"extract_references": deleteByInputRecord("kb.ref_mentions"),
+
+	// Ontology rows are shared across documents and are never deleted by a
+	// forced run. These processors rerun as they are: their writers dedupe on
+	// fingerprint, so a rerun adds nothing twice.
+	"extract_metric_definitions": keepSharedOutputs,
+	"extract_test_methods":       keepSharedOutputs,
+	"extract_product_structure":  keepSharedOutputs,
+	"project_semantics":          keepSharedOutputs,
+	// This record's assertion evidence is soft-deleted, so it can be written
+	// again. The assertions themselves are shared and stay.
+	"normalize_assertions": func(ctx context.Context, db *sql.DB, recordID int64) error {
+		_, err := db.ExecContext(ctx,
+			`UPDATE kb.assertion_evidence SET deleted = TRUE, deleted_reason = 'forced rerun', deleted_time = now()
+			 WHERE input_record_id = $1 AND NOT deleted`, recordID)
+		return err
+	},
+	// This record's processing outcomes and their findings are per-run status.
+	// Decision candidates and unresolved occurrences are curation data, so they stay.
+	"associate_semantics": func(ctx context.Context, db *sql.DB, recordID int64) error {
+		if _, err := db.ExecContext(ctx,
+			`DELETE FROM kb.semantic_processing_findings WHERE outcome_id IN
+			 (SELECT id FROM kb.semantic_processing_outcomes WHERE input_record_id = $1)`, recordID); err != nil {
+			return err
+		}
+		_, err := db.ExecContext(ctx, `DELETE FROM kb.semantic_processing_outcomes WHERE input_record_id = $1`, recordID)
+		return err
+	},
+}
+
+// keepSharedOutputs is the clear for processors whose outputs are shared
+// ontology data. It deletes nothing.
+func keepSharedOutputs(ctx context.Context, db *sql.DB, recordID int64) error {
+	return nil
 }
 
 // clearDocFacets removes the facet rows of one record.

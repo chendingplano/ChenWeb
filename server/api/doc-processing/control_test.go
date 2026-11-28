@@ -2102,3 +2102,37 @@ func TestClearForcedOutputs_DocMetadataAndFacets(t *testing.T) {
 		t.Fatalf("unexpected SQL: %v", err)
 	}
 }
+
+// Shared ontology outputs are never deleted: their clears run no SQL. Per-record
+// evidence is soft-deleted, and per-run outcome rows are deleted.
+func TestClearForcedOutputs_SharedOntologyKeptAndRecordLinksCleared(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock: %v", err)
+	}
+	defer db.Close()
+
+	for _, name := range []string{"extract_metric_definitions", "extract_test_methods", "extract_product_structure", "project_semantics"} {
+		cleared, err := clearForcedOutputs(context.Background(), db, 4, name)
+		if err != nil || !cleared {
+			t.Fatalf("%s: cleared=%v err=%v", name, cleared, err)
+		}
+	}
+
+	mock.ExpectExec(`UPDATE kb.assertion_evidence SET deleted = TRUE`).
+		WithArgs(int64(4)).WillReturnResult(sqlmock.NewResult(0, 2))
+	if _, err := clearForcedOutputs(context.Background(), db, 4, "normalize_assertions"); err != nil {
+		t.Fatalf("normalize_assertions: %v", err)
+	}
+
+	mock.ExpectExec(`DELETE FROM kb.semantic_processing_findings`).
+		WithArgs(int64(4)).WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`DELETE FROM kb.semantic_processing_outcomes WHERE input_record_id = \$1`).
+		WithArgs(int64(4)).WillReturnResult(sqlmock.NewResult(0, 1))
+	if _, err := clearForcedOutputs(context.Background(), db, 4, "associate_semantics"); err != nil {
+		t.Fatalf("associate_semantics: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("SQL mismatch (shared processors must run none): %v", err)
+	}
+}
