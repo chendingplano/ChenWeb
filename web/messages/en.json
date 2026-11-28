@@ -1973,6 +1973,7 @@
 	"page_tab_id_conflict": "{id} is used at more than one place in the code: {places}",
 	"chatter_01_open_page_usage": "Usage: /open-page <path> [tab-name], for example /open-page development",
 	"chatter_01_open_page_other_site": "Only pages of this site can be opened.",
+	"chatter_01_session_harness": "Harness: {harness}",
 	"chatter_01_open_page_needs_harness": "Choose Claude Code, Codex, DeepSeek Harness or pi before opening a page.",
 	"harness_dialog_error": "Something went wrong.",
 	"harness_dialog_error_detail": "Error: {detail}",

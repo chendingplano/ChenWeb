@@ -756,6 +756,15 @@
 			class="flex flex-wrap items-center gap-2 border-b px-4 py-3"
 			style="border-color:{borderColor};"
 		>
+			{#if activeSession?.harness}
+				<span
+					data-session-harness={activeSession.harness}
+					class="rounded-lg px-3 py-1.5 text-xs font-semibold"
+					style="background:{accentTint}; color:{accent};"
+				>
+					{m.chatter_01_session_harness({ harness: agentForHarness(activeSession.harness) || activeSession.harness })}
+				</span>
+			{/if}
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
 					class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"

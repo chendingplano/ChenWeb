@@ -132,8 +132,18 @@ def run(browser, locale, theme):
     # Open in Chat: the Chat page opens and loads this session through its harness.
     page.get_by_role('button', name=L['chat'], exact=True).click()
     expect(page.locator('[data-retained-chat]')).to_be_visible(timeout=15000)
+    expect(page.locator('[data-session-harness]')).to_have_text(
+        'Harness: Claude Code' if locale == 'en' else 'Harness：Claude Code')
+    expect(page.locator('[data-session-harness]')).to_be_visible()
+    page.screenshot(path=os.path.join(SHOTS, f'harness-chat-{locale}-{theme}.png'))
     page.wait_for_timeout(1500)
     assert any('/claude-code/sessions/c1/messages' in u for u in opened), opened
+    # The harness stays visible when leaving Chat and returning through the menu.
+    page.get_by_role('button', name=L['title'], exact=True).click()
+    expect(page.get_by_role('heading', name=L['title'], exact=True)).to_be_visible()
+    page.get_by_role('button', name='Chat' if locale == 'en' else '对话', exact=True).click()
+    expect(page.locator('[data-session-harness]')).to_be_visible()
+    expect(page.locator('[data-session-harness]')).to_have_attribute('data-session-harness', 'claude-code')
     page.goto(BASE + PAGE)
     expect(page.get_by_role('heading', name=L['title'], exact=True)).to_be_visible(timeout=30000)
     rows.nth(0).click()

@@ -1973,6 +1973,7 @@
 	"page_tab_id_conflict": "{id} 在代码中被用于多个位置：{places}",
 	"chatter_01_open_page_usage": "用法：/open-page <路径> [标签名]，例如 /open-page development",
 	"chatter_01_open_page_other_site": "只能打开本站点的页面。",
+	"chatter_01_session_harness": "Harness：{harness}",
 	"chatter_01_open_page_needs_harness": "打开页面前，请先选择 Claude Code、Codex、DeepSeek Harness 或 pi。",
 	"harness_dialog_error": "出现错误。",
 	"harness_dialog_error_detail": "错误：{detail}",

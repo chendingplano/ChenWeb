@@ -83,7 +83,11 @@ The page SHALL show a session's messages with tool calls collapsed, SHALL offer 
 
 #### Scenario: Open in Chat
 - **WHEN** an administrator presses Open in Chat on a Claude Code session and its gateway is running
-- **THEN** Chat opens that session through the Claude Code gateway
+- **THEN** Chat opens that session through the Claude Code gateway and prominently identifies its harness above the conversation
+
+#### Scenario: Active session harness
+- **WHEN** a harness session is active in Chat, including after changing sessions or leaving Chat and returning
+- **THEN** the top toolbar shows the harness name from that active session in the current interface language
 
 #### Scenario: Delete from index
 - **WHEN** an administrator deletes a session from the index
