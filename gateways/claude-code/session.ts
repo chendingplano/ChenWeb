@@ -4,6 +4,20 @@ import { toBlocks, type Decision, type FrontendPermissionMode, type HarnessEvent
 export type QueryFn = typeof query;
 export type Emit = (event: HarnessEvent) => void;
 
+/** Who serves a session when it is not Anthropic. */
+export interface SessionProvider {
+  id: string;
+  name: string;
+  /** The picker value, `<provider>:<alias>`. */
+  value: string;
+  /** The provider's own ID for the model, what Claude Code sends upstream. */
+  modelId: string;
+  /** The key, kept only to scrub it from anything relayed. */
+  secret: string;
+  /** Owner-only file holding the session's flag settings. */
+  settingsFile: string;
+}
+
 export interface SessionEnvironment {
   query: QueryFn;
   /** The workspace folder Claude Code runs in. */
@@ -68,10 +82,13 @@ export class LiveSession {
   #onId: (id: string) => void;
   #onClose: () => void;
 
-  constructor(env: SessionEnvironment, options: { resume?: string; permissionMode: FrontendPermissionMode; model?: string; onId: (id: string) => void; onClose: () => void }) {
+  readonly provider?: SessionProvider;
+
+  constructor(env: SessionEnvironment, options: { resume?: string; permissionMode: FrontendPermissionMode; model?: string; provider?: SessionProvider; onId: (id: string) => void; onClose: () => void }) {
     this.#env = env;
+    this.provider = options.provider;
     this.#mode = options.permissionMode;
-    this.#model = options.model;
+    this.#model = options.provider ? options.provider.modelId : options.model;
     this.#onId = options.onId;
     this.#onClose = options.onClose;
     this.id = options.resume;
@@ -80,7 +97,9 @@ export class LiveSession {
       ...claudeCodeOptions(env),
       abortController: this.#abort,
       permissionMode: options.permissionMode,
-      ...(options.model ? { model: options.model } : {}),
+      // A provider session takes its model, endpoint and key from its flag
+      // settings file, which outranks the user's own settings files.
+      ...(options.provider ? { settings: options.provider.settingsFile } : options.model ? { model: options.model } : {}),
       canUseTool: this.#canUseTool,
       includePartialMessages: true,
       ...(options.resume ? { resume: options.resume } : {}),
@@ -96,7 +115,7 @@ export class LiveSession {
     if (this.#closed) throw new SessionClosedError("session is closed");
     if (this.#turn) throw new SessionBusyError("a turn is already running");
     clearTimeout(this.#idle);
-    const done = new Promise<void>((resolve) => { this.#turn = { emit, finish: resolve, interrupted: false }; });
+    const done = new Promise<void>((resolve) => { this.#turn = { emit: this.#named(emit), finish: resolve, interrupted: false }; });
     if (permissionMode && permissionMode !== this.#mode) {
       this.#mode = permissionMode;
       await this.#query.setPermissionMode(permissionMode);
@@ -108,6 +127,27 @@ export class LiveSession {
     }
     this.#input.push(message);
     return done;
+  }
+
+  // A provider session's events name the provider and never carry its key.
+  #named(emit: Emit): Emit {
+    const p = this.provider;
+    if (!p) return emit;
+    const scrub = (value: string) => value.split(p.secret).join("[key]");
+    return (event) => {
+      if (event.type === "session") emit({ ...event, model: p.value, provider: p.id });
+      else if (event.type === "text") emit({ ...event, text: scrub(event.text) });
+      else if (event.type === "tool_result") emit({ ...event, text: scrub(event.text) });
+      else if (event.type === "error") emit({ type: "error", message: `${p.name}: ${scrub(event.message)}`, provider: p.id });
+      else if (event.type === "result") {
+        if (event.status === "error") {
+          const detail = scrub(event.text ?? "");
+          const rejected = /\b401\b|invalid.{0,20}key|authenticat/i.test(detail) ? " The provider rejected the key." : "";
+          emit({ type: "error", message: `${p.name}: the turn failed.${rejected}${detail ? ` ${detail.slice(0, 500)}` : ""}`, provider: p.id });
+        }
+        emit({ ...event, ...(event.text !== undefined ? { text: scrub(event.text) } : {}) });
+      } else emit(event);
+    };
   }
 
   async interrupt(): Promise<boolean> {
@@ -202,7 +242,7 @@ export class LiveSession {
       const status = this.#turn?.interrupted ? "interrupted" : message.subtype === "success" && !message.is_error ? "completed" : message.subtype === "error_max_turns" ? "max_turns" : "error";
       emit({ type: "result", status, sessionId: message.session_id, durationMs: message.duration_ms, numTurns: message.num_turns, costUsd: message.total_cost_usd,
         usage: { inputTokens: Number(u?.input_tokens) || 0, outputTokens: Number(u?.output_tokens) || 0, cacheReadTokens: Number(u?.cache_read_input_tokens) || 0, cacheWriteTokens: Number(u?.cache_creation_input_tokens) || 0 },
-        ...(message.subtype === "success" ? { text: message.result } : {}) });
+        ...("result" in message && typeof message.result === "string" ? { text: message.result } : {}) });
       this.#endTurn();
     }
   }

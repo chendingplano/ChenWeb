@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { agentForHarness, HARNESS_BY_AGENT, listHarnessModels, streamHarnessTurn } from './harnessFrontendService';
+import { agentForHarness, providerOfModel, HARNESS_BY_AGENT, listHarnessModels, streamHarnessTurn } from './harnessFrontendService';
 
 describe('harnessFrontendService', () => {
 	test('lists the harness models from the harness front-end API', async () => {
@@ -79,5 +79,14 @@ describe('agentForHarness', () => {
 	test('maps a harness to its agent and rejects unknown ones', () => {
 		expect(agentForHarness('claude-code')).toBe('Claude Code');
 		expect(agentForHarness('chad')).toBe('');
+	});
+});
+
+describe('providerOfModel', () => {
+	test('reads the provider prefix; Anthropic models have none', () => {
+		expect(providerOfModel('acme:fast')).toBe('acme');
+		expect(providerOfModel('claude-opus-5-5')).toBe('');
+		expect(providerOfModel('opus[1m]')).toBe('');
+		expect(providerOfModel(undefined)).toBe('');
 	});
 });

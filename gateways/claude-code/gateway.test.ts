@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { CanUseTool, Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCodeEnv, createGatewayHandler, type SessionStoreApi } from "./server.ts";
+import { claudeCodeEnv, createGatewayHandler, type ProviderSupport, type SessionStoreApi } from "./server.ts";
+import { KeyFile } from "../common/keyfile.ts";
+import { Bindings, ProviderStore } from "./providers.ts";
 import type { QueryFn } from "./session.ts";
 import type { ModelOption } from "./protocol.ts";
 
@@ -16,13 +18,15 @@ type Step = (ctx: { options: Options; text: string }) => AsyncGenerator<SDKMessa
 /** Stands in for Claude Code: answers each pushed user message with a scripted step. */
 function fakeClaude(step: Step) {
   const calls: Options[] = [];
+  const settings: { env: Record<string, string> }[] = [];
   const received: string[] = [];
   const modes: string[] = [];
   const models: string[] = [];
   let interrupted = false;
   const query = ((params: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => {
     calls.push(params.options);
-    const sessionId = params.options.resume ?? SESSION;
+    if (typeof params.options.settings === "string") settings.push(JSON.parse(readFileSync(params.options.settings, "utf8")));
+    const sessionId = params.options.resume ?? (calls.length === 1 ? SESSION : OTHER);
     async function* run(): AsyncGenerator<SDKMessage> {
       let first = true;
       for await (const input of params.prompt) {
@@ -40,7 +44,7 @@ function fakeClaude(step: Step) {
       setModel: async (model: string) => { models.push(model); },
     });
   }) as unknown as QueryFn;
-  return { query, calls, received, modes, models, wasInterrupted: () => interrupted };
+  return { query, calls, settings, received, modes, models, wasInterrupted: () => interrupted };
 }
 
 const result = (status = "success", extra: Record<string, unknown> = {}) => ({ type: "result", subtype: status, is_error: status !== "success", session_id: SESSION, duration_ms: 12, num_turns: 1, total_cost_usd: 0.01, result: "done", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, ...extra }) as unknown as SDKMessage;
@@ -59,9 +63,9 @@ const store = (sessions: string[] = [SESSION]): SessionStoreApi => ({
 // An empty config folder, so the tests never read the developer's own Claude Code settings.
 const emptyConfigDir = () => mkdtempSync(join(tmpdir(), "gw-cfg-"));
 
-function gateway(step: Step, options: { sessions?: string[]; idleMs?: number; models?: () => Promise<ModelOption[]>; configDir?: string } = {}) {
+function gateway(step: Step, options: { sessions?: string[]; idleMs?: number; models?: () => Promise<ModelOption[]>; configDir?: string; providers?: ProviderSupport } = {}) {
   const claude = fakeClaude(step);
-  const handler = createGatewayHandler({ secret: SECRET, sessions: store(options.sessions), models: options.models, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin", CLAUDE_CONFIG_DIR: options.configDir ?? emptyConfigDir() }, idleMs: options.idleMs ?? 60_000 } });
+  const handler = createGatewayHandler({ secret: SECRET, sessions: store(options.sessions), models: options.models, providers: options.providers, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin", CLAUDE_CONFIG_DIR: options.configDir ?? emptyConfigDir() }, idleMs: options.idleMs ?? 60_000 } });
   const call = (method: string, path: string, body?: unknown, secret = SECRET) =>
     handler(new Request(`http://gateway.test${path}`, { method, headers: { authorization: `Bearer ${secret}` }, body: body === undefined ? undefined : JSON.stringify(body) }));
   const events = async (response: Response) => (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
@@ -228,5 +232,225 @@ describe("settings that would redirect a session", () => {
     expect(body).not.toContain("stale-key");
     expect(body).not.toContain("stale.invalid");
     expect(claude.calls).toHaveLength(0);
+  });
+});
+
+// ---- third-party providers -------------------------------------------------
+
+const acme = {
+  id: "acme", name: "Acme", enabled: true,
+  plans: [
+    { id: "payg", label: "Pay as you go", billing: "pay-as-you-go", baseUrl: "https://api.acme.example/anthropic", env: { API_TIMEOUT_MS: "3000000" } },
+    { id: "sub", label: "Subscription", billing: "subscription", baseUrl: "https://code.acme.example/anthropic" },
+  ],
+  models: [{ alias: "fast", displayName: "Acme Fast", modelId: "acme-fast-1" }, { alias: "big", displayName: "Acme Big", modelId: "acme-big-2" }],
+};
+const bolt = { id: "bolt", name: "Bolt", enabled: true, plans: [{ id: "payg", label: "Pay as you go", billing: "pay-as-you-go", baseUrl: "https://api.bolt.example/anthropic" }], models: [{ alias: "one", displayName: "Bolt One", modelId: "bolt-1" }] };
+
+function support(table: unknown[] = [acme, bolt], keys: Record<string, string> = { PROVIDER_ACME_PAYG_KEY: "acme-payg-secret", PROVIDER_BOLT_PAYG_KEY: "bolt-secret" }): ProviderSupport & { dir: string } {
+  const dir = mkdtempSync(join(tmpdir(), "gw-state-"));
+  const store = new ProviderStore(join(dir, "providers.json"));
+  if (table.length) store.replace({ providers: table });
+  const keyFile = new KeyFile(join(dir, "keys.env"));
+  for (const [name, value] of Object.entries(keys)) keyFile.set(name, value);
+  return { dir, store, keys: keyFile, bindings: new Bindings(join(dir, "bindings.json")), settingsDir: join(dir, "sessions") };
+}
+
+describe("provider routes", () => {
+  test("a table and keys can be set; keys are never returned", async () => {
+    const providers = support([], {});
+    const { call } = gateway(answer, { providers });
+    expect(await (await call("GET", "/v1/providers")).json()).toEqual({ providers: [], api: "anthropic-messages" });
+    expect((await call("PUT", "/v1/providers", { providers: [acme] })).status).toBe(200);
+    const put = await call("PUT", "/v1/providers/acme/plans/payg/key", { key: "super-secret-key" });
+    expect(await put.json()).toMatchObject({ keySet: true });
+    const view = JSON.stringify(await (await call("GET", "/v1/providers")).json());
+    expect(view).not.toContain("super-secret-key");
+    expect(view).toContain('"keySet":true');
+    expect(view).toContain('"active":true');
+    expect(statSync(providers.keys.path).mode & 0o777).toBe(0o600);
+    expect(await (await call("DELETE", "/v1/providers/acme/plans/payg/key")).json()).toEqual({ keySet: false });
+    expect(providers.keys.has("PROVIDER_ACME_PAYG_KEY")).toBe(false);
+  });
+
+  test("an invalid table names the entry and keeps the previous one", async () => {
+    const providers = support();
+    const { call } = gateway(answer, { providers });
+    const bad = await call("PUT", "/v1/providers", { providers: [{ ...acme, plans: [{ id: "p", label: "P", billing: "pay-as-you-go", baseUrl: "http://insecure.example" }] }] });
+    expect(bad.status).toBe(400);
+    expect(await bad.json()).toMatchObject({ entry: "provider acme plan p" });
+    expect(((await (await call("GET", "/v1/providers")).json()) as { providers: unknown[] }).providers).toHaveLength(2);
+  });
+
+  test("a key for an unknown plan, or a bad key, is refused without echoing the key", async () => {
+    const { call } = gateway(answer, { providers: support() });
+    expect((await call("PUT", "/v1/providers/acme/plans/nope/key", { key: "k" })).status).toBe(404);
+    const response = await call("PUT", "/v1/providers/acme/plans/payg/key", { key: "two words" });
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain("two words");
+  });
+
+  test("routes need the gateway secret and exist only when providers are configured", async () => {
+    const { call } = gateway(answer, { providers: support() });
+    expect((await call("GET", "/v1/providers", undefined, "wrong")).status).toBe(401);
+    expect((await gateway(answer).call("GET", "/v1/providers")).status).toBe(404);
+  });
+});
+
+describe("provider sessions", () => {
+  const turn = (call: ReturnType<typeof gateway>["call"], body: Record<string, unknown>) => call("POST", "/v1/turns", { message: "hi", ...body });
+
+  test("an Anthropic turn has no provider variable even when providers are configured", async () => {
+    const { claude, call } = gateway(answer, { providers: support() });
+    expect((await turn(call, { model: "claude-opus-5-5" })).status).toBe(200);
+    const options = claude.calls[0]!;
+    expect(options.settings).toBeUndefined();
+    expect(options.model).toBe("claude-opus-5-5");
+    expect(options.env).toEqual({ PATH: "/bin", CLAUDE_CONFIG_DIR: options.env!.CLAUDE_CONFIG_DIR });
+  });
+
+  test("a provider turn starts Claude Code on that provider; the key is only in an owner-only settings file", async () => {
+    const providers = support();
+    const { claude, call, events } = gateway(answer, { providers });
+    const response = await turn(call, { model: "acme:fast" });
+    const stream = await events(response);
+    expect(stream[0]).toMatchObject({ type: "session", model: "acme:fast", provider: "acme" });
+    const options = claude.calls[0]!;
+    expect(options.model).toBeUndefined();
+    expect(JSON.stringify(options)).not.toContain("acme-payg-secret");
+    expect(claude.settings[0]!.env).toEqual({
+      API_TIMEOUT_MS: "3000000", ANTHROPIC_BASE_URL: "https://api.acme.example/anthropic", ANTHROPIC_AUTH_TOKEN: "acme-payg-secret", ANTHROPIC_MODEL: "acme-fast-1",
+      ANTHROPIC_DEFAULT_OPUS_MODEL: "acme-fast-1", ANTHROPIC_DEFAULT_SONNET_MODEL: "acme-fast-1", ANTHROPIC_DEFAULT_HAIKU_MODEL: "acme-fast-1", CLAUDE_CODE_SUBAGENT_MODEL: "acme-fast-1",
+    });
+    const file = options.settings as string;
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  test("a subscription key takes the subscription plan", async () => {
+    const providers = support([acme], { PROVIDER_ACME_PAYG_KEY: "payg", PROVIDER_ACME_SUB_KEY: "sub-secret" });
+    const { claude, call } = gateway(answer, { providers });
+    await turn(call, { model: "acme:fast" });
+    expect(claude.settings[0]!.env).toMatchObject({ ANTHROPIC_BASE_URL: "https://code.acme.example/anthropic", ANTHROPIC_AUTH_TOKEN: "sub-secret" });
+  });
+
+  test("the settings file is removed when the session closes", async () => {
+    const { claude, call, events } = gateway(answer, { providers: support(), idleMs: 20 });
+    await events(await turn(call, { model: "acme:fast" }));
+    const file = claude.calls[0]!.settings as string;
+    expect(existsSync(file)).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    expect(existsSync(file)).toBe(false);
+  });
+
+  test("an Anthropic session and a provider session stay separate", async () => {
+    const providers = support();
+    const { claude, call, events } = gateway(answer, { providers });
+    await events(await turn(call, { model: "claude-opus-5-5" }));
+    await events(await turn(call, { model: "bolt:one" }));
+    expect(claude.calls[0]!.settings).toBeUndefined();
+    expect(claude.settings).toHaveLength(1);
+    expect(JSON.stringify(claude.settings[0])).toContain("bolt-secret");
+    expect(JSON.stringify(claude.settings[0])).not.toContain("acme-payg-secret");
+  });
+
+  test("unknown provider, no key and a model outside the plan are refused before Claude Code starts", async () => {
+    const limited = { ...acme, plans: [{ ...acme.plans[0]!, models: ["fast"] }] };
+    const { claude, call } = gateway(answer, { providers: support([limited, bolt], { PROVIDER_ACME_PAYG_KEY: "k" }) });
+    for (const [model, text] of [["nobody:x", /Unknown provider/], ["bolt:one", /no key/], ["acme:big", /does not cover/]] as const) {
+      const response = await turn(call, { model });
+      expect(response.status).toBe(422);
+      expect(JSON.stringify(await response.json())).toMatch(text);
+    }
+    expect(claude.calls).toHaveLength(0);
+    expect((await gateway(answer).call("POST", "/v1/turns", { message: "hi", model: "acme:fast" })).status).toBe(422);
+  });
+
+  test("a stale user settings block does not stop a provider session but stops an Anthropic one", async () => {
+    const configDir = emptyConfigDir();
+    writeFileSync(join(configDir, "settings.json"), JSON.stringify({ env: { ANTHROPIC_BASE_URL: "http://stale.invalid" } }));
+    const { claude, call } = gateway(answer, { providers: support(), configDir });
+    expect((await turn(call, { model: "acme:fast" })).status).toBe(200);
+    expect(claude.calls).toHaveLength(1);
+    expect((await turn(call, { model: "claude-opus-5-5" })).status).toBe(422);
+    expect(claude.calls).toHaveLength(1);
+  });
+});
+
+describe("session binding", () => {
+  const turn = (call: ReturnType<typeof gateway>["call"], body: Record<string, unknown>) => call("POST", "/v1/turns", { message: "again", ...body });
+
+  test("a model change inside the provider works; another provider's model is refused and nothing is sent", async () => {
+    const { claude, call, events } = gateway(answer, { providers: support() });
+    await events(await turn(call, { model: "acme:fast" }));
+    const sent = claude.received.length;
+    await events(await turn(call, { sessionId: SESSION, model: "acme:big" }));
+    expect(claude.models).toEqual(["acme-big-2"]);
+    for (const model of ["claude-opus-5-5", "bolt:one"]) {
+      const refused = await turn(call, { sessionId: SESSION, model });
+      expect(refused.status).toBe(409);
+      expect(JSON.stringify(await refused.json())).toContain("Start a new session");
+    }
+    expect(claude.received.length).toBe(sent + 1);
+    expect(claude.models).toEqual(["acme-big-2"]);
+  });
+
+  test("an Anthropic session refuses a provider model", async () => {
+    const { call, events } = gateway(answer, { providers: support() });
+    await events(await turn(call, { model: "claude-opus-5-5" }));
+    expect((await turn(call, { sessionId: SESSION, model: "acme:fast" })).status).toBe(409);
+  });
+
+  test("after a restart the session resumes on its provider, with its last model", async () => {
+    const providers = support();
+    const first = gateway(answer, { providers });
+    await first.events(await turn(first.call, { model: "acme:big" }));
+    const second = gateway(answer, { providers: { ...providers, bindings: new Bindings(join(providers.dir, "bindings.json")) } });
+    await second.events(await turn(second.call, { sessionId: SESSION }));
+    expect(second.claude.calls[0]!.resume).toBe(SESSION);
+    expect(second.claude.settings[0]!.env).toMatchObject({ ANTHROPIC_BASE_URL: "https://api.acme.example/anthropic", ANTHROPIC_MODEL: "acme-big-2" });
+    expect((await turn(second.call, { sessionId: SESSION, model: "claude-opus-5-5" })).status).toBe(409);
+  });
+
+  test("a session with no binding resumes as Anthropic", async () => {
+    const { claude, call, events } = gateway(answer, { providers: support() });
+    await events(await turn(call, { sessionId: SESSION }));
+    expect(claude.calls[0]!.settings).toBeUndefined();
+  });
+});
+
+describe("combined model list", () => {
+  const list: ModelOption[] = [{ value: "default", displayName: "Default", description: "" }];
+
+  test("Anthropic models first, then provider models with provider and plan; providers without a key are left out", async () => {
+    const { call } = gateway(answer, { models: async () => list, providers: support([acme, bolt], { PROVIDER_ACME_PAYG_KEY: "k" }) });
+    const body = (await (await call("GET", "/v1/models")).json()) as { models: ModelOption[]; anthropic: string };
+    expect(body.anthropic).toBe("ok");
+    expect(body.models.map((m) => m.value)).toEqual(["default", "acme:fast", "acme:big"]);
+    expect(body.models[1]).toMatchObject({ provider: "acme", plan: "Pay as you go", displayName: "Acme Fast" });
+  });
+
+  test("a disabled provider is not offered, and a failed Anthropic listing does not hide provider models", async () => {
+    const { call } = gateway(answer, { models: async () => { throw new Error("no login"); }, providers: support([acme, { ...bolt, enabled: false }]) });
+    const response = await call("GET", "/v1/models");
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as { models: ModelOption[]; anthropic: string };
+    expect(body.anthropic).toBe("unavailable");
+    expect(body.models.map((m) => m.value)).toEqual(["acme:fast", "acme:big"]);
+  });
+});
+
+describe("provider failures", () => {
+  test("events name the provider and never carry its key; a rejected key is said so", async () => {
+    async function* failing() {
+      yield text("the key is acme-payg-secret, honest");
+      yield { type: "result", subtype: "error_during_execution", is_error: true, result: "API Error: 401 invalid x-api-key acme-payg-secret", session_id: SESSION, duration_ms: 1, num_turns: 1, total_cost_usd: 0, usage: {} } as unknown as SDKMessage;
+    }
+    const { call, events } = gateway(failing, { providers: support() });
+    const stream = await events(await call("POST", "/v1/turns", { message: "hi", model: "acme:fast" }));
+    expect(JSON.stringify(stream)).not.toContain("acme-payg-secret");
+    const error = stream.find((e) => e.type === "error");
+    expect(error).toMatchObject({ provider: "acme" });
+    expect(error.message).toContain("Acme");
+    expect(error.message).toContain("rejected the key");
   });
 });

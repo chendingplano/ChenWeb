@@ -12,6 +12,7 @@
 	import {
 		HARNESS_BY_AGENT,
 		agentForHarness,
+		providerOfModel,
 		decideHarnessPermission,
 		getHarnessMessages,
 		interruptHarnessTurn,
@@ -47,7 +48,7 @@
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import SquareIcon from '@lucide/svelte/icons/square';
 
-	type ModelChoice = { value: string; label: string; description?: string };
+	type ModelChoice = { value: string; label: string; description?: string; provider?: string };
 
 	type ChatSession = {
 		id: string;
@@ -57,6 +58,8 @@
 		// the harness keeps the history; the tab only shows it.
 		harness?: string;
 		harnessSessionId?: string;
+		// The provider the session runs on ('' for Anthropic); known once a turn has run here.
+		provider?: string;
 		items?: HarnessItem[];
 		running?: boolean;
 		// Set for a page tab (/open-page): a harness tab that also shows a page.
@@ -484,6 +487,13 @@
 	async function sendHarnessMessage(input: string, sessionId = activeSession?.id) {
 		const tab = sessions.find((session) => session.id === sessionId);
 		if (!tab?.harness || tab.running) return;
+		// A session keeps the provider it started with: a model of another
+		// provider goes to a new session.
+		if (!tab.page && tab.harnessSessionId && tab.provider !== undefined && tab.provider !== providerOfModel(selectedModel)) {
+			const fresh = newHarnessTab(tab.harness);
+			addNotice(fresh, m.chatter_01_new_session_for_provider());
+			return sendHarnessMessage(input, fresh);
+		}
 		const { id, harness } = tab;
 		// A page tab adds the page and the source lines of the IDs mentioned.
 		const pageTab = tab.page ? pageTabs.get(id) : undefined;
@@ -508,6 +518,7 @@
 					updateSession(id, (session) => ({
 						...session,
 						harnessSessionId: event.type === 'session' ? event.sessionId : session.harnessSessionId,
+						provider: event.type === 'session' ? (event.provider ?? '') : session.provider,
 						items: applyEvent(session.items ?? [], event)
 					}));
 				}
@@ -567,7 +578,8 @@
 					[harness]: models.map((model) => ({
 						value: model.value,
 						label: model.displayName,
-						description: model.description
+						description: model.plan ? `${model.description} ${model.plan}`.trim() : model.description,
+						provider: model.provider
 					}))
 				};
 			} catch {
@@ -992,7 +1004,7 @@
 						<option value={selectedModel} disabled>{m.chatter_01_models_unavailable()}</option>
 					{:else}
 						{#each modelChoices as choice (choice.value)}
-							<option value={choice.value} title={choice.description}>{choice.label}</option>
+							<option value={choice.value} title={choice.description}>{choice.provider ? `${choice.label} · ${choice.provider}` : choice.label}</option>
 						{/each}
 					{/if}
 				</select>

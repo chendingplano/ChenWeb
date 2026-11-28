@@ -61,6 +61,8 @@ Provider sessions pass `ANTHROPIC_BASE_URL`, the key, `ANTHROPIC_MODEL`, the tie
 
 **D10 result (tested 2026-11-28, SDK 0.3.304, throwaway keys, copied config folder, local stub endpoints).** With `settings.json` `env` naming a stale base URL and key: (A) the same variables in the SDK `settings` option won, and every request went to the flag-settings endpoint with the flag-settings key; (B) the same variables in the process environment lost, and every request went to the stale endpoint with the stale key. So flag settings are the only reliable layer for provider sessions, and a process-environment-only Anthropic session is overridden by a stale block, which the pre-start check catches.
 
+**D10 correction: the flag-settings layer is a file, not inline JSON (tested 2026-11-28).** Passing the settings as an object makes the SDK put them, key included, on the Claude Code command line, where any local user can read them with `ps`. Passing a file path does not (checked by looking at the process arguments while a request was in flight; routing still reached the provider). So a provider session's flag settings are written to an owner-only (0600) file in an owner-only (0700) folder under the gateway state folder, named by a random ID, and deleted when the session closes and at gateway start. D4's "key only in that process's `env`" becomes "key only in that session's owner-only settings file".
+
 **D9. Enablement by live check.**
 `live-check.ts` gains `--provider <id>`: one model listing, one tool-using turn (read a file, answer from it), and, for a provider that offers it, an image-free long-ish prompt to catch compaction problems. A provider is marked enabled in the table only after this passes, and the admin page shows the date and findings.
 

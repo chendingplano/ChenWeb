@@ -2002,6 +2002,7 @@
 	"chatter_01_dictate": "Dictate",
 	"chatter_01_use_text_editor": "Use Text Editor",
 	"chatter_01_text": "Text",
+	"chatter_01_new_session_for_provider": "This session runs on a different provider, so the message was sent in a new session.",
 	"chatter_01_new_session": "New Session",
 	"chatter_01_send": "Send",
 	"chatter_01_dialog": "Dialog",

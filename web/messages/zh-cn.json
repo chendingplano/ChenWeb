@@ -2002,6 +2002,7 @@
 	"chatter_01_dictate": "听写",
 	"chatter_01_use_text_editor": "使用文本编辑器",
 	"chatter_01_text": "文本",
+	"chatter_01_new_session_for_provider": "此会话运行在另一个提供商上，因此消息已在新会话中发送。",
 	"chatter_01_new_session": "新会话",
 	"chatter_01_send": "发送",
 	"chatter_01_dialog": "对话",

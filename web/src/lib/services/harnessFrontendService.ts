@@ -9,7 +9,17 @@ export type HarnessModel = {
 	resolvedModel?: string;
 	displayName: string;
 	description: string;
+	/** Set for a third-party provider's model; Anthropic models have none. */
+	provider?: string;
+	/** The billing plan that serves this model now. */
+	plan?: string;
 };
+
+/** The provider of a model value (`<provider>:<alias>`), or '' for an Anthropic model. */
+export function providerOfModel(value: string | undefined): string {
+	const colon = value?.indexOf(':') ?? -1;
+	return value && colon > 0 ? value.slice(0, colon) : '';
+}
 
 /**
  * Agents in the chat page's agent menu that run on a harness gateway, mapped
@@ -74,7 +84,7 @@ export type HarnessHistoryMessage = {
 
 /** One event of a turn, as the harness streams it. */
 export type HarnessEvent =
-	| { type: 'session'; sessionId: string; model: string; cwd: string; permissionMode: string }
+	| { type: 'session'; sessionId: string; model: string; cwd: string; permissionMode: string; provider?: string }
 	| { type: 'text'; text: string }
 	| { type: 'tool_use'; id: string; name: string; input: unknown; parentToolUseId: string | null }
 	| { type: 'tool_result'; toolUseId: string; isError: boolean; text: string }
