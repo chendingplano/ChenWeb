@@ -135,6 +135,22 @@ func (h *Host) Decide(ctx context.Context, sessionID, requestID string, decision
 	return h.relay(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/permissions/"+url.PathEscape(requestID), decision)
 }
 
+// Events follows the current or last turn of a session after event number
+// after (-1 for all): a client that lost its stream attaches again here. The
+// caller reads NDJSON events from the returned body until it ends.
+func (h *Host) Events(ctx context.Context, sessionID string, after int) (io.ReadCloser, Response, error) {
+	response, err := h.do(ctx, http.MethodGet, fmt.Sprintf("/v1/sessions/%s/events?after=%d", url.PathEscape(sessionID), after), nil)
+	if err != nil {
+		return nil, Response{}, err
+	}
+	if response.StatusCode != http.StatusOK {
+		defer response.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(response.Body, 64*1024))
+		return nil, Response{Status: response.StatusCode, Body: data}, nil
+	}
+	return response.Body, Response{Status: http.StatusOK}, nil
+}
+
 // Turn starts a turn. On success the caller reads NDJSON events from the
 // returned body until it ends; cancelling ctx interrupts the turn.
 func (h *Host) Turn(ctx context.Context, turn TurnRequest) (io.ReadCloser, Response, error) {

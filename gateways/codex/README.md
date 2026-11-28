@@ -21,7 +21,7 @@ Codex signs in exactly as it does in a terminal or VS Code, using this machine's
 - One turn runs at a time per session.
 - After `CODEX_SESSION_IDLE_MINUTES` (default 30) without a turn, the thread is unloaded (`thread/unsubscribe`). The next message resumes it from Codex's own history (`~/.codex/sessions`).
 - Sessions are confined to `CODEX_WORKSPACE`. Only threads Codex recorded for that folder can be read or resumed, which includes threads started in VS Code or a terminal in the same folder. The list shows threads from the CLI, VS Code and app-server clients; `codex exec` runs and subagent threads are left out.
-- If the client disconnects, the turn is interrupted.
+- If the client disconnects (ChenWeb restarting, a dropped connection), the turn keeps running. The client picks it up again with `GET /v1/sessions/:id/events?after=N`, which replays the events after number `N` (-1 for all) of the current or last turn and then follows it live; events are numbered from 0 in each turn. A turn that no client follows for `CODEX_DETACH_MINUTES` (default 10) is interrupted, so none runs unattended for good. Stopping a turn on purpose goes through `POST /v1/sessions/:id/interrupt`.
 
 ## Models
 
@@ -76,6 +76,7 @@ CODEX_GATEWAY_SECRET=... CODEX_WORKSPACE=/Users/cding/Workspace bun run gateway
 | `CODEX_WORKSPACE` | required | Folder Codex works in |
 | `CODEX_GATEWAY_HOST` / `_PORT` | `127.0.0.1` / `4319` | Listen address; keep it on loopback |
 | `CODEX_SESSION_IDLE_MINUTES` | `30` | Idle time before a thread is unloaded |
+| `CODEX_DETACH_MINUTES` | `10` | How long a running turn waits for a client to attach again before it is stopped |
 | `CODEX_BIN` | `codex` | The Codex executable |
 | `CODEX_GATEWAY_STATE_DIR` | `~/.config/chenweb/codex-gateway` | Last valid table and generated catalogues |
 | `CODEX_PROVIDER_KEYS_FILE` | `~/.config/chenweb/provider-keys.env` | Shared owner-only key file |

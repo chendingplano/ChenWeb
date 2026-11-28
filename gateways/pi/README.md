@@ -26,7 +26,7 @@ Pi also reads provider keys from the environment (`ANTHROPIC_API_KEY`, `OPENAI_A
 - A new session starts `pi --mode rpc`; Pi writes its file, `~/.pi/agent/sessions/--<workspace>--/<timestamp>_<id>.jsonl`, once the first reply arrives. An earlier session starts `pi --mode rpc --session <file>`.
 - After `PI_HARNESS_SESSION_IDLE_MINUTES` (default 30) without a turn, the session's Pi process is stopped. The next message resumes it from its file.
 - Sessions are confined to `PI_HARNESS_WORKSPACE`. Only sessions in Pi's folder for the workspace whose header records that folder can be read or resumed, which includes sessions started in a terminal in the same folder.
-- If the client disconnects, the turn is aborted (`abort`).
+- If the client disconnects (ChenWeb restarting, a dropped connection), the turn keeps running. The client picks it up again with `GET /v1/sessions/:id/events?after=N`, which replays the events after number `N` (-1 for all) of the current or last turn and then follows it live; events are numbered from 0 in each turn. A turn that no client follows for `PI_HARNESS_DETACH_MINUTES` (default 10) is aborted (`abort`), so none runs unattended for good. Stopping a turn on purpose goes through `POST /v1/sessions/:id/interrupt`.
 - A session open in a terminal Pi and in ChenWeb at the same time has two Pi processes writing one file. Pi does not guard against this; avoid it.
 
 **History and the session list come from Pi's session files.** RPC mode reports only the session it runs, so the gateway reads the files itself (`sessionfile.ts`):
@@ -84,6 +84,7 @@ PI_HARNESS_GATEWAY_SECRET=... PI_HARNESS_WORKSPACE=/Users/cding/Workspace bun ru
 | `PI_HARNESS_BIN` | `pi` | The Pi executable (here installed with `bun install -g @earendil-works/pi-coding-agent`) |
 | `PI_HARNESS_GATEWAY_HOST` / `_PORT` | `127.0.0.1` / `4321` | Listen address; keep it on loopback |
 | `PI_HARNESS_SESSION_IDLE_MINUTES` | `30` | Idle time before a session's Pi process is stopped |
+| `PI_HARNESS_DETACH_MINUTES` | `10` | How long a running turn waits for a client to attach again before it is stopped |
 | `PI_HARNESS_PASS_ENV` | empty | Comma-separated variable names passed to Pi despite the filter above |
 | `PI_CODING_AGENT_DIR` | `~/.pi/agent` | Pi's configuration folder, where the gateway finds session files (passed on to Pi) |
 

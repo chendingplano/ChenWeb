@@ -23,7 +23,7 @@ dsh also reads `<workspace>/.env` if one exists; keep the workspace free of one.
 - One turn runs at a time per session.
 - After `DEEPSEEK_HARNESS_SESSION_IDLE_MINUTES` (default 30) without a turn, the session is closed in dsh (`session/close`). The next message resumes it (`session/resume`) from dsh's own log.
 - Sessions are confined to `DEEPSEEK_HARNESS_WORKSPACE`. Only root sessions whose log records that folder can be read or resumed, which includes sessions started in dsh's Web UI in the same folder. Subagent sessions are left out.
-- If the client disconnects, the turn is cancelled (`session/cancel`).
+- If the client disconnects (ChenWeb restarting, a dropped connection), the turn keeps running. The client picks it up again with `GET /v1/sessions/:id/events?after=N`, which replays the events after number `N` (-1 for all) of the current or last turn and then follows it live; events are numbered from 0 in each turn. A turn that no client follows for `DEEPSEEK_HARNESS_DETACH_MINUTES` (default 10) is cancelled (`session/cancel`), so none runs unattended for good. Stopping a turn on purpose goes through `POST /v1/sessions/:id/interrupt`.
 
 **History and the session list come from dsh's log.** dsh's ACP server does not replay history and lists only ids, so the gateway reads `~/.dsh/sessions/<project>/<id>/session.v4.jsonl.zstd` (or `$DSH_HOME/sessions`) itself:
 - history: what the user typed (not dsh's injected instructions, runtime context or skill lists), the assistant's text and tool calls, and tool results; reasoning is never shown;
@@ -72,6 +72,7 @@ DEEPSEEK_HARNESS_GATEWAY_SECRET=... DEEPSEEK_HARNESS_WORKSPACE=/Users/cding/Work
 | `DEEPSEEK_HARNESS_BIN` | `dsh` | The dsh executable. On this machine, the checkout's built CLI (`ThirdParty-2/deepseek-harness/apps/cli/lib/bin.js`; rebuild with `pnpm run build` there after updating it) |
 | `DEEPSEEK_HARNESS_GATEWAY_HOST` / `_PORT` | `127.0.0.1` / `4320` | Listen address; keep it on loopback |
 | `DEEPSEEK_HARNESS_SESSION_IDLE_MINUTES` | `30` | Idle time before a session is closed |
+| `DEEPSEEK_HARNESS_DETACH_MINUTES` | `10` | How long a running turn waits for a client to attach again before it is stopped |
 | `DSH_HOME` | `~/.dsh` | dsh's home, where the gateway finds session logs (passed on to dsh) |
 
 In ChenWeb, set `DEEPSEEK_HARNESS_GATEWAY_URL=http://127.0.0.1:4320` and the same `DEEPSEEK_HARNESS_GATEWAY_SECRET`. The routes under `/api/v1/harness-frontend/deepseek-harness/...` are admin-only, because dsh has shell and file access as this machine's user.

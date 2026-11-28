@@ -602,7 +602,8 @@
 				id,
 				m.chatter_01_harness_unavailable({
 					agent: selectedAgent,
-					detail: error instanceof Error ? error.message : String(error)
+					detail: error instanceof Error ? error.message : String(error),
+					loc: 'MID-20261128-13'
 				})
 			);
 		} finally {

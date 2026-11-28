@@ -23,7 +23,7 @@ Claude Code signs in exactly as it does in a terminal or VS Code, using this mac
 - One turn runs at a time per session.
 - After `CLAUDE_CODE_SESSION_IDLE_MINUTES` (default 30) without a turn, the process is closed. The next message resumes the session from Claude Code's own transcript (`~/.claude/projects`).
 - Sessions are confined to `CLAUDE_CODE_WORKSPACE`. Only sessions Claude Code lists for that folder can be read or resumed, which includes sessions started in VS Code or a terminal in the same folder.
-- If the client disconnects, the turn is interrupted.
+- If the client disconnects (ChenWeb restarting, a dropped connection), the turn keeps running. The client picks it up again with `GET /v1/sessions/:id/events?after=N`, which replays the events after number `N` (-1 for all) of the current or last turn and then follows it live. Events are numbered from 0 in each turn. A turn that no client follows for `CLAUDE_CODE_DETACH_MINUTES` (default 10) is interrupted, so none runs unattended for good. Stopping a turn on purpose goes through `POST /v1/sessions/:id/interrupt`.
 
 ## Third-party providers
 
@@ -82,6 +82,7 @@ CLAUDE_CODE_GATEWAY_SECRET=... CLAUDE_CODE_WORKSPACE=/Users/cding/Workspace bun 
 | `CLAUDE_CODE_WORKSPACE` | required | Folder Claude Code works in |
 | `CLAUDE_CODE_GATEWAY_HOST` / `_PORT` | `127.0.0.1` / `4318` | Listen address; keep it on loopback |
 | `CLAUDE_CODE_SESSION_IDLE_MINUTES` | `30` | Idle time before a session's process is closed |
+| `CLAUDE_CODE_DETACH_MINUTES` | `10` | How long a running turn waits for a client to attach again before it is interrupted |
 | `CLAUDE_CODE_GATEWAY_USE_API_KEY` | unset | `1` uses `ANTHROPIC_API_KEY` instead of the Claude Code login |
 | `CLAUDE_CODE_STATE_DIR` | `~/.config/chenweb/claude-code-gateway` | Provider table, session bindings, session settings files |
 | `CLAUDE_CODE_PROVIDER_KEYS_FILE` | `~/.config/chenweb/provider-keys.env` | Provider keys, owner-only |

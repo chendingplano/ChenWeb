@@ -259,6 +259,25 @@ describe("pi gateway", () => {
     expect(pi.sent).toEqual([{ type: "extension_ui_response", id: "ui-1", cancelled: true }, { type: "extension_ui_response", id: "ui-2", value: "dev" }]);
   });
 
+  test("a client that disconnects does not stop the turn; attaching again follows it to the end", async () => {
+    const { pi, call, events } = gateway(async ({ emit, aborted }) => {
+      emit({ type: "agent_start" });
+      await aborted;
+      emit({ type: "message_end", message: { ...assistant(""), stopReason: "aborted" } });
+    });
+    const response = await call("POST", "/v1/turns", { message: "long job" });
+    await Bun.sleep(10);
+    await response.body!.cancel();
+    await Bun.sleep(10);
+    expect(pi.of("abort")).toHaveLength(0);
+    const again = await call("GET", `/v1/sessions/${NEW}/events?after=-1`);
+    expect(again.status).toBe(200);
+    expect((await call("POST", `/v1/sessions/${NEW}/interrupt`)).status).toBe(202);
+    expect((await events(again)).at(-1)).toMatchObject({ type: "result", status: "interrupted" });
+    expect((await call("GET", `/v1/sessions/33333333-2222-4333-8444-555555555555/events`)).status).toBe(404);
+    expect((await call("GET", `/v1/sessions/${NEW}/events?after=soon`)).status).toBe(400);
+  });
+
   test("interrupting aborts Pi's run and cancels open dialogs", async () => {
     const { pi, call, events } = gateway(async ({ emit, ask, aborted }) => {
       emit({ type: "agent_start" });

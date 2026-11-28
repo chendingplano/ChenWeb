@@ -43,11 +43,11 @@ export type ChatTab = {
 	running: boolean;
 };
 
-function errorText(agent: string, error: unknown): string {
+function errorText(agent: string, error: unknown, loc: string): string {
 	if (error instanceof HarnessRequestError && (error.status === 401 || error.status === 403)) {
 		return m.wpi_chat_no_access();
 	}
-	return m.wpi_chat_send_failed({ agent, detail: error instanceof Error ? error.message : String(error) });
+	return m.wpi_chat_send_failed({ agent, detail: error instanceof Error ? error.message : String(error), loc });
 }
 
 let tabCounter = 0;
@@ -171,7 +171,10 @@ export class ChatSession {
 
 	/** Closes a session; one that is streaming stops its reply. The harness keeps it. */
 	closeTab(id: string) {
+		const tab = this.tabs.find((candidate) => candidate.id === id);
 		this.#streams.get(id)?.abort();
+		// Letting go of the stream no longer stops the turn on the harness.
+		if (tab?.running && tab.sessionId) void interruptHarnessTurn(tab.harness, tab.sessionId).catch(() => {});
 		this.tabs = this.tabs.filter((tab) => tab.id !== id);
 	}
 
@@ -199,7 +202,7 @@ export class ChatSession {
 				controller.signal
 			);
 		} catch (error) {
-			if (!controller.signal.aborted) this.#notice(tab, errorText(agent, error));
+			if (!controller.signal.aborted) this.#notice(tab, errorText(agent, error, 'MID-20261128-16'));
 		} finally {
 			this.#streams.delete(tab.id);
 			tab.running = false;
@@ -212,7 +215,7 @@ export class ChatSession {
 		try {
 			await interruptHarnessTurn(tab.harness, tab.sessionId);
 		} catch (error) {
-			this.#notice(tab, errorText(this.agent, error));
+			this.#notice(tab, errorText(this.agent, error, 'MID-20261128-29'));
 		}
 	}
 
@@ -223,7 +226,7 @@ export class ChatSession {
 			await decideHarnessPermission(tab.harness, tab.sessionId, requestId, decision);
 			tab.items = withDecision(tab.items, requestId, decision.behavior === 'allow');
 		} catch (error) {
-			this.#notice(tab, errorText(this.agent, error));
+			this.#notice(tab, errorText(this.agent, error, 'MID-20261128-40'));
 		}
 	}
 
@@ -250,7 +253,7 @@ export class ChatSession {
 		try {
 			tab.items = itemsFromHistory(await getHarnessMessages(tab.harness, entry.sessionId));
 		} catch (error) {
-			this.#notice(tab, errorText(this.agent, error));
+			this.#notice(tab, errorText(this.agent, error, 'MID-20261128-67'));
 		}
 	}
 

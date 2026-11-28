@@ -218,6 +218,25 @@ describe("turns", () => {
     expect((await events(response)).at(-1).status).toBe("interrupted");
   });
 
+  test("a client that disconnects does not stop the turn; attaching again follows it to the end", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const { codex, call, events } = gateway(async ({ notify, complete }) => { notify("item/agentMessage/delta", { itemId: "m", delta: "working" }); await held; notify("item/agentMessage/delta", { itemId: "m", delta: " more" }); complete("completed"); });
+    const response = await call("POST", "/v1/turns", { message: "long task" });
+    await Bun.sleep(5);
+    await response.body!.cancel();
+    await Bun.sleep(5);
+    expect(codex.of("turn/interrupt")).toHaveLength(0);
+    const again = await call("GET", `/v1/sessions/${THREAD}/events?after=0`);
+    expect(again.status).toBe(200);
+    release();
+    const lines = await events(again);
+    expect(lines.at(-1).status).toBe("completed");
+    expect(lines.map((line) => line.type)).toContain("text");
+    expect((await call("GET", `/v1/sessions/99999999-2222-7333-8444-555555555555/events`)).status).toBe(404);
+    expect((await call("GET", `/v1/sessions/${THREAD}/events?after=soon`)).status).toBe(400);
+  });
+
   test("a failed turn reports Codex's error", async () => {
     const { call, events } = gateway(({ notify, complete }) => {
       notify("error", { willRetry: true, error: { message: "overloaded" } });

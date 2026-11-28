@@ -227,10 +227,29 @@ export async function interruptHarnessTurn(
 	await json<unknown>(res);
 }
 
+/** How long a lost stream is retried: long enough for ChenWeb to restart. */
+const REATTACH_WINDOW_MS = 180_000;
+
+const pause = (ms: number, signal?: AbortSignal) =>
+	new Promise<void>((resolve) => {
+		const timer = setTimeout(resolve, ms);
+		signal?.addEventListener(
+			'abort',
+			() => {
+				clearTimeout(timer);
+				resolve();
+			},
+			{ once: true }
+		);
+	});
+
 /**
  * Sends one message and calls onEvent for each event the harness streams,
- * until the turn ends. Aborting signal closes the stream, which interrupts
- * the turn.
+ * until the turn ends. When the stream is lost mid-turn (ChenWeb restarted,
+ * the connection dropped) the turn keeps running on the harness, and this
+ * attaches to it again and carries on from the last event it received.
+ * Aborting signal stops following; it does not interrupt the turn
+ * (interruptHarnessTurn does).
  */
 export async function streamHarnessTurn(
 	harness: string,
@@ -239,7 +258,11 @@ export async function streamHarnessTurn(
 	signal?: AbortSignal,
 	fetchFn: typeof fetch = fetch
 ): Promise<void> {
-	const res = await fetchFn(harnessPath(harness, '/turns'), {
+	let sessionId = turn.session_id;
+	let lastId = -1;
+	let ended = false;
+
+	let res = await fetchFn(harnessPath(harness, '/turns'), {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -250,22 +273,73 @@ export async function streamHarnessTurn(
 		await json<unknown>(res);
 		throw new Error('The harness returned no stream');
 	}
-	const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-	let buffer = '';
-	while (true) {
-		const { done, value } = await reader.read();
-		if (done) break;
-		buffer += value;
-		let boundary: number;
-		while ((boundary = buffer.indexOf('\n\n')) >= 0) {
-			const frame = buffer.slice(0, boundary);
-			buffer = buffer.slice(boundary + 2);
-			const data = frame
-				.split('\n')
-				.filter((line) => line.startsWith('data: '))
-				.map((line) => line.slice(6))
-				.join('\n');
-			if (data) onEvent(JSON.parse(data) as HarnessEvent);
+
+	// Reads one stream to its end; ended is set when the turn's last event arrived.
+	async function follow(stream: ReadableStream<Uint8Array>) {
+		const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+		let buffer = '';
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			buffer += value;
+			let boundary: number;
+			while ((boundary = buffer.indexOf('\n\n')) >= 0) {
+				const frame = buffer.slice(0, boundary);
+				buffer = buffer.slice(boundary + 2);
+				const lines = frame.split('\n');
+				const data = lines
+					.filter((line) => line.startsWith('data: '))
+					.map((line) => line.slice(6))
+					.join('\n');
+				if (!data) continue;
+				const id = lines.find((line) => line.startsWith('id: '));
+				if (id) lastId = Number(id.slice(4));
+				const event = JSON.parse(data) as HarnessEvent;
+				if (event.type === 'session') sessionId = event.sessionId;
+				if (event.type === 'result' || event.type === 'error') ended = true;
+				onEvent(event);
+			}
 		}
+	}
+
+	// Attaches to the running turn again; nothing when there is none to follow.
+	async function reattach(): Promise<Response | undefined> {
+		const deadline = Date.now() + REATTACH_WINDOW_MS;
+		for (let wait = 300; Date.now() < deadline; wait = Math.min(wait * 2, 5000)) {
+			await pause(wait, signal);
+			if (signal?.aborted) return undefined;
+			try {
+				const again = await fetchFn(
+					harnessPath(harness, `/sessions/${encodeURIComponent(sessionId!)}/events?after=${lastId}`),
+					{ credentials: 'same-origin', headers: { Accept: 'text/event-stream' }, signal }
+				);
+				if (again.ok && again.body) return again;
+				// A gateway or proxy that is not up yet answers 5xx; anything else is final.
+				if (again.status < 500) return undefined;
+			} catch {
+				if (signal?.aborted) return undefined;
+			}
+		}
+		return undefined;
+	}
+
+	while (true) {
+		let failure: unknown;
+		try {
+			await follow(res.body!);
+		} catch (error) {
+			if (signal?.aborted) throw error;
+			failure = error;
+		}
+		if (ended || !sessionId) {
+			if (failure) throw failure;
+			return;
+		}
+		const again = await reattach();
+		if (!again) {
+			if (failure) throw failure;
+			return;
+		}
+		res = again;
 	}
 }

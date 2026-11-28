@@ -75,6 +75,62 @@ describe('streamHarnessTurn', () => {
 	});
 });
 
+describe('streamHarnessTurn after a lost stream', () => {
+	const sse = (frames: string[], failure?: Error) => {
+		let next = 0;
+		return new Response(
+			// One frame per pull, so an error comes after the reader took every frame.
+			new ReadableStream<Uint8Array>({
+				pull(controller) {
+					const frame = frames[next++];
+					if (frame !== undefined) controller.enqueue(new TextEncoder().encode(frame));
+					else if (failure) controller.error(failure);
+					else controller.close();
+				}
+			}),
+			{ headers: { 'content-type': 'text/event-stream' } }
+		);
+	};
+	const session = 'id: 0\nevent: session\ndata: {"type":"session","sessionId":"s1","model":"m","cwd":"/w","permissionMode":"auto"}\n\n';
+	const text = (id: number, t: string) => `id: ${id}\nevent: text\ndata: {"type":"text","text":"${t}"}\n\n`;
+
+	test('attaches to the running turn again and continues after the last event it saw', async () => {
+		const urls: string[] = [];
+		const fetchFn = (async (input: RequestInfo | URL) => {
+			urls.push(String(input));
+			if (urls.length === 1) return sse([session, text(1, 'one'), 'id: 2\nevent: text\ndata: {"type":"te'], new TypeError('network error'));
+			return sse([text(2, 'two'), 'id: 3\nevent: result\ndata: {"type":"result","status":"completed","sessionId":"s1","durationMs":1,"numTurns":1,"costUsd":0}\n\n']);
+		}) as typeof fetch;
+		const events: string[] = [];
+		await streamHarnessTurn('claude-code', { message: 'hi' }, (e) => events.push(e.type === 'text' ? `text:${e.text}` : e.type), undefined, fetchFn);
+		expect(events).toEqual(['session', 'text:one', 'text:two', 'result']);
+		expect(urls).toEqual(['/api/v1/harness-frontend/claude-code/turns', '/api/v1/harness-frontend/claude-code/sessions/s1/events?after=1']);
+	});
+
+	test('reports the original failure when there is no turn left to attach to', async () => {
+		let calls = 0;
+		const fetchFn = (async () => {
+			calls += 1;
+			if (calls === 1) return sse([session], new TypeError('network error'));
+			return Response.json({ error: 'no running or finished turn to attach to (MID-20261128-44)' }, { status: 404 });
+		}) as typeof fetch;
+		await expect(streamHarnessTurn('claude-code', { message: 'hi' }, () => {}, undefined, fetchFn)).rejects.toThrow('network error');
+		expect(calls).toBe(2);
+	});
+
+	test('does not attach again once the caller aborted', async () => {
+		const controller = new AbortController();
+		let calls = 0;
+		const fetchFn = (async () => {
+			calls += 1;
+			controller.abort();
+			return sse([session], new DOMException('aborted', 'AbortError'));
+		}) as typeof fetch;
+		await expect(streamHarnessTurn('claude-code', { message: 'hi' }, () => {}, controller.signal, fetchFn)).rejects.toThrow();
+		expect(calls).toBe(1);
+	});
+});
+
 describe('agentForHarness', () => {
 	test('maps a harness to its agent and rejects unknown ones', () => {
 		expect(agentForHarness('claude-code')).toBe('Claude Code');

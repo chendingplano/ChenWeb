@@ -1,3 +1,4 @@
+import { TurnRelay } from "../common/turnrelay.ts";
 import { homedir } from "node:os";
 import { KeyFile } from "../common/keyfile.ts";
 import { ProviderStore, ProviderUnavailableError } from "../common/providers.ts";
@@ -12,7 +13,7 @@ import { isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, 
 
 // Harness front-end protocol v1 for Codex. ChenWeb is the only client; every
 // route requires the gateway secret.
-export interface GatewayOptions { secret: string; harness: CodexHarness; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport }
+export interface GatewayOptions { secret: string; harness: CodexHarness; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; detachMs?: number }
 
 const MODELS_TTL_MS = 10 * 60_000;
 
@@ -24,6 +25,7 @@ const intParam = (url: URL, name: string, fallback: number, max: number) => {
 
 export function createGatewayHandler(options: GatewayOptions): (request: Request) => Promise<Response> {
   const harness = options.harness;
+  const relay = new TurnRelay(options.detachMs);
   const listModels = options.models ?? (() => harness.models());
   let models: { list: ModelOption[]; expires: number } | undefined;
 
@@ -91,8 +93,17 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       return json(resolved ? 200 : 404, { status: resolved ? "resolved" : "not_found" });
     }
 
+    const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
+    if (request.method === "GET" && followed) {
+      const after = Number(url.searchParams.get("after") ?? "-1");
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-00)" });
+      const attached = relay.attach(decodeURIComponent(followed[1]!), after);
+      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-02)" });
+      return attached;
+    }
+
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch { return json(400, { error: "invalid turn request" }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-07:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-07)` }); }
     if (turn.sessionId && harness.isBusy(turn.sessionId)) return json(409, { error: "a turn is already running in this session" });
     if (turn.sessionId && !harness.isLive(turn.sessionId)) {
       let found; try { found = await known(turn.sessionId); } catch { return json(502, { error: "Codex is unavailable" }); }
@@ -105,19 +116,9 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       return json(502, { error: "Codex is unavailable" });
     }
 
-    const encoder = new TextEncoder();
-    const abort = new AbortController();
-    let controller!: ReadableStreamDefaultController<Uint8Array>;
-    const stream = new ReadableStream<Uint8Array>({
-      start(value) { controller = value; },
-      // No turn runs unattended: a disconnected client interrupts it.
-      cancel() { abort.abort(); },
-    });
-    const emit = (event: HarnessEvent) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* disconnected client */ } };
-    harness.runTurn(turn, emit, abort.signal)
-      .catch((error) => emit({ type: "error", message: error instanceof SessionBusyError ? "A turn is already running." : "The turn could not start." }))
-      .finally(() => { try { controller.close(); } catch { /* already closed */ } });
-    return new Response(stream, { status: 200, headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+    // A disconnected client does not stop the turn; it can attach again (see TurnRelay).
+    return relay.start(turn.sessionId, (emit, signal) => harness.runTurn(turn, emit, signal)
+      .catch((error) => emit({ type: "error", message: error instanceof SessionBusyError ? "A turn is already running." : "The turn could not start." })));
   };
 }
 
@@ -148,6 +149,7 @@ if (import.meta.main) {
   // Codex records each thread's folder as a resolved path.
   const cwd = realpathSync(process.env.CODEX_WORKSPACE);
   const idleMinutes = Number(process.env.CODEX_SESSION_IDLE_MINUTES ?? "30");
+  const detachMinutes = Number(process.env.CODEX_DETACH_MINUTES ?? "10");
   const stateDir = process.env.CODEX_GATEWAY_STATE_DIR ?? join(homedir(), ".config", "chenweb", "codex-gateway");
   const providers: ProviderSupport = { store: new ProviderStore(join(stateDir, "providers.json"), "responses"), keys: new KeyFile(process.env.CODEX_PROVIDER_KEYS_FILE ?? join(homedir(), ".config", "chenweb", "provider-keys.env")), stateDir };
   const bin = process.env.CODEX_BIN || "codex";
@@ -160,7 +162,7 @@ if (import.meta.main) {
   });
   const hostname = process.env.CODEX_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.CODEX_GATEWAY_PORT ?? "4319");
-  Bun.serve({ hostname, port, fetch: createGatewayHandler({ secret, harness, providers }), idleTimeout: 0 });
+  Bun.serve({ hostname, port, fetch: createGatewayHandler({ secret, harness, providers, detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000 }), idleTimeout: 0 });
   process.on("SIGINT", () => { harness.close(); process.exit(0); });
   process.on("SIGTERM", () => { harness.close(); process.exit(0); });
   console.log(`Codex gateway listening on http://${hostname}:${port} (workspace ${cwd})`);

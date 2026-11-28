@@ -50,6 +50,10 @@ func fakeGatewayHandler(t *testing.T, configure func(*Handler)) (*echo.Echo, *[]
 			_, _ = io.WriteString(w, `{"type":"text","text":"Hello"}`+"\n")
 			_, _ = io.WriteString(w, `{"type":"future_event","x":1}`+"\n")
 			_, _ = io.WriteString(w, `{"type":"result","status":"completed","sessionId":"`+session+`"}`+"\n")
+		case strings.HasSuffix(r.URL.Path, "/events"):
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			_, _ = io.WriteString(w, `{"type":"text","text":"again"}`+"\n")
+			_, _ = io.WriteString(w, `{"type":"result","status":"completed","sessionId":"`+session+`"}`+"\n")
 		case r.URL.Path == "/v1/models":
 			_, _ = io.WriteString(w, `{"models":[{"value":"sonnet","resolvedModel":"claude-sonnet-5-5","displayName":"Sonnet 5.5","description":"Efficient"}]}`)
 		case r.URL.Path == "/v1/sessions":
@@ -110,6 +114,12 @@ func TestTurnRelaysHarnessEventsAsSSE(t *testing.T) {
 	}
 	if strings.Contains(body, "future_event") {
 		t.Fatal("unknown event type relayed")
+	}
+	// Event numbers count every gateway line, including the skipped unknown one.
+	for _, want := range []string{"id: 0\nevent: session\n", "id: 1\nevent: text\n", "id: 3\nevent: result\n"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %s", want, body)
+		}
 	}
 	call := (*calls)[0]
 	if call.path != "/v1/turns" || call.auth != "Bearer gateway-secret" || call.body["message"] != "hi" || call.body["sessionId"] != session || call.body["permissionMode"] != "acceptEdits" || call.body["model"] != "sonnet" {
@@ -190,5 +200,41 @@ func TestTurnEndHookGetsSessionAndModel(t *testing.T) {
 	request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"hi","session_id":"99999999-2222-3333-4444-555555555555"}`)
 	if len(got) != 1 {
 		t.Fatalf("refused turn called the hook: %+v", got)
+	}
+}
+
+func TestEventsAttachAgainAfterTheLastEventTheBrowserSaw(t *testing.T) {
+	e, calls := fakeGateway(t)
+	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
+	rec := request(e, http.MethodGet, "/api/v1/harness-frontend/claude-code/sessions/"+session+"/events?after=4", "")
+	if rec.Code != http.StatusOK || rec.Header().Get(echo.HeaderContentType) != "text/event-stream; charset=utf-8" {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{"id: 5\nevent: text\ndata: {\"type\":\"text\",\"text\":\"again\"}\n\n", "id: 6\nevent: result\n"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %s", want, body)
+		}
+	}
+	if call := (*calls)[0]; call.method != http.MethodGet || call.path != "/v1/sessions/"+session+"/events?after=4" || call.auth != "Bearer gateway-secret" {
+		t.Fatalf("gateway call %+v", call)
+	}
+}
+
+func TestEventsRejectsBadInputWithALoc(t *testing.T) {
+	e, calls := fakeGateway(t)
+	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
+	for path, loc := range map[string]string{
+		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-86)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-93)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-93)",
+	} {
+		rec := request(e, http.MethodGet, path, "")
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), loc) {
+			t.Fatalf("%s status=%d body=%s", path, rec.Code, rec.Body.String())
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatal("invalid request reached the gateway")
 	}
 }

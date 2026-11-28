@@ -63,9 +63,9 @@ const store = (sessions: string[] = [SESSION]): SessionStoreApi => ({
 // An empty config folder, so the tests never read the developer's own Claude Code settings.
 const emptyConfigDir = () => mkdtempSync(join(tmpdir(), "gw-cfg-"));
 
-function gateway(step: Step, options: { sessions?: string[]; idleMs?: number; models?: () => Promise<ModelOption[]>; configDir?: string; providers?: ProviderSupport } = {}) {
+function gateway(step: Step, options: { sessions?: string[]; idleMs?: number; detachMs?: number; models?: () => Promise<ModelOption[]>; configDir?: string; providers?: ProviderSupport } = {}) {
   const claude = fakeClaude(step);
-  const handler = createGatewayHandler({ secret: SECRET, sessions: store(options.sessions), models: options.models, providers: options.providers, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin", CLAUDE_CONFIG_DIR: options.configDir ?? emptyConfigDir() }, idleMs: options.idleMs ?? 60_000 } });
+  const handler = createGatewayHandler({ secret: SECRET, sessions: store(options.sessions), models: options.models, providers: options.providers, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin", CLAUDE_CONFIG_DIR: options.configDir ?? emptyConfigDir() }, idleMs: options.idleMs ?? 60_000, detachMs: options.detachMs } });
   const call = (method: string, path: string, body?: unknown, secret = SECRET) =>
     handler(new Request(`http://gateway.test${path}`, { method, headers: { authorization: `Bearer ${secret}` }, body: body === undefined ? undefined : JSON.stringify(body) }));
   const events = async (response: Response) => (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
@@ -162,6 +162,56 @@ describe("turns", () => {
     expect(claude.wasInterrupted()).toBe(true);
     release();
     expect((await events(response)).at(-1).status).toBe("interrupted");
+  });
+
+  test("a client that disconnects does not stop the turn; attaching again replays and follows it", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const { claude, call, events } = gateway(async function* () { yield text("working"); await held; yield text(" more"); yield result(); });
+    const response = await call("POST", "/v1/turns", { message: "long task" });
+    await Bun.sleep(5);
+    await response.body!.cancel();
+    await Bun.sleep(5);
+    expect(claude.wasInterrupted()).toBe(false);
+    const again = await call("GET", `/v1/sessions/${SESSION}/events?after=0`);
+    expect(again.status).toBe(200);
+    release();
+    const lines = await events(again);
+    expect(lines.map((line) => line.type)).toEqual(["text", "text", "result"]);
+    expect(lines[0].text).toBe("working");
+    expect(lines.at(-1).status).toBe("completed");
+  });
+
+  test("attaching to a finished turn replays what is left and ends", async () => {
+    const { call, events } = gateway(answer);
+    const all = await events(await call("POST", "/v1/turns", { message: "hi" }));
+    const rest = await events(await call("GET", `/v1/sessions/${SESSION}/events?after=${all.length - 2}`));
+    expect(rest).toEqual(all.slice(-1));
+    expect(await events(await call("GET", `/v1/sessions/${SESSION}/events`))).toEqual(all);
+  });
+
+  test("attaching needs a session with a turn and a valid event number", async () => {
+    const { call, events } = gateway(answer);
+    const none = await call("GET", `/v1/sessions/${SESSION}/events`);
+    expect(none.status).toBe(404);
+    expect((await none.json()).error).toContain("(MID-20261128-44)");
+    await events(await call("POST", "/v1/turns", { message: "hi" }));
+    const bad = await call("GET", `/v1/sessions/${SESSION}/events?after=soon`);
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("(MID-20261128-42)");
+  });
+
+  test("a turn that nobody follows any more is interrupted after detachMs", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const { claude, call } = gateway(async function* () { yield text("working"); await held; yield result("error_during_execution"); }, { detachMs: 20 });
+    const response = await call("POST", "/v1/turns", { message: "long task" });
+    await Bun.sleep(5);
+    await response.body!.cancel();
+    expect(claude.wasInterrupted()).toBe(false);
+    await Bun.sleep(60);
+    expect(claude.wasInterrupted()).toBe(true);
+    release();
   });
 
   test("an idle session closes and is resumed on the next turn", async () => {

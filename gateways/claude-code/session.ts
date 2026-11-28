@@ -26,7 +26,11 @@ export interface SessionEnvironment {
   env: Record<string, string | undefined>;
   /** A session with no turn for this long is closed; it can be resumed later. */
   idleMs: number;
+  /** A running turn that no client follows for this long is interrupted. Default 10 minutes. */
+  detachMs?: number;
 }
+
+const DEFAULT_DETACH_MS = 10 * 60_000;
 
 /** Claude Code's own options for a session, as a terminal or IDE would start it. */
 export function claudeCodeOptions(env: SessionEnvironment) {
@@ -74,6 +78,11 @@ export class LiveSession {
   #abort = new AbortController();
   #query: Query;
   #turn?: Turn;
+  // The events of the current (or last) turn, so a client that lost its
+  // connection can pick the turn up again. Index in this list is the event's number.
+  #log: HarnessEvent[] = [];
+  #subs = new Map<Emit, () => void>();
+  #detached?: ReturnType<typeof setTimeout>;
   #pending = new Map<string, { input: Record<string, unknown>; resolve: (result: PermissionResult) => void }>();
   #mode: FrontendPermissionMode;
   #model?: string;
@@ -115,7 +124,10 @@ export class LiveSession {
     if (this.#closed) throw new SessionClosedError("session is closed");
     if (this.#turn) throw new SessionBusyError("a turn is already running");
     clearTimeout(this.#idle);
-    const done = new Promise<void>((resolve) => { this.#turn = { emit: this.#named(emit), finish: resolve, interrupted: false }; });
+    this.#log = [];
+    this.#subs = new Map([[emit, () => {}]]);
+    const fanOut: Emit = (event) => { this.#log.push(event); for (const follower of this.#subs.keys()) follower(event); };
+    const done = new Promise<void>((resolve) => { this.#turn = { emit: this.#named(fanOut), finish: resolve, interrupted: false }; });
     if (permissionMode && permissionMode !== this.#mode) {
       this.#mode = permissionMode;
       await this.#query.setPermissionMode(permissionMode);
@@ -150,6 +162,33 @@ export class LiveSession {
     };
   }
 
+  /** True once a turn has run, so there is something to replay. */
+  get replayable(): boolean { return this.#log.length > 0; }
+
+  /**
+   * Replays the events after number `after` (-1 for all) of the current or last
+   * turn, then follows the turn live. `end` is called when the turn ends, or at
+   * once when it already has.
+   */
+  attach(emit: Emit, after: number, end: () => void): void {
+    for (const event of this.#log.slice(after + 1)) emit(event);
+    if (!this.#turn) { end(); return; }
+    clearTimeout(this.#detached);
+    this.#detached = undefined;
+    this.#subs.set(emit, end);
+  }
+
+  /**
+   * A client that stops following does not stop the turn: ChenWeb may be
+   * restarting, and the client attaches again. Only a turn nobody follows for
+   * detachMs is interrupted, so none runs unattended for good.
+   */
+  detach(emit: Emit): void {
+    if (!this.#subs.delete(emit) || !this.#turn || this.#subs.size > 0) return;
+    clearTimeout(this.#detached);
+    this.#detached = setTimeout(() => void this.interrupt(), this.#env.detachMs ?? DEFAULT_DETACH_MS);
+  }
+
   async interrupt(): Promise<boolean> {
     if (!this.#turn) return false;
     this.#turn.interrupted = true;
@@ -172,6 +211,7 @@ export class LiveSession {
     if (this.#closed) return;
     this.#closed = true;
     clearTimeout(this.#idle);
+    clearTimeout(this.#detached);
     this.#denyPending("The session was closed.");
     this.#input.close();
     this.#abort.abort();
@@ -250,7 +290,11 @@ export class LiveSession {
   #endTurn() {
     const turn = this.#turn;
     this.#turn = undefined;
+    clearTimeout(this.#detached);
     this.#denyPending("The turn ended.");
+    const followers = [...this.#subs.values()];
+    this.#subs.clear();
+    for (const end of followers) end();
     turn?.finish();
     if (!this.#closed) this.#idle = setTimeout(() => this.close(), this.#env.idleMs);
   }

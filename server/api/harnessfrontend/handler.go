@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -51,6 +52,7 @@ func RegisterRoutes(group *echo.Group, h *Handler) {
 	group.GET("/:harness/sessions", h.ListSessions)
 	group.GET("/:harness/sessions/:sessionId/messages", h.SessionMessages)
 	group.POST("/:harness/turns", h.Turn)
+	group.GET("/:harness/sessions/:sessionId/events", h.Events)
 	group.POST("/:harness/sessions/:sessionId/interrupt", h.Interrupt)
 	group.POST("/:harness/sessions/:sessionId/permissions/:requestId", h.Decide)
 }
@@ -238,11 +240,20 @@ func (h *Handler) Turn(c echo.Context) error {
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 512*1024))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&body); err != nil || strings.TrimSpace(body.Message) == "" || len(body.Message) > 100_000 ||
-		(body.SessionID != "" && !sessionIDPattern.MatchString(body.SessionID)) ||
-		(body.PermissionMode != "" && !slices.Contains(permissionModes, body.PermissionMode)) ||
-		(body.Model != "" && !modelPattern.MatchString(body.Model)) {
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid turn request"})
+	if err := decoder.Decode(&body); err != nil {
+		return rejectTurn(c, logger, "MID-20261128-44", "request body is not valid JSON or has an unknown field", "error", err)
+	}
+	if strings.TrimSpace(body.Message) == "" || len(body.Message) > 100_000 {
+		return rejectTurn(c, logger, "MID-20261128-47", "message is empty or longer than 100000 characters", "message_length", len(body.Message))
+	}
+	if body.SessionID != "" && !sessionIDPattern.MatchString(body.SessionID) {
+		return rejectTurn(c, logger, "MID-20261128-50", "session_id is not a UUID", "session_id", body.SessionID)
+	}
+	if body.PermissionMode != "" && !slices.Contains(permissionModes, body.PermissionMode) {
+		return rejectTurn(c, logger, "MID-20261128-53", "permission_mode is not an allowed mode", "permission_mode", body.PermissionMode)
+	}
+	if body.Model != "" && !modelPattern.MatchString(body.Model) {
+		return rejectTurn(c, logger, "MID-20261128-56", "model contains characters that are not allowed", "model", body.Model)
 	}
 	ctx := c.Request().Context()
 	stream, refused, err := host.Turn(ctx, TurnRequest{SessionID: body.SessionID, Message: body.Message, PermissionMode: body.PermissionMode, Model: body.Model})
@@ -255,18 +266,67 @@ func (h *Handler) Turn(c echo.Context) error {
 	}
 	defer stream.Close()
 	logger.Info("harness turn started", "harness", host.Name(), "session_id", body.SessionID, "model", body.Model)
+	return h.relay(c, logger, host, stream, body.SessionID, 0)
+}
+
+// Events follows the current or last turn of a session again, after the event
+// with the SSE id "after" (-1 for all). A browser whose stream broke, because
+// ChenWeb restarted or the connection dropped, attaches here; the turn itself
+// kept running on the gateway.
+func (h *Handler) Events(c echo.Context) error {
+	rc, host, ok := h.host(c, "20261128-701")
+	if !ok {
+		return nil
+	}
+	defer rc.Close()
+	logger := rc.GetLogger()
+	sessionID := c.Param("sessionId")
+	if !sessionIDPattern.MatchString(sessionID) {
+		logger.Warn("harness events request rejected", "loc", "MID-20261128-86", "reason", "session id is not a UUID", "session_id", sessionID)
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id (MID-20261128-86)"})
+	}
+	after := -1
+	if raw := c.QueryParam("after"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < -1 {
+			logger.Warn("harness events request rejected", "loc", "MID-20261128-93", "reason", "after is not an event number", "after", raw)
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "after must be an event number or -1 (MID-20261128-93)"})
+		}
+		after = n
+	}
+	stream, refused, err := host.Events(c.Request().Context(), sessionID, after)
+	if err != nil {
+		logger.Error("harness events start failed", "loc", "MID-20261128-00", "harness", host.Name(), "session_id", sessionID, "error", err)
+		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable (MID-20261128-00)"})
+	}
+	if stream == nil {
+		return c.JSONBlob(refused.Status, refused.Body)
+	}
+	defer stream.Close()
+	logger.Info("harness turn re-attached", "harness", host.Name(), "session_id", sessionID, "after", after)
+	return h.relay(c, logger, host, stream, sessionID, after+1)
+}
+
+// relay writes a gateway's NDJSON events to the browser as SSE. Each event
+// carries its number in the turn as the SSE id (first is the number of the
+// first line), so a browser that loses the stream can attach again after the
+// last id it saw. Events of types this version does not know are skipped but
+// still counted.
+func (h *Handler) relay(c echo.Context, logger ApiTypes.JimoLogger, host *Host, stream io.Reader, sessionID string, first int) error {
 	c.Response().Header().Set(echo.HeaderContentType, "text/event-stream; charset=utf-8")
 	c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
 	c.Response().Header().Set("X-Accel-Buffering", "no")
 	c.Response().WriteHeader(http.StatusOK)
+	ctx := c.Request().Context()
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 64*1024), maxEventBytes)
+	number := first
 	status := "ended"
 	var turnSession, turnModel string
 	if h.turnEnd != nil {
 		defer func() {
 			if turnSession == "" {
-				turnSession = body.SessionID
+				turnSession = sessionID
 			}
 			if turnSession != "" {
 				h.turnEnd(host.Name(), turnSession, turnModel)
@@ -275,6 +335,8 @@ func (h *Handler) Turn(c echo.Context) error {
 	}
 	for scanner.Scan() {
 		line := scanner.Bytes()
+		eventNumber := number
+		number++
 		var event struct {
 			Type      string `json:"type"`
 			SessionID string `json:"sessionId"`
@@ -295,16 +357,23 @@ func (h *Handler) Turn(c echo.Context) error {
 			status = event.Status
 			logger.Info("harness turn finished", "harness", host.Name(), "session_id", event.SessionID, "status", event.Status)
 		}
-		if _, err := fmt.Fprintf(c.Response(), "event: %s\ndata: %s\n\n", event.Type, line); err != nil {
-			logger.Info("harness turn client disconnected", "harness", host.Name(), "session_id", body.SessionID)
+		if _, err := fmt.Fprintf(c.Response(), "id: %d\nevent: %s\ndata: %s\n\n", eventNumber, event.Type, line); err != nil {
+			logger.Info("harness turn client disconnected", "harness", host.Name(), "session_id", sessionID)
 			return nil
 		}
 		c.Response().Flush()
 	}
 	if err := scanner.Err(); err != nil && ctx.Err() == nil {
-		logger.Warn("harness turn stream failed", "harness", host.Name(), "session_id", body.SessionID, "status", status, "error", err)
+		logger.Warn("harness turn stream failed", "harness", host.Name(), "session_id", sessionID, "status", status, "error", err)
 		_, _ = fmt.Fprintf(c.Response(), "event: error\ndata: %s\n\n", `{"type":"error","message":"The harness stream was interrupted."}`)
 		c.Response().Flush()
 	}
 	return nil
+}
+
+// rejectTurn logs why a turn request was refused and answers 400. loc is the
+// caller's LOC, so the message shown to the user points at the failing check.
+func rejectTurn(c echo.Context, logger ApiTypes.JimoLogger, loc, reason string, attrs ...any) error {
+	logger.Warn("harness turn request rejected", append([]any{"loc", loc, "reason", reason}, attrs...)...)
+	return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid turn request (" + loc + ")"})
 }

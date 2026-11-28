@@ -228,6 +228,27 @@ describe("deepseek harness gateway", () => {
     expect((await call("POST", `/v1/sessions/${sessionId}/interrupt`)).status).toBe(404);
   });
 
+  test("a client that disconnects does not stop the turn; attaching again follows it to the end", async () => {
+    const slow: Script = async ({ update, cancelled }) => {
+      update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "working" } });
+      await cancelled;
+      return "cancelled";
+    };
+    const { call, events, dsh } = gateway(slow);
+    const response = await call("POST", "/v1/turns", { message: "clean" });
+    await Bun.sleep(20);
+    await response.body!.cancel();
+    await Bun.sleep(20);
+    const sessionId = "99999999-2222-4333-8444-555555555555";
+    expect(dsh.notes.filter((note: { method: string }) => note.method === "session/cancel")).toHaveLength(0);
+    const again = await call("GET", `/v1/sessions/${sessionId}/events?after=-1`);
+    expect(again.status).toBe(200);
+    expect((await call("POST", `/v1/sessions/${sessionId}/interrupt`)).status).toBe(202);
+    expect((await events(again)).at(-1)).toMatchObject({ type: "result", status: "interrupted" });
+    expect((await call("GET", `/v1/sessions/11111111-2222-4333-8444-555555555555/events`)).status).toBe(404);
+    expect((await call("GET", `/v1/sessions/${sessionId}/events?after=soon`)).status).toBe(400);
+  });
+
   test("models come from a session's model option, current first", async () => {
     const { call, dsh } = gateway(answer);
     const body = await (await call("GET", "/v1/models")).json();

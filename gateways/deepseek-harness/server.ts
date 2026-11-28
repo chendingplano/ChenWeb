@@ -1,3 +1,4 @@
+import { TurnRelay } from "../common/turnrelay.ts";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { UnsupportedLogError } from "./sessionlog.ts";
 
 // Harness front-end protocol v1 for DeepSeek Harness. ChenWeb is the only
 // client; every route requires the gateway secret.
-export interface GatewayOptions { secret: string; harness: DeepSeekHarness; models?: () => Promise<ModelOption[]> }
+export interface GatewayOptions { secret: string; harness: DeepSeekHarness; models?: () => Promise<ModelOption[]>; detachMs?: number }
 
 const MODELS_TTL_MS = 10 * 60_000;
 
@@ -20,6 +21,7 @@ const intParam = (url: URL, name: string, fallback: number, max: number) => {
 
 export function createGatewayHandler(options: GatewayOptions): (request: Request) => Promise<Response> {
   const harness = options.harness;
+  const relay = new TurnRelay(options.detachMs);
   const listModels = options.models ?? (() => harness.models());
   let models: { list: ModelOption[]; expires: number } | undefined;
 
@@ -68,25 +70,24 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       return json(resolved ? 200 : 404, { status: resolved ? "resolved" : "not_found" });
     }
 
+    const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
+    if (request.method === "GET" && followed) {
+      const after = Number(url.searchParams.get("after") ?? "-1");
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-79)" });
+      const attached = relay.attach(decodeURIComponent(followed[1]!), after);
+      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-81)" });
+      return attached;
+    }
+
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch { return json(400, { error: "invalid turn request" }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-86:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-86)` }); }
     if (turn.sessionId && harness.isBusy(turn.sessionId)) return json(409, { error: "a turn is already running in this session" });
     // Only sessions dsh recorded for the workspace folder can be resumed.
     if (turn.sessionId && !harness.known(turn.sessionId)) return json(404, { error: "session not found" });
 
-    const encoder = new TextEncoder();
-    const abort = new AbortController();
-    let controller!: ReadableStreamDefaultController<Uint8Array>;
-    const stream = new ReadableStream<Uint8Array>({
-      start(value) { controller = value; },
-      // No turn runs unattended: a disconnected client cancels it.
-      cancel() { abort.abort(); },
-    });
-    const emit = (event: HarnessEvent) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* disconnected client */ } };
-    harness.runTurn(turn, emit, abort.signal)
-      .catch((error) => emit({ type: "error", message: error instanceof SessionBusyError ? "A turn is already running." : "The turn could not start." }))
-      .finally(() => { try { controller.close(); } catch { /* already closed */ } });
-    return new Response(stream, { status: 200, headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+    // A disconnected client does not stop the turn; it can attach again (see TurnRelay).
+    return relay.start(turn.sessionId, (emit, signal) => harness.runTurn(turn, emit, signal)
+      .catch((error) => emit({ type: "error", message: error instanceof SessionBusyError ? "A turn is already running." : "The turn could not start." })));
   };
 }
 
@@ -121,13 +122,14 @@ if (import.meta.main) {
   // dsh records each session's folder as a resolved path.
   const cwd = realpathSync(process.env.DEEPSEEK_HARNESS_WORKSPACE);
   const idleMinutes = Number(process.env.DEEPSEEK_HARNESS_SESSION_IDLE_MINUTES ?? "30");
+  const detachMinutes = Number(process.env.DEEPSEEK_HARNESS_DETACH_MINUTES ?? "10");
   const harness = new DeepSeekHarness({
     connect: acpServer({ bin: process.env.DEEPSEEK_HARNESS_BIN || "dsh", cwd, env: dshEnv(process.env) }),
     cwd, sessionsRoot: sessionsRoot(process.env), idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
   });
   const hostname = process.env.DEEPSEEK_HARNESS_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.DEEPSEEK_HARNESS_GATEWAY_PORT ?? "4320");
-  Bun.serve({ hostname, port, fetch: createGatewayHandler({ secret, harness }), idleTimeout: 0 });
+  Bun.serve({ hostname, port, fetch: createGatewayHandler({ secret, harness, detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000 }), idleTimeout: 0 });
   process.on("SIGINT", () => { harness.close(); process.exit(0); });
   process.on("SIGTERM", () => { harness.close(); process.exit(0); });
   console.log(`DeepSeek Harness gateway listening on http://${hostname}:${port} (workspace ${cwd})`);

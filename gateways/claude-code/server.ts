@@ -135,8 +135,24 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       return json(resolved ? 200 : 404, { status: resolved ? "resolved" : "not_found" });
     }
 
+    const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
+    if (request.method === "GET" && followed) {
+      const after = Number(url.searchParams.get("after") ?? "-1");
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-42)" });
+      const attached = live.get(decodeURIComponent(followed[1]!));
+      if (!attached?.replayable) return json(404, { error: "no running or finished turn to attach to (MID-20261128-44)" });
+      const encoder = new TextEncoder();
+      let controller!: ReadableStreamDefaultController<Uint8Array>;
+      const send = (event: HarnessEvent) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* disconnected client */ } };
+      const stream = new ReadableStream<Uint8Array>({
+        start(value) { controller = value; attached.attach(send, after, () => { try { controller.close(); } catch { /* already closed */ } }); },
+        cancel() { attached.detach(send); },
+      });
+      return new Response(stream, { status: 200, headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" } });
+    }
+
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch { return json(400, { error: "invalid turn request" }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-56:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-56)` }); }
     let session = turn.sessionId ? live.get(turn.sessionId) : undefined;
     if (turn.sessionId && !session && !(await known(turn.sessionId))) return json(404, { error: "session not found" });
 
@@ -174,8 +190,9 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const activeSession = session;
     const stream = new ReadableStream<Uint8Array>({
       start(value) { controller = value; },
-      // No turn runs unattended: a disconnected client interrupts it.
-      cancel() { void activeSession.interrupt(); },
+      // A disconnected client does not stop the turn; it can attach again. A turn
+      // nobody follows for detachMs is interrupted (see LiveSession.detach).
+      cancel() { activeSession.detach(emit); },
     });
     const emit = (event: HarnessEvent) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* disconnected client */ } };
     activeSession.runTurn(turn.message, turn.permissionMode, sdkModel, emit)
@@ -215,6 +232,7 @@ if (import.meta.main) {
   if (!secret) throw new Error("CLAUDE_CODE_GATEWAY_SECRET is required");
   if (!cwd) throw new Error("CLAUDE_CODE_WORKSPACE is required (the folder Claude Code works in)");
   const idleMinutes = Number(process.env.CLAUDE_CODE_SESSION_IDLE_MINUTES ?? "30");
+  const detachMinutes = Number(process.env.CLAUDE_CODE_DETACH_MINUTES ?? "10");
   const stateDir = process.env.CLAUDE_CODE_STATE_DIR ?? join(homedir(), ".config", "chenweb", "claude-code-gateway");
   const keysPath = process.env.CLAUDE_CODE_PROVIDER_KEYS_FILE ?? join(homedir(), ".config", "chenweb", "provider-keys.env");
   // Session settings files hold keys; none survives a gateway restart.
@@ -223,6 +241,7 @@ if (import.meta.main) {
   const handler = createGatewayHandler({ secret, providers, environment: {
     query, cwd, env: claudeCodeEnv(process.env, process.env.CLAUDE_CODE_GATEWAY_USE_API_KEY === "1"),
     idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
+    detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000,
   } });
   const hostname = process.env.CLAUDE_CODE_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.CLAUDE_CODE_GATEWAY_PORT ?? "4318");
