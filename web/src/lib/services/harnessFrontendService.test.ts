@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { HARNESS_BY_AGENT, listHarnessModels, streamHarnessTurn } from './harnessFrontendService';
+import { agentForHarness, HARNESS_BY_AGENT, listHarnessModels, streamHarnessTurn } from './harnessFrontendService';
 
 describe('harnessFrontendService', () => {
 	test('lists the harness models from the harness front-end API', async () => {
@@ -72,5 +72,12 @@ describe('streamHarnessTurn', () => {
 	test('surfaces a refused turn', async () => {
 		const fetchFn = (async () => Response.json({ error: 'a turn is already running in this session' }, { status: 409 })) as unknown as typeof fetch;
 		await expect(streamHarnessTurn('claude-code', { message: 'hi' }, () => {}, undefined, fetchFn)).rejects.toThrow('already running');
+	});
+});
+
+describe('agentForHarness', () => {
+	test('maps a harness to its agent and rejects unknown ones', () => {
+		expect(agentForHarness('claude-code')).toBe('Claude Code');
+		expect(agentForHarness('chad')).toBe('');
 	});
 });

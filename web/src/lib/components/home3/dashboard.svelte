@@ -377,6 +377,7 @@
 			}}
 			onAutoShrinkExpandChange={handleAutoShrinkExpandChange}
 			onFocusModeChange={handleContentFocusMode}
+			onOpenChat={() => handleMenuSelect({ itemId: 'chat', itemTitle: m.nav_chat() })}
 		/>
 
 		<!-- Shelf resize divider (only when open) -->

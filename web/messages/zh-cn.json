@@ -9611,6 +9611,7 @@
 	"hsv_select_prompt": "选择一个会话查看内容。",
 	"hsv_detail_loading": "正在加载会话…",
 	"hsv_detail_error": "无法加载此会话：{error}",
+	"hsv_open_in_chat": "在聊天中打开",
 	"hsv_delete_index": "从索引中删除",
 	"hsv_delete_confirm": "确认：从索引中删除",
 	"hsv_cancel": "取消",

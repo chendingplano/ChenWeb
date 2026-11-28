@@ -23,6 +23,11 @@ export const HARNESS_BY_AGENT: Record<string, string> = {
 	pi: 'pi'
 };
 
+/** The agent-menu name of a harness, or '' when Chat cannot run it. */
+export function agentForHarness(harness: string): string {
+	return Object.keys(HARNESS_BY_AGENT).find((agent) => HARNESS_BY_AGENT[agent] === harness) ?? '';
+}
+
 export async function listHarnessModels(
 	harness: string,
 	fetchFn: typeof fetch = fetch

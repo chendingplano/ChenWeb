@@ -18,10 +18,10 @@ OTHER = '/development?view=system-admin&child=sysadmin-llm-chat-sessions'
 LABELS = {
     'en': {'title': 'Harness Sessions', 'search': 'Search', 'sync': 'Sync now', 'retention': '90 days', 'delete': 'Delete from index',
            'confirm': 'Confirm: delete from index', 'deleted': 'Removed from the index.', 'select': 'Select a session to read it.',
-           'unknown': 'unknown', 'placeholder': 'Search titles and messages', 'tool': 'Tool call: Bash'},
+           'unknown': 'unknown', 'placeholder': 'Search titles and messages', 'tool': 'Tool call: Bash', 'chat': 'Open in Chat'},
     'zh-cn': {'title': 'Harness 会话', 'search': '搜索', 'sync': '立即同步', 'retention': '90 天', 'delete': '从索引中删除',
               'confirm': '确认：从索引中删除', 'deleted': '已从索引中移除。', 'select': '选择一个会话查看内容。',
-              'unknown': '未知', 'placeholder': '搜索标题和消息', 'tool': '工具调用：Bash'},
+              'unknown': '未知', 'placeholder': '搜索标题和消息', 'tool': '工具调用：Bash', 'chat': '在聊天中打开'},
 }
 
 NOW = 1764100000000
@@ -91,6 +91,21 @@ def run(browser, locale, theme):
             route.fulfill(status=404, json={'error': 'nope'})
 
     context.route('**/api/v1/harness-sessions**', index)
+    opened = []
+
+    def frontend(route):
+        url = route.request.url
+        if '/messages' in url:
+            opened.append(url)
+            route.fulfill(json={'messages': [{'uuid': 'u', 'role': 'user', 'parentToolUseId': None, 'blocks': [{'type': 'text', 'text': 'please run the tests'}]}]})
+        elif '/sessions' in url:
+            route.fulfill(json={'sessions': []})
+        elif '/models' in url:
+            route.fulfill(json={'models': []})
+        else:
+            route.fulfill(json={})
+
+    context.route('**/api/v1/harness-frontend/**', frontend)
     context.route('**/api/v1/page-config/**', lambda r: r.fulfill(json={'entries': [], 'hidden': []}))
     context.route('**/api/v1/releases**', lambda r: r.fulfill(json={'next_build': '', 'pending': []}))
 
@@ -113,6 +128,16 @@ def run(browser, locale, theme):
     expect(page.locator('details.tool summary')).to_have_text(L['tool'])
     expect(page.locator('details.tool pre')).not_to_be_visible()
     expect(page.locator('article.msg strong')).to_have_text('now')
+
+    # Open in Chat: the Chat page opens and loads this session through its harness.
+    page.get_by_role('button', name=L['chat'], exact=True).click()
+    expect(page.locator('[data-retained-chat]')).to_be_visible(timeout=15000)
+    page.wait_for_timeout(1500)
+    assert any('/claude-code/sessions/c1/messages' in u for u in opened), opened
+    page.goto(BASE + PAGE)
+    expect(page.get_by_role('heading', name=L['title'], exact=True)).to_be_visible(timeout=30000)
+    rows.nth(0).click()
+    expect(page.locator('article.msg')).to_have_count(2)
 
     # Search: the query reaches the API, the hit is highlighted, the matched message is marked.
     box = page.get_by_placeholder(L['placeholder'])

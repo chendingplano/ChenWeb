@@ -8,8 +8,10 @@
 		type ChatterSettings
 	} from '$lib/services/chatterService';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
+	import { chatOpen } from '$lib/stores/chat-open.svelte';
 	import {
 		HARNESS_BY_AGENT,
+		agentForHarness,
 		decideHarnessPermission,
 		getHarnessMessages,
 		interruptHarnessTurn,
@@ -259,6 +261,24 @@
 		}
 		await Promise.all([loadSettings(), loadPrompts(), loadSlashCommands(), loadSessions()]);
 		await restorePageTabs();
+		chatReady = true;
+	});
+
+	// Another page (Harness Sessions) asked to open a session here: switch to
+	// the harness's agent, then open the session as the Sessions menu does.
+	let chatReady = $state(false);
+	$effect(() => {
+		if (!chatReady || !chatOpen.request) return;
+		const request = chatOpen.take();
+		const agent = request ? agentForHarness(request.harness) : '';
+		if (!request || !agent) return;
+		selectedAgent = agent;
+		saveSelection();
+		void loadModels();
+		void openHarnessSession(
+			{ sessionId: request.sessionId, title: request.title, firstPrompt: '', lastModified: 0, live: false },
+			request.harness
+		);
 	});
 
 	function saveSelection() {
@@ -440,8 +460,7 @@
 
 	// Opens a session the harness keeps (from this page, a terminal or an IDE)
 	// and shows its history as the harness stored it.
-	async function openHarnessSession(entry: HarnessSession) {
-		const harness = selectedHarness;
+	async function openHarnessSession(entry: HarnessSession, harness = selectedHarness) {
 		if (!harness) return;
 		const open = sessions.find(
 			(session) => session.harness === harness && session.harnessSessionId === entry.sessionId

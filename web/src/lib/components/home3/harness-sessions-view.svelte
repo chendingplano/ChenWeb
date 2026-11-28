@@ -21,8 +21,21 @@
 		type SessionDetail,
 		type SyncStatus
 	} from '$lib/services/harnessSessionsService';
+	import { chatOpen } from '$lib/stores/chat-open.svelte';
+	import { agentForHarness } from '$lib/services/harnessFrontendService';
 
-	let { darkMode = true }: { darkMode?: boolean } = $props();
+	let { darkMode = true, onOpenChat = () => {} }: { darkMode?: boolean; onOpenChat?: () => void } = $props();
+
+	// Chat can run a session only through one of its four harnesses.
+	function openInChat() {
+		if (!detail) return;
+		chatOpen.ask({
+			harness: detail.session.harness,
+			sessionId: detail.session.session_id,
+			title: detail.session.title || detail.session.first_prompt || ''
+		});
+		onOpenChat();
+	}
 
 	const PAGE_SIZE = 50;
 	const STATE_KEY = 'harnessSessionsView';
@@ -393,6 +406,9 @@
 				{/if}
 				{#if detail.session.truncated}<p class="notice warn">{m.hsv_truncated()}</p>{/if}
 				<div class="actions">
+					{#if agentForHarness(detail.session.harness)}
+						<button class="btn" onclick={openInChat}>{m.hsv_open_in_chat()}</button>
+					{/if}
 					{#if !confirmDelete}
 						<button class="btn" onclick={() => (confirmDelete = true)}>{m.hsv_delete_index()}</button>
 					{:else}

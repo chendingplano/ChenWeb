@@ -152,7 +152,8 @@
 			} | null
 		) => {},
 		onAutoShrinkExpandChange = (_enabled: boolean) => {},
-		onFocusModeChange = (_focused: boolean) => {}
+		onFocusModeChange = (_focused: boolean) => {},
+		onOpenChat = () => {}
 	}: {
 		darkMode: boolean;
 		activeMenu: ActiveSelection | null;
@@ -180,6 +181,7 @@
 		) => void;
 		onAutoShrinkExpandChange?: (enabled: boolean) => void;
 		onFocusModeChange?: (focused: boolean) => void;
+		onOpenChat?: () => void;
 	} = $props();
 
 	// --- Layout constants ---
@@ -569,7 +571,7 @@
 		{:else if activeMenu?.childId === 'sysadmin-llm-chat-sessions'}
 			<ChadSessionsView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-harness-sessions'}
-			<HarnessSessionsView {darkMode} />
+			<HarnessSessionsView {darkMode} {onOpenChat} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-decision-models-playground'}
 			<DecisionPlaygroundView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-metrics-benchmark'}

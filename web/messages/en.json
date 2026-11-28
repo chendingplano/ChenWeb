@@ -9611,6 +9611,7 @@
 	"hsv_select_prompt": "Select a session to read it.",
 	"hsv_detail_loading": "Loading session…",
 	"hsv_detail_error": "Could not load this session: {error}",
+	"hsv_open_in_chat": "Open in Chat",
 	"hsv_delete_index": "Delete from index",
 	"hsv_delete_confirm": "Confirm: delete from index",
 	"hsv_cancel": "Cancel",
