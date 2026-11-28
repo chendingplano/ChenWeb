@@ -14,6 +14,8 @@ import {
 	enforceEntityBeforeRelation,
 	entityExtractionSucceeded,
 	processorSelectionForPackage,
+	recordConfiguredProcessors,
+	failedProcessorIdsFromStatus,
 	buildManualLaunchPayload,
 	defaultRestartProcessorSelection,
 	type StatusEntry
@@ -357,4 +359,29 @@ test('refresh retains unchanged data and replaces changed data', () => {
 	assert.equal(retainUnchangedData(current, [{ id: 1, status: [{ progress: '25%' }] }]), current);
 	const changed = [{ id: 1, status: [{ progress: '50%' }] }];
 	assert.equal(retainUnchangedData(current, changed), changed);
+});
+
+test('recordConfiguredProcessors reads the pipeline snapshot from the doc_processing entry', () => {
+	const record = {
+		status: [
+			{ operation: 'doc_processing', processor_pipeline_spec: { Processors: ['extract_metrics', 'extract_provisions'] } }
+		] as StatusEntry[]
+	};
+	assert.deepEqual(recordConfiguredProcessors(record), ['extract_metrics', 'extract_provisions']);
+});
+
+test('recordConfiguredProcessors returns null for records without a doc_processing snapshot', () => {
+	assert.equal(recordConfiguredProcessors({ status: [{ operation: 'extract_metrics', proc_status: 'failed' }] }), null);
+	assert.equal(recordConfiguredProcessors({}), null);
+});
+
+test('failedProcessorIdsFromStatus returns failed catalog processors from the status entries', () => {
+	const record = {
+		status: [
+			{ operation: 'extract_metrics', proc_status: 'failed' },
+			{ operation: 'extract_summaries', proc_status: 'success' },
+			{ operation: 'parse_file', proc_status: 'failed' }
+		] as StatusEntry[]
+	};
+	assert.deepEqual(failedProcessorIdsFromStatus(record, ['extract_metrics', 'extract_summaries']), ['extract_metrics']);
 });

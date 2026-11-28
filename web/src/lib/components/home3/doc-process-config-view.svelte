@@ -6,7 +6,7 @@
  type Mode = KbFrontendConfig['default_processing_mode'];
  let available = $state<string[]>([]);
  let mandatory = $state<string[]>([]);
- let selected = $state<string[]>([]);
+ let defaultProcessors = $state<string[]>([]);
  let mode = $state<Mode>('auto_offpeak');
  let loading = $state(true);
  let saving = $state(false);
@@ -16,7 +16,7 @@
  const scrollKey = 'doc-pipeline-config-scroll';
  let viewport: HTMLDivElement;
  function remember() {
-  try { sessionStorage.setItem(key, JSON.stringify({ selected, mode })); } catch { /* optional storage */ }
+  try { sessionStorage.setItem(key, JSON.stringify({ mode })); } catch { /* optional storage */ }
   saved = false;
  }
  onMount(() => {
@@ -25,20 +25,18 @@
     const cfg = await getKbFrontendConfig();
     available = cfg.required_processors ?? [];
     mandatory = cfg.mandatory_processors ?? [];
-    selected = cfg.default_processors?.length ? cfg.default_processors.filter((id) => available.includes(id)) : available.filter((id) => !mandatory.includes(id));
+    defaultProcessors = (cfg.default_processors ?? []).filter((id) => available.includes(id));
     mode = cfg.default_processing_mode ?? 'auto_offpeak';
     try {
      const draft = JSON.parse(sessionStorage.getItem(key) ?? 'null');
-     if (draft && Array.isArray(draft.selected) && ['auto_offpeak','auto','upload_only','pdf_parsing'].includes(draft.mode)) {
-      selected = draft.selected.filter((id: unknown) => typeof id === 'string' && available.includes(id)); mode = draft.mode;
-     }
+     if (draft && ['auto_offpeak','auto','upload_only','pdf_parsing'].includes(draft.mode)) mode = draft.mode;
     } catch { /* ignore invalid draft */ }
    } catch { error = true; } finally { loading = false; await tick(); try { viewport.scrollTop = Number(sessionStorage.getItem(scrollKey) ?? 0); } catch { /* optional storage */ } }
   })();
  });
  async function save() {
   saving = true; error = false;
-  try { await savePipelineDefaults(selected, mode); sessionStorage.removeItem(key); saved = true; }
+  try { await savePipelineDefaults(mode); sessionStorage.removeItem(key); saved = true; }
   catch { error = true; } finally { saving = false; }
  }
 </script>
@@ -51,7 +49,7 @@
   <div class="processors">
    {#each mandatory as processor}<div class="processor mandatory"><span>{processor}</span><small>{m.pipeline_config_required()}</small></div>{/each}
    {#each available.filter((id) => !mandatory.includes(id)) as processor}
-    <label class="processor"><input type="checkbox" checked={selected.includes(processor)} onchange={(event) => { selected = event.currentTarget.checked ? [...selected, processor] : selected.filter((id) => id !== processor); remember(); }} /><span>{processor}</span></label>
+    <label class="processor"><input type="checkbox" checked={defaultProcessors.includes(processor)} disabled /><span>{processor}</span></label>
    {/each}
   </div>
   {#if available.length === 0}<p>{m.pipeline_config_empty()}</p>{/if}
@@ -61,7 +59,7 @@
    <option value="auto_offpeak">{m.kb_import_auto_off_peak_only()}</option><option value="auto">{m.kb_import_auto()}</option><option value="upload_only">{m.kb_import_upload_files_only()}</option><option value="pdf_parsing">{m.kb_import_pdf_parsing()}</option>
   </select>
  </section>
- <footer><p>{m.pipeline_config_restart()}</p><button onclick={save} disabled={saving || selected.length === 0}>{saving ? m.pipeline_config_saving() : m.pipeline_config_save()}</button></footer>
+ <footer><p>{m.pipeline_config_restart()}</p><button onclick={save} disabled={saving}>{saving ? m.pipeline_config_saving() : m.pipeline_config_save()}</button></footer>
  {/if}
 </div>
 <style>

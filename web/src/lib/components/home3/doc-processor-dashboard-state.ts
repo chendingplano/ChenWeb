@@ -223,6 +223,34 @@ function normalizeOperationName(value?: string): string {
 	return (value ?? '').trim().toLowerCase().replace(/-/g, '_');
 }
 
+// recordConfiguredProcessors returns the processors configured for a record when
+// it was first processed: the pipeline snapshot on its doc_processing status
+// entry. It returns null for older records without that entry, which then use
+// the system's selected package. The server reads the first such entry too.
+export function recordConfiguredProcessors(record: { status?: StatusEntry[] | null }): string[] | null {
+	const entry = (record.status ?? []).find(
+		(e) => normalizeOperationName(e.operation) === 'doc_processing'
+	) as (StatusEntry & { processor_pipeline_spec?: { Processors?: unknown } }) | undefined;
+	const processors = entry?.processor_pipeline_spec?.Processors;
+	if (!Array.isArray(processors)) return null;
+	return processors.map((id) => normalizeOperationName(String(id)));
+}
+
+// failedProcessorIdsFromStatus returns the catalog processors whose status entry
+// on the record is failed. Records without a doc_processing snapshot use it so a
+// failed processor is rerun even when the selected package does not list it.
+export function failedProcessorIdsFromStatus(record: { status?: StatusEntry[] | null }, catalog: string[]): string[] {
+	const known = new Set(catalog.map(normalizeOperationName));
+	return [
+		...new Set(
+			(record.status ?? [])
+				.filter((e) => resolveEntryStatus(e) === 'failed')
+				.map((e) => normalizeOperationName(e.operation))
+				.filter((op) => known.has(op))
+		)
+	];
+}
+
 export function resolveEntryStatus(entry: StatusEntry): StageStatus {
 	const ps = (entry.proc_status ?? entry['proc-status'] ?? entry.status ?? '').toLowerCase();
 	if (ps === 'success') return 'success';

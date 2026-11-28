@@ -1292,6 +1292,7 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 	return firstErr
 }
 
+/*
 func (s *ControlService) skipSatisfiedAutoDependencies(ctx context.Context, evt LineFileGeneratedEvent, processors []Processor) []Processor {
 	if len(processors) == 0 || !requestedOperationsNeedAutoChunking(evt.Operations) || s.InputStore == nil {
 		return processors
@@ -1320,6 +1321,7 @@ func (s *ControlService) skipSatisfiedAutoDependencies(ctx context.Context, evt 
 	}
 	return pruned
 }
+*/
 
 // PostProcessIndexer is implemented by processors that index their artifacts in
 // Phase C (post-process) rather than inside HandleEvent. Phase C runs once, after every
@@ -2516,6 +2518,7 @@ func (s *ControlService) recordRoutingDecisionEvents(ctx context.Context, record
 	}
 }
 
+/*
 func requestedOperationsNeedAutoChunking(ops []string) bool {
 	if len(ops) == 0 {
 		return false
@@ -2548,6 +2551,7 @@ func docProcessorSucceeded(statusRaw string, op string) bool {
 	}
 	return false
 }
+*/
 
 func expandProcessorDependencies(ops []string) []string {
 	if len(ops) == 0 {

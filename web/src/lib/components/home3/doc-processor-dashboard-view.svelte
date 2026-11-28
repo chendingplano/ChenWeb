@@ -24,6 +24,7 @@
 		type ParseState
 	} from '$lib/services/kbService';
 	import RemoteDocumentConfirmation from './remote-document-confirmation.svelte';
+	import RunAllDialog from './run-all-dialog.svelte';
 	import { createDefaultRecordBrowserFilters } from './topic-tree-record-browser.js';
 	import KbInputSearchDialog from '$lib/components/home3/kb-input-search-dialog.svelte';
 	import SystemMonitorView from './system-monitor-view.svelte';
@@ -33,6 +34,8 @@
 		buildManualLaunchPayload,
 		buildStageDefs,
 		computeStages,
+		recordConfiguredProcessors,
+		failedProcessorIdsFromStatus,
 		defaultRestartProcessorSelection,
 		isActiveRecord,
 		isMappingTriageFailure,
@@ -330,17 +333,29 @@
 	let launchToast = $state<{ kind: 'success' | 'error'; msg: string } | null>(null);
 	type RunMode = 'unfinished' | 'failed' | 'unfinished_failed' | 'force';
 	let runMode = $state<RunMode>('failed');
-	// Records the confirm dialog lists. Force Run uses the window selection; the
-	// other modes ignore the window and use the records the search finds.
-	let launchCandidates = $state<KbInputRecord[]>([]);
-	let confirmRecords = $derived(runMode === 'force' ? selectedRecords : launchCandidates);
-	// The processors a run uses. Force Run uses the checkboxes the user set. The
-	// other modes always use the package's configured processors, so checkbox
-	// edits do not change which steps they run.
+	// Records the confirm dialog lists: the records picked in the window. The run
+	// mode decides only the processors, not which records.
+	let confirmRecords = $derived(selectedRecords);
+	// Force Run uses the checkboxes the user set. The other modes use each
+	// record's own configured processors (see effectiveProcessorIds).
 	let configuredSelection = $derived(
 		processorSelectionForPackage(selectedProcessorPackage, processorPackages, selectableProcessorIds)
 	);
 	let activeSelection = $derived(runMode === 'force' ? processors : configuredSelection);
+	// The processors the confirmation summary lists. Force Run lists the boxes
+	// that are checked. The other modes list the steps that will run on the
+	// picked records, so a record that has only one failed step shows only that.
+	let summaryStepIds = $derived(
+		new Set<string>(
+			runMode === 'force'
+				? selectableProcessorIds.filter((p) => activeSelection[p])
+				: confirmRecords.flatMap((rec) =>
+						fullRerun
+							? effectiveProcessorIds(rec)
+							: stepsToRun(rec, runMode).map((st) => st.id)
+					)
+		)
+	);
 	// Parse File or Convert re-runs the record's parse or convert and then every
 	// configured processor. The user must confirm that before launching.
 	let fullRerun = $derived(parseFileChecked || convertChecked);
@@ -356,9 +371,7 @@
 	let noEligibleDialog = $state<{
 		recordCount: number;
 		modeLabel: string;
-		fromSearch?: boolean;
 	} | null>(null);
-	let searchingRecords = $state(false);
 
 	$effect(() => {
 		const len = selectedRecords.length;
@@ -598,7 +611,12 @@
 		allowRemote: boolean,
 		scope: RunMode | null
 	) {
-		const chosen = selectableProcessorIds.filter((p) => procs[p]);
+		// Non-Force runs send the record's own configured processors. The server
+		// then keeps only the steps whose status matches the run scope.
+		const chosen =
+			scope === 'failed' || scope === 'unfinished' || scope === 'unfinished_failed'
+				? effectiveProcessorIds(record)
+				: selectableProcessorIds.filter((p) => procs[p]);
 		if (!allowRemote && reParse) {
 			await publishEvent('kb.pdf.staged', {
 				record_id: String(record.id),
@@ -635,22 +653,42 @@
 		});
 	}
 
-	function filterByRunMode(
-		records: KbInputRecord[],
-		mode: RunMode,
-		selectedStageIds: Set<string>
-	): KbInputRecord[] {
-		if (mode === 'force') {
-			const hasProcessor = selectableProcessorIds.some((id) => selectedStageIds.has(id));
-			return records.filter((record) => record.doc_origin !== 'remote' || hasProcessor);
-		}
-		return records.filter((rec) => stepsToRun(rec, mode, selectedStageIds).length > 0);
+	// The processors a non-Force run considers on one record: the record's own
+	// configured set, with the mandatory steps always included. Records without a
+	// snapshot fall back to the selected package.
+	// A record without a snapshot also gets every processor whose status is failed.
+	function effectiveProcessorIds(rec: KbInputRecord): string[] {
+		const snapshot = recordConfiguredProcessors(rec);
+		if (snapshot) return [...new Set([...MANDATORY_PROCESSOR_IDS, ...snapshot])];
+		const packageIds = selectableProcessorIds.filter((p) => configuredSelection[p]);
+		const failedIds = failedProcessorIdsFromStatus(rec, selectableProcessorIds);
+		return [...new Set([...MANDATORY_PROCESSOR_IDS, ...packageIds, ...failedIds])];
 	}
 
-	// The steps a run in this mode executes on one record: the selected stages
+	// The stages a run may execute on one record. Force Run uses the checkboxes.
+	function stageIdsFor(rec: KbInputRecord): Set<string> {
+		if (runMode === 'force') return runStageIds;
+		return new Set<string>([
+			...(parseFileChecked ? ['parsing'] : []),
+			...(convertChecked ? ['converting'] : []),
+			...effectiveProcessorIds(rec)
+		]);
+	}
+
+	function filterByRunMode(records: KbInputRecord[], mode: RunMode): KbInputRecord[] {
+		if (mode === 'force') {
+			const hasProcessor = selectableProcessorIds.some((id) => runStageIds.has(id));
+			return records.filter((record) => record.doc_origin !== 'remote' || hasProcessor);
+		}
+		return records.filter((rec) => stepsToRun(rec, mode).length > 0);
+	}
+
+	// The steps a run in this mode executes on one record: the stages it may run
 	// whose status matches the mode.
-	function stepsToRun(rec: KbInputRecord, mode: RunMode, selectedStageIds: Set<string>) {
-		return computeStages(rec, selectableProcessorIds).filter((s) => {
+	function stepsToRun(rec: KbInputRecord, mode: RunMode) {
+		const selectedStageIds = stageIdsFor(rec);
+		const stageProcessorIds = mode === 'force' ? selectableProcessorIds : effectiveProcessorIds(rec);
+		return computeStages(rec, stageProcessorIds).filter((s) => {
 			if (!selectedStageIds.has(s.id)) return false;
 			if (rec.doc_origin === 'remote' && ['parsing', 'converting'].includes(s.id)) return false;
 			if (mode === 'unfinished') return s.status === 'pending' || s.status === 'in-progress';
@@ -659,85 +697,18 @@
 		});
 	}
 
-	async function searchAndLaunch() {
-		searchingRecords = true;
+	// Launch needs at least one picked record, a valid Max, and a processor.
+	let canLaunch = $derived(
+		someProcessorsSelected() && selectedRecords.length > 0 && maxRecords >= 1 && !isNaN(maxRecords)
+	);
+
+	function handleLaunchClick() {
+		// Step 1 is the records picked in the window. Step 2, the processors, is
+		// decided by the run mode and the selections in the confirmation.
+		if (selectedRecords.length === 0) return;
 		launchError = '';
-		try {
-			const base = {
-				docType: 'all',
-				parseState: 'all' as ParseState,
-				docOrigin: documentSearchFilters.searchDocOrigin,
-				fileName: '',
-				startTime: '',
-				endTime: '',
-				page: 1
-			};
-			const fetchSize = Math.max(maxRecords * 3, 30);
-			let fetchedRecords: KbInputRecord[] = [];
-
-			if (runMode === 'failed') {
-				const res = await listKbInputs({ ...base, pageSize: fetchSize, procStatus: 'failed' });
-				fetchedRecords = (res.results ?? []).filter(
-					(r) => !r.file_name?.toLowerCase().endsWith('.zip')
-				);
-			} else {
-				// 'unfinished' and 'unfinished_failed': use with_unfinished_procs which
-				// finds all records where any processor lacks a success entry (pending,
-				// in-progress, or failed). filterByRunMode then narrows to the exact
-				// statuses the mode requires. procStatus:'running' was wrong — it missed
-				// records that are parsed+converted but never had doc processors run.
-				const res = await listKbInputs({
-					...base,
-					pageSize: fetchSize,
-					pipelineFilter: 'with_unfinished_procs'
-				});
-				fetchedRecords = (res.results ?? []).filter(
-					(r) => !r.file_name?.toLowerCase().endsWith('.zip')
-				);
-			}
-
-			const selectedStageIds = new Set<string>([
-				...(parseFileChecked ? ['parsing'] : []),
-				...(convertChecked ? ['converting'] : []),
-				...selectableProcessorIds.filter((p) => activeSelection[p])
-			]);
-
-			const eligible = filterByRunMode(fetchedRecords, runMode, selectedStageIds).slice(
-				0,
-				maxRecords
-			);
-
-			if (eligible.length === 0) {
-				const modeLabel =
-					runMode === 'unfinished'
-						? m.doc_processor_dashboard_mode_unfinished()
-						: runMode === 'failed'
-							? m.doc_processor_dashboard_mode_failed()
-							: m.doc_processor_dashboard_mode_unfinished_or_failed();
-				noEligibleDialog = { recordCount: fetchedRecords.length, modeLabel, fromSearch: true };
-				return;
-			}
-
-			launchCandidates = eligible;
-			fullRerunConfirmed = false;
-			showConfirm = true;
-		} catch (err) {
-			launchError = err instanceof Error ? err.message : m.doc_processor_dashboard_search_failed();
-		} finally {
-			searchingRecords = false;
-		}
-	}
-
-	async function handleLaunchClick() {
-		// Force Run launches the records selected in the window. The other modes
-		// ignore the window and launch what the search finds.
-		if (runMode === 'force' && selectedRecords.length > 0) {
-			launchError = '';
-			fullRerunConfirmed = false;
-			showConfirm = true;
-		} else {
-			await searchAndLaunch();
-		}
+		fullRerunConfirmed = false;
+		showConfirm = true;
 	}
 
 	async function confirmLaunch(event: MouseEvent) {
@@ -747,12 +718,7 @@
 		launching = true;
 		launchError = '';
 		try {
-			const selectedStageIds = new Set<string>([
-				...(parseFileChecked ? ['parsing'] : []),
-				...(convertChecked ? ['converting'] : []),
-				...selectableProcessorIds.filter((p) => activeSelection[p])
-			]);
-			let eligible = filterByRunMode(confirmRecords, runMode, selectedStageIds).slice(
+			let eligible = filterByRunMode(confirmRecords, runMode).slice(
 				0,
 				maxRecords
 			);
@@ -803,6 +769,119 @@
 			launchError = err instanceof Error ? err.message : m.doc_processor_dashboard_launch_failed();
 		} finally {
 			launching = false;
+		}
+	}
+
+	// ── Run All Unfinished / Run All Failed ────────────────────────────────
+
+	let runAllDialog: ReturnType<typeof RunAllDialog>;
+	let runAllBusy = $state<'unfinished' | 'failed' | null>(null);
+
+	// The steps a run-all in this mode executes on one record: its configured
+	// processors whose status is unfinished or failed (see the devdoc
+	// 2026112802). Parse and Convert are not part of it.
+	function runAllSteps(rec: KbInputRecord, mode: 'unfinished' | 'failed') {
+		return computeStages(rec, effectiveProcessorIds(rec)).filter((s) => {
+			if (!effectiveProcessorIds(rec).includes(s.id)) return false;
+			if (rec.doc_origin === 'remote' && ['parsing', 'converting'].includes(s.id)) return false;
+			return mode === 'failed'
+				? s.status === 'failed'
+				: s.status === 'pending' || s.status === 'in-progress';
+		});
+	}
+
+	// Reads every record of kb.inputs, newest page by page.
+	async function loadAllInputs(failedOnly: boolean): Promise<KbInputRecord[]> {
+		const pageSize = 500;
+		const all: KbInputRecord[] = [];
+		let page = 1;
+		let total = 0;
+		do {
+			const res = await listKbInputs({
+				docType: 'all',
+				parseState: 'all',
+				fileName: '',
+				startTime: '',
+				endTime: '',
+				failedProcessorsOnly: failedOnly,
+				page,
+				pageSize
+			});
+			const rows = res.results ?? [];
+			if (rows.length === 0) break;
+			all.push(...rows);
+			total = res.total ?? 0;
+			page++;
+		} while (all.length < total);
+		return all;
+	}
+
+	async function runAll(mode: 'unfinished' | 'failed', event: MouseEvent) {
+		if (runAllBusy || launching) return;
+		const anchor = (event.currentTarget as HTMLButtonElement).getBoundingClientRect();
+		runAllBusy = mode;
+		launchError = '';
+		try {
+			const candidates = (await loadAllInputs(mode === 'failed')).filter(
+				(rec) => runAllSteps(rec, mode).length > 0
+			);
+			if (candidates.length === 0) {
+				const kind =
+					mode === 'failed' ? m.run_all_kind_failed() : m.run_all_kind_unfinished();
+				launchToast = {
+					kind: 'error',
+					msg: `${m.run_all_none_found({ kind })} (MID-20261129-33)`
+				};
+				setTimeout(() => (launchToast = null), 4000);
+				return;
+			}
+			const rows = candidates.map((rec) => ({
+				id: rec.id,
+				title: recordTitle(rec),
+				steps: runAllSteps(rec, mode)
+					.map((st) => processorLabels[st.id] ?? st.id)
+					.join(', ')
+			}));
+			const max = await runAllDialog.ask(
+				anchor,
+				mode === 'failed' ? m.run_all_title_failed() : m.run_all_title_unfinished(),
+				rows
+			);
+			if (max === null) return;
+			let eligible = candidates.slice(0, max);
+			const remoteCount = eligible.filter((rec) => rec.doc_origin === 'remote').length;
+			if (remoteCount > 0) {
+				const decision = await remoteConfirmation.ask(anchor, eligible.length, remoteCount);
+				if (decision === 'cancel') return;
+				if (decision === 'skip') eligible = eligible.filter((rec) => rec.doc_origin !== 'remote');
+			}
+			if (eligible.length === 0) return;
+			const results = await Promise.allSettled(
+				eligible.map((rec) =>
+					doLaunch(rec, configuredSelection, false, false, rec.doc_origin === 'remote', mode)
+				)
+			);
+			const failures = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
+			if (failures.length === 0) {
+				const n = eligible.length;
+				if (!autoSync) startAutoSync();
+				launchToast = {
+					kind: 'success',
+					msg: m.doc_processor_dashboard_launched_record({ n, plural: n !== 1 ? 's' : '' })
+				};
+			} else {
+				const firstMsg =
+					failures[0].reason instanceof Error
+						? failures[0].reason.message
+						: m.doc_processor_dashboard_unknown_error();
+				launchToast = { kind: 'error', msg: `${failures.length}/${eligible.length} failed: ${firstMsg}` };
+			}
+			setTimeout(() => (launchToast = null), 4000);
+		} catch (err) {
+			console.error('run-all failed', { mode, loc: 'MID-20261129-82', err });
+			launchError = `${err instanceof Error ? err.message : m.run_all_search_failed()} (MID-20261129-82)`;
+		} finally {
+			runAllBusy = null;
 		}
 	}
 
@@ -913,7 +992,10 @@
 		return selectableProcessorIds.every((p) => processors[p]);
 	}
 
+	// Only Force Run reads the Processors checkboxes. The other run modes use the
+	// configured package, so an empty checkbox list must not disable Launch for them.
 	function someProcessorsSelected(): boolean {
+		if (runMode !== 'force') return true;
 		return parseFileChecked || convertChecked || selectableProcessorIds.some((p) => processors[p]);
 	}
 
@@ -1868,47 +1950,35 @@
 				</div>
 				<!-- Action buttons -->
 				<div class="flex items-center gap-2">
+					{#each [{ mode: 'unfinished', label: m.run_all_unfinished() }, { mode: 'failed', label: m.run_all_failed() }] as const as btn (btn.mode)}
+						<button
+							onclick={(e) => runAll(btn.mode, e)}
+							disabled={runAllBusy !== null || launching}
+							class="flex items-center gap-1.5 rounded-lg px-4 py-2"
+							style="background:{surface2}; border:1px solid {borderColor}; color:{textSecondary}; font-size:13px; font-weight:600; cursor:{runAllBusy !== null || launching
+								? 'not-allowed'
+								: 'pointer'}; opacity:{runAllBusy !== null || launching ? '0.5' : '1'}; flex-shrink:0;"
+						>
+							<PlayIcon class="h-4 w-4" />
+							{runAllBusy === btn.mode ? m.run_all_searching() : btn.label}
+						</button>
+					{/each}
 					<button
 						onclick={handleLaunchClick}
-						disabled={!someProcessorsSelected() ||
-							maxRecords < 1 ||
-							isNaN(maxRecords) ||
-							searchingRecords}
+						disabled={!canLaunch}
 						class="flex items-center gap-2 rounded-lg px-4 py-2"
-						style="background:{accent}; color:white; font-size:13px; font-weight:600; border:none; cursor:{someProcessorsSelected() &&
-						maxRecords >= 1 &&
-						!isNaN(maxRecords) &&
-						!searchingRecords
+						style="background:{accent}; color:white; font-size:13px; font-weight:600; border:none; cursor:{canLaunch
 							? 'pointer'
-							: 'not-allowed'}; opacity:{someProcessorsSelected() &&
-						maxRecords >= 1 &&
-						!isNaN(maxRecords) &&
-						!searchingRecords
-							? '1'
-							: '0.5'}; flex-shrink:0;"
+							: 'not-allowed'}; opacity:{canLaunch ? '1' : '0.5'}; flex-shrink:0;"
 						onmouseenter={(e) => {
-							if (
-								someProcessorsSelected() &&
-								maxRecords >= 1 &&
-								!isNaN(maxRecords) &&
-								!searchingRecords
-							)
-								(e.currentTarget as HTMLElement).style.opacity = '0.88';
+							if (canLaunch) (e.currentTarget as HTMLElement).style.opacity = '0.88';
 						}}
 						onmouseleave={(e) => {
-							(e.currentTarget as HTMLElement).style.opacity =
-								someProcessorsSelected() &&
-								maxRecords >= 1 &&
-								!isNaN(maxRecords) &&
-								!searchingRecords
-									? '1'
-									: '0.5';
+							(e.currentTarget as HTMLElement).style.opacity = canLaunch ? '1' : '0.5';
 						}}
 					>
 						<PlayIcon class="h-4 w-4" />
-						{searchingRecords
-							? m.doc_processor_dashboard_searching()
-							: m.doc_processor_dashboard_launch()}
+						{m.doc_processor_dashboard_launch()}
 					</button>
 					<button
 						onclick={() => {
@@ -2483,11 +2553,10 @@
 									? [
 											...(parseFileChecked ? [m.doc_processor_dashboard_parse_file_2()] : []),
 											...(convertChecked ? [m.doc_processor_dashboard_convert_parse_result_2()] : []),
-											...selectableProcessorIds
-												.filter((p) => activeSelection[p])
+											...(runMode === 'force' ? selectableProcessorIds.filter((p) => activeSelection[p]) : effectiveProcessorIds(rec))
 												.map((p) => processorLabels[p] ?? p)
 										].join(', ')
-									: stepsToRun(rec, runMode, runStageIds)
+									: stepsToRun(rec, runMode)
 											.map((st) => processorLabels[st.id] ?? st.id)
 											.join(', ')}
 							</span>
@@ -2528,13 +2597,13 @@
 							>{m.doc_processor_dashboard_convert_parse_result_2()}</span
 						>
 					{/if}
-					{#each MANDATORY_DISPLAY_STAGES as stage}
+					{#each MANDATORY_DISPLAY_STAGES.filter((stage) => summaryStepIds.has(stage.id)) as stage}
 						<span
 							style="font-family:monospace; background:{surface3}; border:1px solid {borderColor}; padding:1px 8px; border-radius:999px; font-size:11px; color:{colorSuccess};"
 							>{processorLabels[stage.id] ?? stage.label}</span
 						>
 					{/each}
-					{#each selectableProcessorIds.filter((p) => activeSelection[p]) as p}
+					{#each selectableProcessorIds.filter((p) => summaryStepIds.has(p)) as p}
 						<span
 							style="font-family:monospace; background:{accentTint}; border:1px solid {accent}30; padding:1px 8px; border-radius:999px; font-size:11px; color:{accent};"
 							>{processorLabels[p] ?? p}</span
@@ -2632,12 +2701,7 @@
 				</h3>
 			</div>
 			<p style="font-size:13px; color:{textSecondary}; margin:0 0 20px; line-height:1.6;">
-				{#if noEligibleDialog.fromSearch}
-					{m.doc_processor_dashboard_no()}
-					<strong style="color:{textPrimary};">{noEligibleDialog.modeLabel}</strong>
-					{m.doc_processor_dashboard_records_found_to_launch_try()}
-				{:else}
-					{m.doc_processor_dashboard_no_2({
+				{m.doc_processor_dashboard_no_2({
 						value:
 							noEligibleDialog.recordCount === 1
 								? m.doc_processor_dashboard_the_selected_record_has()
@@ -2648,7 +2712,6 @@
 					{m.doc_processor_dashboard_processors_switch_to()}
 					<em>{m.doc_processor_dashboard_force_run()}</em>
 					{m.doc_processor_dashboard_to_re_run_regardless_of()}
-				{/if}
 			</p>
 			<div class="flex justify-end">
 				<button
@@ -2673,6 +2736,7 @@
      Restart Dialog
 ══════════════════════════════════════════════════════════════ -->
 <RemoteDocumentConfirmation bind:this={remoteConfirmation} {darkMode} />
+<RunAllDialog bind:this={runAllDialog} {darkMode} />
 
 {#if showRestartDialog && restartTarget}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->

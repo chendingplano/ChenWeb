@@ -128,11 +128,12 @@ func LoadKbFrontendConfig() (kbFrontendConfig, error) {
 	if packages == nil {
 		packages = map[string][]string{}
 	}
+	// The system default processors are the Default package.
+	if ids := defaultPackageProcessors(packages); len(ids) > 0 {
+		defaultProcs = ids
+	}
 	mode := "auto_offpeak"
 	if defaults, err := docprocessing.LoadPipelineDefaults(docprocessing.PipelineDefaultsPath()); err == nil {
-		if len(defaults.Processors) > 0 {
-			defaultProcs = defaults.Processors
-		}
 		mode = defaults.Mode
 	}
 	return kbFrontendConfig{
@@ -189,7 +190,19 @@ func resolveKbConfigFilePath() string {
 	return "./config.toml"
 }
 
-// PutPipelineDefaults saves the administrator's defaults for future runs.
+// defaultPackageProcessors returns the processors of the package named
+// "Default" (any letter case), or nil when there is none.
+func defaultPackageProcessors(packages map[string][]string) []string {
+	for name, ids := range packages {
+		if strings.EqualFold(strings.TrimSpace(name), "default") {
+			return ids
+		}
+	}
+	return nil
+}
+
+// PutPipelineDefaults saves the administrator's default processing mode for
+// future runs. The default processors come from the Default package in config.
 func PutPipelineDefaults(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "CWB_PIPE_CFG_001")
 	defer rc.Close()
@@ -200,11 +213,7 @@ func PutPipelineDefaults(c echo.Context) error {
 	if err := c.Bind(&defaults); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid configuration"})
 	}
-	cfg, err := LoadKbFrontendConfig()
-	if err != nil {
-		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "cannot read configuration"})
-	}
-	if err := docprocessing.SavePipelineDefaults(docprocessing.PipelineDefaultsPath(), defaults, cfg.RequiredProcessors); err != nil {
+	if err := docprocessing.SavePipelineDefaults(docprocessing.PipelineDefaultsPath(), defaults); err != nil {
 		rc.GetLogger().Warn("save pipeline defaults failed", "err", err)
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: err.Error()})
 	}

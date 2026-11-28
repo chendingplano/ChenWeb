@@ -1,5 +1,15 @@
 # Knowledge-Store-Scoped Doc Processing Policies Implementation Plan
 
+> **Stale (2026-11-29):** the default policy is no longer an `is_default = true`
+> `[doc-processing-policy-*]` section. The system default is the `Default`
+> package, `[doc-processing-packages].Default` in `config.local.toml`. The seed
+> tool turns that package into a policy named `default` and binds it as the
+> system default; a section marked `is_default = true` is rejected. The
+> operator-saved processor list in `doc-pipeline-defaults.json` is gone too: the
+> file now holds only the processing mode. Read every mention of an `is_default`
+> section below as the old design. See devdoc 2026112802 (Manual Launch run
+> modes) for how the Default package is used.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Author real "Doc Processing Policy" content — via a new `config.local.toml`-driven seed tool — into the already-built `kb.pipelines`/`kb.pipeline_bindings`/`kb.pipeline_policies` mechanism, so each knowledge store can run a different processor list with one configured default.

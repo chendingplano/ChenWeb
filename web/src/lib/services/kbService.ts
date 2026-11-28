@@ -2442,9 +2442,9 @@ export async function getWikiOverview(): Promise<WikiOverviewResponse> {
 	return response.json();
 }
 
-export async function savePipelineDefaults(processors: string[], mode: KbFrontendConfig['default_processing_mode']): Promise<void> {
+export async function savePipelineDefaults(mode: KbFrontendConfig['default_processing_mode']): Promise<void> {
  const response = await fetch(`${BASE}/pipeline-defaults`, {
-  method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ processors, mode })
+  method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode })
  });
  if (!response.ok) throw new Error(`HTTP ${response.status}`);
 }

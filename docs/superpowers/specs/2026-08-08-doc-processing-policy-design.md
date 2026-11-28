@@ -1,5 +1,15 @@
 # Knowledge-Store-Scoped Doc Processing Policies
 
+> **Stale (2026-11-29):** the default policy is no longer an `is_default = true`
+> `[doc-processing-policy-*]` section. The system default is the `Default`
+> package, `[doc-processing-packages].Default` in `config.local.toml`. The seed
+> tool turns that package into a policy named `default` and binds it as the
+> system default; a section marked `is_default = true` is rejected. The
+> operator-saved processor list in `doc-pipeline-defaults.json` is gone too: the
+> file now holds only the processing mode. Read every mention of an `is_default`
+> section below as the old design. See devdoc 2026112802 (Manual Launch run
+> modes) for how the Default package is used.
+
 > **Superseded (2026-08-10):** `kb.pipeline_policies` — the "versioned
 > activation policy" this design's bootstrap tool wrote to — is retired by
 > ADR `2026081001` (`KnowledgeStore/doc-repo/adrs/202608/

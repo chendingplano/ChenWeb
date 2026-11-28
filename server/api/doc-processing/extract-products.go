@@ -3080,6 +3080,7 @@ func loadModelConfigByRef(modelRef, modelsFileEnv string) (modelRefOut string, m
 	return modelRef, modelPath, cfg, nil
 }
 
+/*
 func loadOptionalModelConfigFromEnvKeys(modelRefEnvs []string, modelsFileEnv string) (modelRef string, modelPath string, cfg structureModelConfig, err error) {
 	for _, key := range modelRefEnvs {
 		if strings.TrimSpace(os.Getenv(key)) != "" {
@@ -3088,6 +3089,7 @@ func loadOptionalModelConfigFromEnvKeys(modelRefEnvs []string, modelsFileEnv str
 	}
 	return "", "", structureModelConfig{}, nil
 }
+*/
 
 func (s ProductsSQLStore) ensureReady() error {
 	if s.DB == nil {

@@ -213,8 +213,8 @@ func TestBuildProductionProcessorPlanFromFactsGateConflictAlwaysErrors(t *testin
 }
 
 func TestNewProductionRuntimeSuccessfulExplicitAndDefaultSelection(t *testing.T) {
-	// Point the pipeline-defaults lookup at an empty directory so a local
-	// doc-pipeline-defaults.json cannot override the viper defaults set below.
+	// Point the config lookup at an empty directory so a local config does not
+	// affect the viper defaults set below.
 	t.Setenv("KB_CONFIG_FILE", filepath.Join(t.TempDir(), "config.toml"))
 	original := buildProductionRuntimeComponents
 	buildProductionRuntimeComponents = func(ApiTypes.JimoLogger) productionRuntimeComponents {

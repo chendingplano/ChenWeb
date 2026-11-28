@@ -513,6 +513,7 @@ type OnTheFlySemanticMatch struct {
 	RRFScore     float64
 }
 
+/*
 // sanitizeArtifactType guards an artifact_type identifier (interpolated into SQL) against
 // injection by allowing only letters/underscore; anything else falls back to a value that
 // matches nothing meaningful.
@@ -525,6 +526,7 @@ func sanitizeArtifactType(t string) string {
 	}
 	return t
 }
+*/
 
 // metricsToIndexedArtifacts adapts the metric-specific view to the generic one.
 func metricsToIndexedArtifacts(metrics []indexedMetric) []indexedArtifact {

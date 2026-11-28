@@ -3,6 +3,7 @@ package docprocessing
 import (
 	"errors"
 	"os"
+	"reflect"
 	"testing"
 )
 
@@ -112,8 +113,9 @@ func TestLoadDocProcessingPolicySeedConfig_RealConfigFile(t *testing.T) {
 	if len(cfg.Policies) < 2 {
 		t.Fatalf("expected at least 2 policies in config.local.toml, got %d: %v", len(cfg.Policies), cfg.Policies)
 	}
-	if _, ok := cfg.Policies["no-entities-relations"]; !ok {
-		t.Errorf("expected policy %q in config.local.toml, got keys %v", "no-entities-relations", cfg.Policies)
+	// The default policy is the Default package, not a [doc-processing-policy-*] section.
+	if got := cfg.DefaultPolicyName(); got != "default" {
+		t.Errorf("DefaultPolicyName() = %q, want %q (from [doc-processing-packages].Default)", got, "default")
 	}
 	if _, ok := cfg.Policies["all"]; !ok {
 		t.Errorf("expected policy %q in config.local.toml, got keys %v", "all", cfg.Policies)
@@ -206,5 +208,57 @@ func TestDocProcessingPolicySeedConfigValidate_NoPolicies(t *testing.T) {
 	cfg := DocProcessingPolicySeedConfig{}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected an error for zero policies")
+	}
+}
+
+func TestParseDocProcessingPolicySeedConfig_DefaultPackageIsTheDefaultPolicy(t *testing.T) {
+	data := []byte(`
+[doc-processing-packages]
+Default = ["extract_summaries", "extract_metrics_simple"]
+
+[doc-processing-policy-all]
+description = "all"
+is_default = false
+processors = ["extract_summaries"]
+`)
+	cfg, err := ParseDocProcessingPolicySeedConfig(data)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got := cfg.DefaultPolicyName(); got != "default" {
+		t.Fatalf("DefaultPolicyName() = %q, want %q", got, "default")
+	}
+	want := []string{"extract_summaries", "extract_metrics_simple"}
+	if got := cfg.Policies["default"].Processors; !reflect.DeepEqual(got, want) {
+		t.Fatalf("default policy processors = %v, want %v", got, want)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+}
+
+func TestParseDocProcessingPolicySeedConfig_DefaultPackageNameIsReserved(t *testing.T) {
+	data := []byte(`
+[doc-processing-packages]
+Default = ["extract_summaries"]
+
+[doc-processing-policy-default]
+processors = ["extract_summaries"]
+`)
+	if _, err := ParseDocProcessingPolicySeedConfig(data); err == nil {
+		t.Fatal("expected an error when a policy section is named default")
+	}
+}
+
+func TestDocProcessingPolicySeedConfigValidate_NoDefaultPackage(t *testing.T) {
+	cfg, err := ParseDocProcessingPolicySeedConfig([]byte(`
+[doc-processing-policy-all]
+processors = ["extract_summaries"]
+`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected Validate to fail without a Default package")
 	}
 }

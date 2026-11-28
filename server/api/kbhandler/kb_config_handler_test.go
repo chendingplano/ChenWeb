@@ -54,7 +54,7 @@ supported_languages = ["en", "zh-cn"]
 	}
 }
 
-func TestLoadKbFrontendConfigReadsDefaultProcessors(t *testing.T) {
+func TestLoadKbFrontendConfigDefaultProcessorsAreTheDefaultPackage(t *testing.T) {
 	path := writeTestConfig(t, `
 [doc-processing-packages]
 Default = ["extract_metrics"]
@@ -70,8 +70,8 @@ default_processors = ["extract_products"]
 	if err != nil {
 		t.Fatalf("LoadKbFrontendConfig: %v", err)
 	}
-	if len(cfg.DefaultProcessors) != 1 || cfg.DefaultProcessors[0] != "extract_products" {
-		t.Fatalf("DefaultProcessors = %#v, want [extract_products]", cfg.DefaultProcessors)
+	if len(cfg.DefaultProcessors) != 1 || cfg.DefaultProcessors[0] != "extract_metrics" {
+		t.Fatalf("DefaultProcessors = %#v, want the Default package [extract_metrics]", cfg.DefaultProcessors)
 	}
 	if got, want := cfg.ProcessorPackages["Default"], []string{"extract_metrics"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ProcessorPackages[Default] = %#v, want %v", got, want)
@@ -108,7 +108,7 @@ func TestDefaultUploadProcessingModeUsesSavedSetting(t *testing.T) {
 	if got := defaultUploadProcessingMode(); got != "auto" {
 		t.Fatalf("fallback = %q", got)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "doc-pipeline-defaults.json"), []byte(`{"processors":["extract_metrics"],"mode":"upload_only"}`), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "doc-pipeline-defaults.json"), []byte(`{"mode":"upload_only"}`), 0644); err != nil {
 		t.Fatal(err)
 	}
 	if got := defaultUploadProcessingMode(); got != "upload_only" {

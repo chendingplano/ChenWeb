@@ -8,9 +8,11 @@ import (
 	"strings"
 )
 
+// PipelineDefaults holds the operator-saved processing mode. The default
+// processors are not saved here: they are the Default package of
+// [doc-processing-packages] in config.local.toml.
 type PipelineDefaults struct {
-	Processors []string `json:"processors"`
-	Mode       string   `json:"mode"`
+	Mode string `json:"mode"`
 }
 
 // PipelineDefaultsPath locates the operator defaults alongside the application config.
@@ -54,25 +56,11 @@ func LoadPipelineDefaults(path string) (PipelineDefaults, error) {
 	return cfg, err
 }
 
-func SavePipelineDefaults(path string, cfg PipelineDefaults, available []string) error {
+func SavePipelineDefaults(path string, cfg PipelineDefaults) error {
 	switch cfg.Mode {
 	case "auto_offpeak", "auto", "upload_only", "pdf_parsing":
 	default:
 		return fmt.Errorf("invalid processing mode")
-	}
-	if len(cfg.Processors) == 0 {
-		return fmt.Errorf("select at least one processor")
-	}
-	valid := make(map[string]bool, len(available))
-	for _, name := range available {
-		valid[name] = true
-	}
-	seen := map[string]bool{}
-	for _, name := range cfg.Processors {
-		if !valid[name] || seen[name] {
-			return fmt.Errorf("invalid processor %q", name)
-		}
-		seen[name] = true
 	}
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {

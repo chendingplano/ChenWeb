@@ -440,6 +440,13 @@ func GetDocProcessingProcessors() (required, defaults []string) {
 	return appConfigViper.GetStringSlice("doc-processing.required_processors"), appConfigViper.GetStringSlice("doc-processing.default_processors")
 }
 
+// GetDocProcessingDefaultPackage returns the processors of
+// [doc-processing-packages].Default after config.local.toml has been merged.
+// The Default package is the system default processor set.
+func GetDocProcessingDefaultPackage() []string {
+	return appConfigViper.GetStringSlice("doc-processing-packages.default")
+}
+
 func GetLLMConfig() LLMConfig {
 	cfg := AppConfig.LLM
 	if strings.TrimSpace(cfg.WorkspaceTimezone) == "" {

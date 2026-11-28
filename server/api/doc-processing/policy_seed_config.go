@@ -79,7 +79,47 @@ func ParseDocProcessingPolicySeedConfig(data []byte) (DocProcessingPolicySeedCon
 		}
 		cfg.Policies[name] = policy
 	}
+	if err := addDefaultPackagePolicy(raw, &cfg); err != nil {
+		return DocProcessingPolicySeedConfig{}, err
+	}
 	return cfg, nil
+}
+
+// defaultPackagePolicyName is the policy the Default package becomes.
+const defaultPackagePolicyName = "default"
+
+// addDefaultPackagePolicy turns [doc-processing-packages].Default into the
+// default policy, so the system-default binding follows the Default package.
+// The config has no other way to mark a default: is_default = true in a
+// [doc-processing-policy-*] section is rejected as a second default.
+func addDefaultPackagePolicy(raw map[string]any, cfg *DocProcessingPolicySeedConfig) error {
+	packages, _ := raw["doc-processing-packages"].(map[string]any)
+	for name, value := range packages {
+		if !strings.EqualFold(strings.TrimSpace(name), "default") {
+			continue
+		}
+		list, ok := value.([]any)
+		if !ok {
+			return fmt.Errorf("doc-processing-packages.%s: expected an array", name)
+		}
+		policy := DocProcessingPolicySeedPolicy{
+			Description: "The Default package, [doc-processing-packages].Default",
+			IsDefault:   true,
+		}
+		for _, item := range list {
+			id, ok := item.(string)
+			if !ok {
+				return fmt.Errorf("doc-processing-packages.%s: entries must be strings", name)
+			}
+			policy.Processors = append(policy.Processors, id)
+		}
+		if _, exists := cfg.Policies[defaultPackagePolicyName]; exists {
+			return fmt.Errorf("%s%s: the name is reserved for the Default package", docProcessingPolicySeedSectionPrefix, defaultPackagePolicyName)
+		}
+		cfg.Policies[defaultPackagePolicyName] = policy
+		return nil
+	}
+	return nil
 }
 
 func decodeDocProcessingPolicySeedPolicy(section map[string]any) (DocProcessingPolicySeedPolicy, error) {
@@ -138,7 +178,7 @@ func (c DocProcessingPolicySeedConfig) Validate() error {
 		}
 	}
 	if defaultName == "" {
-		return fmt.Errorf("no policy has is_default = true")
+		return fmt.Errorf("no default policy: define [doc-processing-packages].Default")
 	}
 	for store, policyName := range c.Bindings {
 		if _, ok := c.Policies[policyName]; !ok {

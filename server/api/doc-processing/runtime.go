@@ -439,9 +439,15 @@ func configuredNames() []string {
 	return required
 }
 
+// configuredDefaultNames returns the system default processors: the Default
+// package of [doc-processing-packages]. Without a Default package it falls back
+// to [doc-processing].default_processors.
 func configuredDefaultNames() []string {
-	if cfg, err := LoadPipelineDefaults(PipelineDefaultsPath()); err == nil && len(cfg.Processors) > 0 {
-		return cfg.Processors
+	if names := viper.GetStringSlice("doc-processing-packages.default"); len(names) > 0 {
+		return names
+	}
+	if names := appconfig.GetDocProcessingDefaultPackage(); len(names) > 0 {
+		return names
 	}
 	if names := viper.GetStringSlice("doc-processing.default_processors"); len(names) > 0 {
 		return names
