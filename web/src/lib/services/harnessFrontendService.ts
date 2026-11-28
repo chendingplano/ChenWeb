@@ -127,11 +127,22 @@ export type HarnessEvent =
 	  }
 	| { type: 'error'; message: string };
 
+export type HarnessPermissionMode = 'default' | 'acceptEdits' | 'plan' | 'auto';
+
+/**
+ * The permission modes each harness's gateway accepts, in menu order. Pi and
+ * DeepSeek Harness refuse every mode but their own default, so they offer none.
+ */
+export const HARNESS_MODES: Record<string, HarnessPermissionMode[]> = {
+	'claude-code': ['default', 'acceptEdits', 'plan', 'auto'],
+	codex: ['default', 'acceptEdits', 'plan']
+};
+
 export type HarnessTurn = {
 	session_id?: string;
 	message: string;
 	model?: string;
-	permission_mode?: 'default' | 'acceptEdits' | 'plan';
+	permission_mode?: HarnessPermissionMode;
 };
 
 export type HarnessDecision = {

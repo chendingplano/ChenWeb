@@ -2,7 +2,7 @@ import { runProviderCheck } from "../common/provider-check.ts";
 import { providerRoutes } from "../common/provider-routes.ts";
 import { getSessionInfo, getSessionMessages, listSessions, query } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { toHistoryMessage, isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, type ModelOption } from "./protocol.ts";
+import { toHistoryMessage, isSessionId, validateDecision, validateTurnRequest, type FrontendPermissionMode, type HarnessEvent, type ModelOption } from "./protocol.ts";
 import { ManagedEnvError, checkAnthropicSettings } from "./settingscheck.ts";
 import { LiveSession, SessionBusyError, claudeCodeOptions, type SessionEnvironment, type SessionProvider } from "./session.ts";
 import { KeyFile, keyName } from "../common/keyfile.ts";
@@ -72,7 +72,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
   const known = async (id: string) => isSessionId(id) && (live.has(id) || (await store.getSessionInfo(id, { dir: env.cwd })) !== undefined);
 
   const support = options.providers;
-  const openSession = (resume: string | undefined, permissionMode: "default" | "acceptEdits" | "plan", model: string | undefined, provider?: SessionProvider) => {
+  const openSession = (resume: string | undefined, permissionMode: FrontendPermissionMode, model: string | undefined, provider?: SessionProvider) => {
     const session: LiveSession = new LiveSession(env, {
       resume, permissionMode, model, provider,
       onId: (id) => { live.set(id, session); if (provider) support?.bindings.set(id, provider.id, provider.value); },

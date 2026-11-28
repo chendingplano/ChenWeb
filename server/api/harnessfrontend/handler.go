@@ -20,7 +20,7 @@ var (
 	sessionIDPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 	modelPattern     = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]{1,128}$`)
-	permissionModes  = []string{"default", "acceptEdits", "plan"}
+	permissionModes  = []string{"default", "acceptEdits", "plan", "auto"}
 	// eventTypes are the protocol-v1 turn events relayed to the browser.
 	eventTypes = []string{"session", "text", "tool_use", "tool_result", "permission_request", "status", "result", "error"}
 )

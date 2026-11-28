@@ -7,6 +7,7 @@ import { m } from '$lib/paraglide/messages.js';
 import { chatterService, type ChatterPrompt } from '$lib/services/chatterService';
 import {
 	HARNESS_BY_AGENT,
+	HARNESS_MODES,
 	HarnessRequestError,
 	decideHarnessPermission,
 	getHarnessMessages,
@@ -16,6 +17,7 @@ import {
 	listHarnesses,
 	streamHarnessTurn,
 	type HarnessDecision,
+	type HarnessPermissionMode,
 	type HarnessSession
 } from '$lib/services/harnessFrontendService';
 import {
@@ -60,6 +62,7 @@ export class ChatSession {
 	loaded = $state(false);
 	chosenAgent = $state('');
 	chosenModel = $state('');
+	chosenMode = $state<HarnessPermissionMode>('auto');
 	models = $state<Record<string, ChatModel[]>>({});
 	modelStatus = $state<Record<string, 'loading' | 'error'>>({});
 	tabs = $state<ChatTab[]>([]);
@@ -94,6 +97,13 @@ export class ChatSession {
 			this.chosenModel,
 			this.config.defaultModel
 		);
+	}
+	/** The modes this harness accepts; none when it has no modes to choose. */
+	get modeChoices(): HarnessPermissionMode[] {
+		return HARNESS_MODES[this.harness] ?? [];
+	}
+	get mode(): HarnessPermissionMode {
+		return this.modeChoices.includes(this.chosenMode) ? this.chosenMode : 'default';
 	}
 	get visible(): ChatTab[] {
 		return this.tabs.filter((tab) => tab.harness === this.harness);
@@ -157,6 +167,10 @@ export class ChatSession {
 		this.chosenModel = model;
 	}
 
+	selectMode(mode: HarnessPermissionMode) {
+		this.chosenMode = mode;
+	}
+
 	selectTab(id: string) {
 		this.activeId = id;
 	}
@@ -194,7 +208,7 @@ export class ChatSession {
 		try {
 			await streamHarnessTurn(
 				harness,
-				{ session_id: tab.sessionId, message: text, model },
+				{ session_id: tab.sessionId, message: text, model, permission_mode: this.modeChoices.length ? this.mode : undefined },
 				(event) => {
 					if (event.type === 'session') tab.sessionId = event.sessionId;
 					tab.items = applyEvent(tab.items, event);

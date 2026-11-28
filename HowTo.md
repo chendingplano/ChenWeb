@@ -1,3 +1,53 @@
+# Google Gemini
+
+The **Gemini 4** lineup uses element names—**Argon, Carbon, Hydrogen, and Neon**—to map different trade-offs across **reasoning depth, speed, token efficiency, and cost**, rather than a strictly linear "worst-to-best" ladder.
+
+### What They Share
+* **Context window:** Unified **1,048,576-token (1M)** context window covering input, tool calls, internal thinking tokens, and output (with long-decode support).
+* **Multimodality:** Native support for text, images, audio, video, and PDFs.
+* **Access:** Available on paid API tiers (Google AI Studio / Vertex AI) and subscriptions (such as Google AI Pro/Ultra and Google Antigravity); none of the four are on the free API tier.
+
+---
+
+### Side-by-Side Comparison
+
+| Model (API ID) | Release Date | Role / Positioning | Thinking Levels | Global API Pricing (per 1M tokens: Input / Output) |
+| :--- | :--- | :--- | :--- | :--- |
+| **Argon**<br>(`gemini-4-argon`) | Sep 30, 2026 (limited)<br>Oct 13, 2026 (GA) | Initial Gemini 4 efficient frontier reasoning baseline | `low`, `medium` (default), `high` | **\$2.00 / \$10.00** intro (through Nov 30, 2026)<br>**\$4.00 / \$20.00** standard (from Dec 1, 2026) |
+| **Carbon**<br>(`gemini-4-carbon`) | Oct 28, 2026 (announced)<br>Nov 10, 2026 (GA) | Flagship deep-reasoning & long-horizon powerhouse | `low`, `medium`, `high` | **\$2.00 / \$10.00** intro (through Nov 30, 2026)<br>**\$4.00 / \$20.00** standard (from Dec 1, 2026) |
+| **Hydrogen**<br>(`gemini-4-hydrogen`) | Nov 12, 2026 | Fast, cost-efficient everyday & high-throughput agentic driver | `low`, `medium`, `high` (default), `xhigh` | **\$1.50 / \$7.50** (cache read: **\$0.075**) |
+| **Neon**<br>(`gemini-4-neon`) | Nov 18, 2026 | Balanced mid-tier workhorse bridging Hydrogen & Carbon | `low`, `medium`, `high` (default), `xhigh` | **\$3.00 / \$15.00** (cache read: **\$0.15**) |
+
+*(Non-global regional endpoints for Hydrogen and Neon carry a 10% premium; cached input reads across the family receive roughly a 95% discount.)*
+
+---
+
+### Key Differences by Model
+
+* **Gemini 4 Carbon (Deepest Reasoning & Long-Horizon Planning)**
+  * **Strengths:** Highest raw reasoning depth, built for hard architectural decisions, difficult multi-file debugging, deep scientific/math R&D, long-horizon agent sessions, and advanced cybersecurity vulnerability discovery/remediation.
+  * **Trade-off:** Spends substantially more thinking tokens per turn and runs slower than the other variants.
+
+* **Gemini 4 Neon (Balanced Enterprise Workhorse)**
+  * **Strengths:** Adapted from Carbon to sit squarely between Hydrogen and Carbon. It handles complex software engineering, ML/data pipelines, science/medical workflows, and multi-turn tool use with near-Carbon intelligence (and can push further with `xhigh` thinking) while completing tasks faster and burning fewer tokens per turn than Carbon.
+  * **Trade-off:** Costs twice as much per token as Hydrogen, though still less than Carbon's standard post-intro rate.
+
+* **Gemini 4 Hydrogen (Speed & Everyday Execution)**
+  * **Strengths:** The spiritual successor to the Flash tier, adapted from Carbon for low latency and low cost. Built for everyday coding, interactive UIs, high-frequency tool calls, general-purpose robotics control, and running parallel execution subagents (for example, under a Carbon orchestrator). Includes the `xhigh` thinking tier when extra depth is needed.
+  * **Trade-off:** Less suited on its own for massive, ambiguous, long-horizon architectural problems compared to Carbon or Neon.
+
+* **Gemini 4 Argon (Early Efficient Frontier Baseline)**
+  * **Strengths:** The first Gemini 4 model released (initially through Google's Fairwind cybersecurity program before broad GA), aimed at fast frontier reasoning across coding, math, legal/financial analysis, and defense.
+  * **Trade-off:** Only supports `low`/`medium`/`high` thinking levels (no `xhigh`), and in newer developer workflows its role has largely been superseded by **Carbon** (for peak capability) and **Neon/Hydrogen** (for newer efficiency and cost-performance).
+
+---
+
+### Quick Rule of Thumb
+* Use **Hydrogen** for fast daily coding, interactive tasks, and high-volume subagent execution.
+* Use **Neon** as your default for complex production engineering and multi-step analytical workflows.
+* Use **Carbon** when a problem is unusually hard, subtle, or long-horizon and you want maximum verification depth over speed.
+* Only use **Argon** if you specifically need compatibility with an existing Argon workflow or baseline.
+
 # Common Symbals
 ```text
     ↓

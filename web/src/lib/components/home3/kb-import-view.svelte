@@ -1921,21 +1921,6 @@
 			<div class="flex items-center justify-between px-4 py-3" style="border-bottom:1px solid {borderColor};">
 				<div>
 					<h3 style="font-size:15px; font-weight:600; color:{textPrimary};">{m.kb_import_upload_file_dialog()}</h3>
-					<div style="margin-top:4px; font-size:12px; color:{textMuted};">
-						{m.kb_import_knowledge_stores()}
-					</div>
-					<div style="margin-top:6px;">
-						<ChipPicker
-							options={storeChipOptions(uploadStoreIds)}
-							value={uploadStoreIds}
-							onChange={(next) => (uploadStoreIds = next)}
-							minItems={1}
-							firstBadge={m.kb_import_home_store()}
-							addLabel={m.kb_import_add_store()}
-							{darkMode}
-						/>
-					</div>
-					<div style="margin-top:4px; font-size:11px; color:{textMuted};">{m.kb_import_stores_hint()}</div>
 				</div>
 				<button
 					onclick={closeUploadDialog}
@@ -1947,6 +1932,22 @@
 
 			<div class="p-4">
 				<div class="grid gap-3" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+					<div class="flex flex-col gap-1.5">
+						<span style="font-size:12px; color:{textMuted};">{m.kb_import_knowledge_stores()}</span>
+						<div class="flex items-center" style="min-height:36px; border:1px solid {borderColor}; background:{surface2}; border-radius:8px; padding:3px 10px;">
+							<ChipPicker
+								options={storeChipOptions(uploadStoreIds)}
+								value={uploadStoreIds}
+								onChange={(next) => (uploadStoreIds = next)}
+								minItems={1}
+								firstBadge={m.kb_import_home_store()}
+								addLabel={m.kb_import_add_store()}
+								{darkMode}
+							/>
+						</div>
+						<span style="font-size:11px; color:{textMuted};">{m.kb_import_stores_hint()}</span>
+					</div>
+
 					<label class="flex flex-col gap-1.5">
 						<span style="font-size:12px; color:{textMuted};">{m.kb_import_type()}</span>
 						<select

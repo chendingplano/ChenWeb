@@ -15,11 +15,13 @@
 	import { getRuntime } from '../runtime.svelte';
 	import { localized } from '../text';
 	import { cssLength } from '../layout';
+	import { modeText } from '$lib/components/shared-ui/harness-mode-text';
+	import type { HarnessPermissionMode } from '$lib/services/harnessFrontendService';
 	import type { ElementProps } from './index';
 
 	let { instanceId, element }: ElementProps = $props();
 
-	const DEFAULT_TOOLBAR = ['agent', 'model', 'prompt', 'text_editor', 'new_session'];
+	const DEFAULT_TOOLBAR = ['agent', 'model', 'mode', 'prompt', 'text_editor', 'new_session'];
 
 	const rt = getRuntime();
 	const chatId = untrack(() => instanceId);
@@ -146,6 +148,20 @@
 						{/each}
 					{/if}
 				</select>
+			{:else if control === 'mode'}
+				{#if chat.modeChoices.length}
+					<select
+						value={chat.mode}
+						disabled={!live || running}
+						onchange={(e) => chat.selectMode(e.currentTarget.value as HarnessPermissionMode)}
+						aria-label={m.wpi_chat_mode()}
+						class="border-input bg-background text-foreground rounded-lg border px-3 py-1.5 text-xs disabled:opacity-60"
+					>
+						{#each chat.modeChoices as choice (choice)}
+							<option value={choice} title={modeText(choice).description}>{modeText(choice).label}</option>
+						{/each}
+					</select>
+				{/if}
 			{:else if control === 'prompt'}
 				<button
 					type="button"

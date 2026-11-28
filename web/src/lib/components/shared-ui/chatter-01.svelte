@@ -11,6 +11,8 @@
 	import { chatOpen } from '$lib/stores/chat-open.svelte';
 	import {
 		HARNESS_BY_AGENT,
+		HARNESS_MODES,
+		type HarnessPermissionMode,
 		agentForHarness,
 		providerOfModel,
 		decideHarnessPermission,
@@ -26,6 +28,7 @@
 		type HarnessSession
 	} from '$lib/services/harnessFrontendService';
 	import HarnessDialog from './harness-dialog.svelte';
+	import { modeText } from './harness-mode-text';
 	import {
 		applyEvent,
 		itemsFromHistory,
@@ -117,6 +120,10 @@
 	let modelsStatus = $state<'ready' | 'loading' | 'error'>('ready');
 	let modelsRequest = 0;
 	const selectedHarness = $derived(HARNESS_BY_AGENT[selectedAgent]);
+	// Only harnesses whose gateway accepts permission modes offer the menu.
+	let chosenMode = $state<HarnessPermissionMode>('auto');
+	const modeChoices = $derived(HARNESS_MODES[selectedHarness] ?? []);
+	const selectedMode = $derived(modeChoices.includes(chosenMode) ? chosenMode : 'default');
 	const modelChoices = $derived<ModelChoice[]>(
 		selectedHarness
 			? (harnessModels[selectedHarness] ?? [])
@@ -586,7 +593,7 @@
 		try {
 			await streamHarnessTurn(
 				harness,
-				{ session_id: tab.harnessSessionId, message, model },
+				{ session_id: tab.harnessSessionId, message, model, permission_mode: modeChoices.length ? selectedMode : undefined },
 				(event) => {
 					if (event.type === 'tool_use') toolNames.push(event.name);
 					updateSession(id, (session) => ({
@@ -1089,6 +1096,21 @@
 						{/each}
 					{/if}
 				</select>
+
+				{#if modeChoices.length}
+					<select
+						value={selectedMode}
+						onchange={(event) => (chosenMode = event.currentTarget.value as HarnessPermissionMode)}
+						class="rounded-lg px-3 py-1.5 text-xs"
+						style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
+						title={m.wpi_chat_mode()}
+						aria-label={m.wpi_chat_mode()}
+					>
+						{#each modeChoices as choice (choice)}
+							<option value={choice} title={modeText(choice).description}>{modeText(choice).label}</option>
+						{/each}
+					</select>
+				{/if}
 
 				<DropdownMenu.Root>
 					<DropdownMenu.Trigger

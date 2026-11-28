@@ -2,7 +2,7 @@
 // the events it gets back. The protocol is harness-neutral; this gateway
 // implements it for Claude Code.
 
-export const PERMISSION_MODES = ["default", "acceptEdits", "plan"] as const;
+export const PERMISSION_MODES = ["default", "acceptEdits", "plan", "auto"] as const;
 export type FrontendPermissionMode = typeof PERMISSION_MODES[number];
 
 export interface TurnRequest { sessionId?: string; message: string; permissionMode?: FrontendPermissionMode; model?: string }

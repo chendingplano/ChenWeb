@@ -117,6 +117,13 @@ describe("turns", () => {
     expect(claude.modes).toEqual(["acceptEdits"]);
   });
 
+  test("a turn can switch the live session to auto mode", async () => {
+    const { claude, call, events } = gateway(answer);
+    await events(await call("POST", "/v1/turns", { message: "first" }));
+    await events(await call("POST", "/v1/turns", { sessionId: SESSION, message: "second", permissionMode: "auto" }));
+    expect(claude.modes).toEqual(["auto"]);
+  });
+
   test("resumes a listed session and refuses others", async () => {
     const { claude, call, events } = gateway(answer, { sessions: [SESSION] });
     expect((await call("POST", "/v1/turns", { sessionId: OTHER, message: "hi" })).status).toBe(404);

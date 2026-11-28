@@ -7,13 +7,14 @@ import type { Json } from '../types';
 import { allUnits, elementPlacement, elementSize } from './shared';
 import type { EditorDef } from './types';
 
-export const chatControls = ['agent', 'model', 'prompt', 'text_editor', 'new_session'];
+export const chatControls = ['agent', 'model', 'mode', 'prompt', 'text_editor', 'new_session'];
 export const chatTabs = ['chat', 'dialog'];
 
 function controlLabel(token: string): string {
 	switch (token) {
 		case 'agent': return m.wpi_chat_control_agent();
 		case 'model': return m.wpi_chat_control_model();
+		case 'mode': return m.wpi_chat_control_mode();
 		case 'prompt': return m.wpi_chat_control_prompt();
 		case 'text_editor': return m.wpi_chat_control_text_editor();
 		case 'new_session': return m.wpi_chat_control_new_session();
