@@ -3,7 +3,9 @@ package pausedwork
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/DATA-DOG/go-sqlmock"
 )
@@ -79,5 +81,29 @@ func TestReplayRetainsRequestsWhilePaused(t *testing.T) {
 	}
 	if err = mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReplayErrorNamesTheStepThatTimedOut(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectBegin()
+	mock.ExpectQuery("SELECT paused .* FOR UPDATE").WillReturnError(context.DeadlineExceeded)
+	mock.ExpectRollback()
+	_, err = ReplayOne(context.Background(), db, "doc-processor", func(string, []byte) error { return nil })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("deadline error must stay detectable, got %v", err)
+	}
+	if want := `locking the "doc-processor" service row`; err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("error %q does not name the step %q", err, want)
+	}
+}
+
+func TestReplayTimeoutIsSixtySeconds(t *testing.T) {
+	if ReplayTimeout != 60*time.Second {
+		t.Fatalf("ReplayTimeout=%v", ReplayTimeout)
 	}
 }

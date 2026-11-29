@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -340,11 +341,16 @@ func main() {
 	}
 	wg.Go(func() {
 		for ctx.Err() == nil {
-			replayCtx, cancelReplay := context.WithTimeout(ctx, 5*time.Second)
+			replayCtx, cancelReplay := context.WithTimeout(ctx, pausedwork.ReplayTimeout)
 			replayed, err := pausedwork.ReplayOne(replayCtx, ApiTypes.ProjectDBHandle, "doc-processor", func(subject string, payload []byte) error { return ns.PublishDurable(replayCtx, subject, payload) })
 			cancelReplay()
 			if err != nil && ctx.Err() == nil {
-				logger.Error("paused work replay failed", "error", err)
+				st := ApiTypes.ProjectDBHandle.Stats()
+				logger.Error("paused work replay failed (ChenWeb#13) (MID-20261129-49)", "error", err,
+					"timed_out", errors.Is(err, context.DeadlineExceeded), "timeout_sec", int(pausedwork.ReplayTimeout.Seconds()),
+					"loc", "MID-20261129-49",
+					"pool_max_open", st.MaxOpenConnections, "pool_open", st.OpenConnections, "pool_in_use", st.InUse,
+					"pool_idle", st.Idle, "pool_wait_count", st.WaitCount, "pool_wait_ms", st.WaitDuration.Milliseconds())
 			}
 			if !replayed {
 				select {
