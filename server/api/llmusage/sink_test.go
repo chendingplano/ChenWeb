@@ -3,6 +3,7 @@ package llmusage
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -748,5 +749,31 @@ func TestBalanceProfileResolvesConfiguredProfileName(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A usage write that runs out of time logs the pool's counts; the write error still reaches
+// the caller unchanged (ChenWeb#13).
+func TestSinkCaptureTimeoutLogsPoolStateAndReturnsError(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New() error = %v", err)
+	}
+	defer db.Close()
+
+	startedAt := time.Date(2026, 11, 28, 9, 58, 0, 0, time.UTC)
+	mock.ExpectExec(regexp.QuoteMeta(`INSERT INTO llm_usage_event (`)).
+		WillReturnError(context.DeadlineExceeded)
+
+	sink := &Sink{DB: db, WorkspaceTZ: time.UTC, NewID: func() string { return "evt-timeout" }}
+	_, err = sink.Capture(context.Background(), sharedllm.UsageCaptureRecord{
+		AccountID: "acct_1", ProfileID: "prof_1", UserID: "user_123", Provider: sharedllm.ProviderOpenAI,
+		ModelName: "bge-m3", PromptName: "p", RequestStartedAt: startedAt, RequestFinishedAt: startedAt,
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Capture() error = %v, want context deadline exceeded", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("sql expectations: %v", err)
 	}
 }

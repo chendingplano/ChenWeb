@@ -71,6 +71,7 @@ func (s *Sink) Capture(ctx context.Context, record sharedllm.UsageCaptureRecord)
 	if s.DB != nil && (record.AccountID == "" || record.ProfileID == "") {
 		accountID, profileID, provider, err := s.resolveAccountProfileIDs(ctx, record)
 		if err != nil {
+			s.logPoolStateOnTimeout(err, record)
 			return "", err
 		}
 		if record.AccountID == "" {
@@ -199,12 +200,33 @@ func (s *Sink) Capture(ctx context.Context, record sharedllm.UsageCaptureRecord)
 		usageEventKind(record.EventKind),
 	)
 	if err != nil {
+		s.logPoolStateOnTimeout(err, record)
 		return "", err
 	}
 	if userID == nil {
 		s.alarmForMissingUserID(ctx, record)
 	}
 	return eventID, nil
+}
+
+// logPoolStateOnTimeout records the state of the database connection pool when a usage
+// write ran out of time. A timeout that is a full pool and one that is a blocked
+// database look the same in the error, so the pool's counts are the evidence that
+// tells them apart (ChenWeb#13). Other errors are left to the caller's own log.
+func (s *Sink) logPoolStateOnTimeout(err error, record sharedllm.UsageCaptureRecord) {
+	if s.DB == nil || !errors.Is(err, context.DeadlineExceeded) {
+		return
+	}
+	st := s.DB.Stats()
+	sinkLogger.Warn("llm usage write timed out; database pool state (ChenWeb#13) (MID-20261129-21)",
+		"model", record.ModelName,
+		"call_loc", record.CallLoc,
+		"pool_max_open", st.MaxOpenConnections,
+		"pool_open", st.OpenConnections,
+		"pool_in_use", st.InUse,
+		"pool_idle", st.Idle,
+		"pool_wait_count", st.WaitCount,
+		"pool_wait_ms", st.WaitDuration.Milliseconds())
 }
 
 // usageEventKind is the llm_usage_event.event_kind of a captured record: a
