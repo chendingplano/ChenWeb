@@ -54,10 +54,11 @@ func TestPersistPipelineStatus_ConcurrentNoLostUpdates(t *testing.T) {
 }
 
 type fakeProcessor struct {
-	name    string
-	logName string
-	calls   *[]string
-	retErr  error
+	name     string
+	logName  string
+	calls    *[]string
+	retErr   error
+	onHandle func()
 }
 
 func (f fakeProcessor) Name() string { return f.name }
@@ -70,6 +71,9 @@ func (f fakeProcessor) LogName() string {
 }
 
 func (f fakeProcessor) HandleEvent(_ context.Context, _ []byte) error {
+	if f.onHandle != nil {
+		f.onHandle()
+	}
 	if f.calls != nil {
 		*f.calls = append(*f.calls, f.name)
 	}
@@ -98,6 +102,150 @@ type fakeBatchProcessor struct {
 	initCalls    int
 	processCalls int
 	finalCalls   int
+}
+
+type batchLoadFailureStore struct {
+	*fakeStatusStore
+	err error
+}
+
+type chunkStatusFailureStore struct {
+	*fakeStore
+	err error
+}
+
+func TestCanceledProcessorLogWritesDoNotRaiseAlerts(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	logger := &fakeLogger{}
+	processor := &ChunkingProcessor{ProcLogger: DocProcLogger{DB: db}, Logger: logger}
+	processor.logSummary(ctx, nil, time.Now(), time.Now(), context.Canceled)
+	toc := &staticTOCDetector{ProcLogger: &DocProcLogger{DB: db}, Logger: logger}
+	logTOCDetectionCall(ctx, toc, "test", "", nil, nil, context.Canceled, 0)
+	if len(logger.warns) != 0 || len(logger.errors) != 0 {
+		t.Fatalf("canceled log writes raised warnings=%v errors=%v", logger.warns, logger.errors)
+	}
+	mock.ExpectClose()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	processor.logSummary(context.Background(), nil, time.Now(), time.Now(), nil)
+	logTOCDetectionCall(context.Background(), toc, "test", "", nil, nil, nil, 0)
+	if len(logger.warns) != 2 {
+		t.Fatalf("live database failures raised warnings=%v, want two", logger.warns)
+	}
+}
+
+func (s *chunkStatusFailureStore) UpdateInputStatus(context.Context, int64, string, *string) error {
+	return s.err
+}
+
+func TestChunkFailureStatusCancellationDoesNotRaiseAlert(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantErrors int
+	}{
+		{"canceled", context.Canceled, 0},
+		{"database failure", errors.New("database failed"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := &fakeLogger{}
+			svc := &FixedSizeChunkingService{Store: &chunkStatusFailureStore{fakeStore: &fakeStore{}, err: tc.err}, Logger: logger}
+			svc.failAndPersist(context.Background(), InputRecord{ID: 7, StatusRaw: "[]"}, "input.txt", 0, 0, 0, time.Now(), context.Canceled)
+			if len(logger.errors) != tc.wantErrors {
+				t.Fatalf("errors=%v, want %d", logger.errors, tc.wantErrors)
+			}
+		})
+	}
+}
+
+func (s *batchLoadFailureStore) GetInputRecord(context.Context, int64) (DocMetadataInputRecord, error) {
+	return DocMetadataInputRecord{}, s.err
+}
+
+func TestChunkBatchLoadCancellationDoesNotRaiseAlert(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantErrors int
+	}{
+		{"shutdown", context.Canceled, 0},
+		{"database failure", errors.New("database unavailable"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := &fakeLogger{}
+			svc := &ControlService{InputStore: &batchLoadFailureStore{fakeStatusStore: &fakeStatusStore{}, err: tc.err}, Logger: logger}
+			var failed, stopped bool
+			var firstErr error
+			svc.runProcessorsChunkBatched(context.Background(), []byte(`{"record_id":"7"}`), []Processor{&fakeBatchProcessor{name: "extract_metrics"}}, 7, &failed, &stopped, &firstErr, nil)
+			if len(logger.errors) != tc.wantErrors || !errors.Is(firstErr, tc.err) {
+				t.Fatalf("errors=%v firstErr=%v; want %d errors and original failure", logger.errors, firstErr, tc.wantErrors)
+			}
+		})
+	}
+}
+
+func TestProcessorCancellationDoesNotRaiseFailureAlert(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantErrors int
+	}{
+		{"canceled", context.Canceled, 0},
+		{"failure", errors.New("processor failed"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := &fakeLogger{}
+			svc := &ControlService{InputStore: &fakeStatusStore{raw: "[]"}, Logger: logger, Now: time.Now}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var onHandle func()
+			if errors.Is(tc.err, context.Canceled) {
+				onHandle = cancel
+			}
+			res := svc.runSingleProcessorCollect(ctx, []byte(`{}`), fakeProcessor{name: "chunking", retErr: tc.err, onHandle: onHandle}, 7)
+			if len(logger.errors) != tc.wantErrors || !errors.Is(res.err, tc.err) {
+				t.Fatalf("errors=%v result=%+v; want %d errors and original failure", logger.errors, res, tc.wantErrors)
+			}
+		})
+	}
+}
+
+func TestChunkingCancellationDoesNotRaiseFailureAlert(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		err        error
+		wantErrors int
+	}{
+		{"canceled", context.Canceled, 0},
+		{"failure", errors.New("chunking failed"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := &fakeLogger{}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			path := filepath.Join(t.TempDir(), "input.txt")
+			if err := os.WriteFile(path, []byte("sample"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			handle := func(context.Context, int64, string, []byte) error {
+				if errors.Is(tc.err, context.Canceled) {
+					cancel()
+				}
+				return tc.err
+			}
+			err := runInputServiceEvent(ctx, []byte(fmt.Sprintf(`{"record_id":"7","filename":%q}`, path)), &fakeStatusStore{raw: "[]"}, logger, handle, nil)
+			if len(logger.errors) != tc.wantErrors || !errors.Is(err, tc.err) {
+				t.Fatalf("errors=%v err=%v; want %d errors and original failure", logger.errors, err, tc.wantErrors)
+			}
+		})
+	}
 }
 
 func (p *fakeBatchProcessor) Name() string { return p.name }

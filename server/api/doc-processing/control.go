@@ -1496,7 +1496,11 @@ func (s *ControlService) runSingleProcessorCollect(ctx context.Context, payload 
 				s.Logger.Info("processor stopped by user request", "processor", processorName, "record_id", recordID)
 			}
 		} else if s.Logger != nil {
-			s.Logger.Error("doc processor failed", "processor", processorName, "error", err)
+			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+				s.Logger.Info("doc processor interrupted by cancellation (ChenWeb#13) (MID-20261129-00)", "processor", processorName)
+			} else {
+				s.Logger.Error("doc processor failed (ChenWeb#13) (MID-20261129-02)", "processor", processorName, "error", err)
+			}
 		}
 		if s.Logger != nil {
 			runID, _ := runIDFromContext(ctx)

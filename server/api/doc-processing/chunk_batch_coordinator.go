@@ -88,7 +88,11 @@ func (s *ControlService) runProcessorsChunkBatched(
 	rec, err := s.InputStore.GetInputRecord(ctx, evt.RecordID)
 	if err != nil {
 		if s.Logger != nil {
-			s.Logger.Error("chunk batch: load record failed", "record_id", recordID, "error", err)
+			if errors.Is(err, context.Canceled) {
+				s.Logger.Info("chunk batch: record load canceled (ChenWeb#13) (MID-20261129-92)", "record_id", recordID)
+			} else {
+				s.Logger.Error("chunk batch: load record failed (ChenWeb#13) (MID-20261129-94)", "record_id", recordID, "error", err)
+			}
 		}
 		*requestFailed = true
 		*firstErr = fmt.Errorf("(MID_26062702) chunk batch load record: %w", err)

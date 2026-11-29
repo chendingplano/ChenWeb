@@ -262,7 +262,11 @@ func (s *NATSSubscriber) SubscribeConcurrent(ctx context.Context, subject string
 		if s.DeferDelivery != nil {
 			deferred, err := s.DeferDelivery(ctx, msg)
 			if err != nil {
-				s.logger.Error("failed saving paused delivery", "error", err)
+				if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+					s.logger.Info("paused delivery save canceled (ChenWeb#13) (MID-20261129-66)")
+				} else {
+					s.logger.Error("failed saving paused delivery (ChenWeb#13) (MID-20261129-68)", "error", err)
+				}
 				_ = msg.NakWithDelay(30 * time.Second)
 				return
 			}

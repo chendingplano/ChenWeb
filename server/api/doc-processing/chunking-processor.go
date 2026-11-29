@@ -83,7 +83,11 @@ func (p *ChunkingProcessor) logSummary(ctx context.Context, recordID *int64, sta
 		Errors:        errStr,
 		MSUsed:        int64Ptr(end.Sub(start).Milliseconds()),
 	}, "MID-26052802"); err != nil {
-		p.Logger.Warn("failed to write doc_proc_summary log", "error", err)
+		if errors.Is(err, context.Canceled) {
+			p.Logger.Info("chunking summary log write canceled (ChenWeb#13) (MID-20261129-87)")
+		} else {
+			p.Logger.Warn("failed to write doc_proc_summary log (ChenWeb#13) (MID-20261129-89)", "error", err)
+		}
 	}
 }
 
@@ -184,8 +188,10 @@ func runInputServiceEvent(
 			inputFilename = resolveChunkingInputFilename(rec, "")
 		}
 		if err := handleBlock(ctx, evt.RecordID, inputFilename, buf); err != nil {
-			if !errors.Is(err, ErrPipelineStopped) {
-				logger.Error("chunking processor failed (block input)", "record_id", rec.ID, "error", err)
+			if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+				logger.Info("chunking block input canceled (ChenWeb#13) (MID-20261129-92)", "record_id", rec.ID)
+			} else if !errors.Is(err, ErrPipelineStopped) {
+				logger.Error("chunking processor failed (block input) (ChenWeb#13) (MID-20261129-94)", "record_id", rec.ID, "error", err)
 			}
 			return err
 		}
@@ -211,8 +217,10 @@ func runInputServiceEvent(
 		inputFilename = resolveChunkingInputFilename(rec, inputPath)
 	}
 	if err := handleInput(ctx, evt.RecordID, inputFilename, fileBody); err != nil {
-		if !errors.Is(err, ErrPipelineStopped) {
-			logger.Error("chunking processor failed", "record_id", rec.ID, "error", err)
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			logger.Info("chunking input canceled (ChenWeb#13) (MID-20261129-21)", "record_id", rec.ID)
+		} else if !errors.Is(err, ErrPipelineStopped) {
+			logger.Error("chunking processor failed (ChenWeb#13) (MID-20261129-23)", "record_id", rec.ID, "error", err)
 		}
 		return err
 	}

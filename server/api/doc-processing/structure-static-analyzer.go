@@ -785,7 +785,11 @@ func logTOCDetectionCall(ctx context.Context, toc *staticTOCDetector, callID, us
 		MSUsed:       int64Ptr(elapsed.Milliseconds()),
 	}
 	if err := toc.ProcLogger.LogLLMCall(ctx, rec, "MID-26061201"); err != nil {
-		toc.Logger.Warn("failed to write detect_toc_lines log", "call_id", callID, "error", err)
+		if errors.Is(err, context.Canceled) {
+			toc.Logger.Info("table of contents log write canceled (ChenWeb#13) (MID-20261129-89)", "call_id", callID)
+		} else {
+			toc.Logger.Warn("failed to write detect_toc_lines log (ChenWeb#13) (MID-20261129-91)", "call_id", callID, "error", err)
+		}
 	}
 }
 

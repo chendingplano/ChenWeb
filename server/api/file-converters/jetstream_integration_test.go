@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"github.com/chendingplano/deepdoc/server/api/pausedwork"
+	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/loggerutil"
 	_ "github.com/lib/pq"
 	"os"
@@ -14,6 +15,84 @@ import (
 
 	"github.com/nats-io/nats.go"
 )
+
+type cancellationTestLogger struct {
+	ApiTypes.JimoLogger
+	errors chan string
+	infos  chan string
+}
+
+func (l *cancellationTestLogger) Error(message string, _ ...any) { l.errors <- message }
+func (l *cancellationTestLogger) Info(message string, _ ...any) {
+	if strings.Contains(message, "paused delivery") {
+		l.infos <- message
+	}
+}
+
+func TestPausedDeliveryCancellationRemainsAvailableWithoutAlert(t *testing.T) {
+	url := os.Getenv("NATS_TEST_URL")
+	if url == "" {
+		t.Skip("set NATS_TEST_URL to an isolated JetStream server")
+	}
+	nc, err := nats.Connect(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer nc.Close()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	suffix := strings.ReplaceAll(nats.NewInbox(), ".", "-")
+	stream, subject, durable := "cancel-test-"+suffix, "cancel.test."+suffix, "worker"
+	if _, err := js.AddStream(&nats.StreamConfig{Name: stream, Subjects: []string{subject}}); err != nil {
+		t.Fatal(err)
+	}
+	defer js.DeleteStream(stream)
+	logger := &cancellationTestLogger{JimoLogger: loggerutil.CreateDefaultLogger("20261129-101"), errors: make(chan string, 4), infos: make(chan string, 4)}
+	sub := &NATSSubscriber{conn: nc, logger: logger}
+	started := make(chan struct{}, 1)
+	sub.DeferDelivery = func(ctx context.Context, _ *nats.Msg) (bool, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	exited := make(chan error, 1)
+	go func() {
+		exited <- sub.SubscribeConcurrent(ctx, subject, durable, 1, func(context.Context, []byte) error { return nil })
+	}()
+	waitForConsumer(t, js, stream, durable, func(i *nats.ConsumerInfo) bool { return i.PushBound })
+	if _, err := js.Publish(subject, []byte("sample")); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("delivery did not start")
+	}
+	cancel()
+	select {
+	case err := <-exited:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("subscription did not stop")
+	}
+	select {
+	case message := <-logger.errors:
+		t.Fatalf("cancellation raised error: %s", message)
+	case <-logger.infos:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no cancellation log")
+	}
+	info, err := js.ConsumerInfo(stream, durable)
+	if err != nil || uint64(info.NumAckPending)+info.NumPending != 1 {
+		t.Fatalf("message no longer pending: info=%+v err=%v", info, err)
+	}
+}
 
 // Run against an isolated JetStream server, never a production stream:
 // NATS_TEST_URL=nats://127.0.0.1:14222 go test -run TestJetStreamDurableDelivery .

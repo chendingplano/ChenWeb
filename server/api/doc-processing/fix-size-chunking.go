@@ -2131,7 +2131,11 @@ func (s *FixedSizeChunkingService) failAndPersist(
 	}
 	errMsg := sanitizeUTF8Text(procErr.Error())
 	if updateErr := s.Store.UpdateInputStatus(ctx, rec.ID, statusRaw, &errMsg); updateErr != nil {
-		s.Logger.Error("failed persisting chunk failure status (MID-20261112-24)", "record_id", rec.ID, "error", updateErr)
+		if errors.Is(updateErr, context.Canceled) {
+			s.Logger.Info("chunk failure status write canceled (ChenWeb#13) (MID-20261129-35)", "record_id", rec.ID)
+		} else {
+			s.Logger.Error("failed persisting chunk failure status (ChenWeb#13) (MID-20261129-37)", "record_id", rec.ID, "error", updateErr)
+		}
 		return
 	}
 	s.Logger.Error("chunking failed (MID-20261112-25)", "record_id", rec.ID, "error", procErr)
