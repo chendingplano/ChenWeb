@@ -31,6 +31,7 @@ var ErrParserNotImplemented = errors.New("parser converter is not implemented")
 var ErrMissingUserID = errors.New("kb.inputs.user_id is unset")
 
 type ConvertRequest struct {
+	RunScope       string `json:"run_scope,omitempty"`
 	RecordID       int64  `json:"record_id"`
 	UserID         string `json:"user_id,omitempty"`
 	ResultFilename string `json:"result_filename"`
@@ -69,7 +70,8 @@ type Publisher interface {
 }
 
 type LineFileGeneratedEvent struct {
-	RecordID int64 `json:"record_id"`
+	RunScope string `json:"run_scope,omitempty"`
+	RecordID int64  `json:"record_id"`
 	// UserID attributes this automatic run's LLM usage for billing -- see
 	// emitLineFileGeneratedEvent, which derives it from the requester's ID
 	// stored in kb.inputs.user_id and refuses to publish when that's unset.
@@ -114,6 +116,7 @@ func ParseRequest(payload []byte) (ConvertRequest, error) {
 	// Use RawMessage for record_id so both JSON number (Python parser) and
 	// JSON string (manual UI trigger) are accepted.
 	var raw struct {
+		RunScope       string          `json:"run_scope,omitempty"`
 		RecordID       json.RawMessage `json:"record_id"`
 		UserID         string          `json:"user_id"`
 		ResultFilename string          `json:"result_filename"`
@@ -138,6 +141,7 @@ func ParseRequest(payload []byte) (ConvertRequest, error) {
 		FileFormat:     raw.FileFormat,
 		Type:           raw.Type,
 		Status:         raw.Status,
+		RunScope:       raw.RunScope,
 		Force:          raw.Force,
 		Operations:     raw.Operations,
 	}, nil
@@ -283,7 +287,7 @@ func (s *Service) HandleRequest(ctx context.Context, req ConvertRequest) error {
 		if userID == "" {
 			userID = rec.UserID
 		}
-		if emitErr := s.emitLineFileGeneratedEvent(ctx, req.RecordID, lineFilePath, userID, operations); emitErr != nil {
+		if emitErr := s.emitLineFileGeneratedEvent(ctx, req.RecordID, lineFilePath, userID, operations, req.RunScope); emitErr != nil {
 			procErr = errors.Join(procErr, emitErr)
 		}
 	}
@@ -585,7 +589,7 @@ func preferredOpenDataJSONName(path string) string {
 }
 */
 
-func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64, lineFilePath string, userID string, operations []string) error {
+func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64, lineFilePath string, userID string, operations []string, runScope string) error {
 	if s.Publisher == nil {
 		return nil
 	}
@@ -615,6 +619,7 @@ func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64
 	}
 
 	ev := LineFileGeneratedEvent{
+		RunScope:         runScope,
 		RecordID:         recordID,
 		UserID:           userID,
 		Type:             "pdf",

@@ -43,7 +43,6 @@ from shared import (
     claim_candidates,
     fetch_record_by_id,
     has_stop_requested,
-    has_parse_success_or_active,
     scan_staging_once,
     find_duplicate_processed_record,
     record_parse_active,
@@ -475,14 +474,12 @@ def mark_stage_event_failed(conn, rec_id: int, error: str) -> None:
 
 
 def should_skip_existing_parse(raw_status: str, force: bool = False) -> bool:
-    """Return True when a stage event should not start a parse.
+    """Skip completed parses unless explicitly forced.
 
-    Force restart bypasses successful parsed records, but still respects an
-    active parser claim so repeated clicks do not launch concurrent parses.
+    Call only after acquiring the record's advisory lease. An active status can
+    survive a worker restart; the lease, not that status, excludes live work.
     """
-    if force:
-        return _has_parse_proc_status(raw_status, "active")
-    return has_parse_success_or_active(raw_status)
+    return not force and _has_parse_proc_status(raw_status, "success")
 
 
 def _has_parse_proc_status(raw_status: str, *statuses: str) -> bool:
@@ -987,6 +984,8 @@ class JetStreamBus:
             payload["force"] = True
         if stage_request.get("user_id"):
             payload["user_id"] = stage_request["user_id"]
+        if stage_request.get("run_scope"):
+            payload["run_scope"] = stage_request["run_scope"]
         await self._js.publish(_parsed_subject(), json.dumps(payload).encode("utf-8"))
 
 
@@ -1202,9 +1201,8 @@ async def run_jetstream() -> None:
                         await msg.nak(delay=2)
                         continue
 
-                    # Skip records already parsed/in-progress — handles JetStream
-                    # redelivery that occurs when NATS drops between parse completion
-                    # and ACK. The lifecycle uses a single "parsed" operation.
+                    # Skip completed records on redelivery. The acquired lease excludes
+                    # another event worker; active status can be left by a dead worker.
                     if should_skip_existing_parse(rec["status"], force=force):
                         log.info(
                             "(MID_2026040716) record id=%s already parsed — acking redelivered message",

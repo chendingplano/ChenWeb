@@ -1828,3 +1828,30 @@ func TestParserDiscoveryIgnoresIntermediateAndCompanionFiles(t *testing.T) {
 		t.Fatalf("parser files=%+v", got)
 	}
 }
+
+func TestParseRequestPreservesUnfinishedScope(t *testing.T) {
+	req, err := ParseRequest([]byte(`{"record_id":856,"run_scope":"unfinished"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.RunScope != "unfinished" {
+		t.Fatalf("run scope = %q", req.RunScope)
+	}
+}
+
+func TestConversionForwardsUnfinishedScope(t *testing.T) {
+	t.Setenv("DOC_PROCESSOR_MODE", "auto")
+	publisher := &fakePublisher{}
+	svc := NewService(&fakeStore{}, nil)
+	svc.Publisher = publisher
+	if err := svc.emitLineFileGeneratedEvent(context.Background(), 856, "/tmp/example.txt", "test-user", []string{"extract_metrics"}, "unfinished"); err != nil {
+		t.Fatal(err)
+	}
+	var event map[string]any
+	if err := json.Unmarshal(publisher.payload, &event); err != nil {
+		t.Fatal(err)
+	}
+	if event["run_scope"] != "unfinished" {
+		t.Fatalf("event = %#v", event)
+	}
+}

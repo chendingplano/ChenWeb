@@ -762,6 +762,33 @@ func PublishEvent(c echo.Context) error {
 		})
 	}
 
+	if req.Subject == "kb.pdf.staged" || req.Subject == "kb.pdf.parsed" {
+		var planRequest struct {
+			RecordID   json.RawMessage `json:"record_id"`
+			Operations json.RawMessage `json:"operation"`
+		}
+		if err := json.Unmarshal([]byte(normalizedPayload), &planRequest); err != nil {
+			return err
+		}
+		recordID, err := strconv.ParseInt(strings.Trim(string(planRequest.RecordID), `"`), 10, 64)
+		if err != nil {
+			return err
+		}
+		var operations []string
+		if len(planRequest.Operations) > 0 {
+			if err := json.Unmarshal(planRequest.Operations, &operations); err != nil {
+				var operation string
+				if json.Unmarshal(planRequest.Operations, &operation) == nil && operation != "" {
+					operations = []string{operation}
+				}
+			}
+		}
+		if err := docprocessing.SaveInitialPipelinePlan(c.Request().Context(), ApiTypes.ProjectDBHandle, recordID, operations); err != nil {
+			logger.Error("failed to save initial pipeline plan (ChenWeb#81) (MID-20261129-88)", "record_id", recordID, "error", err)
+			return c.JSON(http.StatusInternalServerError, map[string]any{"ok": false, "message": "Could not save the pipeline plan (ChenWeb#81) (MID-20261129-88)"})
+		}
+	}
+
 	connURL := natsURL()
 	opts, authMode := natsConnectOptions()
 	logger.Info("connecting to nats for jetstream publish", "url", connURL, "auth_mode", authMode)

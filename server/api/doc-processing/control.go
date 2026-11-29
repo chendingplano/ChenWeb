@@ -184,6 +184,13 @@ func (s *ControlService) processJetStreamEvent(ctx context.Context, subject stri
 		}()
 	}
 	procCtx := withPipelineSlotLease(withEventID(ctx, eventID), lease)
+	if scope, err := explicitRunScope(payload); err != nil {
+		return err
+	} else if scope != "" && scope != RunScopeForce {
+		// The start handler acquires a slot for each record itself.
+		lease.Release()
+		return s.HandleStartDocProcessingEvent(procCtx, payload)
+	}
 	if strings.TrimSpace(subject) == DefaultEventSubject {
 		return s.handleDefaultSubjectEvent(procCtx, payload)
 	}
@@ -304,6 +311,11 @@ func (s *ControlService) HandleStartDocProcessingEvent(ctx context.Context, payl
 	slotCtx := context.WithoutCancel(ctx)
 
 	for _, rec := range records {
+		if s.LeaseDB != nil {
+			if err := SaveInitialPipelinePlan(ctx, s.LeaseDB, rec.ID, cmd.DocProcessors); err != nil {
+				return err
+			}
+		}
 		ops := append([]string(nil), cmd.DocProcessors...)
 		scoped := false
 		switch cmd.RunScope {
@@ -2126,6 +2138,53 @@ func newEventID() string {
 		return fmt.Sprintf("evt-%d", time.Now().UnixNano())
 	}
 	return "evt-" + hex.EncodeToString(bs[:])
+}
+
+func initialPipelinePlan(processors []string, now time.Time) map[string]any {
+	return map[string]any{
+		"operation": "doc_processing", "proc_status": "success",
+		"start_time":           now.Format(defaultDocMetaStatusTime),
+		"processor_plan_facts": ProductionPlanFacts{RequestedProcessors: append([]string(nil), processors...)},
+	}
+}
+
+// SaveInitialPipelinePlan records the processor selection before a first stage.
+// An existing pipeline entry is retained so a retry cannot overwrite its plan.
+func SaveInitialPipelinePlan(ctx context.Context, db *sql.DB, recordID int64, processors []string) error {
+	if db == nil {
+		return errors.New("pipeline plan database unavailable (ChenWeb#81) (MID-20261129-55)")
+	}
+	if len(processors) == 0 {
+		processors = configuredDefaultNames()
+	}
+	if len(processors) == 0 {
+		processors = configuredNames()
+	}
+	for _, mandatory := range []string{"static_analyzer", "chunking", "extract_doc_metadata"} {
+		found := false
+		for _, name := range processors {
+			if name == mandatory {
+				found = true
+				break
+			}
+		}
+		if !found {
+			processors = append(processors, mandatory)
+		}
+	}
+	entry, err := json.Marshal([]any{initialPipelinePlan(processors, time.Now())})
+	if err != nil {
+		return err
+	}
+	_, err = db.ExecContext(ctx, `UPDATE kb.inputs SET status = (
+ SELECT CASE WHEN bool_or(e->>'operation' = 'doc_processing') THEN
+   jsonb_agg(CASE WHEN e->>'operation' = 'doc_processing' THEN e || jsonb_build_object('processor_plan_facts', $2::jsonb->0->'processor_plan_facts') ELSE e END)
+ ELSE COALESCE(jsonb_agg(e), '[]'::jsonb) || $2::jsonb END
+ FROM jsonb_array_elements(CASE WHEN jsonb_typeof(status) = 'array' THEN status ELSE '[]'::jsonb END) e
+ ), modify_time = NOW() WHERE id = $1 AND NOT EXISTS (
+ SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(status) = 'array' THEN status ELSE '[]'::jsonb END) e
+ WHERE e->>'operation' = 'doc_processing' AND e ? 'processor_plan_facts')`, recordID, string(entry))
+	return err
 }
 
 func appendPipelineStatus(raw string, now time.Time, procStatus string, processorName string, procErr error) (string, error) {

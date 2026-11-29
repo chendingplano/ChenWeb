@@ -5,6 +5,7 @@ import {
 	retainUnchangedData,
 	buildStageDefs,
 	computeStages,
+	manualUnfinishedPreStage,
 	activeProcessorStages,
 	isActiveRecord,
 	isMappingTriageFailure,
@@ -402,4 +403,20 @@ test('failedProcessorIdsFromStatus returns failed catalog processors from the st
 		] as StatusEntry[]
 	};
 	assert.deepEqual(failedProcessorIdsFromStatus(record, ['extract_metrics', 'extract_summaries']), ['extract_metrics']);
+});
+
+
+test('unfinished launch resumes an active parser before later stages', () => {
+	const record = { type: 'pdf', doc_origin: 'local', status: [{ operation: 'parsed', proc_status: 'active' }] };
+	assert.equal(manualUnfinishedPreStage(record, 'unfinished'), 'parsing');
+});
+
+test('unfinished launch skips completed parsing and resumes conversion', () => {
+	const record = { type: 'pdf', doc_origin: 'local', status: [{ operation: 'parsed', proc_status: 'success' }] };
+	assert.equal(manualUnfinishedPreStage(record, 'unfinished'), 'converting');
+});
+
+test('unfinished launch does not parse remote or failed records', () => {
+	assert.equal(manualUnfinishedPreStage({type: 'pdf', doc_origin: 'remote', status: []}, 'unfinished'), null);
+	assert.equal(manualUnfinishedPreStage({type: 'pdf', status: [{operation: 'parsed', proc_status: 'failed'}]}, 'unfinished'), null);
 });

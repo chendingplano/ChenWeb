@@ -729,6 +729,13 @@ func processStagingOnce(ctx context.Context, logger ApiTypes.JimoLogger, db *sql
 			}
 		}
 
+		if processingMode != "upload_only" && (strings.EqualFold(fileType, "pdf") || strings.EqualFold(fileType, "doc") || strings.EqualFold(fileType, "docx")) {
+			if err := docprocessing.SaveInitialPipelinePlan(ctx, db, recordID, nil); err != nil {
+				logger.Error("failed to save initial pipeline plan (ChenWeb#81) (MID-20261129-34)", "record_id", recordID, "error", err)
+				continue
+			}
+		}
+
 		if err := os.Remove(srcPath); err != nil {
 			logger.Error("failed to remove staged source file", "source", srcPath, "error", err)
 			continue
@@ -924,6 +931,12 @@ func ingestZipChildren(
 			"record_id", recordID,
 			"updated_existing_row", updated,
 		)
+		if processingMode != "upload_only" && strings.EqualFold(fileType, "pdf") {
+			if err := docprocessing.SaveInitialPipelinePlan(ctx, db, recordID, nil); err != nil {
+				logger.Error("failed to save initial pipeline plan (ChenWeb#81) (MID-20261129-36)", "record_id", recordID, "error", err)
+				continue
+			}
+		}
 		if publisher != nil && strings.EqualFold(fileType, "pdf") && processingMode != "upload_only" {
 			if err := publisher.Publish(newPDFStageEvent(recordID, fileType, homePath)); err != nil {
 				logger.Error("failed to publish zip child stage event", "zip", zipHomePath, "entry", entryName, "record_id", recordID, "error", err)

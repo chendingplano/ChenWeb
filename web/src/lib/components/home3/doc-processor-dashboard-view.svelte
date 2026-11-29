@@ -34,6 +34,7 @@
 		buildManualLaunchPayload,
 		buildStageDefs,
 		computeStages,
+		manualUnfinishedPreStage,
 		activeProcessorStages,
 		recordConfiguredProcessors,
 		failedProcessorIdsFromStatus,
@@ -625,7 +626,8 @@
 				status: 'success',
 				force: true,
 				convert: reConvert,
-				operation: chosen
+				operation: chosen,
+				...(!parseFileChecked && scope && scope !== 'force' ? { run_scope: scope } : {})
 			});
 			return;
 		}
@@ -637,6 +639,7 @@
 				force: true
 			};
 			payload.operation = chosen;
+			if (!convertChecked && scope && scope !== 'force') payload.run_scope = scope;
 			await publishEvent('kb.pdf.parsed', payload);
 			return;
 		}
@@ -670,8 +673,8 @@
 	function stageIdsFor(rec: KbInputRecord): Set<string> {
 		if (runMode === 'force') return runStageIds;
 		return new Set<string>([
-			...(parseFileChecked ? ['parsing'] : []),
-			...(convertChecked ? ['converting'] : []),
+			...(parseFileChecked || (!fullRerun && manualUnfinishedPreStage(rec, runMode) === 'parsing') ? ['parsing'] : []),
+			...(convertChecked || (!fullRerun && manualUnfinishedPreStage(rec, runMode) === 'converting') ? ['converting'] : []),
 			...effectiveProcessorIds(rec)
 		]);
 	}
@@ -754,7 +757,7 @@
 			showConfirm = false;
 			if (eligible.length === 0) return;
 			const results = await Promise.allSettled(
-				eligible.map((record) => doLaunch(record, activeSelection, parseFileChecked, convertChecked, record.doc_origin === 'remote', runMode))
+				eligible.map((record) => doLaunch(record, activeSelection, parseFileChecked || (!fullRerun && manualUnfinishedPreStage(record, runMode) === 'parsing'), convertChecked || (!fullRerun && manualUnfinishedPreStage(record, runMode) !== null), record.doc_origin === 'remote', runMode))
 			);
 			const failures = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
 			if (failures.length === 0) {

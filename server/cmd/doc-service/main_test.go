@@ -314,6 +314,10 @@ WHERE id = $3`)
 		WithArgs(relativeHomePath, relativeBackupPath, int64(53)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
+	mock.ExpectExec("UPDATE kb.inputs SET status =").
+		WithArgs(int64(53), sqlmock.AnyArg()).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
 	if err := processStagingOnce(context.Background(), testLogger{}, db, stagingDir, backupDir, homeDir, nil, nil); err != nil {
 		t.Fatalf("processStagingOnce: %v", err)
 	}

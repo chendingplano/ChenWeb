@@ -312,6 +312,20 @@ export function computeStages(record: PipelineRecord, configuredProcessorIds: st
 	});
 }
 
+// Choose the earliest unfinished prerequisite; later work depends on it.
+export function manualUnfinishedPreStage(
+	record: PipelineRecord & { type?: string; doc_origin?: string }, mode: string
+): 'parsing' | 'converting' | null {
+	if (mode !== 'unfinished' && mode !== 'unfinished_failed') return null;
+	if (record.doc_origin === 'remote' || record.type?.toLowerCase() !== 'pdf') return null;
+	const stages = computeStages(record);
+	const parsing = stages.find((stage) => stage.id === 'parsing')?.status;
+	if (parsing === 'pending' || parsing === 'in-progress' || (mode === 'unfinished_failed' && parsing === 'failed')) return 'parsing';
+	if (parsing !== 'success') return null;
+	const converting = stages.find((stage) => stage.id === 'converting')?.status;
+	return converting === 'pending' || converting === 'in-progress' || (mode === 'unfinished_failed' && converting === 'failed') ? 'converting' : null;
+}
+
 export function activeProcessorStages(record: PipelineRecord, processorIds: string[]): StageInfo[] {
 	const selected = new Set(processorIds);
 	return computeStages(record, processorIds).filter((stage) => {

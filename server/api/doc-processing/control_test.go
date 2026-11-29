@@ -2284,3 +2284,47 @@ func TestClearForcedOutputs_SharedOntologyKeptAndRecordLinksCleared(t *testing.T
 		t.Fatalf("SQL mismatch (shared processors must run none): %v", err)
 	}
 }
+
+func TestInitialPipelinePlanContainsProcessors(t *testing.T) {
+	entry := initialPipelinePlan([]string{"extract_metrics"}, time.Date(2026, 11, 25, 10, 9, 24, 0, time.UTC))
+	if entry["operation"] != "doc_processing" || entry["proc_status"] != "success" || entry["start_time"] != "20261125 10:09:24" {
+		t.Fatalf("entry = %#v", entry)
+	}
+	facts, ok := entry["processor_plan_facts"].(ProductionPlanFacts)
+	if !ok || len(facts.RequestedProcessors) != 1 || facts.RequestedProcessors[0] != "extract_metrics" {
+		t.Fatalf("facts = %#v", entry["processor_plan_facts"])
+	}
+}
+
+func TestSaveInitialPipelinePlanWritesBeforeWork(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectExec("UPDATE kb.inputs SET status =").WithArgs(int64(856), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
+	if err := SaveInitialPipelinePlan(context.Background(), db, 856, []string{"extract_metrics"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestConvertedEventUnfinishedScopeSkipsCompletedProcessors(t *testing.T) {
+	t.Setenv("RUN_DOC_PROCESSOR_CONCURRENT", "false")
+	dir := t.TempDir()
+	writeLineFile(t, filepath.Join(dir, "source_opendata.txt"))
+	var got []string
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{856: {ID: 856, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[{"operation":"extract_metrics","proc_status":"success"}]`}}}
+	svc := &ControlService{InputStore: store, DocProcessorMode: DocProcessorModeAuto, MaxDocProcessPipelines: 1, Processors: []Processor{fakeProcessor{name: "extract_metrics", calls: &got}, fakeProcessor{name: "extract_products", calls: &got}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	err := svc.processJetStreamEvent(ctx, "kb.line-file-generated", []byte(`{"user_id":"test-user","record_id":856,"operation":["extract_metrics","extract_products"],"run_scope":"unfinished"}`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(got) != "[extract_products]" {
+		t.Fatalf("processors run = %v", got)
+	}
+}

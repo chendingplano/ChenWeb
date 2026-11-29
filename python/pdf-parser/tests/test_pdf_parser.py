@@ -174,10 +174,15 @@ class TestRestartForceHandling:
 
         assert should_skip_existing_parse(raw, force=False) is True
 
-    def test_force_still_skips_active_parse(self):
+    def test_force_retries_interrupted_active_parse_after_lease_acquired(self):
         raw = '[{"operation":"parsed","proc_status":"active"}]'
 
-        assert should_skip_existing_parse(raw, force=True) is True
+        assert should_skip_existing_parse(raw, force=True) is False
+
+    def test_redelivery_retries_interrupted_active_parse_after_lease_acquired(self):
+        raw = '[{"operation":"parsed","proc_status":"active"}]'
+
+        assert should_skip_existing_parse(raw, force=False) is False
 
 
 class TestRepoFileProcessing:
@@ -792,3 +797,14 @@ class TestJetStreamStageEventFailures:
 
         # The fourth failure cannot be recorded, so the event stays queued.
         assert [d.outcome for d in deliveries] == [("nak", 10)] * 5
+
+def test_manual_parse_preserves_unfinished_scope():
+    import json
+    published = []
+    class FakeJS:
+        async def publish(self, topic, data):
+            published.append(json.loads(data))
+    bus = pdf_parser_module.JetStreamBus()
+    bus._js = FakeJS()
+    asyncio.run(bus.publish_parsed({'record_id': 856, 'status': 'success'}, {'operation': ['extract_metrics'], 'convert': True, 'run_scope': 'unfinished'}))
+    assert published[0]['run_scope'] == 'unfinished'
