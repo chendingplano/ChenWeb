@@ -7,8 +7,10 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"path/filepath"
 	"time"
 
+	"github.com/chendingplano/deepdoc/server/api/sysevents"
 	"github.com/chendingplano/deepdoc/server/processhealth"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
@@ -55,6 +57,42 @@ func Sync(ctx context.Context, db *sql.DB, path string) error {
 	return nil
 }
 
+// restartImportWindow bounds how far back each pass reads restarts.jsonl; older lines were
+// delivered long ago and the dedupe key keeps a re-read from adding rows.
+const restartImportWindow = 7 * 24 * time.Hour
+
+// RestartsPath is where the monitor appends its restart records, next to its state file.
+func RestartsPath(statePath string) string {
+	return filepath.Join(filepath.Dir(statePath), "restarts.jsonl")
+}
+
+// SyncRestarts copies the monitor's restart records into kb.system_events. It is idempotent:
+// each record has a dedupe key made of its service and time.
+func SyncRestarts(ctx context.Context, db *sql.DB, path string, now time.Time) error {
+	records, err := processhealth.ReadRestarts(path, now.Add(-restartImportWindow))
+	if err != nil {
+		return err
+	}
+	for _, r := range records {
+		e := sysevents.Event{
+			OccurredAt: r.At, Category: sysevents.CategoryProcess, Type: sysevents.TypeRestartRequested,
+			Severity: sysevents.SeverityWarning, Service: r.Service, PID: sysevents.NoPID,
+			Message:   fmt.Sprintf("Process monitor restarted %s because of %s: %s", r.Service, r.Reason, r.Message),
+			Details:   map[string]any{"unit": r.Unit, "reason": r.Reason, "incident": r.IncidentKey, "requested_by": "process-monitor"},
+			DedupeKey: "restart/" + r.Service + "/" + r.At.UTC().Format(time.RFC3339Nano),
+		}
+		if !r.Scheduled {
+			e.Type, e.Severity = sysevents.TypeRestartFailed, sysevents.SeverityError
+			e.Message = fmt.Sprintf("Process monitor could not restart %s (%s): %s", r.Service, r.Reason, r.Error)
+			e.Details["error"] = r.Error
+		}
+		if err := sysevents.Record(ctx, db, e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Run is optional on developer machines. PostgreSQL outages leave the independent
 // monitor's incidents and journal alarms intact; the next pass retries delivery.
 func Run(ctx context.Context, db *sql.DB, logger ApiTypes.JimoLogger) {
@@ -67,6 +105,9 @@ func Run(ctx context.Context, db *sql.DB, logger ApiTypes.JimoLogger) {
 	for {
 		checkCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		err := Sync(checkCtx, db, path)
+		if err == nil {
+			err = SyncRestarts(checkCtx, db, RestartsPath(path), time.Now().UTC())
+		}
 		cancel()
 		if err != nil && logger != nil {
 			logger.Error("process health alarm delivery failed; local monitor incidents retained", "error", err)

@@ -22,6 +22,7 @@ import (
 
 	"github.com/chendingplano/deepdoc/server/api/deployment"
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
+	"github.com/chendingplano/deepdoc/server/api/sysevents"
 	"github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/ApiUtils"
@@ -97,6 +98,24 @@ func main() {
 	logger.Info("deploy-runner: started", "kind", kind, "id", run.ID, "build_number", run.BuildNumber,
 		"archive", run.ArchiveName, "pid", os.Getpid())
 
+	// Deployments restart services and cancel their work. Record that one is in progress before
+	// the script runs, and, whatever happens next, that it finished (a panic included).
+	deployStarted := time.Now()
+	deployFinishedLogged := false
+	recordDeployFinished := func(status, errorMessage string, exitCode int) {
+		if kind != deployment.KindDeploy || deployFinishedLogged {
+			return
+		}
+		deployFinishedLogged = true
+		sysevents.RecordBestEffort(db, logger, sysevents.DeployFinishedEvent(run.ID, run.BuildNumber, run.ArchiveName, status, errorMessage, exitCode, time.Since(deployStarted)))
+	}
+	if kind == deployment.KindDeploy {
+		sysevents.RecordBestEffort(db, logger, sysevents.DeployInProgressEvent(run.ID, run.BuildNumber, run.PreviousBuildNumber, run.ArchiveName, run.RequestedBy))
+		defer func() {
+			recordDeployFinished(deployment.StatusFailed, "deploy-runner stopped before the deployment finished", -1)
+		}()
+	}
+
 	tracker := deployment.NewTracker(deployment.Plan(kind), time.Now)
 	save := func(steps []deployment.Step) {
 		if err := deployment.SaveSteps(ctx, db, kind, run.ID, steps); err != nil {
@@ -113,8 +132,10 @@ func main() {
 	}
 	status, errorMessage := tracker.Finish(exitCode, cause)
 	save(tracker.TakeDirty())
-	if err := deployment.FinishRun(ctx, db, kind, run.ID, status, errorMessage, archive); err != nil {
-		logger.Error("deploy-runner: finish run failed", "kind", kind, "id", run.ID, "error", err)
+	finishErr := deployment.FinishRun(ctx, db, kind, run.ID, status, errorMessage, archive)
+	recordDeployFinished(status, errorMessage, exitCode)
+	if finishErr != nil {
+		logger.Error("deploy-runner: finish run failed", "kind", kind, "id", run.ID, "error", finishErr)
 		os.Exit(1)
 	}
 	if release := tracker.ReleaseVersion(); kind == deployment.KindBuild && release != "" {

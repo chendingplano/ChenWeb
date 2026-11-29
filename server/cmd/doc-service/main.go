@@ -23,6 +23,7 @@ import (
 	"time"
 
 	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
+	"github.com/chendingplano/deepdoc/server/api/sysevents"
 	"github.com/chendingplano/deepdoc/server/buildinfo"
 	"github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/deepdoc/server/processhealth"
@@ -421,6 +422,7 @@ func main() {
 		healthFail("database_unavailable", "project database", "Project database could not be initialized", processhealth.Restart)
 	}
 	defer databaseutil.CloseDatabase(ApiTypes.CommonConfig)
+	sysevents.RecordStarted(ApiTypes.ProjectDBHandle, logger, "doc-service")
 
 	if err := config.RunMigrations(ctx, logger); err != nil {
 		logger.Error("migrations failed", "error", err)
@@ -481,12 +483,16 @@ func main() {
 	}()
 	logger.Info("staging thread started", "staging_dir", stagingDir, "backup_dir", backupDir, "home_dir", homeDir)
 
+	// A database ping that fails for a passing reason (busy pool, server starting) asks for no
+	// restart; every outage and recovery goes to the system log (kb.system_events).
+	dbCheck := &processhealth.DBCheck{DB: ApiTypes.ProjectDBHandle, Resource: "project database"}
+	dbCheck.OnUnavailable, dbCheck.OnRecovered = sysevents.OutageRecorders(ApiTypes.ProjectDBHandle, logger, "doc-service")
 	health.GoCheck(ctx, 15*time.Second, func(checkCtx context.Context) *processhealth.Issue {
 		if stagingLoopExited.Load() {
 			return &processhealth.Issue{Reason: "staging_loop_exited", Resource: "staging watcher", Message: "Document staging control loop exited unexpectedly", Recovery: processhealth.Restart}
 		}
-		if ApiTypes.ProjectDBHandle == nil || ApiTypes.ProjectDBHandle.PingContext(checkCtx) != nil {
-			return &processhealth.Issue{Reason: "database_unavailable", Resource: "project database", Message: "Document service cannot access its database", Recovery: processhealth.Restart}
+		if issue := dbCheck.Check(checkCtx); issue != nil {
+			return issue
 		}
 		if publisher == nil || publisher.conn == nil || !publisher.conn.IsConnected() {
 			return &processhealth.Issue{Reason: "publisher_unavailable", Resource: "NATS", Message: "Document service cannot publish staged documents", Recovery: processhealth.Restart}
@@ -500,8 +506,9 @@ func main() {
 	}, func(err error) { logger.Error("failed writing process health", "error", err) })
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-	<-quit
+	sig := <-quit
 	logger.Info("shutdown signal received; stopping")
+	sysevents.RecordStopping(ApiTypes.ProjectDBHandle, logger, "doc-service", "received "+sig.String())
 }
 
 func runStagingThread(ctx context.Context, logger ApiTypes.JimoLogger, db *sql.DB, stagingDir, backupDir, homeDir string, publisher *stageEventPublisher, docParseCh chan docParseJob) {

@@ -194,3 +194,35 @@ func TestRepeatedStartupCrashDoesNotResetGraceForever(t *testing.T) {
 		t.Fatalf("stable healthy process did not recover: %+v", a)
 	}
 }
+
+// A service that reports a passing condition (degraded, recovery none) raises an alarm but
+// is not restarted: a restart would cancel the work in flight and fix nothing.
+func TestDegradedWithoutRecoveryRaisesAlarmAndIsNotRestarted(t *testing.T) {
+	now := time.Now().UTC()
+	o := exampleObservation(now)
+	o.Report.State = Degraded
+	o.Report.Reason = "database_unavailable"
+	o.Report.Resource = "project database"
+	o.Report.Message = "The database is running but every connection in this process's pool is busy"
+	o.Report.Recovery = None
+	s := NewMonitorState()
+	alarms, actions := Evaluate(&s, []Observation{o}, now, DefaultPolicy())
+	if len(alarms) != 1 || len(actions) != 0 {
+		t.Fatalf("alarms=%d restarts=%d, want one alarm and no restart", len(alarms), len(actions))
+	}
+}
+
+func TestRestartActionCarriesTheReason(t *testing.T) {
+	now := time.Now().UTC()
+	o := exampleObservation(now)
+	o.Report.State = Degraded
+	o.Report.Reason = "database_unavailable"
+	o.Report.Resource = "project database"
+	o.Report.Message = "lasted too long"
+	o.Report.Recovery = Restart
+	s := NewMonitorState()
+	_, actions := Evaluate(&s, []Observation{o}, now, DefaultPolicy())
+	if len(actions) != 1 || actions[0].Reason != "database_unavailable" || actions[0].Message != "lasted too long" || actions[0].IncidentKey == "" {
+		t.Fatalf("actions = %+v, want one restart naming its reason, message and incident", actions)
+	}
+}

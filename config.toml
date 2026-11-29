@@ -17,7 +17,7 @@ max_connections = 10
 create = true
 host = "127.0.0.1"
 port = 5432
-max_connections = 10
+max_connections = 30
 
 [app_table_names]
 table_name_documents        = "documents"

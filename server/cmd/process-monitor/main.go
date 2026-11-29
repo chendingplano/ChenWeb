@@ -78,16 +78,26 @@ func main() {
 			logger.Error("process functional health alarm", "service", a.Incident.Service, "reason", a.Incident.Reason, "resource", a.Incident.Resource, "message", a.Incident.Message, "recovery", a.Incident.Recovery, "incident", a.Incident.Key)
 		}
 	}
+	var restartRecords []processhealth.RestartRecord
 	for _, a := range restarts {
 		restartCtx, restartCancel := context.WithTimeout(ctx, 15*time.Second)
 		// --no-block schedules the restart without waiting through service drain.
 		err := exec.CommandContext(restartCtx, "systemctl", "--no-block", "restart", a.Unit).Run()
 		restartCancel()
+		rec := processhealth.RestartRecord{At: time.Now().UTC(), Service: a.Service, Unit: a.Unit, Reason: a.Reason,
+			Message: a.Message, IncidentKey: a.IncidentKey, Scheduled: err == nil}
 		if err != nil {
-			logger.Error("functional health restart failed", "service", a.Service, "error", err)
+			rec.Error = err.Error()
+			logger.Error("functional health restart failed", "service", a.Service, "reason", a.Reason, "error", err)
 		} else {
-			logger.Warn("functional health restart scheduled", "service", a.Service)
+			logger.Warn("functional health restart scheduled", "service", a.Service, "reason", a.Reason, "message", a.Message, "incident", a.IncidentKey)
 		}
+		restartRecords = append(restartRecords, rec)
+	}
+	// Every restart is recorded, scheduled or not. The web application copies these lines
+	// into kb.system_events (processhealthalarms.SyncRestarts).
+	if err := processhealth.AppendRestarts(filepath.Join(stateDir, "restarts.jsonl"), restartRecords); err != nil {
+		logger.Error("append local restart records", "error", err)
 	}
 }
 

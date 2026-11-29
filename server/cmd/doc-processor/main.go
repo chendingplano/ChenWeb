@@ -19,6 +19,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/llmusage"
 	"github.com/chendingplano/deepdoc/server/api/ontology/seed"
 	"github.com/chendingplano/deepdoc/server/api/pausedwork"
+	"github.com/chendingplano/deepdoc/server/api/sysevents"
 	"github.com/chendingplano/deepdoc/server/buildinfo"
 	"github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/deepdoc/server/processhealth"
@@ -264,6 +265,7 @@ func main() {
 		healthFail("database_unavailable", "project database", "Project database could not be initialized", processhealth.Restart)
 	}
 	defer databaseutil.CloseDatabase(ApiTypes.CommonConfig)
+	sysevents.RecordStarted(ApiTypes.ProjectDBHandle, logger, "doc-processor")
 
 	if err := config.RunMigrations(ctx, logger); err != nil {
 		logger.Error("migrations failed", "error", err)
@@ -362,8 +364,9 @@ func main() {
 	go func() {
 		quit := make(chan os.Signal, 1)
 		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
-		<-quit
+		sig := <-quit
 		logger.Info("shutdown signal received")
+		sysevents.RecordStopping(ApiTypes.ProjectDBHandle, logger, "doc-processor", "received "+sig.String())
 		cancel()
 	}()
 
@@ -474,12 +477,16 @@ func main() {
 		})
 	}
 
+	// A database ping that fails for a passing reason (busy pool, server starting) asks for no
+	// restart; every outage and recovery goes to the system log (kb.system_events).
+	dbCheck := &processhealth.DBCheck{DB: ApiTypes.ProjectDBHandle, Resource: "project database"}
+	dbCheck.OnUnavailable, dbCheck.OnRecovered = sysevents.OutageRecorders(ApiTypes.ProjectDBHandle, logger, "doc-processor")
 	health.GoCheck(ctx, 15*time.Second, func(checkCtx context.Context) *processhealth.Issue {
 		if control.CheckRuntimeHealth() != nil {
 			return &processhealth.Issue{Reason: "processor_runtime_invalid", Resource: "processor configuration", Message: "Required processor configuration, prompt or model could not be loaded; inspect processor logs", Recovery: processhealth.OperatorAction}
 		}
-		if ApiTypes.ProjectDBHandle == nil || ApiTypes.ProjectDBHandle.PingContext(checkCtx) != nil {
-			return &processhealth.Issue{Reason: "database_unavailable", Resource: "project database", Message: "Document processor cannot access its database", Recovery: processhealth.Restart}
+		if issue := dbCheck.Check(checkCtx); issue != nil {
+			return issue
 		}
 		if issue := processhealth.WritableDirectory(strings.TrimSpace(os.Getenv("DATA_HOME_DIR"))); issue != nil {
 			return issue

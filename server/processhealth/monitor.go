@@ -65,9 +65,14 @@ type Alarm struct {
 	Incident Incident  `json:"incident"`
 }
 
+// RestartAction is one restart the monitor asks systemd to perform. Reason, Message and
+// IncidentKey say why, so the restart can be recorded with its cause.
 type RestartAction struct {
-	Service string
-	Unit    string
+	Service     string
+	Unit        string
+	Reason      string
+	Message     string
+	IncidentKey string
 }
 
 type Policy struct {
@@ -194,7 +199,7 @@ func Evaluate(s *MonitorState, observations []Observation, now time.Time, policy
 			continue
 		}
 		s.Restarts[o.Service.Name] = append(recent, now)
-		actions = append(actions, RestartAction{Service: o.Service.Name, Unit: o.Service.Unit})
+		actions = append(actions, RestartAction{Service: o.Service.Name, Unit: o.Service.Unit, Reason: i.Reason, Message: i.Message, IncidentKey: key})
 	}
 	return alarms, actions
 }

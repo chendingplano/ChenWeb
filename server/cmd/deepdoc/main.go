@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/chendingplano/deepdoc/server/api"
@@ -25,6 +27,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/promptoptimizerhandler"
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
 	"github.com/chendingplano/deepdoc/server/api/scheduler"
+	"github.com/chendingplano/deepdoc/server/api/sysevents"
 	"github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/deepdoc/server/processhealth"
 	shared_api "github.com/chendingplano/shared/go/api"
@@ -207,6 +210,7 @@ func main() {
 	}
 
 	project_db = ApiTypes.ProjectDBHandle
+	sysevents.RecordStarted(project_db, logger, "chenweb")
 	if project_db == nil {
 		logger.Error("project db is not set. System exit!!!!", "db_type", dbType)
 		healthFail("database_unavailable", "project database", "Project database handle is unavailable", processhealth.Restart)
@@ -469,9 +473,13 @@ func main() {
 	healthCtx, cancelHealth := context.WithCancel(context.Background())
 	defer cancelHealth()
 	go processhealthalarms.Run(healthCtx, ApiTypes.ProjectDBHandle, logger)
+	// A database ping that fails for a passing reason (busy pool, server starting) asks for no
+	// restart; every outage and recovery goes to the system log (kb.system_events).
+	dbCheck := &processhealth.DBCheck{DB: project_db, Resource: "project database"}
+	dbCheck.OnUnavailable, dbCheck.OnRecovered = sysevents.OutageRecorders(project_db, logger, "chenweb")
 	health.GoCheck(healthCtx, 15*time.Second, func(checkCtx context.Context) *processhealth.Issue {
-		if project_db.PingContext(checkCtx) != nil {
-			return &processhealth.Issue{Reason: "database_unavailable", Resource: "project database", Message: "Server cannot access its database", Recovery: processhealth.Restart}
+		if issue := dbCheck.Check(checkCtx); issue != nil {
+			return issue
 		}
 		req, err := http.NewRequestWithContext(checkCtx, http.MethodGet, fmt.Sprintf("http://127.0.0.1:%d/api/v1/health", server_port), nil)
 		if err != nil {
@@ -487,6 +495,20 @@ func main() {
 		}
 		return nil
 	}, func(err error) { logger.Error("failed writing process health", "error", err) })
+	// The server has no graceful-stop path: a stop signal ends the process. Record the stop,
+	// then exit with the status the signal would have given (128 + signal number).
+	go func() {
+		quit := make(chan os.Signal, 1)
+		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+		sig := <-quit
+		logger.Info("shutdown signal received")
+		sysevents.RecordStopping(project_db, logger, "chenweb", "received "+sig.String())
+		code := 1
+		if s, ok := sig.(syscall.Signal); ok {
+			code = 128 + int(s)
+		}
+		os.Exit(code)
+	}()
 	if err := e.Start(pp); err != nil && err != http.ErrServerClosed {
 		logger.Error("HTTP server exited", "error", err)
 		healthFail("http_listener_failed", "HTTP listener", "Server HTTP listener could not run", processhealth.OperatorAction)
