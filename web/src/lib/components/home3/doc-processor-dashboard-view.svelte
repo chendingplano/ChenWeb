@@ -34,6 +34,7 @@
 		buildManualLaunchPayload,
 		buildStageDefs,
 		computeStages,
+		activeProcessorStages,
 		recordConfiguredProcessors,
 		failedProcessorIdsFromStatus,
 		defaultRestartProcessorSelection,
@@ -697,6 +698,17 @@
 		});
 	}
 
+	function activeLaunchSteps(rec: KbInputRecord) {
+		const ids = fullRerun ? [...stageIdsFor(rec)] : stepsToRun(rec, runMode).map((step) => step.id);
+		return activeProcessorStages(rec, ids);
+	}
+	function activeLabel(rec: KbInputRecord) {
+		return `${m.doc_processor_dashboard_active_processors({ processors: activeLaunchSteps(rec).map((step) => processorLabels[step.id] ?? step.id).join(', ') })} (MID-20261129-06)`;
+	}
+	function activeWarning() {
+		return `${m.doc_processor_dashboard_active_warning()} (MID-20261129-09)`;
+	}
+
 	// Launch needs at least one picked record, a valid Max, and a processor.
 	let canLaunch = $derived(
 		someProcessorsSelected() && selectedRecords.length > 0 && maxRecords >= 1 && !isNaN(maxRecords)
@@ -840,7 +852,9 @@
 				title: recordTitle(rec),
 				steps: runAllSteps(rec, mode)
 					.map((st) => processorLabels[st.id] ?? st.id)
-					.join(', ')
+					.join(', '),
+				activeSteps: activeProcessorStages(rec, runAllSteps(rec, mode).map((step) => step.id))
+					.map((step) => processorLabels[step.id] ?? step.id).join(', ')
 			}));
 			const max = await runAllDialog.ask(
 				anchor,
@@ -2561,9 +2575,15 @@
 											.join(', ')}
 							</span>
 						{/if}
+						{#if activeLaunchSteps(rec).length > 0}
+							<span style="font-size:12px; color:{colorError};">{activeLabel(rec)}</span>
+						{/if}
 					</div>
 				{/each}
 			</div>
+			{#if confirmRecords.slice(0, maxRecords).some((rec) => activeLaunchSteps(rec).length > 0)}
+				<p style="font-size:12px; color:{colorError}; margin:0 0 12px;">{activeWarning()}</p>
+			{/if}
 			{#if runMode !== 'force'}
 				<p style="font-size:11px; color:{textMuted}; margin:0 0 12px;">
 					{m.doc_processor_dashboard_steps_to_run_note()}

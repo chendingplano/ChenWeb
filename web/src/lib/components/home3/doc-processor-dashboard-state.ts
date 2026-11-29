@@ -312,6 +312,15 @@ export function computeStages(record: PipelineRecord, configuredProcessorIds: st
 	});
 }
 
+export function activeProcessorStages(record: PipelineRecord, processorIds: string[]): StageInfo[] {
+	const selected = new Set(processorIds);
+	return computeStages(record, processorIds).filter((stage) => {
+		const entry = stage.entry;
+		const status = (entry?.proc_status ?? entry?.['proc-status'] ?? entry?.status ?? '').trim().toLowerCase();
+		return selected.has(stage.id) && status === 'active';
+	});
+}
+
 export function visibleStages(stages: StageInfo[], requiredProcessorIds?: string[]): StageInfo[] {
 	if (!requiredProcessorIds?.length) return stages;
 	const visibleIds = new Set([...ALWAYS_VISIBLE_PIPELINE_STAGE_IDS, ...requiredProcessorIds]);

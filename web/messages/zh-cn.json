@@ -1,4 +1,6 @@
 {
+	"doc_processor_dashboard_active_processors": "标记为运行中：{processors}",
+	"doc_processor_dashboard_active_warning": "这些处理器标记为运行中。它们可能仍在运行，也可能是上次运行中断后留下的状态。请选择继续启动或取消。",
 	"sm_pause_processing_new": "暂停处理新任务",
 	"sm_resume_processing_new": "恢复处理新任务",
 	"sm_processing_change_failed": "无法更改处理暂停状态。",

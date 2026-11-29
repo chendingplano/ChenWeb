@@ -5,6 +5,7 @@ import {
 	retainUnchangedData,
 	buildStageDefs,
 	computeStages,
+	activeProcessorStages,
 	isActiveRecord,
 	isMappingTriageFailure,
 	MANDATORY_PROCESSOR_IDS,
@@ -374,6 +375,17 @@ test('legacy empty pipeline uses the processors requested in the saved plan', ()
 	const requested = ['extract_metrics_simple', 'extract_products', 'extract_provisions', 'extract_references', 'extract_doc_metadata'];
 	const record = { status: [{ operation: 'doc_processing', processor_pipeline_spec: { Processors: [] }, processor_plan_facts: { RequestedProcessors: requested } }] };
 	assert.deepEqual(recordConfiguredProcessors(record), requested);
+});
+
+test('active processor confirmation identifies selected active steps only', () => {
+	const record = makeRecord([
+		{ operation: 'extract_products', proc_status: 'active' },
+		{ operation: 'extract_provisions', proc_status: 'active', progress: '66%' },
+		{ operation: 'extract_references', proc_status: 'active' },
+		{ operation: 'extract_metrics_simple', proc_status: 'success' }
+	]);
+	assert.deepEqual(activeProcessorStages(record, ['extract_products', 'extract_provisions', 'extract_metrics_simple']).map((s) => s.id), ['extract_products', 'extract_provisions']);
+	assert.deepEqual(activeProcessorStages(record, ['extract_products', 'extract_provisions', 'extract_references']).map((s) => s.id), ['extract_products', 'extract_provisions', 'extract_references']);
 });
 
 test('recordConfiguredProcessors returns null for records without a doc_processing snapshot', () => {

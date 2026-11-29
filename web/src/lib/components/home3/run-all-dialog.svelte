@@ -3,11 +3,17 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 
-	export type RunAllRow = { id: number; title: string; steps: string };
+	export type RunAllRow = { id: number; title: string; steps: string; activeSteps: string };
 
 	let { darkMode }: { darkMode: boolean } = $props();
 	const titleID = $props.id();
 	let dialog = $state<HTMLDialogElement>();
+	function activeLabel(processors: string) {
+		return `${m.doc_processor_dashboard_active_processors({ processors })} (MID-20261129-12)`;
+	}
+	function activeWarning() {
+		return `${m.doc_processor_dashboard_active_warning()} (MID-20261129-15)`;
+	}
 	let maxRecords = $state(1);
 	let pending = $state<{
 		anchor: DOMRect;
@@ -73,9 +79,13 @@
 						<span class="id">#{row.id}</span>
 						<span class="name" title={row.title}>{row.title}</span>
 						<span class="steps">{row.steps}</span>
+						{#if row.activeSteps}<span class="steps">{activeLabel(row.activeSteps)}</span>{/if}
 					</li>
 				{/each}
 			</ul>
+			{#if rows.slice(0, maxRecords).some((row) => row.activeSteps)}
+				<p class="note">{activeWarning()}</p>
+			{/if}
 			<p class="note">{m.run_all_dialog_note()}</p>
 		</div>
 		<footer>

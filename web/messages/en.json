@@ -1,4 +1,6 @@
 {
+	"doc_processor_dashboard_active_processors": "Marked active: {processors}",
+	"doc_processor_dashboard_active_warning": "These processors are marked active. They may still be running, or the status may be left over from an interrupted run. Proceed with the launch or cancel.",
 	"sm_pause_processing_new": "Pause process new",
 	"sm_resume_processing_new": "Resume process new",
 	"sm_processing_change_failed": "Could not change processing pause.",
