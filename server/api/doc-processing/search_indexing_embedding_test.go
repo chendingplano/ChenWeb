@@ -3,6 +3,8 @@ package docprocessing
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/kbsearch"
+	llmclients "github.com/chendingplano/shared/go/api/llm"
 )
 
 func TestEmbedRegistryRows_LogsEffectiveTimeoutOnEmbeddingFailure(t *testing.T) {
@@ -517,5 +520,54 @@ timeout_sec = 5
 
 	if got := atomic.LoadInt32(&requests); got != 2 {
 		t.Fatalf("requests=%d, want 2", got)
+	}
+}
+
+type cancelledEmbedder struct{}
+
+func (cancelledEmbedder) Embed(context.Context, llmclients.EmbedInput) ([]float64, error) {
+	// The message the production alert carried: the rate-limit wait gave up because the
+	// service was stopping.
+	return nil, fmt.Errorf("(MID_26060801) embedding rate limit wait failed: %w", context.Canceled)
+}
+
+// A service restart cancels indexing in flight. That is not an embedding failure, so it must
+// not raise a WARN alert; a genuine failure on a live context still must (ChenWeb#13).
+func TestEmbedRegistryRows_ShutdownCancellationIsInfoNotWarn(t *testing.T) {
+	rows := []kbsearch.RegistryRow{
+		{ArtifactType: "chunk", ArtifactID: "980_chk_15", EmbeddingText: "a", SearchDocument: "a"},
+		{ArtifactType: "chunk", ArtifactID: "980_chk_16", EmbeddingText: "b", SearchDocument: "b"},
+	}
+	prepared := []preparedEmbedding{{rowIndex: 0, text: "a", runes: 1}, {rowIndex: 1, text: "b", runes: 1}}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	logger := &fakeLogger{}
+	embedPreparedRegistryRows(ctx, cancelledEmbedder{}, "m", 60, rows, prepared, logger, "r", "l")
+
+	if len(logger.warns) != 0 || len(logger.errors) != 0 {
+		t.Fatalf("shutdown cancellation raised warns=%v errors=%v, want none", logger.warns, logger.errors)
+	}
+	if len(logger.infos) != 1 || !strings.Contains(logger.infos[0].message, "interrupted by shutdown; rows not embedded (ChenWeb#13)") {
+		t.Fatalf("infos=%v, want one 'interrupted by shutdown; rows not embedded (ChenWeb#13)' entry", logger.infos)
+	}
+	if rows[0].Embedding != nil || rows[1].Embedding != nil {
+		t.Fatalf("interrupted rows must stay without embeddings")
+	}
+}
+
+type failingEmbedder struct{}
+
+func (failingEmbedder) Embed(context.Context, llmclients.EmbedInput) ([]float64, error) {
+	return nil, errors.New("embedding request failed: status 400")
+}
+
+func TestEmbedRegistryRows_RealFailureOnLiveContextStillWarns(t *testing.T) {
+	rows := []kbsearch.RegistryRow{{ArtifactType: "chunk", ArtifactID: "980_chk_15", EmbeddingText: "a", SearchDocument: "a"}}
+	prepared := []preparedEmbedding{{rowIndex: 0, text: "a", runes: 1}}
+	logger := &fakeLogger{}
+	embedPreparedRegistryRows(context.Background(), failingEmbedder{}, "m", 60, rows, prepared, logger, "r", "l")
+	if len(logger.warns) != 1 || logger.warns[0].message != "embedding failed; row indexed lexical-only" {
+		t.Fatalf("warns=%v, want one 'embedding failed; row indexed lexical-only'", logger.warns)
 	}
 }

@@ -321,6 +321,17 @@ func embedPreparedRegistryRows(
 
 	vecs, err := embedBatchWithRetry(ctx, embedder, modelName, texts, timeoutSec, rows, rowIndices, logger, callReason, callLoc)
 	if err != nil {
+		if shutdownInterrupted(ctx, err) {
+			// A service restart cancelled indexing in flight. Nothing is wrong with the
+			// embedding model, and the record is resumed after restart (ChenWeb#13).
+			if logger != nil {
+				logger.Info("embedding interrupted by shutdown; rows not embedded (ChenWeb#13) (MID-20261129-328)",
+					"artifact_type", rows[rowIndices[0]].ArtifactType,
+					"first_artifact_id", rows[rowIndices[0]].ArtifactID,
+					"rows", len(rowIndices))
+			}
+			return
+		}
 		for _, i := range rowIndices {
 			if logger != nil {
 				logger.Warn("embedding failed; row indexed lexical-only",
