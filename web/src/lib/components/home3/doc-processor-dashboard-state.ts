@@ -224,13 +224,14 @@ function normalizeOperationName(value?: string): string {
 }
 
 // recordConfiguredProcessors returns the processors configured for a record when
-// it was first processed: the pipeline snapshot on its doc_processing status
-// entry. It returns null for older records without that entry, which then use
-// the system's selected package. The server reads the first such entry too.
+// it was first processed: prefer the saved explicit request over the pipeline
+// specification, which can be empty for the legacy default pipeline.
 export function recordConfiguredProcessors(record: { status?: StatusEntry[] | null }): string[] | null {
 	const entry = (record.status ?? []).find(
 		(e) => normalizeOperationName(e.operation) === 'doc_processing'
-	) as (StatusEntry & { processor_pipeline_spec?: { Processors?: unknown } }) | undefined;
+	) as (StatusEntry & { processor_pipeline_spec?: { Processors?: unknown }; processor_plan_facts?: { RequestedProcessors?: unknown } }) | undefined;
+	const requested = entry?.processor_plan_facts?.RequestedProcessors;
+	if (Array.isArray(requested) && requested.length > 0) return requested.map((id) => normalizeOperationName(String(id)));
 	const processors = entry?.processor_pipeline_spec?.Processors;
 	if (!Array.isArray(processors)) return null;
 	return processors.map((id) => normalizeOperationName(String(id)));

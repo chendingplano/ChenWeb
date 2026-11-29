@@ -370,6 +370,12 @@ test('recordConfiguredProcessors reads the pipeline snapshot from the doc_proces
 	assert.deepEqual(recordConfiguredProcessors(record), ['extract_metrics', 'extract_provisions']);
 });
 
+test('legacy empty pipeline uses the processors requested in the saved plan', () => {
+	const requested = ['extract_metrics_simple', 'extract_products', 'extract_provisions', 'extract_references', 'extract_doc_metadata'];
+	const record = { status: [{ operation: 'doc_processing', processor_pipeline_spec: { Processors: [] }, processor_plan_facts: { RequestedProcessors: requested } }] };
+	assert.deepEqual(recordConfiguredProcessors(record), requested);
+});
+
 test('recordConfiguredProcessors returns null for records without a doc_processing snapshot', () => {
 	assert.equal(recordConfiguredProcessors({ status: [{ operation: 'extract_metrics', proc_status: 'failed' }] }), null);
 	assert.equal(recordConfiguredProcessors({}), null);
