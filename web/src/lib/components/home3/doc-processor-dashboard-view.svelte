@@ -1536,9 +1536,11 @@
 				</div>
 			</div>
 		{/if}
-		<div class="mt-4">
-			<SystemMonitorView {darkMode} sourceId="doc-processor" />
-		</div>
+		{#if activePipelines.length > 0}
+			<div class="mt-4">
+				<SystemMonitorView {darkMode} sourceId="doc-processor" />
+			</div>
+		{/if}
 	</section>
 
 	<!-- ── Section divider ────────────────────────────────────── -->
