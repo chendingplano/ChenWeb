@@ -31,6 +31,7 @@
 	import { findingShelf } from '$lib/components/home3/finding-shelf-store.svelte';
 	import FailedLLMCallsView from '$lib/components/home3/failed-llm-calls-view.svelte';
 	import AlertLogsView from '$lib/components/home3/alert-logs-view.svelte';
+	import SystemLogsView from '$lib/components/home3/system-logs-view.svelte';
 	import JetStreamEventsView from '$lib/components/home3/jetstream-events-view.svelte';
 	import JetStreamSubjectsView from '$lib/components/home3/jetstream-subjects-view.svelte';
 	import DiaryView from '$lib/components/home3/diary-view.svelte';
@@ -254,6 +255,7 @@
 		{ id: 'sysadmin-jetstream-events', component: JetStreamEventsView },
 		{ id: 'sysadmin-jetstream-subjects', component: JetStreamSubjectsView },
 		{ id: 'sysadmin-alert-logs', component: AlertLogsView },
+		{ id: 'sysadmin-system-logs', component: SystemLogsView },
 		{ id: 'sysadmin-failed-llm-calls', component: FailedLLMCallsView },
 		{ id: 'sysadmin-db-maint-log', component: DbMaintLogView },
 		{ id: 'sysadmin-system-build-info', component: BuildInfoView },
@@ -471,7 +473,7 @@
 		{#each retainedPages as retained (retained.id)}
 			{#if visitedPages.includes(retained.id)}
 				<div
-					class:h-full={retained.id === 'sysadmin-failed-llm-calls' || retained.id === 'sysadmin-alert-logs' || retained.id === 'sysadmin-llm-compliance-gold'}
+					class:h-full={retained.id === 'sysadmin-failed-llm-calls' || retained.id === 'sysadmin-alert-logs' || retained.id === 'sysadmin-system-logs' || retained.id === 'sysadmin-llm-compliance-gold'}
 					class:select-text={retained.component === DocumentReviewView}
 					data-retained-page={retained.id}
 					hidden={activeMenu?.childId !== retained.id}

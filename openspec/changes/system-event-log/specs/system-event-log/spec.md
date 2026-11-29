@@ -50,3 +50,14 @@ The system SHALL record each system-level event as a row in `kb.system_events` w
 - **THEN** the service asks for operator action, not a restart
 - **WHEN** the cause is not recognised
 - **THEN** the service asks for a restart, as before
+
+### Requirement: System events can be read on a page
+
+#### Scenario: An administrator opens System Admin > Logs > System Logs
+- **WHEN** an administrator opens the page
+- **THEN** it lists events newest first, and can be filtered by category, event, service, severity, message text and date, and paged
+- **AND** a row can be opened to show its host, process ID, build and details
+
+#### Scenario: Anyone else asks for the list
+- **WHEN** the caller is not signed in, or is not an administrator
+- **THEN** the API answers 401 or 403 with a message that ends in its MID tag

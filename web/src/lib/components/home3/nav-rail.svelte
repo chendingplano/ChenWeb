@@ -287,7 +287,8 @@
 						{ id: 'sysadmin-llm-usage-logs', label: m.nav_sysadmin_llm_usage_logs() },
 						{ id: 'sysadmin-failed-llm-calls', label: m.nav_sysadmin_failed_llm_calls() },
 						{ id: 'sysadmin-doc-review-logs', label: m.nav_sysadmin_doc_review_logs() },
-						{ id: 'sysadmin-alert-logs', label: m.nav_sysadmin_alert_logs() }
+						{ id: 'sysadmin-alert-logs', label: m.nav_sysadmin_alert_logs() },
+						{ id: 'sysadmin-system-logs', label: m.nav_sysadmin_system_logs() }
 					]
 				},
 				{

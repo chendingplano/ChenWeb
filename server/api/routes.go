@@ -74,6 +74,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
 	"github.com/chendingplano/deepdoc/server/api/reusablemodules"
 	"github.com/chendingplano/deepdoc/server/api/sitehandler"
+	"github.com/chendingplano/deepdoc/server/api/systemeventhandler"
 	"github.com/chendingplano/deepdoc/server/api/systemmonitor"
 	"github.com/chendingplano/deepdoc/server/api/terminologyresourcehandler"
 	"github.com/chendingplano/deepdoc/server/api/useradminhandler"
@@ -604,6 +605,8 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/system-admin/users", useradminhandler.ListUsers)
 	apiGroup.POST("/system-admin/users", useradminhandler.CreateUser)
 	apiGroup.GET("/system-admin/roles", useradminhandler.ListRoles)
+	apiGroup.GET("/system-admin/system-events", systemeventhandler.List)
+	apiGroup.GET("/system-admin/system-events/filter-options", systemeventhandler.FilterOptions)
 	apiGroup.GET("/system-admin/alert-logs", alertloghandler.List)
 	apiGroup.GET("/system-admin/alert-logs/filter-options", alertloghandler.FilterOptions)
 	apiGroup.PUT("/system-admin/alert-logs/resolve-bulk", alertloghandler.ResolveBulk)
