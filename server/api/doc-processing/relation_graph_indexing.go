@@ -40,8 +40,14 @@ type relationGraphRow struct {
 // (ADR 2026061401 D6). Best-effort: a failure is logged and does not abort the caller.
 func IndexRelationGraphForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) {
 	start := time.Now()
+	var stepErr error
+	count, misses := 0, 0
+	defer func() {
+		recordProcessorStep(ctx, "8_relation_graph", start, stepErr, map[string]int{"num_artifacts": count, "num_catalogue_misses": misses})
+	}()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
+		stepErr = context.Canceled
 		if logger != nil {
 			logger.Warn("relation graph indexing skipped: nil project db handle", "record_id", recordID)
 		}
@@ -49,7 +55,9 @@ func IndexRelationGraphForRecord(ctx context.Context, recordID int64, logger Api
 	}
 
 	rows, err := loadRelationGraphRows(ctx, db, recordID)
+	count = len(rows)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn("relation graph indexing: load relations failed", "record_id", recordID, "error", err.Error())
 		}
@@ -68,10 +76,15 @@ func IndexRelationGraphForRecord(ctx context.Context, recordID int64, logger Api
 	// The predicate-of edge only needs the predicate_key, so a catalogue failure is
 	// logged but does not drop the edge.
 	predicateMisses := catalogueRelationPredicates(ctx, db, rows, logger)
+	misses = predicateMisses
+	if misses > 0 {
+		stepErr = context.Canceled
+	}
 
 	conns := buildRelationGraphConnections(recordID, rows)
 	store := &ConnectionSQLStore{DB: db}
 	if err := store.ReplaceRecordConnectionsByMethod(ctx, recordID, RelationMethodEntityRelation, conns); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn("relation graph indexing: replace connections failed", "record_id", recordID, "error", err.Error())
 		}
@@ -79,6 +92,7 @@ func IndexRelationGraphForRecord(ctx context.Context, recordID int64, logger Api
 	}
 	categoryConns := buildRelationCategoryConnections(recordID, rows, categories)
 	if err := store.ReplaceConnectionsBySource(ctx, recordID, searchArtifactRelation, RelationMethodCategoryName, []string{RelationBelongTo}, categoryConns); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn("relation graph indexing: replace category connections failed", "record_id", recordID, "error", err.Error())
 		}

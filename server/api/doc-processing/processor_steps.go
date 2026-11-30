@@ -185,3 +185,31 @@ func (tracker *processorObservation) flush(ctx context.Context) {
 		recordProcessorStepBetween(ctx, name, step.start, step.end, err, step.counts)
 	}
 }
+
+// beginInlineProcessor gives resolver-invoked processors their own status entry.
+func beginInlineProcessor(parent context.Context, name string) (context.Context, func(error)) {
+	sc, ok := parent.Value(processorStepContextKey{}).(processorStepContext)
+	if !ok || sc.service == nil || sc.service.InputStore == nil {
+		return parent, func(error) {}
+	}
+	ctx := sc.service.withProcessorSteps(parent, sc.recordID, name)
+	resetCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := updateInputStatusAtomic(resetCtx, sc.service.InputStore, sc.recordID, func(raw string) (DocMetadataUpdate, error) {
+		updated, err := resetRequestedProcessorStatuses(raw, []string{name})
+		return DocMetadataUpdate{StatusRaw: updated}, err
+	})
+	if err != nil && sc.service.Logger != nil {
+		sc.service.Logger.Error("failed resetting inline processor status (MID-20261130-03)", "record_id", sc.recordID, "processor", name, "error", err, "loc", "MID-20261130-03")
+	}
+	sc.service.persistProcessorRuntimeStatus(resetCtx, sc.recordID, name, "active", "")
+	return ctx, func(err error) {
+		finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer finishCancel()
+		status := "success"
+		if err != nil {
+			status = "failed"
+		}
+		sc.service.persistProcessorRuntimeStatus(finishCtx, sc.recordID, name, status, "")
+	}
+}

@@ -512,12 +512,23 @@ func TestResolverClassifierFailurePreservesIndeterminate(t *testing.T) {
 		DocumentSample:    "test",
 	}
 
-	result, err := resolver.Resolve(context.Background(), req)
+	statusStore := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{1: {ID: 1, StatusRaw: `[]`}}}
+	controller := &ControlService{InputStore: statusStore}
+	result, err := resolver.Resolve(controller.withProcessorSteps(context.Background(), 1, "classify_document"), req)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if result.Classified {
 		t.Fatal("expected classified=false on classifier failure")
+	}
+	status, _ := statusStore.GetInputRecord(context.Background(), 1)
+	entries := decodeDocMetaStatus(status.StatusRaw)
+	if len(entries) == 0 || entries[0]["proc_status"] != "failed" {
+		t.Fatalf("classifier status=%s", status.StatusRaw)
+	}
+	step, ok := entries[0]["1_classify"].(map[string]any)
+	if !ok || step["step_status"] != "failed" {
+		t.Fatalf("classifier step=%s", status.StatusRaw)
 	}
 	// Base facts should be unchanged.
 	if _, ok := result.Facts["document.doc_kind"]; ok {

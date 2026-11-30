@@ -3685,7 +3685,9 @@ func loadPersistedMetricArtifactRows(ctx context.Context, db *sql.DB, recordID i
 	return out, rows.Err()
 }
 
-func refreshMetricArtifactFile(ctx context.Context, db *sql.DB, artifactDir string, recordID int64, rec DocMetadataInputRecord) error {
+func refreshMetricArtifactFile(ctx context.Context, db *sql.DB, artifactDir string, recordID int64, rec DocMetadataInputRecord) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_refresh_artifact_file", started, stepErr, nil) }()
 	rows, err := loadPersistedMetricArtifactRows(ctx, db, recordID)
 	if err != nil {
 		return err

@@ -32,8 +32,14 @@ type entityNameGraphRow struct {
 
 func IndexEntityNamesForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) {
 	start := time.Now()
+	var stepErr error
+	count, misses := 0, 0
+	defer func() {
+		recordProcessorStep(ctx, "8_entity_name_graph", start, stepErr, map[string]int{"num_artifacts": count, "num_catalogue_misses": misses})
+	}()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
+		stepErr = context.Canceled
 		if logger != nil {
 			logger.Warn("entity name indexing skipped: nil project db handle", "record_id", recordID)
 		}
@@ -41,7 +47,9 @@ func IndexEntityNamesForRecord(ctx context.Context, recordID int64, logger ApiTy
 	}
 
 	rows, err := loadEntityNameGraphRows(ctx, db, recordID)
+	count = len(rows)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn("entity name indexing: load entities failed", "record_id", recordID, "error", err.Error())
 		}
@@ -55,9 +63,14 @@ func IndexEntityNamesForRecord(ctx context.Context, recordID int64, logger ApiTy
 	categoryIDs := resolveEntityCategoryIDs(ctx, db, recordID, rows, logger)
 	categories := loadResolvedCategoriesForKeys(ctx, db, entityCategoryType, categoryIDs, logger, "entity name indexing")
 	nameMisses := catalogueEntityNames(ctx, db, rows, logger)
+	misses = nameMisses
+	if misses > 0 {
+		stepErr = context.Canceled
+	}
 	conns := buildEntityNameGraphConnections(recordID, rows)
 	store := &ConnectionSQLStore{DB: db}
 	if err := store.ReplaceRecordConnectionsByMethod(ctx, recordID, RelationMethodEntityName, conns); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn("entity name indexing: replace connections failed", "record_id", recordID, "error", err.Error())
 		}
@@ -65,6 +78,7 @@ func IndexEntityNamesForRecord(ctx context.Context, recordID int64, logger ApiTy
 	}
 	categoryConns := buildEntityCategoryConnections(recordID, rows, categories)
 	if err := store.ReplaceConnectionsBySource(ctx, recordID, searchArtifactEntity, RelationMethodCategoryName, []string{RelationBelongTo}, categoryConns); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn("entity name indexing: replace category connections failed", "record_id", recordID, "error", err.Error())
 		}

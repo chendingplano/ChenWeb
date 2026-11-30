@@ -123,6 +123,7 @@ func indexArtifactsByOverlapAndConnect(ctx context.Context, recordID int64, inpu
 	}
 	loadStart := time.Now()
 	artifacts, err := loader(ctx, db, recordID)
+	recordProcessorStep(ctx, "8_load_artifacts", loadStart, err, map[string]int{"num_artifacts": len(artifacts)})
 	if err != nil {
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": load artifacts failed", "record_id", recordID, "error", err.Error())

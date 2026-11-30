@@ -1948,7 +1948,9 @@ func loadPersistedProvisionArtifactRows(ctx context.Context, db *sql.DB, recordI
 	return out, rows.Err()
 }
 
-func refreshProvisionArtifactFile(ctx context.Context, db *sql.DB, artifactDir string, recordID int64, rec DocMetadataInputRecord) error {
+func refreshProvisionArtifactFile(ctx context.Context, db *sql.DB, artifactDir string, recordID int64, rec DocMetadataInputRecord) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_refresh_artifact_file", started, stepErr, nil) }()
 	rows, err := loadPersistedProvisionArtifactRows(ctx, db, recordID)
 	if err != nil {
 		return err

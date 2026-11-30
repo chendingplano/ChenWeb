@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/lib/pq"
@@ -402,7 +403,11 @@ func (s *ConnectionSQLStore) ReplaceRecordConnectionsByMethod(ctx context.Contex
 // artifact line_overlap edges from explicitly supplied refs. Used where the caller
 // must filter which artifacts participate (e.g. only Level-0 summaries) and so
 // cannot use the whole-type registry loader.
-func WriteLineOverlapConnectionsForRefs(ctx context.Context, recordID int64, targetType, relationName string, chunks []Block, refs []ArtifactRef) error {
+func WriteLineOverlapConnectionsForRefs(ctx context.Context, recordID int64, targetType, relationName string, chunks []Block, refs []ArtifactRef) (stepErr error) {
+	started := time.Now()
+	defer func() {
+		recordProcessorStep(ctx, "8_line_overlap_connections", started, stepErr, map[string]int{"num_chunks": len(chunks)})
+	}()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("(CWB_CONN_024) project db handle is nil")
@@ -417,7 +422,11 @@ func WriteLineOverlapConnectionsForRefs(ctx context.Context, recordID int64, tar
 // in kb.search_artifacts (populated by the Reindex*SearchForRecord hook the caller
 // runs just before this). Sourcing refs from the registry guarantees target_id
 // matches the rest of the system and keeps every processor's wiring uniform.
-func WriteLineOverlapConnectionsFromRegistry(ctx context.Context, recordID int64, targetType, relationName string, chunks []Block) error {
+func WriteLineOverlapConnectionsFromRegistry(ctx context.Context, recordID int64, targetType, relationName string, chunks []Block) (stepErr error) {
+	started := time.Now()
+	defer func() {
+		recordProcessorStep(ctx, "8_line_overlap_connections", started, stepErr, map[string]int{"num_chunks": len(chunks)})
+	}()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("(CWB_CONN_022) project db handle is nil")
@@ -437,7 +446,11 @@ func WriteLineOverlapConnectionsFromRegistry(ctx context.Context, recordID int64
 // coalesced into "a:b"/"n" runs so the generated line_range can drive the on-demand
 // kb.connected_artifacts() overlap query. Callers pass the canonical fixed-size blocks
 // (the .chunks artifact file), not semantic chunks.
-func replaceChunkRangesForRecord(ctx context.Context, db *sql.DB, recordID int64, chunks []Block) error {
+func replaceChunkRangesForRecord(ctx context.Context, db *sql.DB, recordID int64, chunks []Block) (stepErr error) {
+	started := time.Now()
+	defer func() {
+		recordProcessorStep(ctx, "8_replace_chunk_ranges", started, stepErr, map[string]int{"num_chunks": len(chunks)})
+	}()
 	if db == nil {
 		return fmt.Errorf("(CWB_CONN_025) project db handle is nil")
 	}

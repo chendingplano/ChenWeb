@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
@@ -54,7 +55,9 @@ func IndexInventoryItemsForRecord(
 		}
 		return
 	}
+	loadStart := time.Now()
 	items, err := loadIndexedInventoryItemsForRecord(ctx, db, recordID)
+	recordProcessorStep(ctx, "8_load_artifacts", loadStart, err, map[string]int{"num_artifacts": len(items)})
 	if err != nil {
 		if logger != nil {
 			logger.Warn("inventory items indexing: load items failed", "record_id", recordID, "error", err.Error())

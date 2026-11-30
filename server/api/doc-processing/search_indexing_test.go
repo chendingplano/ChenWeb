@@ -684,3 +684,20 @@ func TestSearchIndexFailureIsRecorded(t *testing.T) {
 		t.Fatalf("status=%s", rec.StatusRaw)
 	}
 }
+
+func TestReindexBuildFailureRecordsStep(t *testing.T) {
+	old := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = nil
+	defer func() { ApiTypes.ProjectDBHandle = old }()
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	svc := &ControlService{InputStore: store}
+	err := ReindexMetricSearchForRecord(svc.withProcessorSteps(context.Background(), 42, "extract_metrics"), 42, &fakeLogger{})
+	if err == nil {
+		t.Fatal("expected failure")
+	}
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["8_reindex_search"].(map[string]any)
+	if !ok || step["step_status"] != "failed" {
+		t.Fatalf("status=%s", rec.StatusRaw)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
@@ -67,7 +68,9 @@ func IndexMetricsForRecord(
 		}
 		return
 	}
+	loadStart := time.Now()
 	metrics, err := loadIndexedMetricsForRecord(ctx, db, recordID)
+	recordProcessorStep(ctx, "8_load_artifacts", loadStart, err, map[string]int{"num_artifacts": len(metrics)})
 	if err != nil {
 		if logger != nil {
 			logger.Warn("metrics indexing: load metrics failed", "record_id", recordID, "error", err.Error())

@@ -35,7 +35,9 @@ const (
 func ReindexSummarySearchForRecord(
 	ctx context.Context,
 	recordID int64,
-	logger ApiTypes.JimoLogger) error {
+	logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -60,7 +62,9 @@ func ReindexSummarySearchForRecord(
 		"embed_summary", "MID-20260708-16", logger)
 }
 
-func ReindexTopicSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexTopicSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -85,7 +89,9 @@ func ReindexTopicSearchForRecord(ctx context.Context, recordID int64, logger Api
 		"embed_topic", "MID-20260708-17", logger)
 }
 
-func ReindexSceneBlockSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexSceneBlockSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -98,7 +104,9 @@ func ReindexSceneBlockSearchForRecord(ctx context.Context, recordID int64, logge
 		"embed_scene_block", "MID-20260708-18", logger)
 }
 
-func ReindexMetricSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexMetricSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -111,7 +119,9 @@ func ReindexMetricSearchForRecord(ctx context.Context, recordID int64, logger Ap
 		"embed_metric", "MID-20260708-19", logger)
 }
 
-func ReindexProvisionSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexProvisionSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -124,7 +134,9 @@ func ReindexProvisionSearchForRecord(ctx context.Context, recordID int64, logger
 		"embed_provision", "MID-20260708-20", logger)
 }
 
-func ReindexSemanticProjectionSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexSemanticProjectionSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -137,7 +149,9 @@ func ReindexSemanticProjectionSearchForRecord(ctx context.Context, recordID int6
 		"embed_semantic_projection", "MID-20260708-21", logger)
 }
 
-func ReindexKnowledgeSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexKnowledgeSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -150,7 +164,9 @@ func ReindexKnowledgeSearchForRecord(ctx context.Context, recordID int64, logger
 		"embed_knowledge", "MID-20260708-22", logger)
 }
 
-func ReindexEntitySearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexEntitySearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -163,7 +179,9 @@ func ReindexEntitySearchForRecord(ctx context.Context, recordID int64, logger Ap
 		"embed_entity", "MID-20260708-23", logger)
 }
 
-func ReindexRelationSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexRelationSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")
@@ -176,7 +194,9 @@ func ReindexRelationSearchForRecord(ctx context.Context, recordID int64, logger 
 		"embed_relation", "MID-20260708-24", logger)
 }
 
-func ReindexProductSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexProductSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")

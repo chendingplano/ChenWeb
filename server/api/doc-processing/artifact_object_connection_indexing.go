@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
@@ -17,8 +18,14 @@ type artifactObjectConnectionConfig struct {
 	LogPrefix        string
 }
 
-func indexArtifactObjectConnections(ctx context.Context, db *sql.DB, recordID int64, cfg artifactObjectConnectionConfig, logger ApiTypes.JimoLogger) int64 {
+func indexArtifactObjectConnections(ctx context.Context, db *sql.DB, recordID int64, cfg artifactObjectConnectionConfig, logger ApiTypes.JimoLogger) (count int64) {
+	started := time.Now()
+	var stepErr error
+	defer func() {
+		recordProcessorStep(ctx, "8_object_connections", started, stepErr, map[string]int{"num_connections": int(count)})
+	}()
 	if db == nil {
+		stepErr = fmt.Errorf("missing project database (MID-20261130-28)")
 		return 0
 	}
 	artifactType := strings.TrimSpace(cfg.ArtifactType)
@@ -26,6 +33,7 @@ func indexArtifactObjectConnections(ctx context.Context, db *sql.DB, recordID in
 	artifactTable := strings.TrimSpace(cfg.ArtifactTable)
 	artifactIDColumn := strings.TrimSpace(cfg.ArtifactIDColumn)
 	if artifactType == "" || sourceType == "" || artifactTable == "" || artifactIDColumn == "" {
+		stepErr = fmt.Errorf("incomplete object connection configuration (MID-20261130-36)")
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": object connections skipped: incomplete config", "record_id", recordID)
 		}
@@ -34,6 +42,7 @@ func indexArtifactObjectConnections(ctx context.Context, db *sql.DB, recordID in
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": begin object connections tx failed", "record_id", recordID, "error", err.Error())
 		}
@@ -50,6 +59,7 @@ WHERE source_record_id = $1
   AND relation_name = $3`,
 		recordID, RelationMethodObjectID, RelationBelongTo, sourceType,
 	); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": delete object connections failed", "record_id", recordID, "error", err.Error())
 		}
@@ -97,19 +107,22 @@ DO UPDATE SET
 		recordID, RelationBelongTo, RelationMethodObjectID, artifactType, sourceType,
 	)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": insert object connections failed", "record_id", recordID, "error", err.Error())
 		}
 		return 0
 	}
 	if err := tx.Commit(); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": commit object connections failed", "record_id", recordID, "error", err.Error())
 		}
 		return 0
 	}
-	count, err := res.RowsAffected()
+	count, err = res.RowsAffected()
 	if err != nil {
+		stepErr = err
 		return 0
 	}
 	return count

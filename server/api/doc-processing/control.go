@@ -961,23 +961,35 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 				if s.Logger != nil {
 					s.Logger.Info("facet_tier1 skipped by processor gate", "record_id", evt.RecordID)
 				}
-			} else if tier1, err := ComputeTier1Facets(ctx, s.InputStore, evt.RecordID); err != nil {
-				if s.Logger != nil {
-					s.Logger.Warn("tier-1 facet computation failed, continuing without it", "record_id", evt.RecordID, "error", err)
-				}
 			} else {
-				// InsertFacetObservation requires a non-empty DecisionAttemptID/
-				// InvocationID (validated before the SQL, doc_facet_store.go) --
-				// reuse the same per-attempt key the resolver call below uses,
-				// tier1-prefixed so it reads distinctly in kb.doc_facet_values
-				// even though path already disambiguates it from tier 3.
-				attemptKey := resolverAttemptKey(evt)
-				for _, obs := range tier1 {
-					obs.DecisionAttemptID = "tier1-" + attemptKey
-					obs.InvocationID = fmt.Sprintf("tier1-%d-%s", evt.RecordID, attemptKey)
-					if _, err := s.Facets.InsertFacetObservation(ctx, obs); err != nil && s.Logger != nil {
-						s.Logger.Warn("tier-1 facet persist failed", "record_id", evt.RecordID, "path", obs.Path, "error", err)
+				inlineCtx, finishFacet := beginInlineProcessor(s.withProcessorSteps(ctx, evt.RecordID, "facet_tier1"), "facet_tier1")
+				computeStart := time.Now()
+				tier1, computeErr := ComputeTier1Facets(inlineCtx, s.InputStore, evt.RecordID)
+				recordProcessorStep(inlineCtx, "1_compute_facets", computeStart, computeErr, map[string]int{"num_observations": len(tier1)})
+				if computeErr != nil {
+					if s.Logger != nil {
+						s.Logger.Warn("tier-1 facet computation failed, continuing without it", "record_id", evt.RecordID, "error", computeErr)
 					}
+					finishFacet(computeErr)
+				} else {
+					attemptKey := resolverAttemptKey(evt)
+					saveStart := time.Now()
+					var saveErr error
+					saved := 0
+					for _, obs := range tier1 {
+						obs.DecisionAttemptID = "tier1-" + attemptKey
+						obs.InvocationID = fmt.Sprintf("tier1-%d-%s", evt.RecordID, attemptKey)
+						if _, err := s.Facets.InsertFacetObservation(inlineCtx, obs); err != nil {
+							saveErr = errors.Join(saveErr, err)
+							if s.Logger != nil {
+								s.Logger.Warn("tier-1 facet persist failed", "record_id", evt.RecordID, "path", obs.Path, "error", err)
+							}
+						} else {
+							saved++
+						}
+					}
+					recordProcessorStep(inlineCtx, "2_save_facets", saveStart, saveErr, map[string]int{"num_observations": len(tier1), "num_saved": saved})
+					finishFacet(saveErr)
 				}
 			}
 		}
@@ -985,7 +997,8 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 			// P5 two-pass resolver: enrich tier-3 facts before binding/gate
 			// eval. ResolveExtractionFacts also merges tiers 1-2 internally
 			// (enrichWithPersistedFacets) before ever considering tier 3.
-			enrichedFacts, _, resolverErr := s.Resolver.ResolveExtractionFacts(ctx, planFacts, evt.RecordID, resolverAttemptKey(evt), boundedDocumentSample(evt, planFacts))
+			resolverCtx := s.withProcessorSteps(ctx, evt.RecordID, "classify_document")
+			enrichedFacts, _, resolverErr := s.Resolver.ResolveExtractionFacts(resolverCtx, planFacts, evt.RecordID, resolverAttemptKey(evt), boundedDocumentSample(evt, planFacts))
 			if resolverErr != nil && s.Logger != nil {
 				s.Logger.Warn("applicability resolver failed, continuing with base facts", "record_id", evt.RecordID, "error", resolverErr)
 			}
@@ -1473,7 +1486,7 @@ func (s *ControlService) runPostProcessIndexing(ctx context.Context, processors 
 					return DocMetadataUpdate{StatusRaw: string(b)}, err
 				})
 				if err != nil && s.Logger != nil {
-					s.Logger.Error("failed persisting post-processing completion (ChenWeb#82) (MID-20261130-76)", "record_id", recordID, "processor", name, "error", err)
+					s.Logger.Error("failed persisting post-processing completion (ChenWeb#82) (MID-20261130-89)", "record_id", recordID, "processor", name, "error", err)
 				}
 			}
 			indexSpan.SetAttributes(attribute.String("index.status", "success"))
@@ -1544,7 +1557,7 @@ func (s *ControlService) runSingleProcessorCollect(ctx context.Context, payload 
 			for _, entry := range decodeDocMetaStatus(rec.StatusRaw) {
 				for _, alias := range aliases {
 					if canonicalOperationName(asString(entry["operation"])) == canonicalOperationName(alias) && statusValue(entry) == "failed" {
-						err = fmt.Errorf("processor %s reported failure: %s (MID-20261130-47)", processorName, asString(entry["error"]))
+						err = fmt.Errorf("processor %s reported failure: %s (MID-20261130-60)", processorName, asString(entry["error"]))
 					}
 				}
 			}

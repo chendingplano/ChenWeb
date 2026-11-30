@@ -333,3 +333,15 @@ func TestProcessorReportedFailureIsNotReplacedWithSuccess(t *testing.T) {
 		t.Fatalf("result=%+v status=%s", result, rec.StatusRaw)
 	}
 }
+
+func TestInlineProcessorRecordsFailureAndClearsPriorRun(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"classify_document","proc_status":"success","1_old":{"step_status":"success"}}]`}}}
+	service := &ControlService{InputStore: store}
+	ctx, finish := beginInlineProcessor(service.withProcessorSteps(context.Background(), 42, "parent"), "classify_document")
+	recordProcessorStep(ctx, "1_classify", time.Now(), context.DeadlineExceeded, map[string]int{"num_requests": 1})
+	finish(context.DeadlineExceeded)
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	if strings.Contains(rec.StatusRaw, `"1_old"`) || !strings.Contains(rec.StatusRaw, `"proc_status":"failed"`) || !strings.Contains(rec.StatusRaw, `"1_classify"`) {
+		t.Fatalf("status=%s", rec.StatusRaw)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/ontology/semrules"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
@@ -191,7 +192,15 @@ func (r *ApplicabilityResolver) Resolve(ctx context.Context, req ResolverRequest
 		DocumentSample:      req.DocumentSample,
 		VocabularyReleaseID: req.VocabularyReleaseID,
 	}
-	classifyResult, err := r.Classifier.Classify(ctx, classifyReq)
+	classifierCtx, finishClassifier := beginInlineProcessor(ctx, "classify_document")
+	classifyStart := time.Now()
+	classifyResult, err := r.Classifier.Classify(classifierCtx, classifyReq)
+	statusErr := err
+	if statusErr == nil && classifyResult.Failed {
+		statusErr = context.Canceled
+	}
+	recordProcessorStep(classifierCtx, "1_classify", classifyStart, statusErr, map[string]int{"num_paths": len(missing), "num_observations": len(classifyResult.Observations)})
+	finishClassifier(statusErr)
 	if err != nil || classifyResult.Failed {
 		// Classifier failure: preserve indeterminate, continue with base facts
 		// (spec section 11: "Tier-3 classifier failure: preserve indeterminate;

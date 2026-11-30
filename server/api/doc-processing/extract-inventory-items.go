@@ -1215,7 +1215,9 @@ func writeInventoryItemsArtifactFile(artifactDir string, recordID int64, rec Doc
 	return writeEntityRelationArtifactFile(artifactDir, recordID, rec, rows, ".inventory_items", "MID_26053140")
 }
 
-func refreshInventoryItemsArtifactFile(ctx context.Context, db *sql.DB, artifactDir string, recordID int64, rec DocMetadataInputRecord) error {
+func refreshInventoryItemsArtifactFile(ctx context.Context, db *sql.DB, artifactDir string, recordID int64, rec DocMetadataInputRecord) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_refresh_artifact_file", started, stepErr, nil) }()
 	rows, err := loadPersistedInventoryItemArtifactRows(ctx, db, recordID)
 	if err != nil {
 		return err
@@ -1866,7 +1868,9 @@ ON CONFLICT (input_record_id, inventory_item_id) DO NOTHING`
 	return inserted, nil
 }
 
-func ReindexInventoryItemSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) error {
+func ReindexInventoryItemSearchForRecord(ctx context.Context, recordID int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_reindex_search", started, stepErr, nil) }()
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
 		return fmt.Errorf("project db handle is nil")

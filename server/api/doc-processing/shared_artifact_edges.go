@@ -3,6 +3,8 @@ package docprocessing
 import (
 	"context"
 	"database/sql"
+	"fmt"
+	"time"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/lib/pq"
@@ -79,12 +81,19 @@ ORDER BY s.artifact_id, t.artifact_type, t.artifact_id`
 // this family's edges by target_type before inserting, so parallel Phase-C family runs do not
 // clobber each other. Returns the number of edges written. Best-effort: failures are logged,
 // not fatal.
-func writeSharedArtifactEdges(ctx context.Context, db *sql.DB, recordID int64, selfType string, anchorTypes []string, extraSource string, logger ApiTypes.JimoLogger) int {
+func writeSharedArtifactEdges(ctx context.Context, db *sql.DB, recordID int64, selfType string, anchorTypes []string, extraSource string, logger ApiTypes.JimoLogger) (count int) {
+	started := time.Now()
+	var stepErr error
+	defer func() {
+		recordProcessorStep(ctx, "8_shared_artifact_edges", started, stepErr, map[string]int{"num_connections": count})
+	}()
 	if db == nil {
+		stepErr = fmt.Errorf("missing project database (MID-20261130-91)")
 		return 0
 	}
 	overlaps, err := loadSharedArtifactOverlaps(ctx, db, recordID, selfType, anchorTypes)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(selfType+" indexing: load shared-artifact overlaps failed",
 				"record_id", recordID, "error", err.Error())
@@ -94,6 +103,7 @@ func writeSharedArtifactEdges(ctx context.Context, db *sql.DB, recordID int64, s
 	conns := buildSharedArtifactEdges(recordID, selfType, extraSource, overlaps)
 	store := &ConnectionSQLStore{DB: db}
 	if err := store.ReplaceSharedArtifactEdges(ctx, recordID, selfType, conns); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(selfType+" indexing: replace shared-artifact edges failed",
 				"record_id", recordID, "error", err.Error())

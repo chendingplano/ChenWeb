@@ -1466,7 +1466,9 @@ func loadPersistedSemanticProjectionArtifactRows(ctx context.Context, db *sql.DB
 	return out, rows.Err()
 }
 
-func refreshSemanticProjectionArtifactFile(ctx context.Context, db *sql.DB, artifactDir string, recordID int64, rec DocMetadataInputRecord) error {
+func refreshSemanticProjectionArtifactFile(ctx context.Context, db *sql.DB, artifactDir string, recordID int64, rec DocMetadataInputRecord) (stepErr error) {
+	started := time.Now()
+	defer func() { recordProcessorStep(ctx, "8_refresh_artifact_file", started, stepErr, nil) }()
 	rows, err := loadPersistedSemanticProjectionArtifactRows(ctx, db, recordID)
 	if err != nil {
 		return err

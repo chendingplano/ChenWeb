@@ -299,13 +299,25 @@ func (p *ExtractDocMetadataProcessor) HandleEvent(ctx context.Context, payload [
 			if attemptKey == "" {
 				attemptKey = fmt.Sprintf("record-%d", rec.ID)
 			}
-			for _, obs := range tier2FacetsFromSource(rec.ID, upd.DocNo, upd.PublishDate) {
+			facetCtx, finishFacet := beginInlineProcessor(ctx, "facet_tier2")
+			computeStart := time.Now()
+			facets := tier2FacetsFromSource(rec.ID, upd.DocNo, upd.PublishDate)
+			recordProcessorStep(facetCtx, "1_compute_facets", computeStart, nil, map[string]int{"num_observations": len(facets)})
+			saveStart := time.Now()
+			var saveErr error
+			saved := 0
+			for _, obs := range facets {
 				obs.DecisionAttemptID = "tier2-" + attemptKey
 				obs.InvocationID = fmt.Sprintf("tier2-%d-%s", rec.ID, attemptKey)
-				if _, err := p.Facets.InsertFacetObservation(ctx, obs); err != nil {
+				if _, err := p.Facets.InsertFacetObservation(facetCtx, obs); err != nil {
+					saveErr = errors.Join(saveErr, err)
 					p.Logger.Warn("tier-2 facet persist failed", "record_id", rec.ID, "path", obs.Path, "error", err)
+				} else {
+					saved++
 				}
 			}
+			recordProcessorStep(facetCtx, "2_save_facets", saveStart, saveErr, map[string]int{"num_observations": len(facets), "num_saved": saved})
+			finishFacet(saveErr)
 		}
 	}
 
