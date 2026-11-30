@@ -38,5 +38,5 @@
 - [x] 4.1 `go test` for the package and `go vet`; `bun run check`, unit tests, svelte compiler warning sweep
 - [ ] 4.2 Exercise the Explorer in a browser: browse, preview each kind, edit and sync, conflict, versions, rename, delete, restore, upload, share, attach. Done so far without a browser: the SQL store against the real database (`CLOUDFILES_TEST_PG=1`), real LibreOffice and Typst conversions, and an HTTP contract test with the browser's request shapes. Open: a person signed in on the dev site (sign-in cannot be automated here)
 - [x] 4.3 Update the devdoc (storage folder, compile limit, assistant paths in step 1, what was built); the Chat devdoc covers providers only and needs no change
-- [ ] 4.4 Register the file service as a reusable module with `create-reusable-module`; run the catalogue check. After the merge into ChenWeb: the catalogue checks that the files exist at their ChenWeb paths
-- [ ] 4.5 Add the release item. At the merge, on the build machine, so a build before the merge does not list it
+- [x] 4.4 Register the file service as a reusable module with `create-reusable-module`; run the catalogue check (Cloud File Service `20261130-01`, new capability `file-storage`)
+- [x] 4.5 Add the release item (pending item 145, added at the merge on the build machine)
