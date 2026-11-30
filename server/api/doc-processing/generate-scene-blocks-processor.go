@@ -335,6 +335,8 @@ func (p *SceneBlocksProcessor) HandleEvent(ctx context.Context, payload []byte) 
 	}
 
 	eventID := eventIDFromContext(ctx)
+	saveStart := time.Now()
+	savedScenes := 0
 	for idx := range result.SceneBlocks {
 		block := result.SceneBlocks[idx]
 		objectID := fmt.Sprintf("%d_sbk_%d", evt.RecordID, idx+1)
@@ -352,6 +354,7 @@ func (p *SceneBlocksProcessor) HandleEvent(ctx context.Context, payload []byte) 
 			ExtInfo:       buildSceneBlockExtInfo(block),
 		}
 		if err := p.Store.UpsertSceneObject(ctx, req); err != nil {
+			recordProcessorStep(ctx, "5_save_artifacts", saveStart, err, map[string]int{"num_saved": savedScenes})
 			procErr := fmt.Errorf("(MID_26051810) upsert scene object %s: %w", objectID, err)
 			p.persistSceneBlocksStatus(ctx, rec, start, procErr)
 			p.Logger.Error("failed updating db",
@@ -362,7 +365,9 @@ func (p *SceneBlocksProcessor) HandleEvent(ctx context.Context, payload []byte) 
 			return nil
 		}
 		block["object_id"] = objectID
+		savedScenes++
 	}
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, nil, map[string]int{"num_saved": savedScenes})
 
 	if err := p.writeSceneBlocksArtifact(evt.RecordID, rec, result.SceneBlocks); err != nil {
 		p.Logger.Error("write scene blocks artifact error", "error", err, "record_id", evt.RecordID)
@@ -454,6 +459,8 @@ func (p *SceneBlocksProcessor) extractSceneBlocksFromChunksWithLLM(
 			"total chunks", len(chunks),
 		)
 		payload, modelName, err := p.extractScenePayloadWithFallback(jobCtx, buildSceneCandidateUserPrompt(chunk), p.MentionPromptText, p.MentionPromptRef, p.MentionModelName, p.MentionModelCfg)
+		rawCandidates, _ := payload["candidates"].([]any)
+		observeProcessorStep(jobCtx, "2_extract_candidates", callStart, err, map[string]int{"num_chunks": 1, "num_candidates": len(rawCandidates)})
 		isFallback := strings.TrimSpace(modelName) != strings.TrimSpace(p.MentionModelName) && strings.TrimSpace(modelName) != ""
 		p.logLLMCall(ctx, fmt.Sprintf("%s_p1_c%d", eventID, idx), "extract_scene_block_candidates", 1, []string{strings.TrimSpace(modelName)}, strings.TrimSpace(p.MentionPromptRef), payload, err, callStart, p.Now(), record_id, idx, len(chunks), 0)
 		p1Percent := (idx + 1) * 100 / len(chunks) / 2
@@ -496,7 +503,9 @@ func (p *SceneBlocksProcessor) extractSceneBlocksFromChunksWithLLM(
 		mentions = append(mentions, r.mentions...)
 	}
 
+	mergeStart := time.Now()
 	candidates := mergeSceneCandidateMentions(mentions)
+	recordProcessorStep(ctx, "2_deduplicate_candidates", mergeStart, nil, map[string]int{"num_mentions": len(mentions), "num_candidates": len(candidates)})
 	p.Logger.Info("Merged scene candidates",
 		"record_id", record_id,
 		"mentions_count", len(mentions),
@@ -513,6 +522,7 @@ func (p *SceneBlocksProcessor) extractSceneBlocksFromChunksWithLLM(
 		isFallback bool
 	}
 
+	enrichStart := time.Now()
 	pass2Results, pass2Err := runConcurrent(ctx, p.GenerateSceneBlocksMaxTasks, len(chunkGroups), func(jobCtx context.Context, groupIdx int) (pass2GroupResult, error) {
 		if isCtxStopped(jobCtx) {
 			return pass2GroupResult{}, ErrPipelineStopped
@@ -554,6 +564,7 @@ func (p *SceneBlocksProcessor) extractSceneBlocksFromChunksWithLLM(
 			isFallback: isFallback,
 		}, nil
 	})
+	recordProcessorStep(ctx, "3_enrich_candidates", enrichStart, pass2Err, map[string]int{"num_candidates": len(candidates), "num_groups": len(chunkGroups)})
 	if pass2Err != nil {
 		if isCtxStopped(ctx) {
 			return sceneExtractionResult{}, ErrPipelineStopped
@@ -574,7 +585,9 @@ func (p *SceneBlocksProcessor) extractSceneBlocksFromChunksWithLLM(
 	}
 
 	preDedupeCount := len(sceneBlocks)
+	dedupStart := time.Now()
 	sceneBlocks = dedupeFinalSceneBlocks(sceneBlocks)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": preDedupeCount, "num_remaining": len(sceneBlocks)})
 	p.Logger.Info("Deduped final scene blocks",
 		"rows_before_dedup", preDedupeCount,
 		"rows_after_dedup", len(sceneBlocks),
@@ -1664,6 +1677,8 @@ func (p *SceneBlocksProcessor) ProcessChunk(ctx context.Context, chunkIdx int) e
 	callStart := p.Now()
 	p.Logger.Info("extract scene start (batch)", "record_id", p.batchRecordID, "model", p.MentionModelName, "prompt", p.MentionPromptRef, "chunk_idx", chunkIdx)
 	payload, modelName, err := p.extractScenePayloadWithFallback(ctx, inputText, taskText, p.MentionPromptRef, p.MentionModelName, p.MentionModelCfg)
+	rawCandidates, _ := payload["candidates"].([]any)
+	observeProcessorStep(ctx, "2_extract_candidates", callStart, err, map[string]int{"num_chunks": 1, "num_candidates": len(rawCandidates)})
 	sceneExtrCacheHit, sceneExtrCacheMiss := cacheTokenCounts(p.Extractor)
 	p.Logger.Info("extract scene end (batch)", "record_id", p.batchRecordID, "chunk_idx", chunkIdx, "ms_used", p.Now().Sub(callStart).Milliseconds(), "cache_hits", sceneExtrCacheHit, "cache_misses", sceneExtrCacheMiss)
 	p.logLLMCall(ctx, fmt.Sprintf("%d_btp1_c%d", p.batchRecordID, chunkIdx), "extract_scene_block_candidates", 1,
@@ -1687,7 +1702,9 @@ func (p *SceneBlocksProcessor) FinalizeChunkBatch(ctx context.Context) error {
 	rec := p.batchRec
 	chunks := p.batchChunks
 
+	mergeStart := time.Now()
 	candidates := mergeSceneCandidateMentions(p.batchMentions)
+	recordProcessorStep(ctx, "2_deduplicate_candidates", mergeStart, nil, map[string]int{"num_mentions": len(p.batchMentions), "num_candidates": len(candidates)})
 	chunkGroups := groupSceneCandidatesByChunk(candidates)
 	usedRelationModel := strings.TrimSpace(p.RelationModelName)
 
@@ -1695,6 +1712,7 @@ func (p *SceneBlocksProcessor) FinalizeChunkBatch(ctx context.Context) error {
 		blocks    []map[string]any
 		modelName string
 	}
+	enrichStart := time.Now()
 	pass2Results, pass2Err := runConcurrent(ctx, p.GenerateSceneBlocksMaxTasks, len(chunkGroups), func(jobCtx context.Context, groupIdx int) (pass2GroupResult, error) {
 		if isCtxStopped(jobCtx) {
 			return pass2GroupResult{}, ErrPipelineStopped
@@ -1714,6 +1732,7 @@ func (p *SceneBlocksProcessor) FinalizeChunkBatch(ctx context.Context) error {
 		raw, _ := payload["scene_blocks"].([]any)
 		return pass2GroupResult{blocks: normalizeSceneBlockListForGroup(raw, group.Candidates), modelName: modelName}, nil
 	})
+	recordProcessorStep(ctx, "3_enrich_candidates", enrichStart, pass2Err, map[string]int{"num_candidates": len(candidates), "num_groups": len(chunkGroups)})
 	if pass2Err != nil {
 		if isCtxStopped(ctx) {
 			return ErrPipelineStopped
@@ -1728,9 +1747,14 @@ func (p *SceneBlocksProcessor) FinalizeChunkBatch(ctx context.Context) error {
 		}
 		sceneBlocks = append(sceneBlocks, r.blocks...)
 	}
+	dedupStart := time.Now()
+	numBeforeDedup := len(sceneBlocks)
 	sceneBlocks = dedupeFinalSceneBlocks(sceneBlocks)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": numBeforeDedup, "num_remaining": len(sceneBlocks)})
 
 	eventID := eventIDFromContext(ctx)
+	saveStart := time.Now()
+	savedScenes := 0
 	for idx := range sceneBlocks {
 		block := sceneBlocks[idx]
 		objectID := fmt.Sprintf("%d_sbk_%d", recordID, idx+1)
@@ -1748,10 +1772,13 @@ func (p *SceneBlocksProcessor) FinalizeChunkBatch(ctx context.Context) error {
 			ExtInfo:       buildSceneBlockExtInfo(block),
 		}
 		if err := p.Store.UpsertSceneObject(ctx, req); err != nil {
+			recordProcessorStep(ctx, "5_save_artifacts", saveStart, err, map[string]int{"num_saved": savedScenes})
 			return fmt.Errorf("(MID_26070209) batch upsert scene object %s: %w", objectID, err)
 		}
 		block["object_id"] = objectID
+		savedScenes++
 	}
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, nil, map[string]int{"num_saved": savedScenes})
 	if err := p.writeSceneBlocksArtifact(recordID, rec, sceneBlocks); err != nil {
 		return fmt.Errorf("(MID_26070210) batch write scene blocks artifact: %w", err)
 	}

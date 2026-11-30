@@ -191,7 +191,15 @@ timeout_sec = 5
 		}
 	}
 
-	embedRegistryRows(context.Background(), rows, &fakeLogger{}, "test_reason", "MID-20260708-05")
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	ctx := service.withProcessorSteps(context.Background(), 42, "extract_metrics")
+	embedRegistryRows(ctx, rows, &fakeLogger{}, "test_reason", "MID-20260708-05")
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["8_embedding"].(map[string]any)
+	if !ok || step["step_status"] != "success" || step["num_requests"] != float64(2) || step["num_rows"] != float64(6) {
+		t.Fatalf("embedding status = %s", rec.StatusRaw)
+	}
 
 	if got := atomic.LoadInt32(&requests); got != 2 {
 		t.Fatalf("requests=%d, want 2", got)
@@ -569,5 +577,71 @@ func TestEmbedRegistryRows_RealFailureOnLiveContextStillWarns(t *testing.T) {
 	embedPreparedRegistryRows(context.Background(), failingEmbedder{}, "m", 60, rows, prepared, logger, "r", "l")
 	if len(logger.warns) != 1 || logger.warns[0].message != "embedding failed; row indexed lexical-only" {
 		t.Fatalf("warns=%v, want one 'embedding failed; row indexed lexical-only'", logger.warns)
+	}
+}
+
+func TestEmbeddingFailureIsRecordedAsStepFailure(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "bad request", http.StatusBadRequest) }))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "models.toml")
+	body := "[embedding-test]\nhost = \"cloud\"\nmodel_name = \"synthetic\"\napi_key = \"test\"\nbase_url = \"" + server.URL + "\"\ntimeout_sec = 5\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMBEDDING_MODEL_NAME", "embedding-test")
+	t.Setenv("MODELS_FILE", path)
+	t.Setenv("EMBEDDING_BATCH_SIZE", "1")
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	ctx := service.withProcessorSteps(context.Background(), 42, "extract_metrics")
+	rows := []kbsearch.RegistryRow{{ArtifactType: "metric", ArtifactID: "m1", EmbeddingText: "test"}}
+	embedRegistryRows(ctx, rows, &fakeLogger{}, "test", "test")
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	entries := decodeDocMetaStatus(rec.StatusRaw)
+	step, ok := entries[0]["8_embedding"].(map[string]any)
+	if !ok || step["step_status"] != "failed" || step["num_requests"] != float64(1) {
+		t.Fatalf("status = %s", rec.StatusRaw)
+	}
+}
+
+func TestAuxiliaryEmbeddingFailureIsRecorded(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { http.Error(w, "bad request", http.StatusBadRequest) }))
+	defer server.Close()
+	path := filepath.Join(t.TempDir(), "models.toml")
+	body := "[embedding-test]\nhost = \"cloud\"\nmodel_name = \"synthetic\"\napi_key = \"test\"\nbase_url = \"" + server.URL + "\"\ntimeout_sec = 5\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EMBEDDING_MODEL_NAME", "embedding-test")
+	t.Setenv("MODELS_FILE", path)
+	t.Setenv("SEARCH_SEMANTIC_ENABLED", "true")
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	ctx, flush := withAuxiliaryEmbeddingStats(service.withProcessorSteps(context.Background(), 42, "extract_metrics"))
+	_, _ = embedQueryText(ctx, "test")
+	_, _ = embedQueryText(ctx, "test again")
+	flush()
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	entries := decodeDocMetaStatus(rec.StatusRaw)
+	step, ok := entries[0]["7_auxiliary_embedding"].(map[string]any)
+	if !ok || step["step_status"] != "failed" || step["num_requests"] != float64(2) || step["num_failed"] != float64(2) {
+		t.Fatalf("status = %s", rec.StatusRaw)
+	}
+}
+
+func TestTopicFileEmbeddingFailureIsRecorded(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"generate_topics","proc_status":"active"}]`}}}
+	controller := &ControlService{InputStore: store}
+	ctx, cancel := context.WithCancel(controller.withProcessorSteps(context.Background(), 42, "generate_topics"))
+	cancel()
+	svc := &FixedSizeChunkingService{ChunkDir: t.TempDir(), Embedder: cancelledEmbedder{}, TopicEmbeddingModelName: "test"}
+	err := svc.embedAndWriteTopics(ctx, 42, "", []TopicItem{{Topic: "sample"}})
+	if err == nil {
+		t.Fatal("expected embedding failure")
+	}
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["7_artifact_file_embedding"].(map[string]any)
+	if !ok || step["step_status"] != "failed" || step["num_requests"] != float64(1) {
+		t.Fatalf("status=%s", rec.StatusRaw)
 	}
 }

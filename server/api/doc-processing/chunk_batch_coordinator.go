@@ -177,11 +177,14 @@ func (s *ControlService) runProcessorsChunkBatched(
 			s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "stopped", "")
 			return
 		}
-		recCtx := withLLMRecordID(withProcessorLLMRunID(ctx, processorName), recordID)
+		recCtx := s.withProcessorSteps(withLLMRecordID(withProcessorLLMRunID(ctx, processorName), recordID), recordID, processorName)
 		if _, ok := bp.(PostProcessIndexer); ok {
 			recCtx = context.WithValue(recCtx, pendingPostProcessKey{}, processorName)
 		}
-		if err := bp.InitChunkBatch(recCtx, recordID, chunks, docCtx); err != nil {
+		initStart := time.Now()
+		initErr := bp.InitChunkBatch(recCtx, recordID, chunks, docCtx)
+		recordProcessorStep(recCtx, "0_initialize", initStart, initErr, map[string]int{"num_chunks": len(chunks)})
+		if err := initErr; err != nil {
 			s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "failed", "")
 			if s.Logger != nil {
 				s.Logger.Error("chunk batch: init failed",
@@ -237,11 +240,16 @@ func (s *ControlService) runProcessorsChunkBatched(
 			s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "stopped", "")
 			return
 		}
-		recCtx := withLLMRecordID(withProcessorLLMRunID(ctx, processorName), recordID)
+		recCtx := s.withProcessorSteps(withLLMRecordID(withProcessorLLMRunID(ctx, processorName), recordID), recordID, processorName)
 		if _, ok := bp.(PostProcessIndexer); ok {
 			recCtx = context.WithValue(recCtx, pendingPostProcessKey{}, processorName)
 		}
-		if err := bp.FinalizeChunkBatch(recCtx); err != nil {
+		recCtx, flushEmbeddings := withAuxiliaryEmbeddingStats(recCtx)
+		finalizeStart := time.Now()
+		finalizeErr := bp.FinalizeChunkBatch(recCtx)
+		flushEmbeddings()
+		recordProcessorStep(recCtx, "5_finalize", finalizeStart, finalizeErr, nil)
+		if err := finalizeErr; err != nil {
 			if errors.Is(err, ErrPipelineStopped) {
 				*requestStopped = true
 				s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "stopped", "")
@@ -308,6 +316,111 @@ func (s *ControlService) scheduleChunkBatch(
 		firstErr error
 	)
 	failures := make(map[string]error)
+	type chunkStep struct {
+		processor ChunkBatchProcessor
+		started   time.Time
+		ended     time.Time
+		count     int
+		failed    int
+	}
+	chunkSteps := make(map[string]*chunkStep)
+	observations := make(map[string]*processorObservation)
+	for _, bp := range batchProcessors {
+		name := bp.Name()
+		if processor, ok := bp.(Processor); ok {
+			name = processorLogName(processor)
+		}
+		observations[name] = &processorObservation{}
+	}
+	defer func() {
+		for name, tracker := range observations {
+			tracker.flush(s.withProcessorSteps(ctx, recordID, name))
+		}
+		for name, step := range chunkSteps {
+			counts := map[string]int{"num_chunks": step.count, "num_failed": step.failed}
+			switch p := step.processor.(type) {
+			case *MetricsProcessor:
+				p.batchMu.Lock()
+				counts["num_failed"] += p.batchFailedChunks
+				if p.simple {
+					counts["num_candidates"] = len(p.batchSimple.rows)
+				} else {
+					counts["num_candidates"] = len(p.batchMentions)
+				}
+				p.batchMu.Unlock()
+			case *ProductsProcessor:
+				p.batchMu.Lock()
+				counts["num_failed"] += p.batchMergedFailures
+				if p.MergedPass {
+					counts["num_candidates"] = len(p.batchMergedRows)
+				} else {
+					counts["num_candidates"] = len(p.batchMentions)
+				}
+				p.batchMu.Unlock()
+			case *SceneBlocksProcessor:
+				p.batchMu.Lock()
+				counts["num_candidates"] = len(p.batchMentions)
+				p.batchMu.Unlock()
+			case *GenerateSummariesProcessor:
+				p.batchMu.Lock()
+				counts["num_summaries"] = len(p.batchLeaves)
+				p.batchMu.Unlock()
+			case *GenerateTopicsProcessor:
+				p.batchMu.Lock()
+				counts["num_topics"] = len(p.batchTopics)
+				p.batchMu.Unlock()
+			case *ReferencesProcessor:
+				p.mu.Lock()
+				counts["num_candidates"] = len(p.mentions)
+				p.mu.Unlock()
+			case *MetricDefinitionsProcessor:
+				p.mu.Lock()
+				counts["num_candidates"] = len(p.mentions)
+				p.mu.Unlock()
+			case *TestMethodsProcessor:
+				p.mu.Lock()
+				counts["num_candidates"] = len(p.batchMentions)
+				p.mu.Unlock()
+			case *EntityProcessor:
+				p.batchMu.Lock()
+				numEntities := 0
+				for _, result := range p.batchResults {
+					if result.Failed {
+						counts["num_failed"]++
+					}
+					numEntities += len(result.Entities)
+				}
+				counts["num_candidates"] = numEntities
+				p.batchMu.Unlock()
+			case *RelationProcessor:
+				p.batchMu.Lock()
+				counts["num_candidates"] = len(p.batchRelations)
+				p.batchMu.Unlock()
+				tracker := observations[name]
+				tracker.mu.Lock()
+				if observation := tracker.steps["2_extract_relations"]; observation != nil {
+					counts["num_failed"] += observation.counts["num_failed"]
+				}
+				tracker.mu.Unlock()
+			case *InventoryItemsProcessor:
+				p.batchMu.Lock()
+				count := 0
+				for _, result := range p.batchResults {
+					if result.failed {
+						counts["num_failed"]++
+					}
+					count += len(result.items)
+				}
+				counts["num_candidates"] = count
+				p.batchMu.Unlock()
+			}
+			var stepErr error
+			if counts["num_failed"] > 0 || ctx.Err() != nil {
+				stepErr = context.Canceled
+			}
+			recordProcessorStepBetween(s.withProcessorSteps(ctx, recordID, name), "1_process_chunks", step.started, step.ended, stepErr, counts)
+		}
+	}()
 	record := func(processor string, err error) {
 		mu.Lock()
 		if firstErr == nil {
@@ -327,11 +440,29 @@ func (s *ControlService) scheduleChunkBatch(
 		if p, ok := bp.(Processor); ok {
 			name = processorLogName(p) // the key InitChunkBatch's llm_run_id was allocated under
 		}
-		recCtx := withLLMRecordID(withProcessorLLMRunID(ctx, name), recordID)
+		recCtx := s.withProcessorSteps(withLLMRecordID(withProcessorLLMRunID(ctx, name), recordID), recordID, name)
+		recCtx = context.WithValue(recCtx, processorObservationKey{}, observations[name])
 		if _, ok := bp.(PostProcessIndexer); ok {
 			recCtx = context.WithValue(recCtx, pendingPostProcessKey{}, name)
 		}
-		if err := bp.ProcessChunk(recCtx, chunkIdx); err != nil {
+		mu.Lock()
+		step := chunkSteps[name]
+		if step == nil {
+			step = &chunkStep{processor: bp, started: time.Now()}
+			chunkSteps[name] = step
+		}
+		mu.Unlock()
+		recCtx, flushEmbeddings := withAuxiliaryEmbeddingStats(recCtx)
+		chunkErr := bp.ProcessChunk(recCtx, chunkIdx)
+		flushEmbeddings()
+		mu.Lock()
+		step.count++
+		step.ended = time.Now()
+		if chunkErr != nil {
+			step.failed++
+		}
+		mu.Unlock()
+		if err := chunkErr; err != nil {
 			if errors.Is(err, ErrPipelineStopped) {
 				record("", ErrPipelineStopped)
 				return

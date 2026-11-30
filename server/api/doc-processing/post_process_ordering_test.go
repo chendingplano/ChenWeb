@@ -2,6 +2,7 @@ package docprocessing
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync"
@@ -120,10 +121,8 @@ func TestRunPostProcessIndexingPersistsFailedStatusOnError(t *testing.T) {
 	}
 }
 
-// TestRunPostProcessIndexingLeavesStatusUntouchedOnSuccess locks in that DR4
-// only adds a write on the error path -- a successful PostProcessIndex must
-// not start writing a status entry it didn't write before this change.
-func TestRunPostProcessIndexingLeavesStatusUntouchedOnSuccess(t *testing.T) {
+// Post-processing records its own outcome even when no earlier entry exists.
+func TestRunPostProcessIndexingRecordsStepOnSuccess(t *testing.T) {
 	store := &fakeDocProcessingCommandStore{
 		records: map[int64]DocMetadataInputRecord{42: {ID: 42}},
 	}
@@ -136,8 +135,8 @@ func TestRunPostProcessIndexingLeavesStatusUntouchedOnSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetInputRecord: %v", err)
 	}
-	if rec.StatusRaw != "" {
-		t.Fatalf("StatusRaw = %q, want unchanged (empty) on success", rec.StatusRaw)
+	if !strings.Contains(rec.StatusRaw, `"9_post_process"`) || !strings.Contains(rec.StatusRaw, `"step_status":"success"`) {
+		t.Fatalf("StatusRaw = %q, want successful post-processing step", rec.StatusRaw)
 	}
 }
 
@@ -201,5 +200,136 @@ func TestPostProcessSuccessDoesNotOverwriteExtractionFailure(t *testing.T) {
 	rec, _ := store.GetInputRecord(context.Background(), 42)
 	if !strings.Contains(rec.StatusRaw, `"proc_status":"failed"`) {
 		t.Fatalf("status = %s", rec.StatusRaw)
+	}
+}
+
+func TestProcessorRecordsExecutionStep(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42}}}
+	s := &ControlService{InputStore: store}
+	p := &lifecycleIndexer{started: make(chan struct{}), release: make(chan struct{})}
+	s.runSingleProcessorCollect(context.Background(), nil, p, 42)
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	var entries []map[string]any
+	if err := json.Unmarshal([]byte(rec.StatusRaw), &entries); err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry["operation"] == "extract_metrics" {
+			step, ok := entry["1_process"].(map[string]any)
+			if !ok || step["step_status"] != "success" || step["start_time"] == "" || step["time_ms"] == nil {
+				t.Fatalf("missing execution step: %v", entry)
+			}
+			return
+		}
+	}
+	t.Fatalf("missing processor: %s", rec.StatusRaw)
+}
+
+func TestStepStatusPreservedWhenProcessorReplacesEntry(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	s := &ControlService{InputStore: store}
+	ctx := s.withProcessorSteps(context.Background(), 42, "extract_metrics")
+	recordProcessorStep(ctx, "2_deduplicate", time.Now(), nil, map[string]int{"num_candidates": 5})
+	err := updateInputStatusAtomic(ctx, store, 42, func(string) (DocMetadataUpdate, error) {
+		return DocMetadataUpdate{StatusRaw: `[{"operation":"extract_metrics","proc_status":"success","saved":4}]`}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	entries := decodeDocMetaStatus(rec.StatusRaw)
+	step, ok := entries[0]["2_deduplicate"].(map[string]any)
+	if !ok || step["num_candidates"] != float64(5) || entries[0]["saved"] != float64(4) {
+		t.Fatalf("status=%s", rec.StatusRaw)
+	}
+}
+
+func TestConcurrentProcessorStepsAreNotLost(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	ctx := service.withProcessorSteps(context.Background(), 42, "extract_metrics")
+	var wg sync.WaitGroup
+	for _, key := range []string{"1_process", "3_enrich", "4_deduplicate", "8_embedding"} {
+		wg.Add(1)
+		go func(k string) {
+			defer wg.Done()
+			recordProcessorStep(ctx, k, time.Now(), nil, map[string]int{"num_requests": 1, "num_rows": 1, "num_failed": 0})
+		}(key)
+	}
+	wg.Wait()
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	entries := decodeDocMetaStatus(rec.StatusRaw)
+	for _, key := range []string{"1_process", "3_enrich", "4_deduplicate", "8_embedding"} {
+		if _, ok := entries[0][key]; !ok {
+			t.Fatalf("missing %s in %s", key, rec.StatusRaw)
+		}
+	}
+}
+
+func TestProductStatusPreservesStepsAndDefersSuccess(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_products","proc_status":"active","4_deduplicate":{"step_status":"success","time_ms":1}}]`}}}
+	p := &ProductsProcessor{InputStore: store, Logger: &fakeLogger{}}
+	ctx := context.WithValue(context.Background(), pendingPostProcessKey{}, "extract_products")
+	p.persistProductsStatus(ctx, DocMetadataInputRecord{ID: 42, StatusRaw: `[]`}, time.Now(), nil)
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	if !strings.Contains(rec.StatusRaw, `"4_deduplicate"`) || !strings.Contains(rec.StatusRaw, `"proc_status":"active"`) {
+		t.Fatalf("status = %s", rec.StatusRaw)
+	}
+}
+
+func TestConcurrentChunkObservationsAggregateIntoOneStep(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_semantic_projections","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	tracker := &processorObservation{}
+	ctx := service.withProcessorSteps(context.Background(), 42, "extract_semantic_projections")
+	ctx = context.WithValue(ctx, processorObservationKey{}, tracker)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			var err error
+			if i == 2 {
+				err = context.DeadlineExceeded
+			}
+			observeProcessorStep(ctx, "3_enrich_projection", time.Now(), err, map[string]int{"num_candidates": 1})
+		}(i)
+	}
+	wg.Wait()
+	tracker.flush(ctx)
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["3_enrich_projection"].(map[string]any)
+	if !ok || step["step_status"] != "failed" || step["num_candidates"] != float64(8) {
+		t.Fatalf("status=%s", rec.StatusRaw)
+	}
+}
+
+func TestRepeatedStepRetainsFailureAndAddsCounts(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	ctx := service.withProcessorSteps(context.Background(), 42, "extract_metrics")
+	recordProcessorStep(ctx, "5_save_artifacts", time.Now(), context.DeadlineExceeded, map[string]int{"num_artifacts": 2})
+	recordProcessorStep(ctx, "5_save_artifacts", time.Now(), nil, map[string]int{"num_artifacts": 3})
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["5_save_artifacts"].(map[string]any)
+	if !ok || step["step_status"] != "failed" || step["num_artifacts"] != float64(5) {
+		t.Fatalf("status=%s", rec.StatusRaw)
+	}
+}
+
+type statusFailingProcessor struct{ service *ControlService }
+
+func (*statusFailingProcessor) Name() string { return "extract_metadata" }
+func (p *statusFailingProcessor) HandleEvent(ctx context.Context, _ []byte) error {
+	p.service.persistProcessorRuntimeStatus(ctx, 42, "extract_metadata", "failed", "")
+	return nil
+}
+func TestProcessorReportedFailureIsNotReplacedWithSuccess(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42}}}
+	s := &ControlService{InputStore: store}
+	result := s.runSingleProcessorCollect(context.Background(), nil, &statusFailingProcessor{service: s}, 42)
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	if !result.failed || !strings.Contains(rec.StatusRaw, `"proc_status":"failed"`) {
+		t.Fatalf("result=%+v status=%s", result, rec.StatusRaw)
 	}
 }

@@ -371,6 +371,11 @@ func (p *SemanticProjectionsProcessor) projectChunk(
 	)
 	callID := fmt.Sprintf("%s_p1_c%d", eventIDFromContext(ctx), chunkIdx)
 	payload, modelName, err := p.extractCandidatePayloadWithFallback(ctx, inputText)
+	candidateCount := 0
+	if strings.TrimSpace(asString(payload["semantic_projection"])) != "" {
+		candidateCount = 1
+	}
+	observeProcessorStep(ctx, "2_extract_projection", callStart, err, map[string]int{"num_chunks": 1, "num_candidates": candidateCount})
 	llmCallCount := 1
 	fallbackCount := 0
 	if strings.TrimSpace(modelName) != strings.TrimSpace(p.CandidateModelName) && strings.TrimSpace(modelName) != "" {
@@ -437,6 +442,7 @@ func (p *SemanticProjectionsProcessor) projectChunk(
 	// cached prefix. The candidate + enrich schema move into the prompt (task section).
 	inputText2 := canonicalChunkInputText(cand.ChunkLines, docCtx)
 	payload2, err := p.extractEnrichPayload(ctx, inputText2, cand)
+	observeProcessorStep(ctx, "3_enrich_projection", callStart2, err, map[string]int{"num_candidates": 1})
 	llmCallCount++
 	completedP2ForLog := completedP2Fn(err == nil)
 	p.logEnrichProjectionsChunk(ctx, recordID, callID2, chunkIdx+1, totalChunks, completedP2ForLog,

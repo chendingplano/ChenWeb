@@ -106,15 +106,20 @@ func (p *ExtractSummariesProcessor) HandleEvent(ctx context.Context, payload []b
 	if err := p.persistStatus(ctx, rec.ID, start, "active", total, 0, nil); err != nil {
 		return err
 	}
+	extractStart := time.Now()
 	response, err := p.Runner.Extract(ctx, request)
+	recordProcessorStep(ctx, "2_extract_summaries", extractStart, err, map[string]int{"num_chunks": len(chunks), "num_summaries": len(response.Summaries)})
 	if err != nil {
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if err := validateSumyResponse(request, response); err != nil {
-		return err
+	validateStart := time.Now()
+	validateErr := validateSumyResponse(request, response)
+	recordProcessorStep(ctx, "3_validate_summaries", validateStart, validateErr, map[string]int{"num_summaries": len(response.Summaries)})
+	if validateErr != nil {
+		return validateErr
 	}
 	inputJSON, _ := json.Marshal(request)
 	inputHash := sha256.Sum256(inputJSON)
@@ -133,8 +138,11 @@ func (p *ExtractSummariesProcessor) HandleEvent(ctx context.Context, payload []b
 		response.Summaries[i].SourceLineNos = lineNosBySeq[response.Summaries[i].SeqNo]
 	}
 	sort.Slice(response.Summaries, func(i, j int) bool { return response.Summaries[i].SeqNo < response.Summaries[j].SeqNo })
-	if err := p.Store.Replace(ctx, rec.ID, p.Config.Algorithm, response.Summaries, verify); err != nil {
-		return err
+	saveStart := time.Now()
+	saveErr := p.Store.Replace(ctx, rec.ID, p.Config.Algorithm, response.Summaries, verify)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(response.Summaries)})
+	if saveErr != nil {
+		return saveErr
 	}
 	completed = len(response.Summaries)
 	return nil

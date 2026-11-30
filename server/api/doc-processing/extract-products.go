@@ -494,10 +494,12 @@ func (p *ProductsProcessor) HandleEvent(ctx context.Context, payload []byte) err
 		outputRows[i]["product_rel_id"] = fmt.Sprintf("%d_prd_%d", evt.RecordID, i+1)
 	}
 
+	saveStepStart := time.Now()
 	inserted, err := p.Store.SaveProducts(ctx, SaveProductsRequest{
 		InputRecordID: evt.RecordID,
 		Products:      outputRows,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, err, nil)
 	if err != nil {
 		p.persistProductsStatus(ctx, rec, start, err)
 		p.Logger.Error("save products error", "error", err, "record_id", evt.RecordID)
@@ -703,7 +705,9 @@ func (p *ProductsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 
 	var candidates []productCandidate
 	if !p.MergedPass {
+		mergeStart := time.Now()
 		candidates = mergeProductMentionCandidates(p.batchMentions)
+		recordProcessorStep(ctx, "2_deduplicate_candidates", mergeStart, nil, map[string]int{"num_mentions": len(p.batchMentions), "num_candidates": len(candidates)})
 		p.Logger.Info("Merged product mention candidates",
 			"mentions_count", mentionsCount,
 			"candidate_count", len(candidates),
@@ -735,10 +739,12 @@ func (p *ProductsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 		for i := range outputRows {
 			outputRows[i]["product_rel_id"] = fmt.Sprintf("%d_prd_%d", p.batchRecordID, i+1)
 		}
+		saveStepStart := time.Now()
 		inserted, err := p.Store.SaveProducts(ctx, SaveProductsRequest{
 			InputRecordID: p.batchRecordID,
 			Products:      outputRows,
 		})
+		recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, err, nil)
 		if err != nil {
 			p.persistProductsStatus(ctx, rec, p.batchStart, err)
 			return fmt.Errorf("%s save products (pass-1-only): %w (MID-20261116-16)", p.Name(), err)
@@ -807,7 +813,9 @@ func (p *ProductsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 	}
 
 	preDedupeCount := len(products)
+	dedupStart := time.Now()
 	products = dedupeFinalProductRows(products)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": preDedupeCount, "num_remaining": len(products)})
 	p.Logger.Info("Deduped final product relation rows",
 		"rows_before_dedup", preDedupeCount,
 		"rows_after_dedup", len(products),
@@ -830,7 +838,9 @@ func (p *ProductsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 		"row_count", len(products),
 	)
 	var resolveErr error
+	resolveStart := time.Now()
 	products, resolveErr = p.resolveProductNamesAndCategories(ctx, products)
+	recordProcessorStep(ctx, "6_resolve_names", resolveStart, resolveErr, map[string]int{"num_products": len(products)})
 	if resolveErr != nil {
 		p.persistProductsStatus(ctx, rec, p.batchStart, resolveErr)
 		return fmt.Errorf("%s resolve product names: %w (MID-20261116-20)", p.Name(), resolveErr)
@@ -851,10 +861,12 @@ func (p *ProductsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 	for i := range outputRows {
 		outputRows[i]["product_rel_id"] = fmt.Sprintf("%d_prd_%d", p.batchRecordID, i+1)
 	}
+	saveStepStart := time.Now()
 	inserted, err := p.Store.SaveProducts(ctx, SaveProductsRequest{
 		InputRecordID: p.batchRecordID,
 		Products:      outputRows,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, err, nil)
 	if err != nil {
 		p.persistProductsStatus(ctx, rec, p.batchStart, err)
 		return fmt.Errorf("%s save products: %w (MID-20261116-21)", p.Name(), err)
@@ -997,7 +1009,9 @@ func (p *ProductsProcessor) extractProductsFromBlocksWithLLM(ctx context.Context
 
 		mentionsCount = len(mentions)
 
+		mergeStart := time.Now()
 		candidates := mergeProductMentionCandidates(mentions)
+		recordProcessorStep(ctx, "2_deduplicate_candidates", mergeStart, nil, map[string]int{"num_mentions": len(mentions), "num_candidates": len(candidates)})
 		p.Logger.Info("Merged product mention candidates",
 			"mentions_count", len(mentions),
 			"candidate_count", len(candidates),
@@ -1041,7 +1055,9 @@ func (p *ProductsProcessor) extractProductsFromBlocksWithLLM(ctx context.Context
 	}
 
 	preDedupeCount := len(products)
+	dedupStart := time.Now()
 	products = dedupeFinalProductRows(products)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": preDedupeCount, "num_remaining": len(products)})
 	p.Logger.Info("Deduped final product relation rows",
 		"rows_before_dedup", preDedupeCount,
 		"rows_after_dedup", len(products),
@@ -1063,7 +1079,9 @@ func (p *ProductsProcessor) extractProductsFromBlocksWithLLM(ctx context.Context
 		"row_count", len(products),
 	)
 	var resolveErr error
+	resolveStart := time.Now()
 	products, resolveErr = p.resolveProductNamesAndCategories(ctx, products)
+	recordProcessorStep(ctx, "6_resolve_names", resolveStart, resolveErr, map[string]int{"num_products": len(products)})
 	if resolveErr != nil {
 		return productExtractionResult{LLMCallCount: llmCallCount, FallbackCount: fallbackCount, MentionsCount: mentionsCount}, resolveErr
 	}
@@ -1089,7 +1107,11 @@ func (p *ProductsProcessor) extractProductMentionsForChunk(
 	block Block,
 	chunk Chunk,
 	docCtx string,
-) ([]productMention, string, bool, error) {
+) (stepMentions []productMention, _ string, _ bool, stepErr error) {
+	stepStart := time.Now()
+	defer func() {
+		observeProcessorStep(ctx, "2_extract_candidates", stepStart, stepErr, map[string]int{"num_chunks": 1, "num_candidates": len(stepMentions)})
+	}()
 	callStart := p.Now()
 	p.Logger.Info("extract product mentions - begin",
 		"idx", idx,
@@ -1139,7 +1161,11 @@ func (p *ProductsProcessor) extractProductsMergedForChunk(
 	block Block,
 	chunk Chunk,
 	docCtx string,
-) ([]map[string]any, string, bool, error) {
+) (stepRows []map[string]any, _ string, _ bool, stepErr error) {
+	stepStart := time.Now()
+	defer func() {
+		observeProcessorStep(ctx, "2_extract_candidates", stepStart, stepErr, map[string]int{"num_chunks": 1, "num_candidates": len(stepRows)})
+	}()
 	callStart := p.Now()
 	p.Logger.Info("extract products (merged pass) - begin",
 		"idx", idx,
@@ -1431,7 +1457,11 @@ func (p *ProductsProcessor) enrichProductCandidatesWithLLM(
 	chunksBySeq map[int]Chunk,
 	docCtx string,
 	maxTasks int,
-) ([]productPass2Result, error) {
+) (_ []productPass2Result, stepErr error) {
+	stepStart := time.Now()
+	defer func() {
+		recordProcessorStep(ctx, "3_enrich_candidates", stepStart, stepErr, map[string]int{"num_candidates": len(candidates)})
+	}()
 	var mu sync.Mutex
 	productsSoFar := 0
 
@@ -2420,10 +2450,19 @@ const defaultTranslateBatchSize = 10
 // or a row within a batch whose idx is missing/invalid, is logged and left
 // untranslated (same graceful-degrade contract as before, now scoped to a
 // batch instead of a single row).
-func (p *ProductsProcessor) translateProductRows(ctx context.Context, products []map[string]any, eventID string, llmCallCount *int, fallbackCount *int) ([]map[string]any, error) {
+func (p *ProductsProcessor) translateProductRows(ctx context.Context, products []map[string]any, eventID string, llmCallCount *int, fallbackCount *int) (_ []map[string]any, stepErr error) {
 	if len(products) == 0 {
 		return products, nil
 	}
+	started := time.Now()
+	failedBatches := 0
+	defer func() {
+		statusErr := stepErr
+		if failedBatches > 0 && statusErr == nil {
+			statusErr = context.Canceled
+		}
+		recordProcessorStep(ctx, "5_translate", started, statusErr, map[string]int{"num_products": len(products), "num_failed_batches": failedBatches})
+	}()
 	batchSize := p.TranslateBatchSize
 	if batchSize <= 0 {
 		batchSize = defaultTranslateBatchSize
@@ -2437,6 +2476,7 @@ func (p *ProductsProcessor) translateProductRows(ctx context.Context, products [
 	type translateBatchOutcome struct {
 		calls     int
 		fallbacks int
+		failed    bool
 	}
 	outcomes, err := runConcurrent(ctx, maxTasks, numBatches, func(concCtx context.Context, b int) (translateBatchOutcome, error) {
 		start := b * batchSize
@@ -2481,6 +2521,7 @@ func (p *ProductsProcessor) translateProductRows(ctx context.Context, products [
 			outcome.fallbacks = 1
 		}
 		if err != nil {
+			outcome.failed = true
 			if isCtxStopped(concCtx) {
 				return outcome, ErrPipelineStopped
 			}
@@ -2489,21 +2530,25 @@ func (p *ProductsProcessor) translateProductRows(ctx context.Context, products [
 		}
 		raw, _ := payload["products"].([]any)
 		if len(raw) != end-start {
+			outcome.failed = true
 			p.Logger.Warn("translate product batch returned mismatched row count; applying rows that can be matched by idx",
 				"batch", b, "want", end-start, "got", len(raw), "raw", raw)
 		}
 		for _, item := range raw {
 			first, _ := item.(map[string]any)
 			if first == nil {
+				outcome.failed = true
 				continue
 			}
 			idxNum, ok := first["idx"].(float64)
 			if !ok {
+				outcome.failed = true
 				p.Logger.Warn("translate product batch item missing valid idx; skipping", "batch", b, "item", first)
 				continue
 			}
 			idx := int(idxNum)
 			if idx < 0 || idx >= end-start {
+				outcome.failed = true
 				p.Logger.Warn("translate product batch item idx out of range; skipping", "batch", b, "idx", idx, "batch_size", end-start)
 				continue
 			}
@@ -2520,6 +2565,9 @@ func (p *ProductsProcessor) translateProductRows(ctx context.Context, products [
 		return outcome, nil
 	})
 	for _, o := range outcomes {
+		if o.failed {
+			failedBatches++
+		}
 		*llmCallCount += o.calls
 		*fallbackCount += o.fallbacks
 	}
@@ -2857,22 +2905,14 @@ func (p *ProductsProcessor) persistProductsStatus(ctx context.Context, rec DocMe
 		msg := strings.TrimSpace(procErr.Error())
 		errMsg = &msg
 	}
-	statusRaw, err := appendProductsStatus(rec.StatusRaw, productsStatusParams{
-		RecordID:      rec.ID,
-		FileType:      detectProductsFileType(rec),
-		InputFilename: strings.TrimSpace(rec.ResultFilename),
-		Start:         start,
-		DurationMs:    time.Since(start).Milliseconds(),
-		ProcErr:       procErr,
+	err := updateInputStatusAtomic(ctx, p.InputStore, rec.ID, func(current string) (DocMetadataUpdate, error) {
+		statusRaw, err := appendProductsStatus(current, productsStatusParams{
+			RecordID: rec.ID, FileType: detectProductsFileType(rec), InputFilename: strings.TrimSpace(rec.ResultFilename),
+			Start: start, DurationMs: time.Since(start).Milliseconds(), ProcErr: procErr,
+		})
+		return DocMetadataUpdate{StatusRaw: statusRaw, ErrorMsg: errMsg}, err
 	})
 	if err != nil {
-		p.Logger.Error("failed building products status", "record_id", rec.ID, "error", err)
-		return
-	}
-	if err := p.InputStore.UpdateInputMetadata(ctx, rec.ID, DocMetadataUpdate{
-		StatusRaw: statusRaw,
-		ErrorMsg:  errMsg,
-	}); err != nil {
 		if errors.Is(err, context.Canceled) || ctx.Err() != nil {
 			p.Logger.Info("products status not persisted: interrupted by shutdown (ChenWeb#13)", "record_id", rec.ID)
 		} else {
@@ -2892,20 +2932,12 @@ func detectProductsFileType(rec DocMetadataInputRecord) string {
 }
 
 func (p *ProductsProcessor) stopAndPersistProducts(ctx context.Context, rec DocMetadataInputRecord, start time.Time) {
-	statusRaw, err := appendProductsStatus(rec.StatusRaw, productsStatusParams{
-		RecordID:      rec.ID,
-		FileType:      detectProductsFileType(rec),
-		InputFilename: strings.TrimSpace(rec.ResultFilename),
-		Start:         start,
-		DurationMs:    time.Since(start).Milliseconds(),
-		ProcStatus:    "stopped",
-	})
-	if err != nil {
-		p.Logger.Error("failed building products stopped status (MID-20261116-51)", "record_id", rec.ID, "error", err)
-		return
-	}
-	if updateErr := p.InputStore.UpdateInputMetadata(ctx, rec.ID, DocMetadataUpdate{
-		StatusRaw: statusRaw,
+	if updateErr := updateInputStatusAtomic(ctx, p.InputStore, rec.ID, func(current string) (DocMetadataUpdate, error) {
+		statusRaw, err := appendProductsStatus(current, productsStatusParams{
+			RecordID: rec.ID, FileType: detectProductsFileType(rec), InputFilename: strings.TrimSpace(rec.ResultFilename),
+			Start: start, DurationMs: time.Since(start).Milliseconds(), ProcStatus: "stopped",
+		})
+		return DocMetadataUpdate{StatusRaw: statusRaw}, err
 	}); updateErr != nil {
 		p.Logger.Error("failed persisting products stopped status (MID-20261116-52)", "record_id", rec.ID, "error", updateErr)
 	}

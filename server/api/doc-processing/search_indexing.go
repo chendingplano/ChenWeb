@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/kbsearch"
 	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
@@ -196,7 +197,11 @@ func replaceRegistryRows(
 	rows []kbsearch.RegistryRow,
 	callReason string,
 	callLoc string,
-	logger ApiTypes.JimoLogger) error {
+	logger ApiTypes.JimoLogger) (stepErr error) {
+	stepStart := time.Now()
+	defer func() {
+		recordProcessorStep(ctx, "8_index_search", stepStart, stepErr, map[string]int{"num_rows": len(rows)})
+	}()
 	// Best-effort semantic enrichment. Only when the hybrid-search feature flag is
 	// on (which requires the pgvector migration applied); otherwise rows stay
 	// lexical-only and InsertSearchRegistryRows uses the embedding-free statement.

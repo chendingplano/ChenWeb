@@ -315,6 +315,7 @@ func (p *StructuredKnowledgeProcessor) HandleEvent(ctx context.Context, payload 
 		result.Knowledges[i] = k
 	}
 
+	saveStart := time.Now()
 	inserted, err := p.Store.SaveStructuredKnowledges(ctx, SaveStructuredKnowledgeRequest{
 		InputRecordID: evt.RecordID,
 		EventID:       eventIDFromContext(ctx),
@@ -323,6 +324,7 @@ func (p *StructuredKnowledgeProcessor) HandleEvent(ctx context.Context, payload 
 		PromptName:    p.EnrichPromptRef,
 		Knowledges:    result.Knowledges,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, err, nil)
 	if err != nil {
 		p.persistStructuredKnowledgeStatus(ctx, rec, start, err)
 		return fmt.Errorf("(MID_26052616) insert structured knowledges failed, error:%w", err)
@@ -379,6 +381,11 @@ func (p *StructuredKnowledgeProcessor) extractStructuredKnowledgeFromChunks(
 		callID := fmt.Sprintf("%s_p1_c%d", eventIDFromContext(ctx), idx)
 		userPrompt := buildKnowledgeCandidateUserPrompt(chunkText)
 		payload, modelName, err := p.extractKnowledgeCandidateWithFallback(ctx, userPrompt)
+		n := 0
+		if err == nil && !isEmptyKnowledgePayload(payload) {
+			n = 1
+		}
+		observeProcessorStep(ctx, "2_extract_candidates", callStart, err, map[string]int{"num_chunks": 1, "num_candidates": n})
 		llmCallCount++
 		if strings.TrimSpace(modelName) != strings.TrimSpace(p.CandidateModelName) && strings.TrimSpace(modelName) != "" {
 			fallbackCount++
@@ -439,6 +446,7 @@ func (p *StructuredKnowledgeProcessor) extractStructuredKnowledgeFromChunks(
 		callID := fmt.Sprintf("%s_p2_c%d", eventIDFromContext(ctx), enrichIdx)
 		userPrompt := buildKnowledgeEnrichUserPrompt(cand)
 		enriched, err := p.extractKnowledgeEnrichPayload(ctx, userPrompt)
+		observeProcessorStep(ctx, "3_enrich_candidates", callStart, err, map[string]int{"num_candidates": 1})
 		llmCallCount++
 		p.logLLMCall(ctx, callID, "enrich_structured_knowledge", 2,
 			[]string{strings.TrimSpace(p.EnrichModelName)}, p.EnrichPromptRef,

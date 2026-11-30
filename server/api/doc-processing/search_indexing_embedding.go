@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/kbsearch"
@@ -22,6 +23,8 @@ const maxEmbeddingRunes = 6000
 const defaultEmbeddingMaxGoroutines = 20
 const defaultEmbeddingBatchSize = 8
 const embeddingMaxAttempts = 3
+
+type embeddingStepCounterKey struct{}
 
 type batchEmbedder interface {
 	EmbedBatch(ctx context.Context, in llmclients.EmbedBatchInput) ([][]float64, error)
@@ -72,6 +75,22 @@ func embedRegistryRows(
 	if len(rows) == 0 {
 		return
 	}
+	stepStart := time.Now()
+	var requests atomic.Int64
+	ctx = context.WithValue(ctx, embeddingStepCounterKey{}, &requests)
+	defer func() {
+		failed := 0
+		for _, row := range rows {
+			if len(row.Embedding) == 0 {
+				failed++
+			}
+		}
+		var stepErr error
+		if failed > 0 {
+			stepErr = context.Canceled
+		}
+		recordProcessorStep(ctx, "8_embedding", stepStart, stepErr, map[string]int{"num_requests": int(requests.Load()), "num_rows": len(rows), "num_failed": failed})
+	}()
 	embedder, modelName, timeoutSec, ok := newSearchEmbedder()
 	if !ok {
 		if logger != nil {
@@ -141,9 +160,30 @@ func embedRegistryRows(
 // the vector matches the configured dimension. Read-time callers (the metrics reviewer's
 // on-the-fly hybrid search) use it because, unlike indexing, they have no pre-stored
 // embedding to reuse; a false result means "proceed lexical-only".
-func embedQueryText(ctx context.Context, text string) ([]float64, bool) {
+func embedQueryText(ctx context.Context, text string) (result []float64, success bool) {
 	if !kbsearch.SemanticSearchEnabled() {
 		return nil, false
+	}
+	start := time.Now()
+	requested := false
+	if stats, ok := ctx.Value(auxiliaryEmbeddingKey{}).(*auxiliaryEmbeddingStats); ok {
+		defer func() {
+			stats.mu.Lock()
+			defer stats.mu.Unlock()
+			if stats.started.IsZero() || start.Before(stats.started) {
+				stats.started = start
+			}
+			end := time.Now()
+			if end.After(stats.ended) {
+				stats.ended = end
+			}
+			if requested {
+				stats.requests++
+			}
+			if !success {
+				stats.failed++
+			}
+		}()
 	}
 	embedder, modelName, timeoutSec, ok := newSearchEmbedder()
 	if !ok {
@@ -158,6 +198,7 @@ func embedQueryText(ctx context.Context, text string) ([]float64, bool) {
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 		defer cancel()
 	}
+	requested = true
 	vec, err := embedder.Embed(ctx, llmclients.EmbedInput{
 		UserID:     llmUserIDFromContext(ctx),
 		RecordID:   llmRecordIDFromContext(ctx),
@@ -386,6 +427,9 @@ func embedWithRetry(
 ) ([]float64, error) {
 	var lastErr error
 	for attempt := 1; attempt <= embeddingMaxAttempts; attempt++ {
+		if count, ok := ctx.Value(embeddingStepCounterKey{}).(*atomic.Int64); ok {
+			count.Add(1)
+		}
 		vec, err := embedder.Embed(ctx, llmclients.EmbedInput{
 			UserID:     llmUserIDFromContext(ctx),
 			RecordID:   llmRecordIDFromContext(ctx),
@@ -450,6 +494,9 @@ func embedBatchWithRetry(
 
 	var lastErr error
 	for attempt := 1; attempt <= embeddingMaxAttempts; attempt++ {
+		if count, ok := ctx.Value(embeddingStepCounterKey{}).(*atomic.Int64); ok {
+			count.Add(1)
+		}
 		vecs, err := batcher.EmbedBatch(ctx, llmclients.EmbedBatchInput{
 			UserID:     llmUserIDFromContext(ctx),
 			RecordID:   llmRecordIDFromContext(ctx),

@@ -1946,3 +1946,12 @@ func chunkLineNosFromMarkedLines(lines []MarkedLine) []int {
 	}
 	return out
 }
+
+func TestSemanticTopicFailurePreservesExistingSteps(t *testing.T) {
+	store := &fakeStore{rec: InputRecord{ID: 42, StatusRaw: `[{"operation":"generate_topics","proc_status":"active","4_deduplicate":{"step_status":"success","time_ms":1}}]`}}
+	svc := &SemanticChunkingService{Store: store, Logger: &fakeLogger{}}
+	svc.failAndPersist(context.Background(), InputRecord{ID: 42, StatusRaw: `[]`}, "test.txt", time.Now(), errors.New("synthetic failure"))
+	if !strings.Contains(store.updatedStatus, `"4_deduplicate"`) || !strings.Contains(store.updatedStatus, `"proc_status":"failed"`) {
+		t.Fatalf("status=%s", store.updatedStatus)
+	}
+}

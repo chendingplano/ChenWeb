@@ -278,12 +278,10 @@ func (s *SemanticChunkingService) handleSemanticLines(ctx context.Context, rec I
 	blocks := BuildSemanticPageBlocks(lines, s.FileBlockSize)
 	totalChunks := len(blocks)
 
-	if updatedRaw, err := updateTopicChunkStatusProgress(rec.StatusRaw, extractTopicsProgressFull(0, totalChunks)); err == nil {
-		if updateErr := s.Store.UpdateInputStatus(ctx, rec.ID, updatedRaw, nil); updateErr == nil {
-			rec.StatusRaw = updatedRaw
-		} else {
-			s.Logger.Warn("failed to persist initial topic progress", "record_id", rec.ID, "error", updateErr)
-		}
+	if updateErr := s.updateStatusLocked(ctx, rec.ID, nil, func(current string) (string, error) {
+		return updateTopicChunkStatusProgress(current, extractTopicsProgressFull(0, totalChunks))
+	}); updateErr != nil {
+		s.Logger.Warn("failed to persist initial topic progress", "record_id", rec.ID, "error", updateErr)
 	}
 
 	topics := make([]TopicItem, 0, 128)
@@ -297,18 +295,16 @@ func (s *SemanticChunkingService) handleSemanticLines(ctx context.Context, rec I
 		}
 		topicsSoFar += len(blockTopics)
 		chunkProgress := extractTopicsProgressFull(block.BlockNo, totalChunks)
-		if updatedRaw, err := updateTopicChunkStatusProgress(rec.StatusRaw, chunkProgress); err == nil {
-			if updateErr := s.Store.UpdateInputStatus(ctx, rec.ID, updatedRaw, nil); updateErr == nil {
-				rec.StatusRaw = updatedRaw
-			} else {
-				s.Logger.Warn("failed to persist topic progress", "record_id", rec.ID, "block_no", block.BlockNo, "error", updateErr)
-			}
+		if updateErr := s.updateStatusLocked(ctx, rec.ID, nil, func(current string) (string, error) {
+			return updateTopicChunkStatusProgress(current, chunkProgress)
+		}); updateErr != nil {
+			s.Logger.Warn("failed to persist topic progress", "record_id", rec.ID, "block_no", block.BlockNo, "error", updateErr)
 		}
 		s.logExtractTopics(ctx, rec.ID, block, totalChunks, blockTopics, topicsSoFar, blockMSUsed)
 		topics = append(topics, blockTopics...)
 		seqNo += len(blockTopics)
 	}
-	topics = dedupeTopicItems(topics)
+	topics = dedupeTopicItemsWithStep(ctx, topics)
 
 	artifactBase := buildChunkArtifactBaseName(rec.StagingFilename, rec.ParserName)
 	outputFilename, err := writeTopicsFile(s.ChunkDir, rec.ID, artifactBase+".topics", topics)
@@ -320,9 +316,12 @@ func (s *SemanticChunkingService) handleSemanticLines(ctx context.Context, rec I
 		s.failAndPersist(ctx, rec, inputFilename, start, err)
 		return err
 	}
-	if err := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger); err != nil {
-		s.failAndPersist(ctx, rec, inputFilename, start, err)
-		return err
+	saveStart := time.Now()
+	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
+	if saveErr != nil {
+		s.failAndPersist(ctx, rec, inputFilename, start, saveErr)
+		return saveErr
 	}
 	if err := ReindexTopicSearchForRecord(ctx, rec.ID, s.Logger); err != nil {
 		s.Logger.Warn("reindex topic search registry failed", "record_id", rec.ID, "error", err)
@@ -350,21 +349,19 @@ func (s *SemanticChunkingService) handleSemanticLines(ctx context.Context, rec I
 		return err
 	}
 
-	statusRaw, err := appendTopicChunkStatus(rec.StatusRaw, topicChunkStatusParams{
-		RecordID:       rec.ID,
-		FileType:       strings.TrimPrefix(strings.ToLower(filepath.Ext(inputFilename)), "."),
-		InputFilename:  inputFilename,
-		OutputFilename: outputFilename,
-		NumTopics:      len(topics),
-		Start:          start,
-		DurationMs:     time.Since(start).Milliseconds(),
-		ProcErr:        nil,
-		Progress:       extractTopicsProgressFull(totalChunks, totalChunks),
-	})
-	if err != nil {
-		return err
-	}
-	if err := s.Store.UpdateInputStatus(ctx, rec.ID, statusRaw, nil); err != nil {
+	if err := s.updateStatusLocked(ctx, rec.ID, nil, func(current string) (string, error) {
+		return appendTopicChunkStatus(current, topicChunkStatusParams{
+			RecordID:       rec.ID,
+			FileType:       strings.TrimPrefix(strings.ToLower(filepath.Ext(inputFilename)), "."),
+			InputFilename:  inputFilename,
+			OutputFilename: outputFilename,
+			NumTopics:      len(topics),
+			Start:          start,
+			DurationMs:     time.Since(start).Milliseconds(),
+			ProcErr:        nil,
+			Progress:       extractTopicsProgressFull(totalChunks, totalChunks),
+		})
+	}); err != nil {
 		return err
 	}
 
@@ -982,24 +979,21 @@ func (s *SemanticChunkingService) failAndPersist(
 	start time.Time,
 	procErr error,
 ) {
-	statusRaw, err := appendTopicChunkStatus(rec.StatusRaw, topicChunkStatusParams{
-		RecordID:      rec.ID,
-		FileType:      strings.TrimPrefix(strings.ToLower(filepath.Ext(inputFilename)), "."),
-		InputFilename: inputFilename,
-		Start:         start,
-		DurationMs:    time.Since(start).Milliseconds(),
-		ProcErr:       procErr,
-	})
-	if err != nil {
-		s.Logger.Error("failed building semantic chunk status", "record_id", rec.ID, "error", err)
-		return
-	}
-
 	errMsg := strings.TrimSpace(procErr.Error())
-	if updateErr := s.Store.UpdateInputStatus(ctx, rec.ID, statusRaw, &errMsg); updateErr != nil {
+	if updateErr := s.updateStatusLocked(ctx, rec.ID, &errMsg, func(current string) (string, error) {
+		return appendTopicChunkStatus(current, topicChunkStatusParams{
+			RecordID:      rec.ID,
+			FileType:      strings.TrimPrefix(strings.ToLower(filepath.Ext(inputFilename)), "."),
+			InputFilename: inputFilename,
+			Start:         start,
+			DurationMs:    time.Since(start).Milliseconds(),
+			ProcErr:       procErr,
+		})
+	}); updateErr != nil {
 		s.Logger.Error("failed persisting semantic chunk failure status", "record_id", rec.ID, "error", updateErr)
 		return
 	}
+
 	s.Logger.Error("semantic chunking failed", "record_id", rec.ID, "error", procErr)
 }
 
@@ -1460,3 +1454,25 @@ Rules:
 - "lines" must reference line numbers/ranges found in the input.
 - Always include concise keywords.
 - Do not output markdown.`
+
+func dedupeTopicItemsWithStep(ctx context.Context, topics []TopicItem) []TopicItem {
+	started := time.Now()
+	result := dedupeTopicItems(topics)
+	recordProcessorStep(ctx, "4_deduplicate", started, nil, map[string]int{"num_candidates": len(topics), "num_remaining": len(result)})
+	return result
+}
+
+func (s *SemanticChunkingService) updateStatusLocked(ctx context.Context, recordID int64, errMsg *string, build func(string) (string, error)) error {
+	return withRecordStatusLock(recordID, func() error {
+		fresh, err := s.Store.GetInputRecord(ctx, recordID)
+		if err != nil {
+			return err
+		}
+		statusRaw, err := build(fresh.StatusRaw)
+		if err != nil {
+			return err
+		}
+		statusRaw = deferPostProcessSuccess(ctx, preserveProcessorSteps(fresh.StatusRaw, statusRaw))
+		return s.Store.UpdateInputStatus(ctx, recordID, statusRaw, errMsg)
+	})
+}

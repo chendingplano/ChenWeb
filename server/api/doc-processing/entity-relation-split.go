@@ -146,13 +146,17 @@ func (p *EntityRelationProcessor) handleEntityExtraction(ctx context.Context, pa
 		language = "unknown"
 	}
 	createTime := p.Now().UTC().Format(time.RFC3339)
+	dedupStart := time.Now()
+	numBeforeDedup := len(result.Entities)
 	result.Entities = consolidateEntities(result.Entities)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": numBeforeDedup, "num_remaining": len(result.Entities)})
 	for i := range result.Entities {
 		result.Entities[i]["entity_id"] = fmt.Sprintf("%d_ent_%d", evt.RecordID, i+1)
 		result.Entities[i]["create_time"] = createTime
 	}
 
 	eventID := eventIDFromContext(ctx)
+	saveStart := time.Now()
 	inserted, err := p.Store.SaveEntities(ctx, SaveEntitiesRequest{
 		InputRecordID: evt.RecordID,
 		EventID:       eventID,
@@ -162,6 +166,7 @@ func (p *EntityRelationProcessor) handleEntityExtraction(ctx context.Context, pa
 		DocName:       strings.TrimSpace(rec.Title),
 		Entities:      result.Entities,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, err, nil)
 	if err != nil {
 		p.persistEntityRelationStatus(ctx, rec, start, err)
 		return fmt.Errorf("(MID_26052715) insert entities failed, error:%w", err)
@@ -228,6 +233,7 @@ func (p *EntityRelationProcessor) handleRelationExtraction(ctx context.Context, 
 	}
 
 	eventID := eventIDFromContext(ctx)
+	saveStart := time.Now()
 	inserted, err := p.Store.SaveRelations(ctx, SaveRelationsRequest{
 		InputRecordID: evt.RecordID,
 		EventID:       eventID,
@@ -236,6 +242,7 @@ func (p *EntityRelationProcessor) handleRelationExtraction(ctx context.Context, 
 		PromptName:    p.RelationPromptRef,
 		Relations:     relations,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, err, nil)
 	if err != nil {
 		p.persistEntityRelationStatus(ctx, rec, start, err)
 		return fmt.Errorf("(MID_26052716) insert relations failed, error:%w", err)
@@ -386,8 +393,14 @@ func (p *RelationProcessor) ProcessChunk(ctx context.Context, chunkIdx int) erro
 		return nil // relation extraction disabled; nothing to do
 	}
 	// Free-form relations for a single chunk.
+	relationStart := time.Now()
 	rels, lang, err := p.extractFreeformRelations(ctx, p.batchRecordID,
 		p.batchChunks[chunkIdx:chunkIdx+1], p.batchDocCtx)
+	failed := 0
+	if err != nil {
+		failed = 1
+	}
+	observeProcessorStep(ctx, "2_extract_relations", relationStart, err, map[string]int{"num_chunks": 1, "num_candidates": len(rels), "num_failed": failed})
 	if err != nil {
 		if errors.Is(err, ErrPipelineStopped) {
 			return ErrPipelineStopped
@@ -424,15 +437,18 @@ func (p *RelationProcessor) FinalizeChunkBatch(ctx context.Context) error {
 		p.batchRelations[i]["relation_id"] = fmt.Sprintf("%d_rel_%d", p.batchRecordID, i+1)
 		p.batchRelations[i]["create_time"] = createTime
 	}
-	if _, err := p.Store.SaveRelations(ctx, SaveRelationsRequest{
+	saveStart := time.Now()
+	_, saveErr := p.Store.SaveRelations(ctx, SaveRelationsRequest{
 		InputRecordID: p.batchRecordID,
 		EventID:       eventIDFromContext(ctx),
 		Language:      firstNonEmptyTrimmed(p.batchRelLang, "unknown"),
 		ModelName:     p.ModelName,
 		PromptName:    p.RelationPromptRef,
 		Relations:     p.batchRelations,
-	}); err != nil {
-		return fmt.Errorf("(MID_26062743) %s save relations: %w", p.Name(), err)
+	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(p.batchRelations)})
+	if saveErr != nil {
+		return fmt.Errorf("(MID_26062743) %s save relations: %w", p.Name(), saveErr)
 	}
 	if fileErr := p.saveRelationsToFile(p.batchRecordID, rec, p.batchRelations); fileErr != nil {
 		p.Logger.Warn("save relations to file failed", "record_id", p.batchRecordID, "error", fileErr)

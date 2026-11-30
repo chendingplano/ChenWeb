@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/kbsearch"
@@ -819,7 +820,7 @@ func (s *FixedSizeChunkingService) handleGenerateTopicsLines(ctx context.Context
 		s.logExtractTopicsChunk(ctx, rec.ID, res.chunk, totalChunks, res.topics, topicsSoFar, res.msUsed, chunkProgress, res.usedFallback)
 		topics = append(topics, res.topics...)
 	}
-	topics = dedupeTopicItems(topics)
+	topics = dedupeTopicItemsWithStep(ctx, topics)
 
 	outputFilename, err := writeTopicsFile(s.ChunkDir, rec.ID, artifactBase+".topics", topics)
 	if err != nil {
@@ -834,9 +835,12 @@ func (s *FixedSizeChunkingService) handleGenerateTopicsLines(ctx context.Context
 		s.failAndPersistTopics(ctx, rec, inputFilename, start, len(topics), err)
 		return err
 	}
-	if err := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger); err != nil {
-		s.failAndPersistTopics(ctx, rec, inputFilename, start, len(topics), err)
-		return err
+	saveStart := time.Now()
+	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
+	if saveErr != nil {
+		s.failAndPersistTopics(ctx, rec, inputFilename, start, len(topics), saveErr)
+		return saveErr
 	}
 	if err := ReindexTopicSearchForRecord(ctx, rec.ID, s.Logger); err != nil {
 		s.Logger.Warn("reindex topic search registry failed", "record_id", rec.ID, "error", err)
@@ -1038,13 +1042,18 @@ func (s *FixedSizeChunkingService) handleGenerateSummariesLines(ctx context.Cont
 		}
 	}
 	var fixErr error
+	fixStart := time.Now()
 	allSummaries, fixErr = s.fixSummarySourceLanguage(ctx, rec.SourceLanguage, allSummaries)
+	recordProcessorStep(ctx, "3_fix_source_language", fixStart, fixErr, map[string]int{"num_summaries": len(allSummaries)})
 	if fixErr != nil {
 		s.failAndPersistSummaries(ctx, rec, inputFilename, start, fixErr)
 		return fixErr
 	}
-	if err := validateSummaryArtifacts(rec.ID, rec.SourceLanguage, allSummaries, s.ChunkDir, s.ArtifactWebDir); err != nil {
-		err = fmt.Errorf("(MID-2026060401) summary sanity check failed: %w", err)
+	validateStart := time.Now()
+	validateErr := validateSummaryArtifacts(rec.ID, rec.SourceLanguage, allSummaries, s.ChunkDir, s.ArtifactWebDir)
+	recordProcessorStep(ctx, "4_validate_artifacts", validateStart, validateErr, map[string]int{"num_summaries": len(allSummaries)})
+	if validateErr != nil {
+		err := fmt.Errorf("(MID-2026060401) summary sanity check failed: %w", validateErr)
 		s.failAndPersistSummaries(ctx, rec, inputFilename, start, err)
 		return err
 	}
@@ -1053,9 +1062,12 @@ func (s *FixedSizeChunkingService) handleGenerateSummariesLines(ctx context.Cont
 		return err
 	}
 	s.Logger.Info("upserting summaries to kb.summaries", "record_id", rec.ID, "count", len(allSummaries), "source_language", rec.SourceLanguage)
-	if err := ReplaceSummaryArtifactsForRecord(ctx, rec.ID, allSummaries, s.Logger); err != nil {
-		s.failAndPersistSummaries(ctx, rec, inputFilename, start, err)
-		return err
+	saveStart := time.Now()
+	saveErr := ReplaceSummaryArtifactsForRecord(ctx, rec.ID, allSummaries, s.Logger)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(allSummaries)})
+	if saveErr != nil {
+		s.failAndPersistSummaries(ctx, rec, inputFilename, start, saveErr)
+		return saveErr
 	}
 	if err := ReindexSummarySearchForRecord(ctx, rec.ID, s.Logger); err != nil {
 		s.Logger.Warn("reindex summary search registry failed", "record_id", rec.ID, "error", err)
@@ -1557,7 +1569,10 @@ func (s *FixedSizeChunkingService) FinalizeTopics(ctx context.Context, recordID 
 		return fmt.Errorf("(MID-20260703-10) batch finalize topics: load record %d: %w", recordID, err)
 	}
 	artifactBase := buildFixedSizeArtifactBase(rec, inputFilename)
+	dedupStart := time.Now()
+	beforeDedup := len(topics)
 	topics = dedupeTopicItems(topics)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": beforeDedup, "num_remaining": len(topics)})
 	outputFilename, err := writeTopicsFile(s.ChunkDir, rec.ID, artifactBase+".topics", topics)
 	if err != nil {
 		return fmt.Errorf("(MID-20260703-11) batch write topics file: %w", err)
@@ -1568,8 +1583,11 @@ func (s *FixedSizeChunkingService) FinalizeTopics(ctx context.Context, recordID 
 	if err := s.embedAndWriteTopics(ctx, rec.ID, artifactBase, topics); err != nil {
 		return fmt.Errorf("(MID-20260703-13) batch embed and write topics: %w", err)
 	}
-	if err := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger); err != nil {
-		return fmt.Errorf("(MID-20260703-14) batch replace topic artifacts: %w", err)
+	saveStart := time.Now()
+	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
+	if saveErr != nil {
+		return fmt.Errorf("(MID-20260703-14) batch replace topic artifacts: %w", saveErr)
 	}
 	if err := ReindexTopicSearchForRecord(ctx, rec.ID, s.Logger); err != nil {
 		s.Logger.Warn("batch reindex topic search registry failed", "record_id", rec.ID, "error", err)
@@ -1655,18 +1673,26 @@ func (s *FixedSizeChunkingService) FinalizeSummaries(ctx context.Context, record
 		}
 	}
 	var fixErr error
+	fixStart := time.Now()
 	allSummaries, fixErr = s.fixSummarySourceLanguage(ctx, rec.SourceLanguage, allSummaries)
+	recordProcessorStep(ctx, "3_fix_source_language", fixStart, fixErr, map[string]int{"num_summaries": len(allSummaries)})
 	if fixErr != nil {
 		return fmt.Errorf("(MID-20260704-28) batch fix summary source language: %w", fixErr)
 	}
-	if err := validateSummaryArtifacts(rec.ID, rec.SourceLanguage, allSummaries, s.ChunkDir, s.ArtifactWebDir); err != nil {
-		return fmt.Errorf("(MID-20260704-29) batch summary sanity check failed: %w", err)
+	validateStart := time.Now()
+	validateErr := validateSummaryArtifacts(rec.ID, rec.SourceLanguage, allSummaries, s.ChunkDir, s.ArtifactWebDir)
+	recordProcessorStep(ctx, "4_validate_artifacts", validateStart, validateErr, map[string]int{"num_summaries": len(allSummaries)})
+	if validateErr != nil {
+		return fmt.Errorf("(MID-20260704-29) batch summary sanity check failed: %w", validateErr)
 	}
 	if err := s.embedAndWriteSummaries(ctx, rec.ID, allSummaries); err != nil {
 		return fmt.Errorf("(MID-20260704-30) batch embed and write summaries: %w", err)
 	}
-	if err := ReplaceSummaryArtifactsForRecord(ctx, rec.ID, allSummaries, s.Logger); err != nil {
-		return fmt.Errorf("(MID-20260704-31) batch replace summary artifacts: %w", err)
+	saveStart := time.Now()
+	saveErr := ReplaceSummaryArtifactsForRecord(ctx, rec.ID, allSummaries, s.Logger)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(allSummaries)})
+	if saveErr != nil {
+		return fmt.Errorf("(MID-20260704-31) batch replace summary artifacts: %w", saveErr)
 	}
 	if err := ReindexSummarySearchForRecord(ctx, rec.ID, s.Logger); err != nil {
 		s.Logger.Warn("batch reindex summary search registry failed", "record_id", rec.ID, "error", err)
@@ -2161,7 +2187,7 @@ func (s *FixedSizeChunkingService) updateInputStatusLocked(
 		if err != nil {
 			return err
 		}
-		return s.Store.UpdateInputStatus(ctx, recordID, deferPostProcessSuccess(ctx, statusRaw), errMsg)
+		return s.Store.UpdateInputStatus(ctx, recordID, deferPostProcessSuccess(ctx, preserveProcessorSteps(fresh.StatusRaw, statusRaw)), errMsg)
 	})
 }
 
@@ -2306,6 +2332,9 @@ const (
 func (s *FixedSizeChunkingService) embedWithRetry(ctx context.Context, embedder Embedder, input llmclients.EmbedInput) ([]float64, error) {
 	var lastErr error
 	for attempt := 1; attempt <= embedMaxRetries; attempt++ {
+		if count, ok := ctx.Value(embeddingStepCounterKey{}).(*atomic.Int64); ok {
+			count.Add(1)
+		}
 		vec, err := embedder.Embed(ctx, input)
 		if err == nil {
 			return vec, nil
@@ -2322,13 +2351,19 @@ func (s *FixedSizeChunkingService) embedWithRetry(ctx context.Context, embedder 
 	return nil, lastErr
 }
 
-func (s *FixedSizeChunkingService) embedAndWriteTopics(ctx context.Context, recordID int64, _ string, topics []TopicItem) error {
+func (s *FixedSizeChunkingService) embedAndWriteTopics(ctx context.Context, recordID int64, _ string, topics []TopicItem) (stepErr error) {
 	if s.Embedder == nil || strings.TrimSpace(s.TopicEmbeddingModelName) == "" {
 		return nil
 	}
 	if len(topics) == 0 {
 		return nil
 	}
+	started := time.Now()
+	var requests atomic.Int64
+	ctx = context.WithValue(ctx, embeddingStepCounterKey{}, &requests)
+	defer func() {
+		recordProcessorStep(ctx, "7_artifact_file_embedding", started, stepErr, map[string]int{"num_requests": int(requests.Load()), "num_rows": len(topics)})
+	}()
 
 	targetDir, err := buildRecordArtifactDir(s.ChunkDir, recordID)
 	if err != nil {
@@ -2363,13 +2398,19 @@ func (s *FixedSizeChunkingService) embedAndWriteTopics(ctx context.Context, reco
 func (s *FixedSizeChunkingService) embedAndWriteSummaries(
 	ctx context.Context,
 	recordID int64,
-	summaries []SummaryItem) error {
+	summaries []SummaryItem) (stepErr error) {
 	if s.Embedder == nil || strings.TrimSpace(s.SummaryEmbeddingModelName) == "" {
 		return nil
 	}
 	if len(summaries) == 0 {
 		return nil
 	}
+	started := time.Now()
+	var requests atomic.Int64
+	ctx = context.WithValue(ctx, embeddingStepCounterKey{}, &requests)
+	defer func() {
+		recordProcessorStep(ctx, "7_artifact_file_embedding", started, stepErr, map[string]int{"num_requests": int(requests.Load()), "num_rows": len(summaries)})
+	}()
 	targetDir, err := buildRecordArtifactDir(s.ChunkDir, recordID)
 	if err != nil {
 		return err

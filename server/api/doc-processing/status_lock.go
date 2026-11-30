@@ -69,6 +69,7 @@ func updateInputStatusAtomic(
 	if err != nil {
 		return err
 	}
+	upd.StatusRaw = preserveProcessorSteps(rec.StatusRaw, upd.StatusRaw)
 	upd.StatusRaw = deferPostProcessSuccess(ctx, upd.StatusRaw)
 	return store.UpdateInputMetadata(ctx, id, upd)
 }

@@ -2315,7 +2315,10 @@ func (p *EntityRelationProcessor) finalizeEntityBatch(ctx context.Context) error
 	createTime := p.Now().UTC().Format(time.RFC3339)
 
 	// Phase 1.5: consolidate duplicate entities.
+	dedupStart := time.Now()
+	numBeforeDedup := len(entities)
 	entities = consolidateEntities(entities)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": numBeforeDedup, "num_remaining": len(entities)})
 	for i := range entities {
 		entities[i]["entity_id"] = fmt.Sprintf("%d_ent_%d", p.batchRecordID, i+1)
 		entities[i]["create_time"] = createTime
@@ -2329,6 +2332,7 @@ func (p *EntityRelationProcessor) finalizeEntityBatch(ctx context.Context) error
 
 	// ---- Save entities to DB ----
 	eventID := fmt.Sprintf("batch_%d", p.batchRecordID)
+	saveStart := time.Now()
 	insertedEntities, saveErr := p.Store.SaveEntities(ctx, SaveEntitiesRequest{
 		InputRecordID: p.batchRecordID,
 		EventID:       eventID,
@@ -2338,6 +2342,7 @@ func (p *EntityRelationProcessor) finalizeEntityBatch(ctx context.Context) error
 		DocName:       strings.TrimSpace(rec.Title),
 		Entities:      entities,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(entities)})
 	if saveErr != nil {
 		return fmt.Errorf("(MID_26062723) %s save entities: %w", p.Name(), saveErr)
 	}

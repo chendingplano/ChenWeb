@@ -794,6 +794,7 @@ func (p *MetricsProcessor) HandleEvent(ctx context.Context, payload []byte) erro
 			return fmt.Errorf("(MID_26101602) delete previous metrics: %w", err)
 		}
 	}
+	saveStepStart := time.Now()
 	inserted, err := p.Store.SaveMetrics(ctx, SaveMetricsRequest{
 		InputRecordID: evt.RecordID,
 		EventID:       eventIDFromContext(ctx),
@@ -802,6 +803,7 @@ func (p *MetricsProcessor) HandleEvent(ctx context.Context, payload []byte) erro
 		PromptName:    p.RelationPromptRef,
 		Metrics:       allMetrics,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, err, nil)
 	if err != nil {
 		p.persistMetricsStatus(ctx, rec, start, err)
 		return fmt.Errorf("(MID_26050703) insert records failed, error:%w", err)
@@ -2822,7 +2824,12 @@ func firstPromptLine(promptText string) string {
 }
 */
 
-func (p *MetricsProcessor) extractMetricCandidatePayloadWithFallback(ctx context.Context, inputText, taskPrompt string) (map[string]any, string, error) {
+func (p *MetricsProcessor) extractMetricCandidatePayloadWithFallback(ctx context.Context, inputText, taskPrompt string) (stepPayload map[string]any, _ string, stepErr error) {
+	started := time.Now()
+	defer func() {
+		rows, _ := stepPayload["candidates"].([]any)
+		observeProcessorStep(ctx, "2_extract_candidates", started, stepErr, map[string]int{"num_chunks": 1, "num_candidates": len(rows)})
+	}()
 	ctx, recovery := startLLMFallback(ctx)
 	defer recovery.flush()
 	payload, err := p.extractMetricPayload(ctx, inputText, taskPrompt, p.MentionModelName, p.MentionModelCfg, p.MentionPromptRef, "extract_metric_candidates", "MID-26052901", true)
@@ -3692,7 +3699,11 @@ func refreshMetricArtifactFile(ctx context.Context, db *sql.DB, artifactDir stri
 // candidates and returns the deduplicated enriched metric rows plus any
 // uncertain metrics identified by the LLM. It is called from both
 // extractMetricsFromChunksWithLLM (DRY) and FinalizeChunkBatch.
-func (p *MetricsProcessor) enrichMetricCandidates(ctx context.Context, recordID int64, candidates []metricCandidate, chunks []Chunk, docCtx string) ([]map[string]any, []map[string]any, []droppedMetricRow, error) {
+func (p *MetricsProcessor) enrichMetricCandidates(ctx context.Context, recordID int64, candidates []metricCandidate, chunks []Chunk, docCtx string) (_ []map[string]any, _ []map[string]any, _ []droppedMetricRow, stepErr error) {
+	stepStart := time.Now()
+	defer func() {
+		recordProcessorStep(ctx, "3_enrich_candidates", stepStart, stepErr, map[string]int{"num_candidates": len(candidates)})
+	}()
 	type pass2Result struct {
 		metrics     []map[string]any
 		uncertain   []map[string]any
@@ -3862,7 +3873,10 @@ func (p *MetricsProcessor) finishMetricRows(ctx context.Context, recordID int64,
 			"record_id", recordID, "rows_changed", n)
 	}
 	dropConditionPropertyRepeats(metrics)
+	dedupStart := time.Now()
+	numBeforeDedup := len(metrics)
 	metrics = dedupeFinalMetricRows(metrics)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": numBeforeDedup, "num_remaining": len(metrics)})
 	canonicalizeMetricValueRangeTypes(metrics)
 	normalizeMetricValueNotation(metrics)
 	p.logMultiValueMetricRows(ctx, recordID, metrics)
@@ -4089,15 +4103,18 @@ func (p *MetricsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 		}
 		p.Logger.Info("metrics wipe (force_clear=true)", "record_id", p.batchRecordID,
 			"deleted_rows", deleted, "new_count", len(metrics))
-		if _, err := p.Store.SaveMetrics(ctx, SaveMetricsRequest{
+		saveStepStart := time.Now()
+		_, saveErr := p.Store.SaveMetrics(ctx, SaveMetricsRequest{
 			InputRecordID: p.batchRecordID,
 			EventID:       eventIDFromContext(ctx),
 			Language:      firstNonEmptyTrimmed(p.batchLang, "unknown"),
 			ModelName:     firstNonEmptyTrimmed(p.batchModelName, p.MentionModelName),
 			PromptName:    p.RelationPromptRef,
 			Metrics:       metrics,
-		}); err != nil {
-			return fmt.Errorf("(MID_26062754) %s save metrics: %w", p.Name(), err)
+		})
+		recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, saveErr, map[string]int{"num_artifacts": len(metrics)})
+		if saveErr != nil {
+			return fmt.Errorf("(MID_26062754) %s save metrics: %w", p.Name(), saveErr)
 		}
 		if err := p.persistCurrentMetricObjects(ctx, p.batchRecordID); err != nil {
 			return fmt.Errorf("(MID_26062755) %s persist metric objects: %w", p.Name(), err)
@@ -4138,6 +4155,7 @@ func (p *MetricsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 	}
 	if len(dirty) > 0 {
 		p.applyTableMetricContextsForRecord(rec, p.batchRecordID, dirty)
+		saveStepStart := time.Now()
 		inserted, err := p.Store.UpsertMetrics(ctx, SaveMetricsRequest{
 			InputRecordID: p.batchRecordID,
 			EventID:       eventIDFromContext(ctx),
@@ -4146,6 +4164,7 @@ func (p *MetricsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 			PromptName:    p.RelationPromptRef,
 			Metrics:       dirty,
 		})
+		recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, err, nil)
 		if err != nil {
 			return fmt.Errorf("(MID_26071113) %s upsert metrics: %w", p.Name(), err)
 		}

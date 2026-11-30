@@ -3,6 +3,7 @@ package docprocessing
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -659,5 +660,27 @@ func TestReplaceTopicArtifactsForRecordDeletesThenInserts(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet db expectations: %v", err)
+	}
+}
+
+func TestSearchIndexFailureIsRecorded(t *testing.T) {
+	t.Setenv("SEARCH_SEMANTIC_ENABLED", "")
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectExec("DELETE FROM kb.search_artifacts").WillReturnError(errors.New("synthetic failure"))
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	ctx := service.withProcessorSteps(context.Background(), 42, "extract_metrics")
+	err = replaceRegistryRows(ctx, db, "metric", 42, []kbsearch.RegistryRow{{ArtifactID: "m1"}}, "test", "test", &fakeLogger{})
+	if err == nil {
+		t.Fatal("expected index failure")
+	}
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["8_index_search"].(map[string]any)
+	if !ok || step["step_status"] != "failed" || step["num_rows"] != float64(1) {
+		t.Fatalf("status=%s", rec.StatusRaw)
 	}
 }

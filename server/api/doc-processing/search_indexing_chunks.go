@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/kbsearch"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
@@ -94,7 +95,11 @@ func loadSearchChunks(rec InputRecord, lines []Line) ([]Chunk, error) {
 	return chunks, nil
 }
 
-func indexChunkSearch(ctx context.Context, db *sql.DB, rec InputRecord, chunks []Chunk, generation int64, logger ApiTypes.JimoLogger) error {
+func indexChunkSearch(ctx context.Context, db *sql.DB, rec InputRecord, chunks []Chunk, generation int64, logger ApiTypes.JimoLogger) (stepErr error) {
+	stepStart := time.Now()
+	defer func() {
+		recordProcessorStep(ctx, "8_index_search", stepStart, stepErr, map[string]int{"num_rows": len(chunks)})
+	}()
 	rows, err := buildChunkRegistryRows(rec, chunks)
 	if err != nil {
 		return err

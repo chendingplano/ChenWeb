@@ -1251,6 +1251,7 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 
 	// Always run the blocking processor first, regardless of requested operations.
 	if blockingProcessor != nil {
+		s.resetProcessorStatuses(ctx, evt.RecordID, []Processor{blockingProcessor})
 		s.runSingleProcessor(ctx, payload, blockingProcessor, evt.RecordID, &requestFailed, &firstErr, &allProcResults)
 	}
 
@@ -1383,9 +1384,13 @@ func (s *ControlService) runPostProcessIndexing(ctx context.Context, processors 
 		wg.Add(1)
 		go func(p Processor, indexer PostProcessIndexer) {
 			name := processorLogName(p)
+			var postStart time.Time
 			defer wg.Done()
 			defer func() {
 				if r := recover(); r != nil {
+					if !postStart.IsZero() {
+						recordProcessorStep(s.withProcessorSteps(ctx, recordID, name), "9_post_process", postStart, context.Canceled, nil)
+					}
 					if s.Logger != nil {
 						s.Logger.Error("post-process indexing panicked", "record_id", recordID, "processor", name, "panic", r)
 					}
@@ -1413,7 +1418,8 @@ func (s *ControlService) runPostProcessIndexing(ctx context.Context, processors 
 				return
 			}
 			startTime := time.Now()
-			procCtx := withProcessorLLMRunID(ctx, name)
+			postStart = startTime
+			procCtx := s.withProcessorSteps(withProcessorLLMRunID(ctx, name), recordID, name)
 			if s.Logger != nil {
 				s.Logger.Info("post-process indexing start", "record_id", recordID, "processor", name, "llm_run_id", llmRunIDFromContext(procCtx))
 			}
@@ -1424,7 +1430,11 @@ func (s *ControlService) runPostProcessIndexing(ctx context.Context, processors 
 					attribute.String("processor.phase", "C"),
 				),
 			)
-			if err := indexer.PostProcessIndex(indexCtx, recordID); err != nil {
+			indexCtx, flushEmbeddings := withAuxiliaryEmbeddingStats(indexCtx)
+			postErr := indexer.PostProcessIndex(indexCtx, recordID)
+			flushEmbeddings()
+			recordProcessorStep(procCtx, "9_post_process", startTime, postErr, nil)
+			if err := postErr; err != nil {
 				indexSpan.RecordError(err)
 				indexSpan.SetStatus(codes.Error, err.Error())
 				indexSpan.SetAttributes(attribute.String("index.status", "failed"))
@@ -1522,7 +1532,27 @@ func (s *ControlService) runSingleProcessorCollect(ctx context.Context, payload 
 	if _, ok := p.(PostProcessIndexer); ok {
 		ctx = context.WithValue(ctx, pendingPostProcessKey{}, processorName)
 	}
+	ctx = s.withProcessorSteps(ctx, recordID, processorName)
+	ctx, flushEmbeddings := withAuxiliaryEmbeddingStats(ctx)
+	observations := &processorObservation{}
+	ctx = context.WithValue(ctx, processorObservationKey{}, observations)
+	stepStart := time.Now()
 	err := p.HandleEvent(ctx, payload)
+	if err == nil && s.InputStore != nil {
+		if rec, readErr := s.InputStore.GetInputRecord(context.WithoutCancel(ctx), recordID); readErr == nil {
+			aliases := processorStatusAliases(processorName)
+			for _, entry := range decodeDocMetaStatus(rec.StatusRaw) {
+				for _, alias := range aliases {
+					if canonicalOperationName(asString(entry["operation"])) == canonicalOperationName(alias) && statusValue(entry) == "failed" {
+						err = fmt.Errorf("processor %s reported failure: %s (MID-20261130-47)", processorName, asString(entry["error"]))
+					}
+				}
+			}
+		}
+	}
+	observations.flush(ctx)
+	flushEmbeddings()
+	recordProcessorStep(ctx, "1_process", stepStart, err, nil)
 	if err != nil {
 		res := procResult{failed: true, err: err, operation: processorName, msUsed: time.Since(procStart).Milliseconds()}
 		procStatus := "failed"

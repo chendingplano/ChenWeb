@@ -261,10 +261,15 @@ func (p *ReferencesProcessor) FinalizeChunkBatch(ctx context.Context) error {
 			lines = append(lines, marked.Line)
 		}
 	}
+	assembleStart := time.Now()
 	applyReferenceTableRows(lines, p.mentions, p.Logger, recordID)
 	ms := assembleRefMentions(recordID, p.mentions)
+	recordProcessorStep(ctx, "2_assemble_references", assembleStart, nil, map[string]int{"num_candidates": len(p.mentions), "num_remaining": len(ms)})
 	store := ReferenceSQLStore{DB: p.DB}
-	if err := store.ReplaceRecordReferences(ctx, recordID, eventIDFromContext(ctx), ms); err != nil {
+	saveStart := time.Now()
+	saveErr := store.ReplaceRecordReferences(ctx, recordID, eventIDFromContext(ctx), ms)
+	recordProcessorStep(ctx, "3_store_references", saveStart, saveErr, map[string]int{"num_references": len(ms)})
+	if err := saveErr; err != nil {
 		return fmt.Errorf("(MID_26101123) %s store references: %w", p.Name(), err)
 	}
 
@@ -280,13 +285,18 @@ func (p *ReferencesProcessor) FinalizeChunkBatch(ctx context.Context) error {
 			return fmt.Errorf("(MID_26101124) %s attach own document: %w", p.Name(), err)
 		}
 	}
-	if err := store.ResolveHoldings(ctx, []int64{recordID}, 0); err != nil {
+	holdingsStart := time.Now()
+	holdingsErr := store.ResolveHoldings(ctx, []int64{recordID}, 0)
+	recordProcessorStep(ctx, "4_resolve_holdings", holdingsStart, holdingsErr, nil)
+	if err := holdingsErr; err != nil {
 		return fmt.Errorf("(MID_26101125) %s resolve holdings: %w", p.Name(), err)
 	}
 
 	// Step 5. Resolution failures never fail the extraction: the mentions are stored and the next
 	// event on either side resolves them again.
+	resolveStart := time.Now()
 	outgoing, err := ResolveOutgoing(ctx, p.DB, recordID)
+	resolutionErr := err
 	if err != nil {
 		p.Logger.Warn("step 5 resolution failed", "record_id", recordID, "error", err)
 	}
@@ -294,9 +304,11 @@ func (p *ReferencesProcessor) FinalizeChunkBatch(ctx context.Context) error {
 	if ownResource > 0 {
 		incoming, err = p.resolveHoldingEvent(ctx, store, recordID, ownResource)
 		if err != nil {
+			resolutionErr = errors.Join(resolutionErr, err)
 			p.Logger.Warn("holding-event resolution failed", "record_id", recordID, "error", err)
 		}
 	}
+	recordProcessorStep(ctx, "6_resolve_references", resolveStart, resolutionErr, nil)
 	p.Logger.Info("extract references saved", "record_id", recordID, "references", len(ms),
 		"by_normativity", countRefBy(ms, func(m RefMention) string { return m.Normativity }),
 		"by_target_type", countRefBy(ms, func(m RefMention) string { return m.TargetType }),

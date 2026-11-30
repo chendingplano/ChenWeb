@@ -226,6 +226,7 @@ func (p *ExtractDocMetadataProcessor) HandleEvent(ctx context.Context, payload [
 		callStart := p.Now()
 		callID := fmt.Sprintf("%s_p1_i%d", eventIDFromContext(ctx), i)
 		parsed, usedModelName, extractErr := p.extractMetadataWithFallback(ctx, inputText)
+		observeProcessorStep(ctx, "2_extract_metadata", callStart, extractErr, map[string]int{"num_requests": 1})
 		p.Logger.Debug("llm call finished",
 			"record_id", rec.ID,
 			"model_used", usedModelName,
@@ -269,8 +270,11 @@ func (p *ExtractDocMetadataProcessor) HandleEvent(ctx context.Context, payload [
 		StatusRaw:   statusRaw,
 		ErrorMsg:    nil,
 	}
-	if err := p.Store.UpdateInputMetadata(ctx, rec.ID, upd); err != nil {
-		return fmt.Errorf("(MID_26042416) update kb.inputs metadata: %w", err)
+	saveStart := time.Now()
+	saveErr := p.Store.UpdateInputMetadata(ctx, rec.ID, upd)
+	recordProcessorStep(ctx, "5_save_metadata", saveStart, saveErr, nil)
+	if saveErr != nil {
+		return fmt.Errorf("(MID_26042416) update kb.inputs metadata: %w", saveErr)
 	}
 	if p.Facets != nil {
 		// facetTier2GatedOff consults an authored kb.pipeline_rules row

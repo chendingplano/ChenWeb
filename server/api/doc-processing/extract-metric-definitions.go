@@ -97,7 +97,12 @@ func (p *MetricDefinitionsProcessor) ProcessChunk(ctx context.Context, i int) er
 	p.mu.Unlock()
 	return nil
 }
-func (p *MetricDefinitionsProcessor) FinalizeChunkBatch(ctx context.Context) error {
+func (p *MetricDefinitionsProcessor) FinalizeChunkBatch(ctx context.Context) (stepErr error) {
+	started := time.Now()
+	saved := 0
+	defer func() {
+		recordProcessorStep(ctx, "5_save_candidates", started, stepErr, map[string]int{"num_candidates": len(p.mentions), "num_saved": saved})
+	}()
 	for _, m := range p.mentions {
 		c, err := buildMetricDefinitionCandidate(p.batchRecordID, m)
 		if err != nil {
@@ -106,6 +111,7 @@ func (p *MetricDefinitionsProcessor) FinalizeChunkBatch(ctx context.Context) err
 		if _, err = p.CandidateSink.CreateCandidate(ctx, c); err != nil {
 			return err
 		}
+		saved++
 	}
 	return nil
 }

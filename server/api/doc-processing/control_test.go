@@ -430,6 +430,12 @@ func TestRunProcessorsChunkBatched_PersistsBatchProcessorLifecycle(t *testing.T)
 	if got := strings.TrimSpace(asString(directEntry["proc_status"])); got != "success" {
 		t.Fatalf("proc_status=%q, want success", got)
 	}
+	for _, key := range []string{"1_process_chunks", "5_finalize"} {
+		step, ok := directEntry[key].(map[string]any)
+		if !ok || step["step_status"] != "success" || step["time_ms"] == nil {
+			t.Fatalf("missing step %s in %v", key, directEntry)
+		}
+	}
 }
 
 type blockBufferSettingProcessor struct {

@@ -320,7 +320,11 @@ type ambiguousResolveResult struct {
 //     (kept ordered) and records every LLM outcome
 //     (resolved, unresolved, failed) to kb.doc_proc_logs via logSink.
 //  4. Refresh unresolved candidates after those writes, then emit final warnings.
-func reconcileArtifactObjectsWithLLM(ctx context.Context, objects []ArtifactObject, reconciler ObjectReconciler, logger ApiTypes.JimoLogger, llmResolver AmbiguousObjectLLMResolver, minConfidence float64, logSink objectReconcileLogSink) ([]ArtifactObject, error) {
+func reconcileArtifactObjectsWithLLM(ctx context.Context, objects []ArtifactObject, reconciler ObjectReconciler, logger ApiTypes.JimoLogger, llmResolver AmbiguousObjectLLMResolver, minConfidence float64, logSink objectReconcileLogSink) (_ []ArtifactObject, stepErr error) {
+	stepStart := time.Now()
+	defer func() {
+		recordProcessorStep(ctx, "6_reconcile_objects", stepStart, stepErr, map[string]int{"num_objects": len(objects)})
+	}()
 	out := make([]ArtifactObject, len(objects))
 	items := make([]reconcileObjectItem, len(objects))
 

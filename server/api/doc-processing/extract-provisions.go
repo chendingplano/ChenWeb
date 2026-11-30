@@ -309,6 +309,7 @@ func (p *ProvisionsProcessor) HandleEvent(ctx context.Context, payload []byte) e
 	}
 	outputRows := p.buildProvisionOutputRows(evt.RecordID, result.Provisions, start, numUnits, time.Since(start).Milliseconds(), result.ModelName)
 
+	saveStepStart := time.Now()
 	inserted, err := p.Store.SaveProvisions(ctx, SaveProvisionsRequest{
 		InputRecordID: evt.RecordID,
 		InputFilename: inputFilename,
@@ -316,6 +317,7 @@ func (p *ProvisionsProcessor) HandleEvent(ctx context.Context, payload []byte) e
 		Language:      result.Language,
 		Provisions:    outputRows,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, err, nil)
 	if err != nil {
 		p.persistProvisionsStatus(ctx, rec, start, err)
 		p.Logger.Error("save provision error", "error", err, "record_id", evt.RecordID)
@@ -635,7 +637,7 @@ func (p *ProvisionsProcessor) extractProvisionsFromChunksWithLLM(ctx context.Con
 	return provisionExtractionResult{
 		ExtractID:     extractID,
 		Language:      language,
-		Provisions:    p.deduplicateProvisions(provisions),
+		Provisions:    p.deduplicateProvisionsWithStep(ctx, provisions),
 		ModelName:     firstNonEmptyTrimmed(usedModelName, p.ModelName),
 		LLMCallCount:  llmCallCount,
 		FallbackCount: fallbackCount,
@@ -774,14 +776,19 @@ func (p *ProvisionsProcessor) extractProvisionsFromBlocksWithLLM(
 	return provisionExtractionResult{
 		ExtractID:     extractID,
 		Language:      language,
-		Provisions:    p.deduplicateProvisions(provisions),
+		Provisions:    p.deduplicateProvisionsWithStep(ctx, provisions),
 		ModelName:     firstNonEmptyTrimmed(usedModelName, p.ModelName),
 		LLMCallCount:  llmCallCount,
 		FallbackCount: fallbackCount,
 	}, nil
 }
 
-func (p *ProvisionsProcessor) extractProvisionPayloadWithFallback(ctx context.Context, inputText, promptText string) (map[string]any, string, error) {
+func (p *ProvisionsProcessor) extractProvisionPayloadWithFallback(ctx context.Context, inputText, promptText string) (stepPayload map[string]any, _ string, stepErr error) {
+	started := time.Now()
+	defer func() {
+		rows, _ := stepPayload["provisions"].([]any)
+		observeProcessorStep(ctx, "2_extract_candidates", started, stepErr, map[string]int{"num_chunks": 1, "num_candidates": len(rows)})
+	}()
 	ctx, recovery := startLLMFallback(ctx)
 	defer recovery.flush()
 	payload, err := p.extractProvisionPayloadFromText(ctx, inputText, promptText, p.ModelName, p.Extractor)
@@ -2142,7 +2149,7 @@ func (p *ProvisionsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 	p.batchResult = provisionExtractionResult{
 		ExtractID:     p.batchResult.ExtractID,
 		Language:      language,
-		Provisions:    p.deduplicateProvisions(provisions),
+		Provisions:    p.deduplicateProvisionsWithStep(ctx, provisions),
 		ModelName:     firstNonEmptyTrimmed(usedModelName, p.ModelName),
 		LLMCallCount:  llmCallCount,
 		FallbackCount: fallbackCount,
@@ -2167,6 +2174,7 @@ func (p *ProvisionsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 	outputRows := p.buildProvisionOutputRows(p.batchRecordID, p.batchResult.Provisions, p.batchStart,
 		len(p.batchChunks), time.Since(p.batchStart).Milliseconds(), p.batchResult.ModelName)
 
+	saveStepStart := time.Now()
 	inserted, err := p.Store.SaveProvisions(ctx, SaveProvisionsRequest{
 		InputRecordID: p.batchRecordID,
 		InputFilename: inputFilename,
@@ -2174,6 +2182,7 @@ func (p *ProvisionsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 		Language:      p.batchResult.Language,
 		Provisions:    outputRows,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, err, nil)
 	if err != nil {
 		return fmt.Errorf("(MID_26062717) %s save provisions: %w", p.Name(), err)
 	}
@@ -2208,4 +2217,11 @@ func (p *ProvisionsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 	p.logProvisionsSummary(ctx, p.batchStart, p.Now(), p.batchResult, inserted, len(p.batchChunks), p.batchRecordID)
 
 	return nil
+}
+
+func (p *ProvisionsProcessor) deduplicateProvisionsWithStep(ctx context.Context, provisions []map[string]any) []map[string]any {
+	started := time.Now()
+	result := p.deduplicateProvisions(provisions)
+	recordProcessorStep(ctx, "4_deduplicate", started, nil, map[string]int{"num_candidates": len(provisions), "num_remaining": len(result)})
+	return result
 }

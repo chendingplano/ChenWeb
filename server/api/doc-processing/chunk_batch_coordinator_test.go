@@ -220,6 +220,18 @@ func TestChunkBatchSkipsProcessorWhoseInitFailed(t *testing.T) {
 	if n := atomic.LoadInt32(&healthy.finalized); n != 1 {
 		t.Fatalf("healthy processor finalized %d times, want 1", n)
 	}
+	store := svc.InputStore.(*fakeDocMetadataStore)
+	for _, entry := range decodeDocMetaStatus(store.currentStatusRaw()) {
+		if entry["operation"] != failing.name {
+			continue
+		}
+		step, ok := entry["0_initialize"].(map[string]any)
+		if !ok || step["step_status"] != "failed" {
+			t.Fatalf("missing initialization failure: %v", entry)
+		}
+		return
+	}
+	t.Fatal("missing failed processor status")
 }
 
 func TestChunkBatchMarksUnrecoveredChunkFailure(t *testing.T) {
@@ -259,4 +271,15 @@ func TestChunkBatchMarksUnrecoveredChunkFailure(t *testing.T) {
 	if results[refs.name] != "failed" || results[products.name] != "success" {
 		t.Fatalf("processor status = %v, want references failed and products successful", results)
 	}
+	for _, entry := range decodeDocMetaStatus(store.currentStatusRaw()) {
+		if entry["operation"] != refs.name {
+			continue
+		}
+		step, ok := entry["1_process_chunks"].(map[string]any)
+		if !ok || step["step_status"] != "failed" || step["num_failed"] != float64(1) {
+			t.Fatalf("reference step = %v", entry)
+		}
+		return
+	}
+	t.Fatal("missing reference step")
 }

@@ -215,7 +215,11 @@ func (p *MetricsProcessor) simpleCacheWarm() bool {
 
 // extractSimpleChunk plans output-sized segments before the first call. Results become
 // visible only when every segment succeeds; source chunks and row IDs stay unchanged.
-func (p *MetricsProcessor) extractSimpleChunk(ctx context.Context, recordID int64, chunk Chunk, docCtx string, total int) (metricSimpleResult, error) {
+func (p *MetricsProcessor) extractSimpleChunk(ctx context.Context, recordID int64, chunk Chunk, docCtx string, total int) (stepResult metricSimpleResult, stepErr error) {
+	started := time.Now()
+	defer func() {
+		observeProcessorStep(ctx, "2_extract_candidates", started, stepErr, map[string]int{"num_chunks": 1, "num_candidates": len(stepResult.rows) + len(stepResult.tagged) + len(stepResult.dropped)})
+	}()
 	work := newMetricSimpleWork(chunk.Lines)
 	segments, budget := work.plan(p.RelationModelCfg.MaxOutputTokens)
 	if len(segments) > 1 {

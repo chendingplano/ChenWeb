@@ -343,6 +343,7 @@ func (p *InventoryItemsProcessor) HandleEvent(ctx context.Context, payload []byt
 		result.Duplicates[j]["duplicate_of"] = survivorByDedupeKey[asString(result.Duplicates[j]["dedupe_key"])]
 	}
 
+	saveStepStart := time.Now()
 	inserted, err := p.Store.SaveInventoryItems(ctx, SaveInventoryItemsRequest{
 		InputRecordID: evt.RecordID,
 		EventID:       eventIDFromContext(ctx),
@@ -351,6 +352,7 @@ func (p *InventoryItemsProcessor) HandleEvent(ctx context.Context, payload []byt
 		PromptName:    p.PromptRef,
 		Items:         result.Items,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, err, nil)
 	if err != nil {
 		p.persistInventoryItemsStatus(ctx, rec, start, err)
 		return fmt.Errorf("(MID_26053114) save inventory items: %w", err)
@@ -491,7 +493,9 @@ func (p *InventoryItemsProcessor) extractInventoryItemsFromChunks(ctx context.Co
 		items = append(items, outcome.items...)
 	}
 
+	dedupStart := time.Now()
 	survivors, duplicates := dedupeInventoryItemRows(items)
+	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": len(items), "num_remaining": len(survivors)})
 
 	p.Logger.Info("extract inventory items finished",
 		"record_id", recordID,
@@ -512,7 +516,12 @@ func (p *InventoryItemsProcessor) extractInventoryItemsFromChunks(ctx context.Co
 	}, nil
 }
 
-func (p *InventoryItemsProcessor) extractInventoryItemsWithFallback(ctx context.Context, inputText string) (map[string]any, string, error) {
+func (p *InventoryItemsProcessor) extractInventoryItemsWithFallback(ctx context.Context, inputText string) (stepPayload map[string]any, _ string, stepErr error) {
+	started := time.Now()
+	defer func() {
+		rows, _ := stepPayload["items"].([]any)
+		observeProcessorStep(ctx, "2_extract_candidates", started, stepErr, map[string]int{"num_chunks": 1, "num_candidates": len(rows)})
+	}()
 	ctx, recovery := startLLMFallback(ctx)
 	defer recovery.flush()
 	payload, err := p.extractInventoryItemsPayload(ctx, inputText, p.ModelName, p.ModelCfg)
@@ -2198,6 +2207,7 @@ func (p *InventoryItemsProcessor) FinalizeChunkBatch(ctx context.Context) error 
 	}
 
 	eventID := fmt.Sprintf("batch_%d", p.batchRecordID)
+	saveStepStart := time.Now()
 	inserted, saveErr := p.Store.SaveInventoryItems(ctx, SaveInventoryItemsRequest{
 		InputRecordID: p.batchRecordID,
 		EventID:       eventID,
@@ -2206,6 +2216,7 @@ func (p *InventoryItemsProcessor) FinalizeChunkBatch(ctx context.Context) error 
 		PromptName:    p.PromptRef,
 		Items:         items,
 	})
+	recordProcessorStep(ctx, "5_save_artifacts", saveStepStart, saveErr, nil)
 	if saveErr != nil {
 		return fmt.Errorf("(MID_26062733) %s save items: %w", p.Name(), saveErr)
 	}

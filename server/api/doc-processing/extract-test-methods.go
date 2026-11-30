@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"time"
 
 	ontologycandidates "github.com/chendingplano/deepdoc/server/api/ontology/candidates"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
@@ -63,7 +64,12 @@ func (p *TestMethodsProcessor) ProcessChunk(ctx context.Context, idx int) error 
 	p.mu.Unlock()
 	return nil
 }
-func (p *TestMethodsProcessor) FinalizeChunkBatch(ctx context.Context) error {
+func (p *TestMethodsProcessor) FinalizeChunkBatch(ctx context.Context) (stepErr error) {
+	started := time.Now()
+	saved := 0
+	defer func() {
+		recordProcessorStep(ctx, "5_save_candidates", started, stepErr, map[string]int{"num_candidates": len(p.batchMentions), "num_saved": saved})
+	}()
 	for _, mention := range p.batchMentions {
 		cs, err := buildTestMethodCandidates(p.batchRecordID, mention)
 		if err != nil {
@@ -73,6 +79,7 @@ func (p *TestMethodsProcessor) FinalizeChunkBatch(ctx context.Context) error {
 			if _, err := p.CandidateSink.CreateCandidate(ctx, c); err != nil {
 				return err
 			}
+			saved++
 		}
 	}
 	return nil
