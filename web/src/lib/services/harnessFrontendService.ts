@@ -123,6 +123,7 @@ export type HarnessEvent =
 			durationMs: number;
 			numTurns: number;
 			costUsd: number;
+			usage?: { inputTokens: number; outputTokens: number; cacheReadTokens: number; cacheWriteTokens: number };
 			text?: string;
 	  }
 	| { type: 'error'; message: string };

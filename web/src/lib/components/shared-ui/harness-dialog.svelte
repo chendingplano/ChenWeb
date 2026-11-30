@@ -6,6 +6,7 @@
 	import { splitPageContext } from '$lib/page-tabs/component-ids';
 	import {
 		answeredInput,
+		formatDuration,
 		questionsOf,
 		renderMarkdown,
 		toolSummary,
@@ -85,7 +86,7 @@
 		{:else if item.kind === 'assistant'}
 			<div class="flex justify-start">
 				<div
-					class="harness-markdown max-w-[88%] rounded-xl px-3 py-2 text-sm"
+					class="harness-markdown max-w-full rounded-xl px-3 py-2 text-sm"
 					style="background:{colors.cardBg}; color:{colors.textPrimary}; border:1px solid {colors.borderColor};"
 				>
 					<!-- eslint-disable-next-line svelte/no-at-html-tags -- renderMarkdown escapes raw HTML and unsafe links -->
@@ -94,7 +95,7 @@
 			</div>
 		{:else if item.kind === 'tool'}
 			<details
-				class="max-w-[88%] rounded-lg px-3 py-1.5 text-xs"
+				class="max-w-full rounded-lg px-3 py-1.5 text-xs"
 				style="background:{colors.surface2}; border:1px solid {colors.borderColor}; color:{colors.textSecondary};"
 			>
 				<summary class="cursor-pointer">
@@ -123,7 +124,7 @@
 		{:else if item.kind === 'permission'}
 			{@const questions = item.toolName === 'AskUserQuestion' ? questionsOf(item.input) : []}
 			<div
-				class="max-w-[88%] rounded-xl p-3 text-sm"
+				class="max-w-full rounded-xl p-3 text-sm"
 				style="background:{colors.accentTint}; border:1px solid {colors.accent}; color:{colors.textPrimary};"
 			>
 				<div class="mb-1 font-semibold">
@@ -188,6 +189,19 @@
 					<div class="text-xs font-semibold" style="color:{colors.textSecondary};">
 						{item.state === 'allowed' ? m.harness_dialog_allowed() : m.harness_dialog_denied()}
 					</div>
+				{/if}
+			</div>
+		{:else if item.kind === 'turn'}
+			<div class="flex flex-wrap gap-x-2 text-[11px]" style="color:{colors.textMuted};" data-turn-info>
+				<span class="font-semibold" style="color:{colors.textSecondary};">{item.model}</span>
+				<span>{m.harness_dialog_turn_started({ time: new Date(item.startedAt).toLocaleTimeString() })}</span>
+				{#if item.durationMs !== undefined}
+					<span>{m.harness_dialog_turn_took({ duration: formatDuration(item.durationMs) })}</span>
+				{/if}
+				{#if item.inputTokens !== undefined}
+					<span title={m.harness_dialog_turn_cache({ count: (item.cacheTokens ?? 0).toLocaleString() })}>
+						{m.harness_dialog_turn_tokens({ input: item.inputTokens.toLocaleString(), output: (item.outputTokens ?? 0).toLocaleString() })}
+					</span>
 				{/if}
 			</div>
 		{:else if item.kind === 'notice'}

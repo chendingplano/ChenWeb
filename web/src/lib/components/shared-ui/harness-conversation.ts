@@ -23,7 +23,18 @@ export type HarnessItem =
 			reason?: string;
 			state: 'pending' | 'allowed' | 'denied';
 	  }
-	| { kind: 'notice'; id: string; code: NoticeCode; detail?: string };
+	| { kind: 'notice'; id: string; code: NoticeCode; detail?: string }
+	// Heads one turn's reply: which model, when it started, what it cost in time and tokens.
+	| {
+			kind: 'turn';
+			id: string;
+			model: string;
+			startedAt: number;
+			durationMs?: number;
+			inputTokens?: number;
+			outputTokens?: number;
+			cacheTokens?: number;
+	  };
 
 let counter = 0;
 const nextId = (prefix: string) => `${prefix}-${Date.now()}-${++counter}`;
@@ -55,6 +66,8 @@ function withToolResult(items: HarnessItem[], toolUseId: string, text: string, i
 /** Adds one streamed event to the items. */
 export function applyEvent(items: HarnessItem[], event: HarnessEvent): HarnessItem[] {
 	switch (event.type) {
+		case 'session':
+			return [...items, { kind: 'turn', id: nextId('turn'), model: event.model, startedAt: Date.now() }];
 		case 'text': {
 			const last = items.at(-1);
 			if (last?.kind === 'assistant') return [...items.slice(0, -1), { ...last, text: last.text + event.text }];
@@ -83,9 +96,25 @@ export function applyEvent(items: HarnessItem[], event: HarnessEvent): HarnessIt
 			];
 		case 'status':
 			return [...items, { kind: 'notice', id: nextId('notice'), code: 'retrying', detail: String(event.attempt) }];
-		case 'result':
+		case 'result': {
+			const turn = items.findLastIndex((item) => item.kind === 'turn' && item.durationMs === undefined);
+			if (turn >= 0) {
+				const usage = event.usage;
+				items = items.map((item, i) =>
+					i === turn && item.kind === 'turn'
+						? {
+								...item,
+								durationMs: event.durationMs,
+								inputTokens: usage ? usage.inputTokens + usage.cacheReadTokens + usage.cacheWriteTokens : undefined,
+								outputTokens: usage?.outputTokens,
+								cacheTokens: usage ? usage.cacheReadTokens + usage.cacheWriteTokens : undefined
+							}
+						: item
+				);
+			}
 			if (event.status === 'completed') return items;
 			return [...items, { kind: 'notice', id: nextId('notice'), code: event.status }];
+		}
 		case 'error':
 			return [...items, { kind: 'notice', id: nextId('notice'), code: 'error', detail: event.message }];
 		default:
@@ -167,4 +196,13 @@ const safeMarked = new Marked({
 
 export function renderMarkdown(text: string): string {
 	return safeMarked.parse(text, { async: false }) as string;
+}
+
+/** "2m 05s", "12.3s" or "0.4s". */
+export function formatDuration(ms: number): string {
+	if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
+	const seconds = Math.round(ms / 1000);
+	if (seconds < 60) return `${seconds}s`;
+	const minutes = Math.floor(seconds / 60);
+	return `${minutes}m ${String(seconds % 60).padStart(2, '0')}s`;
 }

@@ -1,7 +1,18 @@
 import { describe, expect, test } from 'bun:test';
-import { answeredInput, applyEvent, itemsFromHistory, questionsOf, renderMarkdown, toolSummary, withDecision, type HarnessItem } from './harness-conversation';
+import { formatDuration, answeredInput, applyEvent, itemsFromHistory, questionsOf, renderMarkdown, toolSummary, withDecision, type HarnessItem } from './harness-conversation';
 
 describe('harness conversation', () => {
+	test('a turn header gets model, start, time and tokens from the result', () => {
+		let items: HarnessItem[] = [];
+		items = applyEvent(items, { type: 'session', sessionId: 's', model: 'm-1', cwd: '/', permissionMode: 'default' });
+		items = applyEvent(items, { type: 'text', text: 'hi' });
+		items = applyEvent(items, { type: 'result', status: 'completed', sessionId: 's', durationMs: 125000, numTurns: 1, costUsd: 0,
+			usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 100, cacheWriteTokens: 20 } });
+		expect(items[0]).toMatchObject({ kind: 'turn', model: 'm-1', durationMs: 125000, inputTokens: 130, outputTokens: 5, cacheTokens: 120 });
+		expect(formatDuration(125000)).toBe('2m 05s');
+		expect(formatDuration(400)).toBe('0.4s');
+	});
+
 	test('streams text into one answer and attaches tool results', () => {
 		let items: HarnessItem[] = [];
 		items = applyEvent(items, { type: 'text', text: 'Looking ' });

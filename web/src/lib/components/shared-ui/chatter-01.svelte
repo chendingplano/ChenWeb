@@ -51,6 +51,17 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import HistoryIcon from '@lucide/svelte/icons/history';
+	import SettingsIcon from '@lucide/svelte/icons/settings';
+	import {
+		DEFAULT_PREFS,
+		CARD_HEIGHT_RANGE,
+		CARD_WIDTH_RANGE,
+		clampCardHeight,
+		clampCardWidth,
+		loadDisplayPrefs,
+		saveDisplayPrefs,
+		type ChatDisplayPrefs
+	} from './chat-display-prefs';
 	import SquareIcon from '@lucide/svelte/icons/square';
 
 	type ModelChoice = { value: string; label: string; description?: string; provider?: string };
@@ -193,6 +204,11 @@
 	let textEditorOpen = $state(false);
 	let textEditorValue = $state('');
 	let infoTab = $state<'dialog' | 'context' | 'settings'>('dialog');
+	let sessionView = $state<'tabs' | 'grid'>('tabs');
+	// Display settings kept per user in the browser (default view, card size, remembered card sizes).
+	let displayPrefs = $state<ChatDisplayPrefs>({ ...DEFAULT_PREFS, cardSizes: {} });
+	let displaySettingsOpen = $state(false);
+	let draggedSessionId = $state<string | null>(null);
 
 	const chatBg = $derived(darkMode ? '#171B26' : '#F2F4F7');
 	const cardBg = $derived(darkMode ? '#1F2333' : '#FFFFFF');
@@ -276,8 +292,25 @@
 				page: session.page ? { address: session.page.address, showIds: session.page.showIds } : undefined
 			})),
 			activeSessionId, agent: selectedAgent, model: selectedModel, draft,
-			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, scrollPositions
+			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, scrollPositions, sessionView, cardSizes
 		});
+	});
+
+	// Remembers each card's size by harness session, so it comes back when the session is reopened.
+	$effect(() => {
+		if (!chatReady) return;
+		const sizes = { ...untrack(() => displayPrefs.cardSizes) };
+		for (const session of sessions) {
+			const size = cardSizes[session.id];
+			if (size) sizes[session.harnessSessionId ?? session.id] = size;
+		}
+		if (JSON.stringify(sizes) === JSON.stringify(untrack(() => displayPrefs.cardSizes))) return;
+		displayPrefs = { ...untrack(() => displayPrefs), cardSizes: sizes };
+	});
+
+	$effect(() => {
+		if (!chatReady) return;
+		saveDisplayPrefs(stateUserId, displayPrefs);
 	});
 
 	$effect(() => {
@@ -297,6 +330,9 @@
 		const userId = appAuthStore.getUser()?.id;
 		stateUserId = String(userId ?? 'anonymous');
 		const savedView = loadChatState(stateUserId);
+		displayPrefs = loadDisplayPrefs(stateUserId);
+		// A view saved for this browser tab wins; otherwise the user's default applies.
+		sessionView = displayPrefs.defaultView;
 		if (userId) {
 			selectionStorageKey = `chenweb:chatter:${userId}:selection`;
 			try {
@@ -493,6 +529,8 @@
 		infoOpen = saved.infoOpen;
 		infoTab = saved.infoTab;
 		infoWidth = saved.infoWidth;
+		sessionView = saved.sessionView === 'grid' ? 'grid' : 'tabs';
+		cardSizes = saved.cardSizes ?? {};
 		scrollPositions = saved.scrollPositions;
 		pageTabsRestored = true;
 		ensureActiveTab();
@@ -776,6 +814,83 @@
 		ensureActiveTab();
 	}
 
+	// Card sizes in the grid. Cards in one row always share a height.
+	const MIN_CARD_WIDTH = 280;
+	const MIN_CARD_HEIGHT = 160;
+	let sessionGrid: HTMLDivElement | undefined;
+
+	// Shows the end of a card's conversation, and keeps following it as it grows
+	// until the user scrolls up.
+	function stickToBottom(node: HTMLElement) {
+		let stuck = true;
+		const toEnd = () => { node.scrollTop = node.scrollHeight; };
+		const onScroll = () => { stuck = node.scrollHeight - node.scrollTop - node.clientHeight < 40; };
+		const observer = new MutationObserver(() => { if (stuck) toEnd(); });
+		observer.observe(node, { childList: true, subtree: true, characterData: true });
+		node.addEventListener('scroll', onScroll);
+		requestAnimationFrame(toEnd);
+		return {
+			destroy() {
+				observer.disconnect();
+				node.removeEventListener('scroll', onScroll);
+			}
+		};
+	}
+	let cardSizes = $state<Record<string, { w?: number; h?: number }>>({});
+	const cardSizeOf = (session: ChatSession) =>
+		cardSizes[session.id] ?? displayPrefs.cardSizes[session.harnessSessionId ?? session.id] ?? {};
+
+	function startCardResize(event: PointerEvent, id: string, edge: 'left' | 'right' | 'top' | 'bottom') {
+		const card = event.currentTarget instanceof HTMLElement ? event.currentTarget.parentElement : null;
+		if (!card || !sessionGrid) return;
+		event.preventDefault();
+		event.stopPropagation();
+		const handle = event.currentTarget as HTMLElement;
+		handle.setPointerCapture(event.pointerId);
+		const startX = event.clientX;
+		const startY = event.clientY;
+		const startW = card.offsetWidth;
+		const startH = card.offsetHeight;
+		// The cards in the same row as this one, found before anything moves.
+		const rowIds = [...sessionGrid.querySelectorAll<HTMLElement>('[data-session-card]')]
+			.filter((el) => Math.abs(el.offsetTop - card.offsetTop) < 2)
+			.map((el) => el.dataset.sessionCard!);
+		const maxW = sessionGrid.clientWidth - 24;
+		const move = (e: PointerEvent) => {
+			if (edge === 'left' || edge === 'right') {
+				const dx = e.clientX - startX;
+				const w = Math.round(Math.min(maxW, Math.max(MIN_CARD_WIDTH, startW + (edge === 'right' ? dx : -dx))));
+				cardSizes = { ...cardSizes, [id]: { ...cardSizes[id], w } };
+			} else {
+				const dy = e.clientY - startY;
+				const h = Math.round(Math.max(MIN_CARD_HEIGHT, startH + (edge === 'bottom' ? dy : -dy)));
+				const next = { ...cardSizes };
+				for (const rowId of rowIds) next[rowId] = { ...next[rowId], h };
+				cardSizes = next;
+			}
+		};
+		const stop = () => {
+			handle.removeEventListener('pointermove', move);
+			handle.removeEventListener('pointerup', stop);
+			handle.removeEventListener('pointercancel', stop);
+		};
+		handle.addEventListener('pointermove', move);
+		handle.addEventListener('pointerup', stop);
+		handle.addEventListener('pointercancel', stop);
+	}
+
+	// Moves a session to the place of another one (drag-to-reorder in the grid).
+	function moveSession(fromId: string, toId: string) {
+		if (fromId === toId) return;
+		const from = sessions.findIndex((session) => session.id === fromId);
+		const to = sessions.findIndex((session) => session.id === toId);
+		if (from < 0 || to < 0) return;
+		const next = [...sessions];
+		const [moved] = next.splice(from, 1);
+		next.splice(to, 0, moved);
+		sessions = next;
+	}
+
 	function addDialogItem(dialog: ChatterDialogItem) {
 		sessions = sessions.map((session) =>
 			session.id === activeSessionId
@@ -896,8 +1011,86 @@
 					</DropdownMenu.Content>
 				</DropdownMenu.Root>
 			{/if}
+			<label class="flex items-center gap-1.5 text-xs font-semibold" style="color:{textSecondary};">
+				{m.chatter_01_show_sessions()}
+				<select
+					bind:value={sessionView}
+					class="rounded-lg px-3 py-1.5 text-xs"
+					style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
+				>
+					<option value="tabs">{m.chatter_01_show_by_tabs()}</option>
+					<option value="grid">{m.chatter_01_show_in_grid()}</option>
+				</select>
+			</label>
+			<div class="relative">
+				<button
+					type="button"
+					class="cursor-pointer rounded-lg p-1.5"
+					style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
+					title={m.chatter_01_display_settings()}
+					aria-label={m.chatter_01_display_settings()}
+					aria-expanded={displaySettingsOpen}
+					data-display-settings-button
+					onclick={() => (displaySettingsOpen = !displaySettingsOpen)}
+				>
+					<SettingsIcon class="h-3.5 w-3.5" />
+				</button>
+				{#if displaySettingsOpen}
+					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<div class="fixed inset-0 z-20" onclick={() => (displaySettingsOpen = false)}></div>
+					<div
+						class="absolute left-0 top-full z-30 mt-1 w-64 space-y-3 rounded-xl p-3 text-xs shadow-lg"
+						style="background:{cardBg}; border:1px solid {borderColor}; color:{textPrimary};"
+						data-display-settings
+						role="dialog"
+						aria-label={m.chatter_01_display_settings()}
+						tabindex="-1"
+						onkeydown={(e) => e.key === 'Escape' && (displaySettingsOpen = false)}
+					>
+						<div class="font-semibold">{m.chatter_01_display_settings()}</div>
+						<label class="flex items-center justify-between gap-2">
+							{m.chatter_01_display_default_mode()}
+							<select
+								value={displayPrefs.defaultView}
+								onchange={(e) => (displayPrefs = { ...displayPrefs, defaultView: e.currentTarget.value === 'grid' ? 'grid' : 'tabs' })}
+								class="rounded-lg px-2 py-1"
+								style="background:{cardBg}; border:1px solid {borderColor};"
+							>
+								<option value="tabs">{m.chatter_01_show_by_tabs()}</option>
+								<option value="grid">{m.chatter_01_show_in_grid()}</option>
+							</select>
+						</label>
+						<label class="flex items-center justify-between gap-2">
+							{m.chatter_01_display_card_width()}
+							<input
+								type="number"
+								min={CARD_WIDTH_RANGE.min}
+								max={CARD_WIDTH_RANGE.max}
+								value={displayPrefs.defaultCardWidth}
+								onchange={(e) => (displayPrefs = { ...displayPrefs, defaultCardWidth: clampCardWidth(e.currentTarget.valueAsNumber) })}
+								class="w-24 rounded-lg px-2 py-1"
+								style="background:{cardBg}; border:1px solid {borderColor};"
+							/>
+						</label>
+						<label class="flex items-center justify-between gap-2">
+							{m.chatter_01_display_card_height()}
+							<input
+								type="number"
+								min={CARD_HEIGHT_RANGE.min}
+								max={CARD_HEIGHT_RANGE.max}
+								value={displayPrefs.defaultCardHeight}
+								onchange={(e) => (displayPrefs = { ...displayPrefs, defaultCardHeight: clampCardHeight(e.currentTarget.valueAsNumber) })}
+								class="w-24 rounded-lg px-2 py-1"
+								style="background:{cardBg}; border:1px solid {borderColor};"
+							/>
+						</label>
+						<div style="color:{textMuted};">{m.chatter_01_display_hint()}</div>
+					</div>
+				{/if}
+			</div>
 		</div>
 
+		{#if sessionView === 'tabs'}
 		<div
 			class="flex items-center gap-1 overflow-x-auto border-b px-3 py-2"
 			style="border-color:{borderColor};"
@@ -928,11 +1121,94 @@
 				</button>
 			{/each}
 		</div>
+		{:else}
+		<div class="flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-3 overflow-y-auto p-3" data-session-grid bind:this={sessionGrid}>
+			{#each visibleSessions as session (session.id)}
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<div
+					class="relative flex max-w-full flex-col overflow-hidden rounded-xl"
+					data-session-card={session.id}
+					style="width:{cardSizeOf(session).w ?? displayPrefs.defaultCardWidth}px; min-height:{cardSizeOf(session).h ?? displayPrefs.defaultCardHeight}px; background:{cardBg}; border:1px solid {session.id === activeSession?.id ? accent : borderColor}; opacity:{draggedSessionId === session.id ? 0.5 : 1};"
+					onclick={() => {
+						activeSessionId = session.id;
+						if (!session.harness) loadDialogs(session.id);
+					}}
+					ondragover={(e) => { if (draggedSessionId) e.preventDefault(); }}
+					ondrop={(e) => {
+						e.preventDefault();
+						if (draggedSessionId) moveSession(draggedSessionId, session.id);
+						draggedSessionId = null;
+					}}
+				>
+					<div
+						class="flex cursor-grab items-center gap-2 border-b px-3 py-2 text-xs select-none"
+						style="border-color:{borderColor}; background:{session.id === activeSession?.id ? accentTint : 'transparent'}; color:{session.id === activeSession?.id ? accent : textSecondary};"
+						draggable="true"
+						ondragstart={(e) => {
+							draggedSessionId = session.id;
+							e.dataTransfer?.setData('text/plain', session.id);
+						}}
+						ondragend={() => (draggedSessionId = null)}
+					>
+						{#if session.page}<AppWindowIcon class="h-3 w-3 shrink-0" />{/if}
+						<span class="min-w-0 flex-1 truncate">{session.title}</span>
+						<button
+							type="button"
+							class="cursor-pointer rounded p-0.5"
+							title={m.chatter_01_close()}
+							aria-label={m.chatter_01_close()}
+							onclick={(e) => { e.stopPropagation(); closeSession(session.id); }}
+						>
+							<XIcon class="h-3 w-3" />
+						</button>
+					</div>
+					<div class="relative min-h-0 flex-1">
+					<div class="absolute inset-0 overflow-y-auto p-3" style="scrollbar-width:thin;" use:stickToBottom>
+						{#if session.harness && (session.items?.length || session.running)}
+							<HarnessDialog
+								items={session.items ?? []}
+								running={session.running}
+								colors={harnessColors}
+								onDecide={decideHarness}
+							/>
+						{:else if !session.harness && session.dialogs?.length}
+							<div class="space-y-3">
+								{#each session.dialogs as dialog (dialog.id)}
+									<div class={dialog.role === 'user' ? 'flex justify-end' : 'flex justify-start'}>
+										<div
+											class="max-w-[85%] rounded-xl px-3 py-2 text-sm"
+											style="background:{dialog.role === 'user' ? accent : cardBg}; color:{dialog.role === 'user' ? 'white' : textPrimary}; border:1px solid {dialog.role === 'user' ? accent : borderColor};"
+										>
+											{dialog.content}
+										</div>
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<div class="flex h-full items-center justify-center text-sm" style="color:{textMuted};">
+								{m.chatter_01_start_chatting_type_to_use()}
+							</div>
+						{/if}
+					</div>
+					</div>
+					{#each ['left', 'right', 'top', 'bottom'] as const as edge (edge)}
+						<!-- svelte-ignore a11y_no_static_element_interactions -->
+						<div
+							class="absolute z-10 select-none {edge === 'left' ? 'inset-y-0 left-0 w-1.5 cursor-ew-resize' : edge === 'right' ? 'inset-y-0 right-0 w-1.5 cursor-ew-resize' : edge === 'top' ? 'inset-x-0 top-0 h-1.5 cursor-ns-resize' : 'inset-x-0 bottom-0 h-1.5 cursor-ns-resize'}"
+							style="touch-action:none;"
+							data-resize-edge={edge}
+							onpointerdown={(e) => startCardResize(e, session.id, edge)}
+						></div>
+					{/each}
+				</div>
+			{/each}
+		</div>
+		{/if}
 
 		<!-- Every page tab stays mounted, so its page keeps its state while another tab is shown. -->
 		{#each sessions as session (session.id)}
 			{#if session.page}
-				<div class="min-h-0 flex-1" style:display={session.id === activeSession?.id ? 'flex' : 'none'}>
+				<div class="min-h-0 flex-1" style:display={sessionView === 'tabs' && session.id === activeSession?.id ? 'flex' : 'none'}>
 					<PageTab
 						startAddress={session.page.startAddress}
 						title={session.title}
@@ -952,7 +1228,7 @@
 			{/if}
 		{/each}
 
-		<div class="flex-1 overflow-y-auto px-4 py-4" style="scrollbar-width:thin;" hidden={!!activeSession?.page}
+		<div class="flex-1 overflow-y-auto px-4 py-4" style="scrollbar-width:thin;" hidden={!!activeSession?.page || sessionView === 'grid'}
 			bind:this={conversationPane} data-chat-conversation
 			onscroll={() => {
 				if (chatReady && activeSession && !restoringScroll) scrollPositions[activeSession.id] = conversationPane.scrollTop;

@@ -88,6 +88,8 @@ export type SavedChatState = {
 	infoTab: 'dialog' | 'context' | 'settings';
 	infoWidth: number;
 	scrollPositions: Record<string, number>;
+	sessionView?: 'tabs' | 'grid';
+	cardSizes?: Record<string, { w?: number; h?: number }>;
 };
 
 // sessionStorage survives reloads and server restarts while keeping browser tabs independent.
