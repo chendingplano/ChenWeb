@@ -390,8 +390,7 @@
 		if (!value) return '';
 		const date = new Date(value);
 		if (Number.isNaN(date.getTime())) return value;
-		// Build numbers are UTC (server time.Now().UTC()), so show times in UTC too
-		// to keep the displayed start time consistent with the build number.
+		// Show times in the viewer's local time zone (build numbers themselves stay UTC).
 		return new Intl.DateTimeFormat(locale, {
 			year: 'numeric',
 			month: 'short',
@@ -399,7 +398,6 @@
 			hour: 'numeric',
 			minute: '2-digit',
 			second: '2-digit',
-			timeZone: 'UTC',
 			timeZoneName: 'short'
 		}).format(date);
 	}

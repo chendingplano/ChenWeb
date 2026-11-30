@@ -2161,7 +2161,7 @@ func (s *FixedSizeChunkingService) updateInputStatusLocked(
 		if err != nil {
 			return err
 		}
-		return s.Store.UpdateInputStatus(ctx, recordID, statusRaw, errMsg)
+		return s.Store.UpdateInputStatus(ctx, recordID, deferPostProcessSuccess(ctx, statusRaw), errMsg)
 	})
 }
 

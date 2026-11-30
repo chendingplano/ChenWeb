@@ -2,6 +2,7 @@ package docprocessing
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 )
 
@@ -46,6 +47,8 @@ type statusStore interface {
 	UpdateInputMetadata(ctx context.Context, id int64, upd DocMetadataUpdate) error
 }
 
+type pendingPostProcessKey struct{}
+
 // updateInputStatusAtomic performs the kb.inputs.status read-modify-write under
 // the per-record lock. mutate receives the current status JSON and returns the
 // DocMetadataUpdate to persist (its StatusRaw must be the new status array;
@@ -66,5 +69,25 @@ func updateInputStatusAtomic(
 	if err != nil {
 		return err
 	}
+	upd.StatusRaw = deferPostProcessSuccess(ctx, upd.StatusRaw)
 	return store.UpdateInputMetadata(ctx, id, upd)
+}
+
+func deferPostProcessSuccess(ctx context.Context, raw string) string {
+	if name, ok := ctx.Value(pendingPostProcessKey{}).(string); ok {
+		entries := decodeDocMetaStatus(raw)
+		aliases := processorStatusAliases(name)
+		for _, entry := range entries {
+			for _, alias := range aliases {
+				if canonicalOperationName(asString(entry["operation"])) == canonicalOperationName(alias) && statusValue(entry) == "success" {
+					entry["proc_status"] = "active"
+					delete(entry, "status")
+				}
+			}
+		}
+		if b, marshalErr := json.Marshal(entries); marshalErr == nil {
+			raw = string(b)
+		}
+	}
+	return raw
 }

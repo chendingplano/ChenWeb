@@ -1444,6 +1444,28 @@ func (s *ControlService) runPostProcessIndexing(ctx context.Context, processors 
 				s.persistProcessorRuntimeStatus(ctx, recordID, name, "failed", err.Error())
 				return
 			}
+			if s.InputStore != nil && ctx.Err() == nil {
+				err := updateInputStatusAtomic(ctx, s.InputStore, recordID, func(raw string) (DocMetadataUpdate, error) {
+					entries := decodeDocMetaStatus(raw)
+					changed := false
+					for _, entry := range entries {
+						for _, alias := range processorStatusAliases(name) {
+							if canonicalOperationName(asString(entry["operation"])) == canonicalOperationName(alias) && (statusValue(entry) == "active" || statusValue(entry) == "in_progress" || statusValue(entry) == "running") {
+								entry["proc_status"] = "success"
+								changed = true
+							}
+						}
+					}
+					if !changed {
+						return DocMetadataUpdate{StatusRaw: raw}, nil
+					}
+					b, err := json.Marshal(entries)
+					return DocMetadataUpdate{StatusRaw: string(b)}, err
+				})
+				if err != nil && s.Logger != nil {
+					s.Logger.Error("failed persisting post-processing completion (ChenWeb#82) (MID-20261130-66)", "record_id", recordID, "processor", name, "error", err)
+				}
+			}
 			indexSpan.SetAttributes(attribute.String("index.status", "success"))
 			indexSpan.SetStatus(codes.Ok, "success")
 			indexSpan.End()
@@ -1497,6 +1519,9 @@ func (s *ControlService) runSingleProcessorCollect(ctx context.Context, payload 
 	}
 	s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "active", "")
 	s.persistPipelineStatus(ctx, recordID, "running", processorName, nil)
+	if _, ok := p.(PostProcessIndexer); ok {
+		ctx = context.WithValue(ctx, pendingPostProcessKey{}, processorName)
+	}
 	err := p.HandleEvent(ctx, payload)
 	if err != nil {
 		res := procResult{failed: true, err: err, operation: processorName, msUsed: time.Since(procStart).Milliseconds()}
@@ -1539,7 +1564,9 @@ func (s *ControlService) runSingleProcessorCollect(ctx context.Context, payload 
 			"ms_used", res.msUsed,
 		)
 	}
-	s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "success", "")
+	if _, ok := p.(PostProcessIndexer); !ok {
+		s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "success", "")
+	}
 	setProcessorSpanResult(span, "success", nil, res.msUsed)
 	return res
 }

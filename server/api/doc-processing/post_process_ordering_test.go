@@ -21,7 +21,7 @@ type orderedIndexer struct {
 
 func (p *orderedIndexer) Name() string                              { return p.name }
 func (p *orderedIndexer) HandleEvent(context.Context, []byte) error { return nil }
-func (p *orderedIndexer) PostProcessDependsOn() []string             { return p.dependsOn }
+func (p *orderedIndexer) PostProcessDependsOn() []string            { return p.dependsOn }
 func (p *orderedIndexer) PostProcessIndex(_ context.Context, _ int64) error {
 	if p.delay > 0 {
 		time.Sleep(p.delay)
@@ -138,5 +138,68 @@ func TestRunPostProcessIndexingLeavesStatusUntouchedOnSuccess(t *testing.T) {
 	}
 	if rec.StatusRaw != "" {
 		t.Fatalf("StatusRaw = %q, want unchanged (empty) on success", rec.StatusRaw)
+	}
+}
+
+type lifecycleIndexer struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (p *lifecycleIndexer) Name() string                              { return "extract_metrics" }
+func (p *lifecycleIndexer) HandleEvent(context.Context, []byte) error { return nil }
+func (p *lifecycleIndexer) PostProcessIndex(context.Context, int64) error {
+	close(p.started)
+	<-p.release
+	return nil
+}
+
+func TestProcessorStatusWaitsForPostProcessing(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42}}}
+	s := &ControlService{InputStore: store}
+	p := &lifecycleIndexer{started: make(chan struct{}), release: make(chan struct{})}
+	s.runSingleProcessorCollect(context.Background(), nil, p, 42)
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	if !strings.Contains(rec.StatusRaw, `"proc_status":"active"`) {
+		t.Fatalf("after extraction status = %s, want active", rec.StatusRaw)
+	}
+	done := make(chan struct{})
+	go func() { s.runPostProcessIndexing(context.Background(), []Processor{p}, 42); close(done) }()
+	<-p.started
+	rec, _ = store.GetInputRecord(context.Background(), 42)
+	if !strings.Contains(rec.StatusRaw, `"proc_status":"active"`) {
+		t.Errorf("during indexing status = %s, want active", rec.StatusRaw)
+	}
+	close(p.release)
+	<-done
+	rec, _ = store.GetInputRecord(context.Background(), 42)
+	if !strings.Contains(rec.StatusRaw, `"proc_status":"success"`) {
+		t.Errorf("after indexing status = %s, want success", rec.StatusRaw)
+	}
+}
+
+func TestPendingPostProcessDefersProcessorStatusWrite(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42}}}
+	ctx := context.WithValue(context.Background(), pendingPostProcessKey{}, "extract_metrics")
+	err := updateInputStatusAtomic(ctx, store, 42, func(string) (DocMetadataUpdate, error) {
+		return DocMetadataUpdate{StatusRaw: `[{"operation":"extract_metrics","proc_status":"success","count":5}]`}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	if !strings.Contains(rec.StatusRaw, `"proc_status":"active"`) || !strings.Contains(rec.StatusRaw, `"count":5`) {
+		t.Fatalf("status = %s", rec.StatusRaw)
+	}
+}
+
+func TestPostProcessSuccessDoesNotOverwriteExtractionFailure(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"failed"}]`}}}
+	s := &ControlService{InputStore: store}
+	p := &orderedIndexer{name: "extract_metrics", seq: &sequenceCounter{}}
+	s.runPostProcessIndexing(context.Background(), []Processor{p}, 42)
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	if !strings.Contains(rec.StatusRaw, `"proc_status":"failed"`) {
+		t.Fatalf("status = %s", rec.StatusRaw)
 	}
 }

@@ -178,6 +178,9 @@ func (s *ControlService) runProcessorsChunkBatched(
 			return
 		}
 		recCtx := withLLMRecordID(withProcessorLLMRunID(ctx, processorName), recordID)
+		if _, ok := bp.(PostProcessIndexer); ok {
+			recCtx = context.WithValue(recCtx, pendingPostProcessKey{}, processorName)
+		}
 		if err := bp.InitChunkBatch(recCtx, recordID, chunks, docCtx); err != nil {
 			s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "failed", "")
 			if s.Logger != nil {
@@ -235,6 +238,9 @@ func (s *ControlService) runProcessorsChunkBatched(
 			return
 		}
 		recCtx := withLLMRecordID(withProcessorLLMRunID(ctx, processorName), recordID)
+		if _, ok := bp.(PostProcessIndexer); ok {
+			recCtx = context.WithValue(recCtx, pendingPostProcessKey{}, processorName)
+		}
 		if err := bp.FinalizeChunkBatch(recCtx); err != nil {
 			if errors.Is(err, ErrPipelineStopped) {
 				*requestStopped = true
@@ -262,7 +268,9 @@ func (s *ControlService) runProcessorsChunkBatched(
 			s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "failed", chunkErr.Error())
 			continue
 		}
-		s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "success", "")
+		if _, ok := bp.(PostProcessIndexer); !ok {
+			s.persistProcessorRuntimeStatus(ctx, recordID, processorName, "success", "")
+		}
 	}
 
 	if batchFirstErr != nil {
@@ -320,6 +328,9 @@ func (s *ControlService) scheduleChunkBatch(
 			name = processorLogName(p) // the key InitChunkBatch's llm_run_id was allocated under
 		}
 		recCtx := withLLMRecordID(withProcessorLLMRunID(ctx, name), recordID)
+		if _, ok := bp.(PostProcessIndexer); ok {
+			recCtx = context.WithValue(recCtx, pendingPostProcessKey{}, name)
+		}
 		if err := bp.ProcessChunk(recCtx, chunkIdx); err != nil {
 			if errors.Is(err, ErrPipelineStopped) {
 				record("", ErrPipelineStopped)
