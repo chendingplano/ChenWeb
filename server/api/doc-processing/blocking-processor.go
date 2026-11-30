@@ -218,7 +218,9 @@ func (p *BlockingProcessor) HandleEvent(ctx context.Context, payload []byte) err
 		return fmt.Errorf("(MID_26050506) resolve input file path: %w", err)
 	}
 
+	readStart := time.Now()
 	body, err := os.ReadFile(inputPath)
+	observeProcessorStep(ctx, "2_read_input", readStart, err, map[string]int{"num_bytes": len(body)})
 	if err != nil {
 		if os.IsNotExist(err) {
 			return fmt.Errorf("(MID_26050507) input file not exist: %s", inputPath)
@@ -226,7 +228,13 @@ func (p *BlockingProcessor) HandleEvent(ctx context.Context, payload []byte) err
 		return fmt.Errorf("(MID_26050508) read input file: %w", err)
 	}
 
+	buildStart := time.Now()
 	buf, err := buildBlocks(body, p.blockSize(), p.PrevOverlap, p.NextOverlap, p.RemoveTOC)
+	numBlocks := 0
+	if buf != nil {
+		numBlocks = len(buf.Blocks)
+	}
+	observeProcessorStep(ctx, "3_build_blocks", buildStart, err, map[string]int{"num_blocks": numBlocks})
 	if err != nil {
 		return fmt.Errorf("(MID_26050509) build blocks: %w", err)
 	}

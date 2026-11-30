@@ -2,6 +2,9 @@ package docprocessing
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/ontology/classcontractsearch"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
@@ -22,9 +25,18 @@ func refreshClassContractSearchForRecord(ctx context.Context, recordID int64, lo
 	if db == nil {
 		return
 	}
+	started := time.Now()
+	var stepErr error
+	var reindexed, failed int
 	defer func() {
-		if r := recover(); r != nil && logger != nil {
-			logger.Error("class contract search refresh panicked", "record_id", recordID, "recover", r)
+		recordProcessorStep(ctx, "8_refresh_class_search", started, stepErr, map[string]int{"num_indexed": reindexed, "num_failed": failed})
+	}()
+	defer func() {
+		if r := recover(); r != nil {
+			stepErr = fmt.Errorf("class search refresh panicked: %v (MID-20261130-36)", r)
+			if logger != nil {
+				logger.Error("class contract search refresh panicked", "record_id", recordID, "recover", r)
+			}
 		}
 	}()
 
@@ -37,6 +49,7 @@ JOIN kb.metrics m ON m.metric_id = dc.source_artifact_id AND m.ref_mention_id IS
 WHERE m.input_record_id = $1
   AND COALESCE(a.instance_of_term_id, '') <> ''`, recordID)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn("class contract search refresh: load classes failed", "record_id", recordID, "error", err.Error())
 		}
@@ -46,6 +59,7 @@ WHERE m.input_record_id = $1
 	for rows.Next() {
 		var termID string
 		if err := rows.Scan(&termID); err != nil {
+			stepErr = err
 			rows.Close()
 			if logger != nil {
 				logger.Warn("class contract search refresh: scan failed", "record_id", recordID, "error", err.Error())
@@ -54,19 +68,21 @@ WHERE m.input_record_id = $1
 		}
 		classIDs = append(classIDs, termID)
 	}
+	stepErr = rows.Err()
 	rows.Close()
 	if len(classIDs) == 0 {
 		return
 	}
 
 	store := classcontractsearch.Store{DB: db}
-	var reindexed, failed int
 	for _, termID := range classIDs {
 		if ctx.Err() != nil {
+			stepErr = errors.Join(stepErr, ctx.Err())
 			break
 		}
 		if err := store.Reindex(ctx, termID, embedQueryText); err != nil {
 			failed++
+			stepErr = errors.Join(stepErr, err)
 			if logger != nil {
 				logger.Warn("class contract search refresh: reindex failed",
 					"record_id", recordID, "class_term_id", termID, "error", err.Error())

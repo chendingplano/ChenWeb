@@ -3,6 +3,8 @@ package docprocessing
 import (
 	"context"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -293,4 +295,31 @@ func TestControlService_BlockingProcessorRunsWithNoOperations(t *testing.T) {
 	if got[0] != "blocking" {
 		t.Errorf("first call: want blocking, got %s", got[0])
 	}
+}
+
+func TestBlockingRecordsReadAndBuildSteps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "input.txt")
+	if err := os.WriteFile(path, []byte("1\t1\tparagraph\tArial\t12\t[0,0,1,1]\ttext\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, ResultFilename: path, ParserName: "opendata"}}}
+	service := &ControlService{InputStore: store}
+	p := NewBlockingProcessor(store, &fakeLogger{})
+	payload := []byte(fmt.Sprintf(`{"record_id":"42","filename":%q}`, path))
+	if res := service.runSingleProcessorCollect(context.Background(), payload, p, 42); res.failed {
+		t.Fatal(res.err)
+	}
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	for _, entry := range decodeDocMetaStatus(rec.StatusRaw) {
+		if entry["operation"] != "blocking" {
+			continue
+		}
+		for _, key := range []string{"2_read_input", "3_build_blocks"} {
+			if _, ok := entry[key]; !ok {
+				t.Fatalf("missing %s in %s", key, rec.StatusRaw)
+			}
+		}
+		return
+	}
+	t.Fatalf("missing blocking entry: %s", rec.StatusRaw)
 }

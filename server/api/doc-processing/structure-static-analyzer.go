@@ -239,17 +239,24 @@ func (p *StaticAnalyzerProcessor) HandleEvent(ctx context.Context, payload []byt
 	if strings.TrimSpace(evt.Filename) != "" {
 		inputFilename = filepath.Base(strings.TrimSpace(evt.Filename))
 	}
+	readStart := time.Now()
 	body, err := os.ReadFile(inputPath)
+	observeProcessorStep(ctx, "2_read_input", readStart, err, map[string]int{"num_bytes": len(body)})
 	if err != nil {
 		return p.failAndPersist(ctx, rec, start, inputFilename, 0, 0, 0, fmt.Errorf("(MID_26042305) read input file: %w", err))
 	}
 
+	analysisStart := time.Now()
 	out, err := analyzeStaticStructureCtx(ctx, body, p.Logger, p.TOCDetector, &rec.ID)
+	observeProcessorStep(ctx, "3_analyze_structure", analysisStart, err, map[string]int{"num_lines": out.NumLines})
 	if err != nil {
 		return p.failAndPersist(ctx, rec, start, inputFilename, 0, 0, 0, err)
 	}
-	if err := p.writeCorrectedArtifact(rec.ID, inputFilename, inputPath, out); err != nil {
-		return p.failAndPersist(ctx, rec, start, inputFilename, out.NumPages, out.NumLines, len(out.Lines), err)
+	writeStart := time.Now()
+	writeErr := p.writeCorrectedArtifact(rec.ID, inputFilename, inputPath, out)
+	observeProcessorStep(ctx, "4_write_artifact", writeStart, writeErr, map[string]int{"num_lines": len(out.Lines)})
+	if writeErr != nil {
+		return p.failAndPersist(ctx, rec, start, inputFilename, out.NumPages, out.NumLines, len(out.Lines), writeErr)
 	}
 
 	statusRaw, err := appendStaticAnalyzerStatus(rec.StatusRaw, staticStatusParams{

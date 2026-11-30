@@ -1473,7 +1473,7 @@ func (s *ControlService) runPostProcessIndexing(ctx context.Context, processors 
 					return DocMetadataUpdate{StatusRaw: string(b)}, err
 				})
 				if err != nil && s.Logger != nil {
-					s.Logger.Error("failed persisting post-processing completion (ChenWeb#82) (MID-20261130-66)", "record_id", recordID, "processor", name, "error", err)
+					s.Logger.Error("failed persisting post-processing completion (ChenWeb#82) (MID-20261130-76)", "record_id", recordID, "processor", name, "error", err)
 				}
 			}
 			indexSpan.SetAttributes(attribute.String("index.status", "success"))

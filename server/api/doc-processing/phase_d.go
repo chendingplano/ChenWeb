@@ -25,6 +25,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/ontology/assertions"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
@@ -71,7 +72,10 @@ func (p *NormalizeAssertionsProcessor) PostProcessIndex(ctx context.Context, rec
 		return nil
 	}
 	force, _ := docProcessorFlagsFromContext(ctx)
-	return assertions.NormalizeAllFamilies(assertions.WithForceReprocess(ctx, force), ApiTypes.ProjectDBHandle, recordID)
+	started := time.Now()
+	err := assertions.NormalizeAllFamilies(assertions.WithForceReprocess(ctx, force), ApiTypes.ProjectDBHandle, recordID)
+	recordProcessorStep(ctx, "2_normalize_assertions", started, err, nil)
+	return err
 }
 
 // AssociateSemanticsProcessor is DR8's associate_semantics stage: resolve,
@@ -93,7 +97,9 @@ func (p *AssociateSemanticsProcessor) PostProcessIndex(ctx context.Context, reco
 		return nil
 	}
 	force, _ := docProcessorFlagsFromContext(ctx)
+	started := time.Now()
 	report, err := (assertions.AssociateSemantics{DB: ApiTypes.ProjectDBHandle}).Run(assertions.WithForceReprocess(ctx, force), recordID)
+	recordProcessorStep(ctx, "2_associate_semantics", started, err, nil)
 	if err != nil && report.MappingMisses == 0 {
 		// Candidate/persistence failures use the established generic summary
 		// entry type. Keep this at the doc-processing boundary because the
@@ -176,7 +182,10 @@ func (p *ProjectSemanticsProcessor) PostProcessIndex(ctx context.Context, record
 	// projection target touched by the record's accepted assertions on every
 	// call, so a Force Run is its default behavior. It also naturally picks up
 	// whatever associate_semantics re-accepted this run.
-	if _, err := (assertions.ProjectSemantics{DB: db}).Run(ctx, recordID); err != nil {
+	projectStart := time.Now()
+	_, projectErr := (assertions.ProjectSemantics{DB: db}).Run(ctx, recordID)
+	recordProcessorStep(ctx, "2_project_semantics", projectStart, projectErr, nil)
+	if err := projectErr; err != nil {
 		if logErr := logPhaseDError(ctx, db, recordID, p.Name(), err); logErr != nil && p.Logger != nil {
 			p.Logger.Error("phase_d project semantics error log failed", "record_id", recordID, "error", logErr)
 		}
@@ -200,7 +209,9 @@ func (p *ProjectSemanticsProcessor) PostProcessIndex(ctx context.Context, record
 // themselves already succeeded, so a telemetry-query error must not be
 // reported as a post-process indexing failure.
 func (p *ProjectSemanticsProcessor) logAssociationRunReport(ctx context.Context, db *sql.DB, recordID int64) {
+	started := time.Now()
 	report, err := assertions.BuildAssociationRunReport(ctx, db, recordID)
+	recordProcessorStep(ctx, "3_build_association_report", started, err, nil)
 	if err != nil {
 		if logErr := logPhaseDError(ctx, db, recordID, p.Name(), err); logErr != nil && p.Logger != nil {
 			p.Logger.Error("phase_d association-run error log failed", "record_id", recordID, "error", logErr)

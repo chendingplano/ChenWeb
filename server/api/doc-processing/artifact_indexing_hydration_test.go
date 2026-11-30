@@ -3,6 +3,9 @@ package docprocessing
 import (
 	"context"
 	"database/sql"
+	"errors"
+
+	"github.com/DATA-DOG/go-sqlmock"
 	"testing"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
@@ -55,5 +58,69 @@ func TestIndexInventoryItemsForRecordHydratesStoredEmbeddingsBeforeSemanticLinki
 
 	if !called {
 		t.Fatal("expected hydrateArtifactEmbeddingsFunc to be called")
+	}
+}
+
+func TestHydrationFailureRecordsStep(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("SELECT artifact_id").WillReturnError(errors.New("synthetic query error"))
+	t.Setenv("SEARCH_SEMANTIC_ENABLED", "true")
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	hydrateArtifactEmbeddings(service.withProcessorSteps(context.Background(), 42, "extract_metrics"), db, 42, "metric", []indexedArtifact{{ID: "m1"}}, &fakeLogger{}, "test")
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["8_load_embeddings"].(map[string]any)
+	if !ok || step["step_status"] != "failed" {
+		t.Fatalf("status=%s", rec.StatusRaw)
+	}
+}
+
+func TestCategoryLoadFailureRecordsStep(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery("SELECT category_id").WillReturnError(errors.New("synthetic query error"))
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	loadResolvedCategoriesForKeys(service.withProcessorSteps(context.Background(), 42, "extract_metrics"), db, "metric", map[string]int64{"test": 1}, &fakeLogger{}, "test")
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["8_load_categories"].(map[string]any)
+	if !ok || step["step_status"] != "failed" {
+		t.Fatalf("status=%s", rec.StatusRaw)
+	}
+}
+
+func TestCategoryPathIndexFailureRecordsStep(t *testing.T) {
+	t.Setenv("ARTIFACT_WEB_DIR", "")
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	indexArtifactsByCategoryPaths(service.withProcessorSteps(context.Background(), 42, "extract_metrics"), nil, 42, []indexedArtifact{{ID: "m1"}}, artifactIndexConfig{LogPrefix: "test"}, &fakeLogger{})
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["8_index_category_paths"].(map[string]any)
+	if !ok || step["step_status"] != "failed" {
+		t.Fatalf("status=%s", rec.StatusRaw)
+	}
+}
+
+func TestCategoryConnectionFailureRecordsStep(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectBegin().WillReturnError(errors.New("synthetic begin error"))
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{42: {ID: 42, StatusRaw: `[{"operation":"extract_metrics","proc_status":"active"}]`}}}
+	service := &ControlService{InputStore: store}
+	upsertArtifactCategoryConnections(service.withProcessorSteps(context.Background(), 42, "extract_metrics"), db, 42, "", "", []indexedArtifact{{ID: "m1"}}, artifactIndexConfig{SelfType: "metric", LogPrefix: "test"}, nil, &fakeLogger{})
+	rec, _ := store.GetInputRecord(context.Background(), 42)
+	step, ok := decodeDocMetaStatus(rec.StatusRaw)[0]["8_category_connections"].(map[string]any)
+	if !ok || step["step_status"] != "failed" {
+		t.Fatalf("status=%s", rec.StatusRaw)
 	}
 }

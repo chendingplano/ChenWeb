@@ -653,7 +653,9 @@ func (s *FixedSizeChunkingService) handleChunkLines(ctx context.Context, rec Inp
 	numLines := len(lines)
 	fileType := detectChunkStatusFileType(rec, inputFilename)
 	s.setDocProcSummaryExtraInfo(nil)
+	buildStart := time.Now()
 	chunks, err := BuildChunks(lines, ChunkOptions{ChunkSize: s.ChunkSize, OverlapPercent: s.OverlapPercent})
+	observeProcessorStep(ctx, "2_build_chunks", buildStart, err, map[string]int{"num_lines": len(lines), "num_chunks": len(chunks)})
 	if err != nil {
 		s.failAndPersist(ctx, rec, inputFilename, numPages, numLines, 0, start, err)
 		return err
@@ -669,7 +671,9 @@ func (s *FixedSizeChunkingService) handleChunkLines(ctx context.Context, rec Inp
 		stagingName = inputFilename
 	}
 	artifactBase := buildChunkArtifactBaseName(stagingName, rec.ParserName)
+	writeStart := time.Now()
 	chunkFilePath, err := writeCombinedChunkFile(s.ChunkDir, rec.ID, artifactBase+".chunks", chunks)
+	observeProcessorStep(ctx, "3_write_chunks", writeStart, err, map[string]int{"num_chunks": len(chunks)})
 	if err != nil {
 		s.failAndPersist(ctx, rec, inputFilename, numPages, numLines, 0, start, err)
 		return err

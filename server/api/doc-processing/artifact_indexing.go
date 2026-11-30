@@ -72,6 +72,11 @@ func hydrateArtifactEmbeddings(ctx context.Context, db *sql.DB, recordID int64, 
 		return
 	}
 	start := time.Now()
+	var stepErr error
+	hydrated, invalid := 0, 0
+	defer func() {
+		recordProcessorStep(ctx, "8_load_embeddings", start, stepErr, map[string]int{"num_artifacts": len(artifacts), "num_loaded": hydrated, "num_invalid": invalid})
+	}()
 	rows, err := db.QueryContext(ctx,
 		`SELECT artifact_id, embedding::text
 		 FROM kb.search_artifacts
@@ -79,6 +84,7 @@ func hydrateArtifactEmbeddings(ctx context.Context, db *sql.DB, recordID int64, 
 		artifactType, recordID,
 	)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(logPrefix+": load stored embeddings failed", "record_id", recordID, "artifact_type", artifactType, "error", err.Error())
 		}
@@ -91,6 +97,7 @@ func hydrateArtifactEmbeddings(ctx context.Context, db *sql.DB, recordID int64, 
 		var artifactID string
 		var raw string
 		if err := rows.Scan(&artifactID, &raw); err != nil {
+			stepErr = err
 			if logger != nil {
 				logger.Warn(logPrefix+": scan stored embedding failed", "record_id", recordID, "artifact_type", artifactType, "error", err.Error())
 			}
@@ -98,6 +105,8 @@ func hydrateArtifactEmbeddings(ctx context.Context, db *sql.DB, recordID int64, 
 		}
 		vec, err := parseVectorLiteral(raw)
 		if err != nil {
+			stepErr = err
+			invalid++
 			if logger != nil {
 				logger.Warn(logPrefix+": parse stored embedding failed",
 					"record_id", recordID,
@@ -109,16 +118,19 @@ func hydrateArtifactEmbeddings(ctx context.Context, db *sql.DB, recordID int64, 
 		}
 		if len(vec) == kbsearch.ConfiguredEmbeddingDim() {
 			embeddingsByID[strings.TrimSpace(artifactID)] = vec
+		} else {
+			invalid++
+			stepErr = fmt.Errorf("invalid embedding dimension (MID-20261130-23)")
 		}
 	}
 	if err := rows.Err(); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(logPrefix+": iterate stored embeddings failed", "record_id", recordID, "artifact_type", artifactType, "error", err.Error())
 		}
 		return
 	}
 
-	hydrated := 0
 	for i := range artifacts {
 		if vec, ok := embeddingsByID[strings.TrimSpace(artifacts[i].ID)]; ok {
 			artifacts[i].Embedding = vec
@@ -172,8 +184,13 @@ func upsertArtifactCategoryConnections(
 	artifacts []indexedArtifact,
 	cfg artifactIndexConfig,
 	resolver categoryBatchResolver,
-	logger ApiTypes.JimoLogger) int {
+	logger ApiTypes.JimoLogger) (connectionCount int) {
 	start := time.Now()
+	var stepErr error
+	numRequests, numFailed := 0, 0
+	defer func() {
+		recordProcessorStep(ctx, "8_category_connections", start, stepErr, map[string]int{"num_artifacts": len(artifacts), "num_requests": numRequests, "num_failed": numFailed, "num_connections": connectionCount})
+	}()
 
 	// Gather every (key, evidence) across all artifacts into a single batch so the
 	// resolver can dedup, cluster intra-batch synonyms, and create concurrently.
@@ -195,15 +212,20 @@ func upsertArtifactCategoryConnections(
 			reqs = append(reqs, categoryRequest{RawKey: key, Evidence: evidence})
 		}
 	}
+	numRequests = len(reqs)
 	if len(reqs) == 0 {
 		store := &ConnectionSQLStore{DB: db}
-		if err := store.ReplaceConnectionsBySource(ctx, recordID, cfg.SelfType, RelationMethodCategoryName, []string{RelationBelongTo}, nil); err != nil && logger != nil {
-			logger.Warn(cfg.LogPrefix+": clear category connections failed",
-				"record_id", recordID,
-				"error", err.Error(),
-				"model", model_name,
-				"prompt", prompt_ref,
-			)
+		if err := store.ReplaceConnectionsBySource(ctx, recordID, cfg.SelfType, RelationMethodCategoryName, []string{RelationBelongTo}, nil); err != nil {
+			stepErr = err
+			numFailed++
+			if logger != nil {
+				logger.Warn(cfg.LogPrefix+": clear category connections failed",
+					"record_id", recordID,
+					"error", err.Error(),
+					"model", model_name,
+					"prompt", prompt_ref,
+				)
+			}
 		}
 		return 0
 	}
@@ -218,6 +240,12 @@ func upsertArtifactCategoryConnections(
 		)
 	}
 	ids, errs := resolver.ResolveBatch(ctx, cfg.CategoryType, reqs, categoryResolveMaxConcurrency())
+	for _, err := range errs {
+		if err != nil {
+			stepErr = err
+			numFailed++
+		}
+	}
 	if logger != nil {
 		for nk, err := range errs {
 			logger.Warn(cfg.LogPrefix+": resolve artifact category failed",
@@ -234,6 +262,8 @@ func upsertArtifactCategoryConnections(
 	conns := buildArtifactCategoryConnections(recordID, artifacts, cfg, categories)
 	store := &ConnectionSQLStore{DB: db}
 	if err := store.ReplaceConnectionsBySource(ctx, recordID, cfg.SelfType, RelationMethodCategoryName, []string{RelationBelongTo}, conns); err != nil {
+		stepErr = err
+		numFailed++
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": replace category connections failed",
 				"record_id", recordID,
@@ -261,6 +291,11 @@ func loadResolvedCategoriesForKeys(ctx context.Context, db *sql.DB, categoryType
 	if len(ids) == 0 {
 		return out
 	}
+	started := time.Now()
+	var stepErr error
+	defer func() {
+		recordProcessorStep(ctx, "8_load_categories", started, stepErr, map[string]int{"num_requested": len(ids), "num_resolved": len(out)})
+	}()
 
 	uniqueIDs := make([]int64, 0, len(ids))
 	seen := map[int64]struct{}{}
@@ -283,6 +318,7 @@ func loadResolvedCategoriesForKeys(ctx context.Context, db *sql.DB, categoryType
 		pq.Array(uniqueIDs),
 	)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(logPrefix+": load resolved artifact categories failed", "error", err.Error())
 		}
@@ -291,6 +327,7 @@ func loadResolvedCategoriesForKeys(ctx context.Context, db *sql.DB, categoryType
 		for rows.Next() {
 			var cat resolvedCategory
 			if err := rows.Scan(&cat.ID, &cat.Type, &cat.Key); err != nil {
+				stepErr = err
 				if logger != nil {
 					logger.Warn(logPrefix+": scan resolved artifact category failed", "error", err.Error())
 				}
@@ -300,8 +337,11 @@ func loadResolvedCategoriesForKeys(ctx context.Context, db *sql.DB, categoryType
 			cat.Key = strings.TrimSpace(cat.Key)
 			byID[cat.ID] = cat
 		}
-		if err := rows.Err(); err != nil && logger != nil {
-			logger.Warn(logPrefix+": iterate resolved artifact categories failed", "error", err.Error())
+		if err := rows.Err(); err != nil {
+			stepErr = err
+			if logger != nil {
+				logger.Warn(logPrefix+": iterate resolved artifact categories failed", "error", err.Error())
+			}
 		}
 	}
 
@@ -360,26 +400,37 @@ func buildArtifactCategoryConnections(recordID int64, artifacts []indexedArtifac
 // indexArtifactsByCategoryPaths writes each artifact_id into the family's per-leaf index
 // file (cfg.CategoryTreeFilename) under the category paths of the semantic projections
 // that overlap the artifact's source lines. Returns the number of artifacts indexed.
-func indexArtifactsByCategoryPaths(ctx context.Context, db *sql.DB, recordID int64, artifacts []indexedArtifact, cfg artifactIndexConfig, logger ApiTypes.JimoLogger) int {
+func indexArtifactsByCategoryPaths(ctx context.Context, db *sql.DB, recordID int64, artifacts []indexedArtifact, cfg artifactIndexConfig, logger ApiTypes.JimoLogger) (indexed int) {
+	stepStart := time.Now()
+	var stepErr error
+	defer func() {
+		recordProcessorStep(ctx, "8_index_category_paths", stepStart, stepErr, map[string]int{"num_artifacts": len(artifacts), "num_indexed": indexed})
+	}()
 	dir := strings.TrimSpace(os.Getenv("ARTIFACT_WEB_DIR"))
 	if dir == "" {
+		stepErr = fmt.Errorf("missing ARTIFACT_WEB_DIR (MID-20261130-11)")
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+" error: missing ARTIFACT_WEB_DIR; skipping category-path indexing", "record_id", recordID)
 		}
 		return 0
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": create ARTIFACT_WEB_DIR failed", "record_id", recordID, "dir", dir, "error", err.Error())
 		}
 		return 0
 	}
-	if err := removeArtifactTreeRecord(dir, recordID, cfg.CategoryTreeFilename); err != nil && logger != nil {
-		logger.Warn(cfg.LogPrefix+": remove old tree entries failed", "record_id", recordID, "error", err.Error())
+	if err := removeArtifactTreeRecord(dir, recordID, cfg.CategoryTreeFilename); err != nil {
+		stepErr = err
+		if logger != nil {
+			logger.Warn(cfg.LogPrefix+": remove old tree entries failed", "record_id", recordID, "error", err.Error())
+		}
 	}
 
 	projs, err := loadSemanticProjectionsForCategoryPaths(ctx, db, recordID)
 	if err != nil {
+		stepErr = err
 		if logger != nil {
 			logger.Warn(cfg.LogPrefix+": load semantic projections failed", "record_id", recordID, "error", err.Error())
 		}
@@ -395,7 +446,6 @@ func indexArtifactsByCategoryPaths(ctx context.Context, db *sql.DB, recordID int
 	}
 	start := time.Now()
 	now := time.Now()
-	indexed := 0
 	missingCategoryPaths := 0
 	for _, a := range artifacts {
 		artifactLines := lineSetFromSpans(a.SourceSpans)
@@ -432,6 +482,7 @@ func indexArtifactsByCategoryPaths(ctx context.Context, db *sql.DB, recordID int
 
 			leafDir, err := categoryTreeLeafDirForEntry(logger, dir, pair.Index, pair.Original, now)
 			if err != nil {
+				stepErr = err
 				if logger != nil {
 					logger.Warn(cfg.LogPrefix+": resolve category leaf dir failed", "record_id", recordID, "artifact_id", a.ID, "error", err.Error())
 				}
@@ -441,6 +492,7 @@ func indexArtifactsByCategoryPaths(ctx context.Context, db *sql.DB, recordID int
 				continue
 			}
 			if err := upsertArtifactToLeafDir(leafDir, cfg.CategoryTreeFilename, a.ID); err != nil {
+				stepErr = err
 				if logger != nil {
 					logger.Warn(cfg.LogPrefix+": write "+cfg.CategoryTreeFilename+" failed", "record_id", recordID, "artifact_id", a.ID, "leaf_dir", leafDir, "error", err.Error())
 				}

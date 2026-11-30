@@ -2,6 +2,7 @@ package docprocessing
 
 import (
 	"context"
+	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/ontology/assertions"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
@@ -28,5 +29,8 @@ func (p *ProductStructureProcessor) PostProcessIndex(ctx context.Context, record
 	if ApiTypes.ProjectDBHandle == nil {
 		return nil
 	}
-	return HarvestProductStructureFromRelations(ctx, ApiTypes.ProjectDBHandle, recordID, assertions.DecisionCandidateStore{DB: ApiTypes.ProjectDBHandle})
+	started := time.Now()
+	err := HarvestProductStructureFromRelations(ctx, ApiTypes.ProjectDBHandle, recordID, assertions.DecisionCandidateStore{DB: ApiTypes.ProjectDBHandle})
+	recordProcessorStep(ctx, "2_harvest_structure", started, err, nil)
+	return err
 }
