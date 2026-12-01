@@ -28,6 +28,8 @@
 		type HarnessSession
 	} from '$lib/services/harnessFrontendService';
 	import HarnessDialog from './harness-dialog.svelte';
+	import AccountsPanel from './assistant-accounts/accounts-panel.svelte';
+	import UsageMeter from './assistant-accounts/usage-meter.svelte';
 	import ExplorerTab, { EXPLORER_DRAG_TYPE, type ExplorerSaved } from './file-explorer/explorer-tab.svelte';
 	import ExplorerAsk from './file-explorer/explorer-ask.svelte';
 	import { filesApi, type Workspace } from './file-explorer/explorer-api';
@@ -1067,6 +1069,7 @@
 				>
 					{m.chatter_01_session_harness({ harness: agentForHarness(activeSession.harness) || activeSession.harness })}
 				</span>
+				<UsageMeter harness={activeSession.harness} reload={explorerReload} color={accent} background={accentTint} />
 			{/if}
 			<DropdownMenu.Root>
 				<DropdownMenu.Trigger
@@ -1728,6 +1731,7 @@
 						<p class="text-xs" style="color:{textMuted};">{m.chatter_01_no_workspaces()}</p>
 					{/if}
 				</div>
+				<AccountsPanel surface={surface2} card={cardBg} border={borderColor} muted={textMuted} text={textPrimary} {accent} />
 				<div class="rounded-xl p-3" style="background:{surface2}; border:1px solid {borderColor};">
 					<div class="mb-2 text-xs font-semibold" style="color:{textMuted};">
 						{m.chatter_01_agent_selector_list()}
