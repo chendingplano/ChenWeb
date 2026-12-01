@@ -1,0 +1,734 @@
+package cloudfiles
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/chendingplano/shared/go/api/ApiTypes"
+	"github.com/chendingplano/shared/go/api/EchoFactory"
+	"github.com/labstack/echo/v4"
+)
+
+// Handler serves the file service under /api/v1/files and file root administration under
+// /api/v1/system-admin/file-roots.
+type Handler struct {
+	Service    *Service
+	Logger     ApiTypes.JimoLogger
+	ValidRoles func() []string
+	// Users lists every user, for the Share dialog's search.
+	Users func(logger ApiTypes.JimoLogger) ([]*ApiTypes.UserInfo, error)
+}
+
+// RegisterRoutes adds the routes. files is the /files group, admin the file-roots group.
+func RegisterRoutes(files, admin *echo.Group, h *Handler) {
+	files.GET("/top", h.top)
+	files.GET("/list", h.list)
+	files.GET("/text", h.text)
+	files.GET("/raw/:space/:root/*", h.raw)
+	files.GET("/pdf", h.pdf)
+	files.POST("/typst-preview", h.typstPreview)
+	files.GET("/count", h.count)
+	files.POST("/folder", h.makeFolder)
+	files.POST("/file", h.makeFile)
+	files.POST("/upload", h.upload)
+	files.POST("/rename", h.rename)
+	files.POST("/delete", h.delete)
+	files.GET("/trash", h.trash)
+	files.POST("/trash/:id/restore", h.restore)
+	files.GET("/draft", h.getDraft)
+	files.PUT("/draft", h.saveDraft)
+	files.DELETE("/draft", h.discardDraft)
+	files.POST("/draft/sync", h.beaconSync)
+	files.POST("/sync", h.sync)
+	files.GET("/versions", h.versions)
+	files.GET("/versions/:id/content", h.versionContent)
+	files.POST("/versions/:id/restore", h.restoreVersion)
+	files.POST("/versions/:id/keep", h.keepVersion)
+	files.GET("/grants", h.grants)
+	files.POST("/grants", h.addGrant)
+	files.DELETE("/grants/:id", h.removeGrant)
+	files.GET("/people", h.people)
+	files.GET("/roles", h.roles)
+	files.POST("/check-paths", h.checkPaths)
+
+	admin.GET("", h.listRoots)
+	admin.POST("", h.createRoot)
+	admin.PUT("/:id", h.updateRoot)
+	admin.DELETE("/:id", h.deleteRoot)
+}
+
+// session authenticates the request. On failure it has written the response.
+func (h *Handler) session(c echo.Context, loc string) (Caller, func(), bool) {
+	rc := EchoFactory.NewFromEcho(c, loc)
+	user := rc.IsAuthenticated()
+	if user == nil {
+		rc.Close()
+		_ = c.JSON(http.StatusUnauthorized, fail(http.StatusUnauthorized, "sign_in", "Please sign in", "MID-20261130-77"))
+		return Caller{}, nil, false
+	}
+	c.Response().Header().Set("Cache-Control", "no-store")
+	valid := []string{}
+	if h.ValidRoles != nil {
+		valid = h.ValidRoles()
+	}
+	admin := user.Admin || user.IsOwner
+	for _, role := range user.Roles {
+		role = strings.ToLower(strings.TrimSpace(role))
+		admin = admin || role == "admin" || role == "root"
+	}
+	return Caller{UserID: user.UserId, Roles: user.Roles, ValidRoles: valid, Admin: admin}, rc.Close, true
+}
+
+// refuse logs and writes a refusal.
+func (h *Handler) refuse(c echo.Context, caller Caller, action string, e *apiError) error {
+	h.Logger.Warn("file request refused", "user", caller.UserID, "action", action, "code", e.Code,
+		"reason", e.Msg, "query", c.Request().URL.RawQuery, "loc", e.Loc)
+	return c.JSON(e.Status, e)
+}
+
+func (h *Handler) changed(caller Caller, action string, loc Location, extra ...any) {
+	args := append([]any{"user", caller.UserID, "action", action, "space", loc.Space, "root", loc.RootID, "path", loc.Path}, extra...)
+	h.Logger.Info("file change", args...)
+}
+
+func queryLocation(c echo.Context) Location {
+	root, _ := strconv.ParseInt(c.QueryParam("root"), 10, 64)
+	return Location{Space: c.QueryParam("space"), RootID: root, Path: c.QueryParam("path")}
+}
+
+func readJSON(c echo.Context, v any, max int64) *apiError {
+	dec := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, max))
+	if err := dec.Decode(v); err != nil {
+		var tooBig *http.MaxBytesError
+		if errors.As(err, &tooBig) {
+			return fail(http.StatusRequestEntityTooLarge, "body_too_large", "The request is too large", "MID-20261130-15")
+		}
+		return badRequest("body_invalid", "The request could not be read", "MID-20261130-17")
+	}
+	return nil
+}
+
+func pathID(c echo.Context) (int64, *apiError) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return 0, badRequest("id_invalid", "The ID is not valid", "MID-20261130-25")
+	}
+	return id, nil
+}
+
+func (h *Handler) bodyLimit() int64 {
+	return int64(h.Service.Settings().Explorer.EditMaxMB)<<20 + 64<<10
+}
+
+func (h *Handler) top(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-35")
+	if !ok {
+		return nil
+	}
+	defer done()
+	ctx := c.Request().Context()
+	if err := h.Service.ready(); err != nil {
+		return h.refuse(c, caller, "top", err)
+	}
+	cloud := map[string]any{"ready": true}
+	if _, ok, err := h.Service.Store.CloudRoot(ctx, caller.UserID); err != nil || !ok {
+		e := fail(http.StatusServiceUnavailable, "cloud_not_set_up", "Cloud Files are not set up: there is no user file root", "MID-20261130-46")
+		cloud = map[string]any{"ready": false, "code": e.Code, "error": e.Msg, "loc": e.Loc}
+	}
+	shared, err := h.Service.SharedTop(ctx, caller)
+	if err != nil {
+		return h.refuse(c, caller, "top", err)
+	}
+	cfg := h.Service.Settings()
+	return c.JSON(http.StatusOK, map[string]any{
+		"cloud": cloud, "shared": shared,
+		"settings": map[string]any{
+			"draft_seconds": cfg.Explorer.DraftSeconds, "edit_max_mb": cfg.Explorer.EditMaxMB,
+			"upload_max_mb": cfg.Explorer.UploadMaxMB, "trash_days": cfg.Files.TrashDays,
+			"previews": cfg.Explorer.PreviewDir != "",
+		},
+	})
+}
+
+func (h *Handler) list(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-65")
+	if !ok {
+		return nil
+	}
+	defer done()
+	out, err := h.Service.List(c.Request().Context(), caller, queryLocation(c))
+	if err != nil {
+		return h.refuse(c, caller, "list", err)
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+func (h *Handler) text(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-78")
+	if !ok {
+		return nil
+	}
+	defer done()
+	out, err := h.Service.Text(c.Request().Context(), caller, queryLocation(c))
+	if err != nil {
+		return h.refuse(c, caller, "text", err)
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+// serveFile sends a file with headers that stop any script in it from running.
+func serveFile(c echo.Context, disk, name string, download bool, contentType string) error {
+	f, err := os.Open(disk)
+	if err != nil {
+		e := fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261130-94")
+		return c.JSON(e.Status, e)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		e := fail(500, "internal", "The file could not be read", "MID-20261130-00")
+		return c.JSON(e.Status, e)
+	}
+	if contentType == "" {
+		contentType = mime.TypeByExtension(strings.ToLower(filepath.Ext(name)))
+		switch {
+		case contentType == "", strings.HasPrefix(contentType, "text/"), strings.Contains(contentType, "html"),
+			strings.Contains(contentType, "xml") && !strings.Contains(contentType, "svg"), strings.Contains(contentType, "javascript"):
+			contentType = "text/plain; charset=utf-8"
+		}
+	}
+	header := c.Response().Header()
+	header.Set("Content-Type", contentType)
+	header.Set("X-Content-Type-Options", "nosniff")
+	header.Set("Content-Security-Policy", "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'")
+	header.Set("Cache-Control", "private, no-cache")
+	if download {
+		header.Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
+	}
+	http.ServeContent(c.Response(), c.Request(), "", info.ModTime(), f)
+	return nil
+}
+
+func (h *Handler) raw(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-24")
+	if !ok {
+		return nil
+	}
+	defer done()
+	root, _ := strconv.ParseInt(c.Param("root"), 10, 64)
+	rel, uerr := url.PathUnescape(c.Param("*"))
+	if uerr != nil {
+		return h.refuse(c, caller, "raw", badRequest("path_invalid", "The path could not be read", "MID-20261130-32"))
+	}
+	loc := Location{Space: c.Param("space"), RootID: root, Path: rel}
+	disk, _, err := h.Service.File(c.Request().Context(), caller, loc)
+	if err != nil {
+		return h.refuse(c, caller, "raw", err)
+	}
+	return serveFile(c, disk, baseRel(rel), c.QueryParam("download") == "1", "")
+}
+
+func (h *Handler) servePDF(c echo.Context, caller Caller, action string, res *PDFResult, tf *typstFailure, err *apiError) error {
+	if err != nil {
+		return h.refuse(c, caller, action, err)
+	}
+	if tf != nil {
+		e := fail(http.StatusUnprocessableEntity, "typst_failed", "The Typst document did not compile", "MID-20261130-47")
+		return c.JSON(e.Status, map[string]any{"code": e.Code, "error": e.Msg, "loc": e.Loc, "errors": tf.Errors, "output": tf.Raw})
+	}
+	if res.Temporary {
+		defer os.RemoveAll(filepath.Dir(res.Path))
+	}
+	return serveFile(c, res.Path, "preview.pdf", false, "application/pdf")
+}
+
+func (h *Handler) pdf(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-57")
+	if !ok {
+		return nil
+	}
+	defer done()
+	res, tf, err := h.Service.PDF(c.Request().Context(), caller, queryLocation(c))
+	return h.servePDF(c, caller, "pdf", res, tf, err)
+}
+
+type textRequest struct {
+	Location
+	Body            *string `json:"body"`
+	BaseFingerprint string  `json:"base_fingerprint"`
+	EditorID        string  `json:"editor_id"`
+	TakeOver        bool    `json:"take_over"`
+	Mode            string  `json:"mode"`
+	Name            string  `json:"name"`
+}
+
+func (r textRequest) body() string {
+	if r.Body == nil {
+		return ""
+	}
+	return *r.Body
+}
+
+func (h *Handler) typstPreview(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-84")
+	if !ok {
+		return nil
+	}
+	defer done()
+	var req textRequest
+	if err := readJSON(c, &req, h.bodyLimit()); err != nil {
+		return h.refuse(c, caller, "typst-preview", err)
+	}
+	res, tf, err := h.Service.TypstDraftPDF(c.Request().Context(), caller, req.Location, req.body())
+	return h.servePDF(c, caller, "typst-preview", res, tf, err)
+}
+
+func (h *Handler) count(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-98")
+	if !ok {
+		return nil
+	}
+	defer done()
+	n, err := h.Service.CountFiles(c.Request().Context(), caller, queryLocation(c))
+	if err != nil {
+		return h.refuse(c, caller, "count", err)
+	}
+	return c.JSON(http.StatusOK, map[string]int{"files": n})
+}
+
+func (h *Handler) named(c echo.Context, action string, op func(context.Context, Caller, Location, string) (*Item, *apiError)) error {
+	caller, done, ok := h.session(c, "MID-20261130-11")
+	if !ok {
+		return nil
+	}
+	defer done()
+	var req textRequest
+	if err := readJSON(c, &req, 64<<10); err != nil {
+		return h.refuse(c, caller, action, err)
+	}
+	item, err := op(c.Request().Context(), caller, req.Location, req.Name)
+	if err != nil {
+		return h.refuse(c, caller, action, err)
+	}
+	h.changed(caller, action, req.Location, "name", req.Name)
+	return c.JSON(http.StatusOK, item)
+}
+
+func (h *Handler) makeFolder(c echo.Context) error {
+	return h.named(c, "new-folder", h.Service.MakeFolder)
+}
+func (h *Handler) makeFile(c echo.Context) error { return h.named(c, "new-file", h.Service.MakeFile) }
+func (h *Handler) rename(c echo.Context) error   { return h.named(c, "rename", h.Service.Rename) }
+
+func (h *Handler) upload(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-35")
+	if !ok {
+		return nil
+	}
+	defer done()
+	max := int64(h.Service.Settings().Explorer.UploadMaxMB)<<20 + 1<<20
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, max)
+	reader, rerr := c.Request().MultipartReader()
+	if rerr != nil {
+		return h.refuse(c, caller, "upload", badRequest("body_invalid", "The upload could not be read", "MID-20261130-44"))
+	}
+	fields := map[string]string{}
+	for {
+		part, perr := reader.NextPart()
+		if perr == io.EOF {
+			break
+		}
+		if perr != nil {
+			var tooBig *http.MaxBytesError
+			if errors.As(perr, &tooBig) {
+				mb := strconv.Itoa(h.Service.Settings().Explorer.UploadMaxMB)
+				return h.refuse(c, caller, "upload", fail(http.StatusRequestEntityTooLarge, "upload_too_large", "The file is larger than "+mb+" MB", "MID-20261130-56", "max", mb))
+			}
+			return h.refuse(c, caller, "upload", badRequest("body_invalid", "The upload could not be read", "MID-20261130-58"))
+		}
+		if part.FormName() != "file" {
+			value, _ := io.ReadAll(io.LimitReader(part, 4096))
+			fields[part.FormName()] = string(value)
+			continue
+		}
+		root, _ := strconv.ParseInt(fields["root"], 10, 64)
+		loc := Location{Space: fields["space"], RootID: root, Path: fields["path"]}
+		name := part.FileName()
+		item, err := h.Service.Upload(c.Request().Context(), caller, loc, name, part, fields["replace"] == "1")
+		if err != nil {
+			return h.refuse(c, caller, "upload", err)
+		}
+		h.changed(caller, "upload", loc, "name", name, "size", item.Size, "replace", fields["replace"] == "1")
+		return c.JSON(http.StatusOK, item)
+	}
+	return h.refuse(c, caller, "upload", badRequest("upload_missing", "No file was sent", "MID-20261130-75"))
+}
+
+func (h *Handler) delete(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-79")
+	if !ok {
+		return nil
+	}
+	defer done()
+	var req textRequest
+	if err := readJSON(c, &req, 64<<10); err != nil {
+		return h.refuse(c, caller, "delete", err)
+	}
+	if err := h.Service.Delete(c.Request().Context(), caller, req.Location); err != nil {
+		return h.refuse(c, caller, "delete", err)
+	}
+	h.changed(caller, "delete", req.Location)
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *Handler) trash(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-96")
+	if !ok {
+		return nil
+	}
+	defer done()
+	items, err := h.Service.Trash(c.Request().Context(), caller)
+	if err != nil {
+		return h.refuse(c, caller, "trash", err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"items": items})
+}
+
+func (h *Handler) restore(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-09")
+	if !ok {
+		return nil
+	}
+	defer done()
+	id, err := pathID(c)
+	if err != nil {
+		return h.refuse(c, caller, "restore", err)
+	}
+	view, err := h.Service.Restore(c.Request().Context(), caller, id)
+	if err != nil {
+		return h.refuse(c, caller, "restore", err)
+	}
+	h.changed(caller, "restore", view.Location, "trash_id", id)
+	return c.JSON(http.StatusOK, view)
+}
+
+func (h *Handler) getDraft(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-27")
+	if !ok {
+		return nil
+	}
+	defer done()
+	d, err := h.Service.GetDraft(c.Request().Context(), caller, queryLocation(c))
+	if err != nil {
+		return h.refuse(c, caller, "draft", err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"draft": d})
+}
+
+func (h *Handler) saveDraft(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-40")
+	if !ok {
+		return nil
+	}
+	defer done()
+	var req textRequest
+	if err := readJSON(c, &req, h.bodyLimit()); err != nil {
+		return h.refuse(c, caller, "save-draft", err)
+	}
+	d, err := h.Service.SaveDraft(c.Request().Context(), caller, req.Location, req.body(), req.BaseFingerprint, req.EditorID, req.TakeOver)
+	if err != nil {
+		return h.refuse(c, caller, "save-draft", err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"draft": d})
+}
+
+func (h *Handler) discardDraft(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-57")
+	if !ok {
+		return nil
+	}
+	defer done()
+	loc := queryLocation(c)
+	if err := h.Service.DiscardDraft(c.Request().Context(), caller, loc); err != nil {
+		return h.refuse(c, caller, "discard-draft", err)
+	}
+	h.changed(caller, "discard-draft", loc)
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *Handler) beaconSync(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-71")
+	if !ok {
+		return nil
+	}
+	defer done()
+	var req textRequest
+	if err := readJSON(c, &req, h.bodyLimit()); err != nil {
+		return h.refuse(c, caller, "beacon-sync", err)
+	}
+	if err := h.Service.BeaconSync(c.Request().Context(), caller, req.Location, req.Body, req.EditorID); err != nil {
+		return h.refuse(c, caller, "beacon-sync", err)
+	}
+	h.changed(caller, "beacon-sync", req.Location)
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *Handler) sync(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-88")
+	if !ok {
+		return nil
+	}
+	defer done()
+	var req textRequest
+	if err := readJSON(c, &req, h.bodyLimit()); err != nil {
+		return h.refuse(c, caller, "sync", err)
+	}
+	if req.Mode == "" {
+		req.Mode = "normal"
+	}
+	res, err := h.Service.Sync(c.Request().Context(), caller, req.Location, req.body(), req.BaseFingerprint, req.Mode)
+	if err != nil {
+		return h.refuse(c, caller, "sync", err)
+	}
+	h.changed(caller, "sync", res.Location, "mode", req.Mode, "version_id", res.VersionID)
+	return c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) versions(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-09")
+	if !ok {
+		return nil
+	}
+	defer done()
+	vs, err := h.Service.Versions(c.Request().Context(), caller, queryLocation(c))
+	if err != nil {
+		return h.refuse(c, caller, "versions", err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"versions": vs})
+}
+
+func (h *Handler) versionContent(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-22")
+	if !ok {
+		return nil
+	}
+	defer done()
+	id, err := pathID(c)
+	if err != nil {
+		return h.refuse(c, caller, "version-content", err)
+	}
+	disk, name, err := h.Service.VersionFile(c.Request().Context(), caller, id)
+	if err != nil {
+		return h.refuse(c, caller, "version-content", err)
+	}
+	return serveFile(c, disk, name, c.QueryParam("download") == "1", "")
+}
+
+func (h *Handler) restoreVersion(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-39")
+	if !ok {
+		return nil
+	}
+	defer done()
+	id, err := pathID(c)
+	if err != nil {
+		return h.refuse(c, caller, "restore-version", err)
+	}
+	res, err := h.Service.RestoreVersion(c.Request().Context(), caller, id)
+	if err != nil {
+		return h.refuse(c, caller, "restore-version", err)
+	}
+	h.changed(caller, "restore-version", res.Location, "version_id", id)
+	return c.JSON(http.StatusOK, res)
+}
+
+func (h *Handler) keepVersion(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-57")
+	if !ok {
+		return nil
+	}
+	defer done()
+	id, err := pathID(c)
+	if err != nil {
+		return h.refuse(c, caller, "keep-version", err)
+	}
+	var req struct {
+		Kept bool `json:"kept"`
+	}
+	if err := readJSON(c, &req, 4096); err != nil {
+		return h.refuse(c, caller, "keep-version", err)
+	}
+	if err := h.Service.KeepVersion(c.Request().Context(), caller, id, req.Kept); err != nil {
+		return h.refuse(c, caller, "keep-version", err)
+	}
+	h.Logger.Info("file change", "user", caller.UserID, "action", "keep-version", "version_id", id, "kept", req.Kept)
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (h *Handler) grants(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-80")
+	if !ok {
+		return nil
+	}
+	defer done()
+	gs, err := h.Service.Grants(c.Request().Context(), caller, queryLocation(c))
+	if err != nil {
+		return h.refuse(c, caller, "grants", err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"grants": gs})
+}
+
+func (h *Handler) addGrant(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-93")
+	if !ok {
+		return nil
+	}
+	defer done()
+	var req struct {
+		Location
+		PrincipalType     string `json:"principal_type"`
+		Principal         string `json:"principal"`
+		AccessLevel       string `json:"access_level"`
+		IncludeSubfolders bool   `json:"include_subfolders"`
+	}
+	if err := readJSON(c, &req, 64<<10); err != nil {
+		return h.refuse(c, caller, "add-grant", err)
+	}
+	g, err := h.Service.AddGrant(c.Request().Context(), caller, req.Location, req.PrincipalType, req.Principal, req.AccessLevel, req.IncludeSubfolders)
+	if err != nil {
+		return h.refuse(c, caller, "add-grant", err)
+	}
+	h.changed(caller, "add-grant", req.Location, "principal_type", req.PrincipalType, "principal", req.Principal,
+		"level", req.AccessLevel, "include_subfolders", g.IncludeSubfolders)
+	return c.JSON(http.StatusOK, g)
+}
+
+func (h *Handler) removeGrant(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-18")
+	if !ok {
+		return nil
+	}
+	defer done()
+	id, err := pathID(c)
+	if err != nil {
+		return h.refuse(c, caller, "remove-grant", err)
+	}
+	g, err := h.Service.RemoveGrant(c.Request().Context(), caller, id)
+	if err != nil {
+		return h.refuse(c, caller, "remove-grant", err)
+	}
+	h.changed(caller, "remove-grant", Location{Space: "shared", RootID: g.RootID, Path: g.Path},
+		"principal_type", g.PrincipalType, "principal", g.Principal, "level", g.AccessLevel)
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+}
+
+// Person is a user as the Share dialog's search returns it.
+type Person struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Email string `json:"email"`
+}
+
+func displayName(u *ApiTypes.UserInfo) string {
+	if name := strings.TrimSpace(u.FirstName + " " + u.LastName); name != "" {
+		return name
+	}
+	if u.UserName != "" {
+		return u.UserName
+	}
+	return u.Email
+}
+
+func (h *Handler) people(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-54")
+	if !ok {
+		return nil
+	}
+	defer done()
+	q := strings.ToLower(strings.TrimSpace(c.QueryParam("q")))
+	if len([]rune(q)) < 2 {
+		return h.refuse(c, caller, "people", badRequest("query_short", "Type at least two characters", "MID-20261130-61"))
+	}
+	owns, err := h.Service.OwnsAny(c.Request().Context(), caller)
+	if err != nil {
+		return h.refuse(c, caller, "people", err)
+	}
+	if !owns {
+		return h.refuse(c, caller, "people", fail(http.StatusForbidden, "not_owner", "Only owners of shared folders can search users", "MID-20261130-68"))
+	}
+	users, uerr := h.Users(h.Logger)
+	if uerr != nil {
+		return h.refuse(c, caller, "people", fail(http.StatusBadGateway, "users_unavailable", "The user list could not be read", "MID-20261130-72"))
+	}
+	out := []Person{}
+	for _, u := range users {
+		name := displayName(u)
+		if strings.Contains(strings.ToLower(name), q) || strings.Contains(strings.ToLower(u.Email), q) {
+			out = append(out, Person{ID: u.UserId, Name: name, Email: u.Email})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	if len(out) > 20 {
+		out = out[:20]
+	}
+	return c.JSON(http.StatusOK, map[string]any{"people": out})
+}
+
+func (h *Handler) roles(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-89")
+	if !ok {
+		return nil
+	}
+	defer done()
+	return c.JSON(http.StatusOK, map[string]any{"roles": caller.ValidRoles})
+}
+
+func (h *Handler) checkPaths(c echo.Context) error {
+	caller, done, ok := h.session(c, "MID-20261130-98")
+	if !ok {
+		return nil
+	}
+	defer done()
+	var req struct {
+		Paths []string `json:"paths"`
+	}
+	if err := readJSON(c, &req, 256<<10); err != nil {
+		return h.refuse(c, caller, "check-paths", err)
+	}
+	problems, err := h.Service.CheckPaths(c.Request().Context(), caller, req.Paths)
+	if err != nil {
+		return h.refuse(c, caller, "check-paths", err)
+	}
+	return c.JSON(http.StatusOK, map[string]any{"problems": problems})
+}
+
+// UserNamesFrom builds a UserNames function that looks users up one by one, for the few IDs a
+// page shows.
+func UserNamesFrom(lookup func(id string) (*ApiTypes.UserInfo, error)) func(context.Context, []string) map[string]string {
+	return func(ctx context.Context, ids []string) map[string]string {
+		out := map[string]string{}
+		deadline := time.Now().Add(3 * time.Second)
+		for _, id := range ids {
+			if _, done := out[id]; done || id == "" || time.Now().After(deadline) {
+				continue
+			}
+			if u, err := lookup(id); err == nil && u != nil {
+				out[id] = displayName(u)
+			} else {
+				out[id] = ""
+			}
+		}
+		return out
+	}
+}

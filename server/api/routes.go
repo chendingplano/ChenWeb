@@ -38,6 +38,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/cdmhandler"
 	"github.com/chendingplano/deepdoc/server/api/chadsessionshandler"
 	"github.com/chendingplano/deepdoc/server/api/chatterhandler"
+	"github.com/chendingplano/deepdoc/server/api/cloudfiles"
 	"github.com/chendingplano/deepdoc/server/api/codemonitor"
 	"github.com/chendingplano/deepdoc/server/api/confighandler"
 	"github.com/chendingplano/deepdoc/server/api/custreqloghandler"
@@ -85,6 +86,7 @@ import (
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/ApiUtils"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
+	"github.com/chendingplano/shared/go/api/auth"
 	"github.com/chendingplano/shared/go/api/loggerutil"
 	authmiddleware "github.com/chendingplano/shared/go/authmiddleware"
 	"github.com/labstack/echo/v4"
@@ -344,6 +346,20 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/scientific-paper-search/config", papersearch.GetConfig)
 	apiGroup.PUT("/scientific-paper-search/config", papersearch.PutConfig)
 	apiGroup.GET("/reusable-modules", reusablemodules.Handler(ApiTypes.ProjectDBHandle))
+	// Chat Explorer file service and file root administration (openspec chat-file-explorer).
+	filesLogger := loggerutil.CreateDefaultLogger("20261130-417")
+	filesService := &cloudfiles.Service{
+		Store:    cloudfiles.SQLStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
+		Settings: cloudfiles.CurrentSettings,
+		UserNames: cloudfiles.UserNamesFrom(func(id string) (*ApiTypes.UserInfo, error) {
+			return auth.KratosGetIdentityByID(filesLogger, id)
+		}),
+	}
+	cloudfiles.RegisterRoutes(apiGroup.Group("/files"), apiGroup.Group("/system-admin/file-roots"), &cloudfiles.Handler{
+		Service: filesService, Logger: filesLogger, Users: auth.KratosListAllIdentities,
+		ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) },
+	})
+	go filesService.RunCleanup(context.Background(), filesLogger, time.Hour)
 	docLogger := loggerutil.CreateDefaultLogger("20261110-801")
 	if docStore, err := docbuilder.NewStoreFromEnv(context.Background(), ApiTypes.ProjectDBHandle, ApiTypes.SharedDBHandle,
 		"chenweb-docgroups", func(f string, a ...any) { docLogger.Error(fmt.Sprintf(f, a...)) }); err != nil {

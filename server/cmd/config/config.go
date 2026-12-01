@@ -291,6 +291,10 @@ type AppConfigDef struct {
 	// machine's config.local.toml: [deployment] role = "build" on the build machine,
 	// "deploy" on the deployment machine. Unset offers neither Build nor Deploy.
 	Deployment DeploymentConfigSection `mapstructure:"deployment"`
+	// Explorer and CloudFiles configure the Chat Explorer and its file service
+	// ([explorer], [cloud_files]); see cloud_files_config.go.
+	Explorer   ExplorerConfigSection   `mapstructure:"explorer"`
+	CloudFiles CloudFilesConfigSection `mapstructure:"cloud_files"`
 }
 
 type DeploymentConfigSection struct {

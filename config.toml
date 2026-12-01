@@ -140,6 +140,27 @@ topic_types = ["封面/cover", "事实/fact", "范围/scope", "条款/compliance
 supported_languages = ["en", "zh-cn"]
 default_language = ["zh-cn"]
 
+# Chat Explorer and its file service (openspec chat-file-explorer). Set the
+# folders in config.local.toml; the other values below are the defaults.
+# [cloud_files]
+# store_dir = "/path/outside/every/file/root"   # trash and versions; required
+# name_max_chars = 80
+# path_max_chars = 200
+# trash_days = 30
+# version_window_minutes = 10
+# version_days = 30
+# version_max = 100
+#
+# [explorer]
+# preview_dir = "/path/for/preview/pdfs"        # unset: no Office or Typst previews
+# hide = ["*.local.toml", "*.pem", "*.key", "node_modules"]
+# preview_max_mb = 1
+# edit_max_mb = 2
+# upload_max_mb = 100
+# convert_timeout_seconds = 60
+# office_converter = "soffice"   # Mac: /Applications/LibreOffice.app/Contents/MacOS/soffice
+# draft_seconds = 2
+
 # Doc-processor peak-hour control (spec doc-processor-peak-controls). At most
 # one entry. default_mode applies to tasks without their own mode (an
 # "Auto - off-peak only" upload's task has auto_offpeak):
