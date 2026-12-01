@@ -160,6 +160,16 @@ default_language = ["zh-cn"]
 # convert_timeout_seconds = 60
 # office_converter = "soffice"   # Mac: /Applications/LibreOffice.app/Contents/MacOS/soffice
 # draft_seconds = 2
+#
+# [workspaces]                     # openspec chat-workspaces
+# max_per_user = 5
+# max_gb = 10
+# session_prompt = "prompt-semos-session-v1.md"
+# guide_template = "prompt-workspace-guide-v1.md"
+# [[workspaces.host]]              # a SemOS developer's own computer only
+# name = "SemOS"
+# path = "/path/to/the/SemOS/code"
+# owner = "<SemOS user ID>"
 
 # Doc-processor peak-hour control (spec doc-processor-peak-controls). At most
 # one entry. default_mode applies to tasks without their own mode (an

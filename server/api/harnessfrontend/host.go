@@ -51,6 +51,22 @@ type TurnRequest struct {
 	// Model is a value from the harness's own model list; empty keeps the
 	// harness's default (or the session's current model).
 	Model string `json:"model,omitempty"`
+	// Cwd is the folder the session works in (its workspace); empty keeps the gateway's default.
+	Cwd string `json:"cwd,omitempty"`
+	// Instructions is SemOS's guidance, added to the harness's own system prompt.
+	Instructions string `json:"instructions,omitempty"`
+}
+
+// inFolder adds the session folder to a gateway path; an empty folder keeps the default.
+func inFolder(path, cwd string) string {
+	if cwd == "" {
+		return path
+	}
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	return path + sep + "cwd=" + url.QueryEscape(cwd)
 }
 
 // Decision answers a permission request. UpdatedInput carries changed tool
@@ -124,26 +140,36 @@ func (h *Host) Skills(ctx context.Context) (Response, error) {
 }
 
 func (h *Host) ListSessions(ctx context.Context, limit, offset int) (Response, error) {
-	return h.relay(ctx, http.MethodGet, fmt.Sprintf("/v1/sessions?limit=%d&offset=%d", limit, offset), nil)
+	return h.ListSessionsIn(ctx, "", limit, offset)
+}
+
+// ListSessionsIn lists the sessions of one folder ("" = the gateway's default folder).
+func (h *Host) ListSessionsIn(ctx context.Context, cwd string, limit, offset int) (Response, error) {
+	return h.relay(ctx, http.MethodGet, inFolder(fmt.Sprintf("/v1/sessions?limit=%d&offset=%d", limit, offset), cwd), nil)
 }
 
 func (h *Host) SessionMessages(ctx context.Context, sessionID string, limit, offset int) (Response, error) {
-	return h.relay(ctx, http.MethodGet, fmt.Sprintf("/v1/sessions/%s/messages?limit=%d&offset=%d", url.PathEscape(sessionID), limit, offset), nil)
+	return h.SessionMessagesIn(ctx, "", sessionID, limit, offset)
 }
 
-func (h *Host) Interrupt(ctx context.Context, sessionID string) (Response, error) {
-	return h.relay(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/interrupt", nil)
+// SessionMessagesIn reads a session's history in its folder.
+func (h *Host) SessionMessagesIn(ctx context.Context, cwd, sessionID string, limit, offset int) (Response, error) {
+	return h.relay(ctx, http.MethodGet, inFolder(fmt.Sprintf("/v1/sessions/%s/messages?limit=%d&offset=%d", url.PathEscape(sessionID), limit, offset), cwd), nil)
 }
 
-func (h *Host) Decide(ctx context.Context, sessionID, requestID string, decision Decision) (Response, error) {
-	return h.relay(ctx, http.MethodPost, "/v1/sessions/"+url.PathEscape(sessionID)+"/permissions/"+url.PathEscape(requestID), decision)
+func (h *Host) Interrupt(ctx context.Context, cwd, sessionID string) (Response, error) {
+	return h.relay(ctx, http.MethodPost, inFolder("/v1/sessions/"+url.PathEscape(sessionID)+"/interrupt", cwd), nil)
+}
+
+func (h *Host) Decide(ctx context.Context, cwd, sessionID, requestID string, decision Decision) (Response, error) {
+	return h.relay(ctx, http.MethodPost, inFolder("/v1/sessions/"+url.PathEscape(sessionID)+"/permissions/"+url.PathEscape(requestID), cwd), decision)
 }
 
 // Events follows the current or last turn of a session after event number
 // after (-1 for all): a client that lost its stream attaches again here. The
 // caller reads NDJSON events from the returned body until it ends.
-func (h *Host) Events(ctx context.Context, sessionID string, after int) (io.ReadCloser, Response, error) {
-	response, err := h.do(ctx, http.MethodGet, fmt.Sprintf("/v1/sessions/%s/events?after=%d", url.PathEscape(sessionID), after), nil)
+func (h *Host) Events(ctx context.Context, cwd, sessionID string, after int) (io.ReadCloser, Response, error) {
+	response, err := h.do(ctx, http.MethodGet, inFolder(fmt.Sprintf("/v1/sessions/%s/events?after=%d", url.PathEscape(sessionID), after), cwd), nil)
 	if err != nil {
 		return nil, Response{}, err
 	}

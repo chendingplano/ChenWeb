@@ -31,6 +31,7 @@ type fixture struct {
 	sharedDir  string
 	storeDir   string
 	clock      time.Time
+	hosts      []appconfig.HostWorkspace
 }
 
 var (
@@ -62,8 +63,13 @@ func newFixture(t *testing.T) *fixture {
 				ConvertTimeoutSeconds: 30, OfficeConverter: "soffice", DraftSeconds: 2, PreviewDir: preview},
 			Files: appconfig.CloudFilesConfigSection{StoreDir: f.storeDir, NameMaxChars: 80, PathMaxChars: 200, TrashDays: 30,
 				VersionWindowMinutes: 10, VersionDays: 30, VersionMax: 100},
+			Workspaces: appconfig.WorkspacesConfigSection{MaxPerUser: 3, MaxGB: 1, SessionPrompt: "session.md", GuideTemplate: "guide.md", Host: f.hosts},
 		}
 	}}
+	f.s.PromptDir = filepath.Join(base, "prompts")
+	_ = os.MkdirAll(f.s.PromptDir, 0o755)
+	_ = os.WriteFile(filepath.Join(f.s.PromptDir, "guide.md"), []byte("# Guide for this workspace\n"), 0o644)
+	_ = os.WriteFile(filepath.Join(f.s.PromptDir, "session.md"), []byte("WS={{workspace}}\nCLOUD={{cloud_files}}\nSHARED:\n{{shared_files}}\n"), 0o644)
 	return f
 }
 
@@ -781,5 +787,158 @@ func TestHTTPContract(t *testing.T) {
 	decode(send(http.MethodPost, "/api/v1/files/check-paths", "application/json", jsonBody(map[string]any{"paths": []string{listing.Items[0].AssistantPath, f.cloud(alice, "gone.md")}})), &checked)
 	if len(checked.Problems) != 1 || checked.Problems[0].Code != "not_found" || checked.Problems[0].Loc == "" {
 		t.Fatalf("check-paths = %+v", checked)
+	}
+}
+
+func (f *fixture) workspaceRoot(t *testing.T) (Root, string) {
+	t.Helper()
+	dir := filepath.Join(filepath.Dir(f.storeDir), "workspaces")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	root, err := f.store.CreateRoot(context.Background(), Root{Name: "Workspaces", Folder: dir, Kind: "workspace"}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root, dir
+}
+
+func TestWorkspacesLifecycle(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	list, err := f.s.Workspaces(ctx, alice)
+	ok(t, err)
+	if list.Ready || len(list.Workspaces) != 0 {
+		t.Fatalf("without a workspace root: %+v", list)
+	}
+	_, dir := f.workspaceRoot(t)
+	list, err = f.s.Workspaces(ctx, alice)
+	ok(t, err)
+	if len(list.Workspaces) != 1 || list.Workspaces[0].Name != "Main" {
+		t.Fatalf("first use: %+v", list)
+	}
+	main := list.Workspaces[0]
+	folder := filepath.Join(dir, "u-alice", "ws-"+strconv.FormatInt(main.ID, 10))
+	if guide, _ := os.ReadFile(filepath.Join(folder, "CLAUDE.md")); string(guide) != "# Guide for this workspace\n" {
+		t.Fatalf("CLAUDE.md = %q", guide)
+	}
+	for _, link := range []string{".claude/skills", ".agents/skills", ".pi/skills"} {
+		if target, lerr := os.Readlink(filepath.Join(folder, link)); lerr != nil || target != filepath.Join("..", "skills") {
+			t.Fatalf("%s -> %q, %v", link, target, lerr)
+		}
+	}
+	// Listing again does not make a second Main.
+	if again, _ := f.s.Workspaces(ctx, alice); len(again.Workspaces) != 1 {
+		t.Fatalf("second listing made another workspace: %+v", again)
+	}
+	_, err = f.s.CreateWorkspace(ctx, alice, "main")
+	wantCode(t, err, "name_taken")
+	_, err = f.s.CreateWorkspace(ctx, alice, "Pumps")
+	ok(t, err)
+	_, err = f.s.CreateWorkspace(ctx, alice, "Quality")
+	ok(t, err)
+	_, err = f.s.CreateWorkspace(ctx, alice, "Fourth")
+	wantCode(t, err, "workspace_limit")
+	// Renaming keeps the folder, so the assistants' session records stay valid.
+	renamed, err := f.s.RenameWorkspace(ctx, alice, main.ID, "Home")
+	ok(t, err)
+	if renamed.Name != "Home" {
+		t.Fatalf("rename = %+v", renamed)
+	}
+	if _, serr := os.Stat(folder); serr != nil {
+		t.Fatal("the folder moved on rename")
+	}
+	// Inside a workspace only basic name checks apply; other users see nothing.
+	wloc := Location{Space: "workspace", RootID: main.ID}
+	_, err = f.s.MakeFile(ctx, alice, wloc, "résumé.md")
+	ok(t, err)
+	_, err = f.s.MakeFile(ctx, alice, wloc, "a/b")
+	wantCode(t, err, "name_bad_char")
+	_, err = f.s.List(ctx, bob, wloc)
+	wantCode(t, err, "not_found")
+	_, _, err = f.s.ResolveWorkspace(ctx, bob, main.ID)
+	wantCode(t, err, "not_found")
+	// Deleting moves the workspace to the trash; restoring brings it back.
+	ok(t, f.s.DeleteWorkspace(ctx, alice, main.ID))
+	if list, _ := f.s.Workspaces(ctx, alice); len(list.Workspaces) != 2 {
+		t.Fatalf("after delete: %+v", list)
+	}
+	items, err := f.s.Trash(ctx, alice)
+	ok(t, err)
+	if len(items) != 1 || items[0].Name != "Home" || items[0].Location.Space != "workspace" {
+		t.Fatalf("trash = %+v", items)
+	}
+	_, err = f.s.Restore(ctx, alice, items[0].ID)
+	ok(t, err)
+	if _, serr := os.Stat(filepath.Join(folder, "résumé.md")); serr != nil {
+		t.Fatal("restored workspace lost its files")
+	}
+	if list, _ := f.s.Workspaces(ctx, alice); len(list.Workspaces) != 3 {
+		t.Fatalf("after restore: %+v", list)
+	}
+}
+
+func TestResolveWorkspaceGuidanceAndLimit(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	f.workspaceRoot(t)
+	f.write(t, f.shared("Docs/a.md"), "a")
+	f.grant(t, "Docs", "user", alice.UserID, "view", true)
+	list, err := f.s.Workspaces(ctx, alice)
+	ok(t, err)
+	id := list.Workspaces[0].ID
+	cwd, guidance, err := f.s.ResolveWorkspace(ctx, alice, id)
+	ok(t, err)
+	if !strings.Contains(guidance, "WS="+cwd) || !strings.Contains(guidance, "CLOUD="+filepath.Join(f.userDir, "u-alice")) ||
+		!strings.Contains(guidance, "Docs: "+f.shared("Docs")+" (view only)") {
+		t.Fatalf("guidance = %q", guidance)
+	}
+	// Measured over the limit (1 GB in the fixture): no session starts.
+	if err := f.store.SetWorkspaceSize(ctx, id, 2<<30); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = f.s.ResolveWorkspace(ctx, alice, id)
+	wantCode(t, err, "workspace_too_large")
+	f.s.MeasureWorkspaces(ctx, loggerutil.CreateDefaultLogger("20261130-904"))
+	if ws, _, _ := f.store.GetWorkspace(ctx, id); ws.SizeBytes > 1<<20 {
+		t.Fatalf("measured size = %d", ws.SizeBytes)
+	}
+	_, _, err = f.s.ResolveWorkspace(ctx, alice, id)
+	ok(t, err)
+}
+
+func TestHostWorkspaces(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	code := filepath.Join(filepath.Dir(f.storeDir), "code")
+	f.write(t, filepath.Join(code, "main.go"), "package main")
+	f.hosts = []appconfig.HostWorkspace{
+		{Name: "SemOS", Path: code, Owner: alice.UserID},
+		{Name: "Overlaps", Path: filepath.Dir(f.userDir), Owner: alice.UserID},
+		{Name: "Nobody", Path: code},
+	}
+	logger := loggerutil.CreateDefaultLogger("20261130-905")
+	f.s.SyncHostWorkspaces(ctx, logger)
+	list, err := f.s.Workspaces(ctx, alice)
+	ok(t, err)
+	if len(list.Workspaces) != 1 || list.Workspaces[0].Name != "SemOS" || list.Workspaces[0].Kind != "host" {
+		t.Fatalf("alice's workspaces = %+v", list.Workspaces)
+	}
+	host := list.Workspaces[0]
+	l, err := f.s.List(ctx, alice, Location{Space: "workspace", RootID: host.ID})
+	ok(t, err)
+	if names(l) != "main.go" {
+		t.Fatalf("host workspace lists %s", names(l))
+	}
+	if other, _ := f.s.Workspaces(ctx, bob); len(other.Workspaces) != 0 {
+		t.Fatalf("bob sees %+v", other.Workspaces)
+	}
+	_, err = f.s.RenameWorkspace(ctx, alice, host.ID, "Other")
+	wantCode(t, err, "host_workspace_fixed")
+	// Removed from the configuration: gone at the next start.
+	f.hosts = nil
+	f.s.SyncHostWorkspaces(ctx, logger)
+	if list, _ := f.s.Workspaces(ctx, alice); len(list.Workspaces) != 0 {
+		t.Fatalf("after removal: %+v", list.Workspaces)
 	}
 }

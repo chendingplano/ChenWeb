@@ -456,13 +456,9 @@ func (s *Service) versionTarget(ctx context.Context, c Caller, id int64, level L
 	if rerr != nil || !ok {
 		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-57")
 	}
-	cloudID := int64(0)
-	if cr, cok, cerr := s.Store.CloudRoot(ctx, c.UserID); cerr == nil && cok {
-		cloudID = cr.ID
-	}
-	loc, ok := locationOf(c, root, cloudID, v.Path)
+	loc, _, ok := s.placesOf(ctx, c).locate(root, v.Path)
 	if !ok {
-		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-65")
+		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-61")
 	}
 	t, terr := s.resolve(ctx, c, loc)
 	if terr != nil {
@@ -494,7 +490,7 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 	}
 	data, rerr := os.ReadFile(s.blobPath(v.RootID, v.Fingerprint))
 	if rerr != nil {
-		return nil, fail(500, "internal", "The version's content could not be read", "MID-20261130-97")
+		return nil, fail(500, "internal", "The version's content could not be read", "MID-20261130-93")
 	}
 	unlock := s.lock(t.Disk)
 	defer unlock()
@@ -502,7 +498,7 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 		return nil, err
 	}
 	if werr := atomicWrite(t.Disk, data); werr != nil {
-		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-05")
+		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-01")
 	}
 	nv, verr := s.recordFileVersion(ctx, t, "restore", c.UserID)
 	if verr != nil {
@@ -517,7 +513,7 @@ func (s *Service) KeepVersion(ctx context.Context, c Caller, id int64, kept bool
 		return err
 	}
 	if err := s.Store.SetVersionKept(ctx, id, kept); err != nil {
-		return fail(500, "internal", "The version could not be changed", "MID-20261130-20")
+		return fail(500, "internal", "The version could not be changed", "MID-20261130-16")
 	}
 	return nil
 }

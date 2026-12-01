@@ -17,6 +17,9 @@ type apiError struct {
 
 func (e *apiError) Error() string { return e.Msg }
 
+// HTTPStatus is the status code to answer with; other packages that pass a refusal on use it.
+func (e *apiError) HTTPStatus() int { return e.Status }
+
 // fail builds a refusal. loc is the message ID written at the call site; params come in
 // key, value pairs.
 func fail(status int, code, msg, loc string, params ...string) *apiError {

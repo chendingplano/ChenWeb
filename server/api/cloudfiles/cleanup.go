@@ -35,19 +35,23 @@ func (s *Service) Cleanup(ctx context.Context, logger ApiTypes.JimoLogger) {
 				}
 			}
 		}
+		if ok && (root.Kind == "workspace" || root.Kind == "host") {
+			_ = s.Store.PurgeWorkspace(ctx, item.RootID, item.Path)
+		}
 		if rmErr := os.RemoveAll(s.trashDir(item.RootID, item.ID)); rmErr != nil {
-			logger.Error("file trash cleanup: content not removed", "trash_id", item.ID, "error", rmErr, "loc", "MID-20261130-39")
+			logger.Error("file trash cleanup: content not removed", "trash_id", item.ID, "error", rmErr, "loc", "MID-20261130-42")
 			continue
 		}
 		if derr := s.Store.DeleteTrash(ctx, item.ID); derr != nil {
-			logger.Error("file trash cleanup: record not removed", "trash_id", item.ID, "error", derr, "loc", "MID-20261130-43")
+			logger.Error("file trash cleanup: record not removed", "trash_id", item.ID, "error", derr, "loc", "MID-20261130-46")
 			continue
 		}
 		logger.Info("file trash item removed for good", "trash_id", item.ID, "root", item.RootID, "path", item.Path)
 	}
+	s.MeasureWorkspaces(ctx, logger)
 	pruned, err := s.Store.PruneVersions(ctx, now.AddDate(0, 0, -cfg.VersionDays), cfg.VersionMax)
 	if err != nil {
-		logger.Error("file version pruning failed", "error", err, "loc", "MID-20261130-50")
+		logger.Error("file version pruning failed", "error", err, "loc", "MID-20261130-54")
 		return
 	}
 	if pruned > 0 {

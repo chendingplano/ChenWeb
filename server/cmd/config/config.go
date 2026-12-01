@@ -295,6 +295,8 @@ type AppConfigDef struct {
 	// ([explorer], [cloud_files]); see cloud_files_config.go.
 	Explorer   ExplorerConfigSection   `mapstructure:"explorer"`
 	CloudFiles CloudFilesConfigSection `mapstructure:"cloud_files"`
+	// Workspaces configures Chat workspaces and host workspaces ([workspaces]).
+	Workspaces WorkspacesConfigSection `mapstructure:"workspaces"`
 }
 
 type DeploymentConfigSection struct {

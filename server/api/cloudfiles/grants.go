@@ -223,10 +223,7 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 	if err != nil {
 		return nil, nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-24")
 	}
-	cloudID := int64(0)
-	if cr, ok, cerr := s.Store.CloudRoot(ctx, c.UserID); cerr == nil && ok {
-		cloudID = cr.ID
-	}
+	pl := s.placesOf(ctx, c)
 	problems, drafts := []PathProblem{}, []DraftRef{}
 	add := func(p string, e *apiError) {
 		problems = append(problems, PathProblem{Path: p, Code: e.Code, Message: e.Msg, Loc: e.Loc})
@@ -245,9 +242,9 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 			if rel == "." {
 				rel = ""
 			}
-			loc, ok := locationOf(c, root, cloudID, rel)
+			loc, _, ok := pl.locate(root, rel)
 			if !ok {
-				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-50"))
+				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-47"))
 				break
 			}
 			t, terr := s.resolve(ctx, c, loc)
@@ -255,7 +252,7 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 				terr = need(t, LevelView)
 			}
 			if terr == nil && !t.Exists {
-				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-58")
+				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-55")
 			}
 			if terr != nil {
 				add(p, terr)
@@ -274,11 +271,11 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 // folder, not inside or around another root, and not around or inside the storage folder.
 func rootFolderProblem(folder string, others []Root, storeDir string) *apiError {
 	if !filepath.IsAbs(folder) {
-		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-77")
+		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-74")
 	}
 	info, err := os.Stat(folder)
 	if err != nil || !info.IsDir() {
-		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-81")
+		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-78")
 	}
 	overlaps := func(a, b string) bool {
 		a, b = filepath.Clean(a), filepath.Clean(b)
@@ -286,11 +283,11 @@ func rootFolderProblem(folder string, others []Root, storeDir string) *apiError 
 	}
 	for _, r := range others {
 		if overlaps(folder, r.Folder) {
-			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-89", "name", r.Name)
+			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-86", "name", r.Name)
 		}
 	}
 	if storeDir != "" && overlaps(folder, storeDir) {
-		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-93")
+		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-90")
 	}
 	return nil
 }

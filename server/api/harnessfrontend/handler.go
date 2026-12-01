@@ -2,6 +2,7 @@ package harnessfrontend
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -29,8 +30,58 @@ var (
 const maxEventBytes = 16 << 20
 
 type Handler struct {
-	registry *Registry
-	turnEnd  func(harness, sessionID, model string)
+	registry   *Registry
+	turnEnd    func(harness, sessionID, model string)
+	workspaces WorkspaceResolver
+}
+
+// WorkspaceResolver turns a workspace ID into the folder a session works in and SemOS's
+// guidance for it, after checking that the workspace is the user's (openspec chat-workspaces).
+// A refusal is an error that marshals to JSON and has an HTTPStatus method.
+type WorkspaceResolver interface {
+	ResolveWorkspace(ctx context.Context, user *ApiTypes.UserInfo, workspaceID int64) (cwd, instructions string, err error)
+}
+
+// WithWorkspaces lets the browser name a workspace with workspace_id on every call.
+func (h *Handler) WithWorkspaces(r WorkspaceResolver) *Handler {
+	h.workspaces = r
+	return h
+}
+
+// workspaceFolder resolves a workspace ID; 0 keeps the gateway's default folder. On a refusal it
+// has written the response.
+func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, id int64) (string, string, bool) {
+	if id == 0 || h.workspaces == nil {
+		return "", "", true
+	}
+	cwd, instructions, err := h.workspaces.ResolveWorkspace(c.Request().Context(), rc.IsAuthenticated(), id)
+	if err != nil {
+		status := http.StatusBadRequest
+		if withStatus, ok := err.(interface{ HTTPStatus() int }); ok {
+			status = withStatus.HTTPStatus()
+		}
+		rc.GetLogger().Warn("harness workspace refused", "workspace_id", id, "status", status, "error", err.Error())
+		_ = c.JSON(status, err)
+		return "", "", false
+	}
+	return cwd, instructions, true
+}
+
+// queryWorkspace resolves the workspace_id query parameter. On a refusal it has written the
+// response.
+func (h *Handler) queryWorkspace(c echo.Context, rc ApiTypes.RequestContext) (string, bool) {
+	raw := c.QueryParam("workspace_id")
+	if raw == "" {
+		return "", true
+	}
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 {
+		rc.GetLogger().Warn("harness request rejected", "loc", "MID-20261130-79", "reason", "workspace_id is not a number", "workspace_id", raw)
+		_ = c.JSON(http.StatusBadRequest, map[string]string{"error": "workspace_id must be a workspace number (MID-20261130-80)"})
+		return "", false
+	}
+	cwd, _, ok := h.workspaceFolder(c, rc, id)
+	return cwd, ok
 }
 
 func NewHandler(registry *Registry) *Handler { return &Handler{registry: registry} }
@@ -159,8 +210,12 @@ func (h *Handler) ListSessions(c echo.Context) error {
 		return nil
 	}
 	defer rc.Close()
+	cwd, ok := h.queryWorkspace(c, rc)
+	if !ok {
+		return nil
+	}
 	limit, offset := pageParams(c, 50)
-	response, err := host.ListSessions(c.Request().Context(), limit, offset)
+	response, err := host.ListSessionsIn(c.Request().Context(), cwd, limit, offset)
 	return h.passThrough(c, rc, host, "list_sessions", response, err)
 }
 
@@ -174,8 +229,12 @@ func (h *Handler) SessionMessages(c echo.Context) error {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id"})
 	}
+	cwd, ok := h.queryWorkspace(c, rc)
+	if !ok {
+		return nil
+	}
 	limit, offset := pageParams(c, 200)
-	response, err := host.SessionMessages(c.Request().Context(), sessionID, limit, offset)
+	response, err := host.SessionMessagesIn(c.Request().Context(), cwd, sessionID, limit, offset)
 	return h.passThrough(c, rc, host, "session_messages", response, err)
 }
 
@@ -189,8 +248,12 @@ func (h *Handler) Interrupt(c echo.Context) error {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id"})
 	}
+	cwd, ok := h.queryWorkspace(c, rc)
+	if !ok {
+		return nil
+	}
 	rc.GetLogger().Info("harness turn interrupt requested", "harness", host.Name(), "session_id", sessionID)
-	response, err := host.Interrupt(c.Request().Context(), sessionID)
+	response, err := host.Interrupt(c.Request().Context(), cwd, sessionID)
 	return h.passThrough(c, rc, host, "interrupt", response, err)
 }
 
@@ -218,7 +281,11 @@ func (h *Handler) Decide(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid permission decision"})
 	}
 	rc.GetLogger().Info("harness permission decided", "harness", host.Name(), "session_id", sessionID, "request_id", requestID, "behavior", body.Behavior)
-	response, err := host.Decide(c.Request().Context(), sessionID, requestID, Decision{Behavior: body.Behavior, UpdatedInput: body.UpdatedInput, Message: body.Message})
+	cwd, ok := h.queryWorkspace(c, rc)
+	if !ok {
+		return nil
+	}
+	response, err := host.Decide(c.Request().Context(), cwd, sessionID, requestID, Decision{Behavior: body.Behavior, UpdatedInput: body.UpdatedInput, Message: body.Message})
 	return h.passThrough(c, rc, host, "decide", response, err)
 }
 
@@ -237,26 +304,32 @@ func (h *Handler) Turn(c echo.Context) error {
 		Message        string `json:"message"`
 		PermissionMode string `json:"permission_mode"`
 		Model          string `json:"model"`
+		WorkspaceID    int64  `json:"workspace_id"`
 	}
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 512*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
-		return rejectTurn(c, logger, "MID-20261128-44", "request body is not valid JSON or has an unknown field", "error", err)
+		return rejectTurn(c, logger, "MID-20261128-12", "request body is not valid JSON or has an unknown field", "error", err)
 	}
 	if strings.TrimSpace(body.Message) == "" || len(body.Message) > 100_000 {
-		return rejectTurn(c, logger, "MID-20261128-47", "message is empty or longer than 100000 characters", "message_length", len(body.Message))
+		return rejectTurn(c, logger, "MID-20261128-15", "message is empty or longer than 100000 characters", "message_length", len(body.Message))
 	}
 	if body.SessionID != "" && !sessionIDPattern.MatchString(body.SessionID) {
-		return rejectTurn(c, logger, "MID-20261128-50", "session_id is not a UUID", "session_id", body.SessionID)
+		return rejectTurn(c, logger, "MID-20261128-18", "session_id is not a UUID", "session_id", body.SessionID)
 	}
 	if body.PermissionMode != "" && !slices.Contains(permissionModes, body.PermissionMode) {
-		return rejectTurn(c, logger, "MID-20261128-53", "permission_mode is not an allowed mode", "permission_mode", body.PermissionMode)
+		return rejectTurn(c, logger, "MID-20261128-21", "permission_mode is not an allowed mode", "permission_mode", body.PermissionMode)
 	}
 	if body.Model != "" && !modelPattern.MatchString(body.Model) {
-		return rejectTurn(c, logger, "MID-20261128-56", "model contains characters that are not allowed", "model", body.Model)
+		return rejectTurn(c, logger, "MID-20261128-24", "model contains characters that are not allowed", "model", body.Model)
+	}
+	cwd, instructions, ok := h.workspaceFolder(c, rc, body.WorkspaceID)
+	if !ok {
+		return nil
 	}
 	ctx := c.Request().Context()
-	stream, refused, err := host.Turn(ctx, TurnRequest{SessionID: body.SessionID, Message: body.Message, PermissionMode: body.PermissionMode, Model: body.Model})
+	stream, refused, err := host.Turn(ctx, TurnRequest{SessionID: body.SessionID, Message: body.Message, PermissionMode: body.PermissionMode,
+		Model: body.Model, Cwd: cwd, Instructions: instructions})
 	if err != nil {
 		logger.Error("harness turn start failed", "harness", host.Name(), "session_id", body.SessionID, "error", err)
 		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable"})
@@ -265,7 +338,7 @@ func (h *Handler) Turn(c echo.Context) error {
 		return c.JSONBlob(refused.Status, refused.Body)
 	}
 	defer stream.Close()
-	logger.Info("harness turn started", "harness", host.Name(), "session_id", body.SessionID, "model", body.Model)
+	logger.Info("harness turn started", "harness", host.Name(), "session_id", body.SessionID, "model", body.Model, "workspace_id", body.WorkspaceID)
 	return h.relay(c, logger, host, stream, body.SessionID, 0)
 }
 
@@ -282,22 +355,26 @@ func (h *Handler) Events(c echo.Context) error {
 	logger := rc.GetLogger()
 	sessionID := c.Param("sessionId")
 	if !sessionIDPattern.MatchString(sessionID) {
-		logger.Warn("harness events request rejected", "loc", "MID-20261128-86", "reason", "session id is not a UUID", "session_id", sessionID)
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id (MID-20261128-86)"})
+		logger.Warn("harness events request rejected", "loc", "MID-20261128-58", "reason", "session id is not a UUID", "session_id", sessionID)
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id (MID-20261128-59)"})
 	}
 	after := -1
 	if raw := c.QueryParam("after"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < -1 {
-			logger.Warn("harness events request rejected", "loc", "MID-20261128-93", "reason", "after is not an event number", "after", raw)
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "after must be an event number or -1 (MID-20261128-93)"})
+			logger.Warn("harness events request rejected", "loc", "MID-20261128-65", "reason", "after is not an event number", "after", raw)
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "after must be an event number or -1 (MID-20261128-66)"})
 		}
 		after = n
 	}
-	stream, refused, err := host.Events(c.Request().Context(), sessionID, after)
+	cwd, ok := h.queryWorkspace(c, rc)
+	if !ok {
+		return nil
+	}
+	stream, refused, err := host.Events(c.Request().Context(), cwd, sessionID, after)
 	if err != nil {
-		logger.Error("harness events start failed", "loc", "MID-20261128-00", "harness", host.Name(), "session_id", sessionID, "error", err)
-		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable (MID-20261128-00)"})
+		logger.Error("harness events start failed", "loc", "MID-20261128-76", "harness", host.Name(), "session_id", sessionID, "error", err)
+		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable (MID-20261128-77)"})
 	}
 	if stream == nil {
 		return c.JSONBlob(refused.Status, refused.Body)

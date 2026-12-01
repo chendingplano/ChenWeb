@@ -1,6 +1,7 @@
 package harnessfrontend
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -225,9 +226,9 @@ func TestEventsRejectsBadInputWithALoc(t *testing.T) {
 	e, calls := fakeGateway(t)
 	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
 	for path, loc := range map[string]string{
-		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-86)",
-		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-93)",
-		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-93)",
+		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-59)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-66)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-66)",
 	} {
 		rec := request(e, http.MethodGet, path, "")
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), loc) {
@@ -236,5 +237,60 @@ func TestEventsRejectsBadInputWithALoc(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatal("invalid request reached the gateway")
+	}
+}
+
+// refusal is a resolver refusal with a status, as the file service returns.
+type refusal struct {
+	Code   string `json:"code"`
+	Msg    string `json:"error"`
+	status int
+}
+
+func (r *refusal) Error() string   { return r.Msg }
+func (r *refusal) HTTPStatus() int { return r.status }
+
+type fakeWorkspaces struct{}
+
+func (fakeWorkspaces) ResolveWorkspace(ctx context.Context, user *ApiTypes.UserInfo, id int64) (string, string, error) {
+	if id == 7 && user.UserId == "admin-1" {
+		return "/files/workspaces/admin-1/ws-7", "SemOS guidance", nil
+	}
+	return "", "", &refusal{Code: "not_found", Msg: "This workspace does not exist (MID-20261130-01)", status: http.StatusNotFound}
+}
+
+func TestWorkspaceFolderReachesTheGateway(t *testing.T) {
+	withUser(t, &ApiTypes.UserInfo{UserId: "admin-1", Admin: true})
+	e, calls := fakeGatewayHandler(t, func(h *Handler) { h.WithWorkspaces(fakeWorkspaces{}) })
+	rec := request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"hi","workspace_id":7}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("turn: %d %s", rec.Code, rec.Body.String())
+	}
+	turn := (*calls)[len(*calls)-1]
+	if turn.body["cwd"] != "/files/workspaces/admin-1/ws-7" || turn.body["instructions"] != "SemOS guidance" {
+		t.Fatalf("turn sent %v", turn.body)
+	}
+	request(e, http.MethodGet, "/api/v1/harness-frontend/claude-code/sessions?workspace_id=7", "")
+	if got := (*calls)[len(*calls)-1].path; !strings.Contains(got, "cwd=%2Ffiles%2Fworkspaces%2Fadmin-1%2Fws-7") {
+		t.Fatalf("session list path = %s", got)
+	}
+	request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/sessions/"+session+"/interrupt?workspace_id=7", "")
+	if got := (*calls)[len(*calls)-1].path; !strings.Contains(got, "/interrupt?cwd=") {
+		t.Fatalf("interrupt path = %s", got)
+	}
+	// Someone else's workspace: refused here, nothing sent to the gateway.
+	before := len(*calls)
+	rec = request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"hi","workspace_id":8}`)
+	if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "not_found") || len(*calls) != before {
+		t.Fatalf("other workspace: %d %s, calls %d->%d", rec.Code, rec.Body.String(), before, len(*calls))
+	}
+	rec = request(e, http.MethodGet, "/api/v1/harness-frontend/claude-code/sessions?workspace_id=abc", "")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "MID-20261130-") {
+		t.Fatalf("bad workspace id: %d %s", rec.Code, rec.Body.String())
+	}
+	// Without a workspace the gateway's default folder is used.
+	request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"hi"}`)
+	if body := (*calls)[len(*calls)-1].body; body["cwd"] != nil || body["instructions"] != nil {
+		t.Fatalf("default turn sent %v", body)
 	}
 }

@@ -19,12 +19,13 @@ type memStore struct {
 	drafts   map[string]Draft
 	versions map[int64]Version
 	trash    map[int64]TrashItem
+	spaces   map[int64]Workspace
 	now      func() time.Time
 }
 
 func newMemStore(now func() time.Time) *memStore {
 	return &memStore{roots: map[int64]Root{}, users: map[string]int64{}, grants: map[int64]Grant{}, drafts: map[string]Draft{},
-		versions: map[int64]Version{}, trash: map[int64]TrashItem{}, now: now}
+		versions: map[int64]Version{}, trash: map[int64]TrashItem{}, spaces: map[int64]Workspace{}, now: now}
 }
 
 func (m *memStore) id() int64 { m.nextID++; return m.nextID }
@@ -54,17 +55,19 @@ func (m *memStore) GetRoot(ctx context.Context, id int64) (Root, bool, error) {
 func (m *memStore) CreateRoot(ctx context.Context, r Root, firstOwner string) (Root, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if r.Kind == "user" && !r.ForNewUsers {
+	if (r.Kind == "user" || r.Kind == "workspace") && !r.ForNewUsers {
 		any := false
 		for _, o := range m.roots {
-			any = any || o.Kind == "user"
+			any = any || o.Kind == r.Kind
 		}
 		r.ForNewUsers = !any
 	}
 	if r.ForNewUsers {
 		for id, o := range m.roots {
-			o.ForNewUsers = false
-			m.roots[id] = o
+			if o.Kind == r.Kind {
+				o.ForNewUsers = false
+				m.roots[id] = o
+			}
 		}
 	}
 	r.ID = m.id()
@@ -96,6 +99,11 @@ func (m *memStore) CountRootUsers(ctx context.Context, id int64) (int, error) {
 	n := 0
 	for _, r := range m.users {
 		if r == id {
+			n++
+		}
+	}
+	for _, w := range m.spaces {
+		if w.RootID == id {
 			n++
 		}
 	}
@@ -406,4 +414,145 @@ func (m *memStore) ExpiredTrash(ctx context.Context, before time.Time) ([]TrashI
 		}
 	}
 	return out, nil
+}
+
+func (m *memStore) ListWorkspaces(ctx context.Context, userID string, withDeleted bool) ([]Workspace, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Workspace{}
+	for _, w := range m.spaces {
+		if w.UserID == userID && (withDeleted || w.DeletedAt == nil) {
+			out = append(out, w)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (m *memStore) GetWorkspace(ctx context.Context, id int64) (Workspace, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.spaces[id]
+	return w, ok, nil
+}
+
+func (m *memStore) CreateWorkspace(ctx context.Context, userID, name string, rootID int64) (Workspace, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := m.id()
+	w := Workspace{ID: id, UserID: userID, Name: name, RootID: rootID, Path: userID + "/ws-" + strconv.FormatInt(id, 10), Kind: "server", CreatedAt: m.now()}
+	m.spaces[id] = w
+	return w, nil
+}
+
+func (m *memStore) RenameWorkspace(ctx context.Context, id int64, name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.spaces[id]
+	w.Name = name
+	m.spaces[id] = w
+	return nil
+}
+
+func (m *memStore) SetWorkspaceDeleted(ctx context.Context, id int64, deleted bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.spaces[id]
+	if deleted {
+		at := m.now()
+		w.DeletedAt = &at
+	} else {
+		w.DeletedAt = nil
+	}
+	m.spaces[id] = w
+	return nil
+}
+
+func (m *memStore) PurgeWorkspace(ctx context.Context, rootID int64, path string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for id, w := range m.spaces {
+		if w.RootID == rootID && w.Path == path && w.DeletedAt != nil {
+			delete(m.spaces, id)
+		}
+	}
+	return nil
+}
+
+func (m *memStore) ServerWorkspaces(ctx context.Context) ([]Workspace, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []Workspace{}
+	for _, w := range m.spaces {
+		if w.Kind == "server" && w.DeletedAt == nil {
+			out = append(out, w)
+		}
+	}
+	return out, nil
+}
+
+func (m *memStore) SetWorkspaceSize(ctx context.Context, id, size int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w := m.spaces[id]
+	w.SizeBytes = size
+	m.spaces[id] = w
+	return nil
+}
+
+func (m *memStore) TouchWorkspace(ctx context.Context, id int64) error { return nil }
+
+func (m *memStore) ForNewRoot(ctx context.Context, kind string) (Root, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.roots {
+		if r.Kind == kind && r.ForNewUsers {
+			return r, true, nil
+		}
+	}
+	return Root{}, false, nil
+}
+
+func (m *memStore) SyncHostWorkspaces(ctx context.Context, hosts []HostEntry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	keep := map[string]bool{}
+	for _, h := range hosts {
+		keep[h.Path] = true
+		var root *Root
+		for id, r := range m.roots {
+			if r.Kind == "host" && r.Folder == h.Path {
+				rr := m.roots[id]
+				root = &rr
+			}
+		}
+		if root == nil {
+			r := Root{ID: m.id(), Name: "host: " + h.Name, Folder: h.Path, Kind: "host"}
+			m.roots[r.ID] = r
+			root = &r
+		}
+		found := false
+		for id, w := range m.spaces {
+			if w.RootID == root.ID {
+				w.UserID, w.Name = h.Owner, h.Name
+				m.spaces[id] = w
+				found = true
+			}
+		}
+		if !found {
+			id := m.id()
+			m.spaces[id] = Workspace{ID: id, UserID: h.Owner, Name: h.Name, RootID: root.ID, Kind: "host"}
+		}
+	}
+	for id, r := range m.roots {
+		if r.Kind == "host" && !keep[r.Folder] {
+			delete(m.roots, id)
+			for wid, w := range m.spaces {
+				if w.RootID == id {
+					delete(m.spaces, wid)
+				}
+			}
+		}
+	}
+	return nil
 }

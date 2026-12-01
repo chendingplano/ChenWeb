@@ -91,6 +91,8 @@ type Store interface {
 	Fingerprints(ctx context.Context, rootID int64) (map[string]bool, error)
 	DeletePathRecords(ctx context.Context, rootID int64, path string) error
 
+	WorkspaceStore
+
 	InsertTrash(ctx context.Context, t TrashItem) (TrashItem, error)
 	ListTrash(ctx context.Context, rootIDs []int64, since time.Time) ([]TrashItem, error)
 	GetTrash(ctx context.Context, id int64) (TrashItem, bool, error)
@@ -169,15 +171,15 @@ func (s SQLStore) CreateRoot(ctx context.Context, r Root, firstOwner string) (Ro
 		return Root{}, err
 	}
 	defer tx.Rollback()
-	if r.Kind == "user" && !r.ForNewUsers {
+	if (r.Kind == "user" || r.Kind == "workspace") && !r.ForNewUsers {
 		var n int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM kb.file_root_dirs WHERE kind = 'user'`).Scan(&n); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM kb.file_root_dirs WHERE kind = $1`, r.Kind).Scan(&n); err != nil {
 			return Root{}, err
 		}
 		r.ForNewUsers = n == 0
 	}
 	if r.ForNewUsers {
-		if _, err := tx.ExecContext(ctx, `UPDATE kb.file_root_dirs SET for_new_users = FALSE, updated_at = NOW() WHERE for_new_users`); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE kb.file_root_dirs SET for_new_users = FALSE, updated_at = NOW() WHERE for_new_users AND kind = $1`, r.Kind); err != nil {
 			return Root{}, err
 		}
 	}
@@ -207,7 +209,7 @@ func (s SQLStore) UpdateRoot(ctx context.Context, r Root) error {
 	}
 	defer tx.Rollback()
 	if r.ForNewUsers {
-		if _, err := tx.ExecContext(ctx, `UPDATE kb.file_root_dirs SET for_new_users = FALSE, updated_at = NOW() WHERE for_new_users AND id <> $1`, r.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE kb.file_root_dirs SET for_new_users = FALSE, updated_at = NOW() WHERE for_new_users AND id <> $1 AND kind = $2`, r.ID, r.Kind); err != nil {
 			return err
 		}
 	}
@@ -233,7 +235,8 @@ func (s SQLStore) CountRootUsers(ctx context.Context, id int64) (int, error) {
 		return 0, err
 	}
 	var n int
-	err = db.QueryRowContext(ctx, `SELECT count(*) FROM kb.cloud_file_users WHERE file_root_dir_id = $1`, id).Scan(&n)
+	err = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM kb.cloud_file_users WHERE file_root_dir_id = $1)
+		+ (SELECT count(*) FROM kb.workspaces WHERE file_root_dir_id = $1)`, id).Scan(&n)
 	return n, err
 }
 

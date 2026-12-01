@@ -78,3 +78,39 @@ func GetCloudFilesConfig() CloudFilesConfigSection {
 	c.VersionMax = positiveOr(c.VersionMax, 100)
 	return c
 }
+
+// HostWorkspace is one [[workspaces.host]] entry: a folder on this computer that its one owner,
+// a SemOS developer, uses as a workspace (openspec chat-workspaces).
+type HostWorkspace struct {
+	Name  string `mapstructure:"name"`
+	Path  string `mapstructure:"path"`
+	Owner string `mapstructure:"owner"`
+}
+
+// WorkspacesConfigSection holds the Chat workspaces' settings, from [workspaces] in
+// config.toml / config.local.toml. Read it through GetWorkspacesConfig.
+type WorkspacesConfigSection struct {
+	MaxPerUser int `mapstructure:"max_per_user"`
+	MaxGB      int `mapstructure:"max_gb"`
+	// SessionPrompt is the file in prompts/ sent to the assistants as SemOS's guidance.
+	SessionPrompt string `mapstructure:"session_prompt"`
+	// GuideTemplate is the file in prompts/ that each new workspace's CLAUDE.md starts as.
+	GuideTemplate string          `mapstructure:"guide_template"`
+	Host          []HostWorkspace `mapstructure:"host"`
+}
+
+// GetWorkspacesConfig returns [workspaces] with defaults for unset values.
+func GetWorkspacesConfig() WorkspacesConfigSection {
+	c := AppConfig.Workspaces
+	c.MaxPerUser = positiveOr(c.MaxPerUser, 5)
+	c.MaxGB = positiveOr(c.MaxGB, 10)
+	c.SessionPrompt = strings.TrimSpace(c.SessionPrompt)
+	if c.SessionPrompt == "" {
+		c.SessionPrompt = "prompt-semos-session-v1.md"
+	}
+	c.GuideTemplate = strings.TrimSpace(c.GuideTemplate)
+	if c.GuideTemplate == "" {
+		c.GuideTemplate = "prompt-workspace-guide-v1.md"
+	}
+	return c
+}

@@ -354,7 +354,10 @@ func RegisterRoutes(e *echo.Echo) error {
 		UserNames: cloudfiles.UserNamesFrom(func(id string) (*ApiTypes.UserInfo, error) {
 			return auth.KratosGetIdentityByID(filesLogger, id)
 		}),
+		PromptDir: promptDir,
 	}
+	// Host workspaces come from this computer's [[workspaces.host]] (openspec chat-workspaces).
+	filesService.SyncHostWorkspaces(context.Background(), filesLogger)
 	cloudfiles.RegisterRoutes(apiGroup.Group("/files"), apiGroup.Group("/system-admin/file-roots"), &cloudfiles.Handler{
 		Service: filesService, Logger: filesLogger, Users: auth.KratosListAllIdentities,
 		ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) },
@@ -408,7 +411,8 @@ func RegisterRoutes(e *echo.Echo) error {
 			return fmt.Errorf("register %s harness front end: %w", gateway.label, err)
 		}
 	}
-	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends)
+	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).
+		WithWorkspaces(cloudfiles.SessionResolver{Service: filesService, ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) }})
 	// Read-only index of every harness's sessions, filled by reading the
 	// gateways (openspec change harness-sessions-index).
 	if ApiTypes.ProjectDBHandle != nil {
