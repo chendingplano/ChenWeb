@@ -66,6 +66,9 @@ func TestAssistantPriceIsValidatedAndNormalized(t *testing.T) {
 	if p.Assistant != "codex" || p.Model != "model-x" || p.Items[0].Currency != "USD" {
 		t.Fatalf("not normalized: %+v", p)
 	}
+	if p.Items[0].Cache != "miss" {
+		t.Fatalf("a blank cache on an input item is stored as a miss: %q", p.Items[0].Cache)
+	}
 }
 
 func TestAssistantPriceRejects(t *testing.T) {
@@ -80,6 +83,7 @@ func TestAssistantPriceRejects(t *testing.T) {
 		"no input price":          func(p *PriceDef) { p.Items = []Item{p.Items[3]} },
 		"no output price":         func(p *PriceDef) { p.Items = p.Items[:3] },
 		"cache write as output":   func(p *PriceDef) { p.Items[3].Cache = "write" },
+		"output with a cache hit": func(p *PriceDef) { p.Items[3].Cache = "hit" },
 		"input only with a cache": func(p *PriceDef) { p.Items = []Item{p.Items[1], p.Items[3]} },
 	}
 	for name, mutate := range cases {

@@ -10068,7 +10068,7 @@
 	"prices_assistant_none": "None (an ordinary price)",
 	"prices_model": "Model",
 	"prices_model_hint": "The model name as Chat shows it for a turn",
-	"prices_assistant_help": "A price for a Chat assistant's model is in USD per million-tokens, with an input item (cache -) and an output item. SemOS uses it to work out what each turn costs, for spending limits. Remove the items you do not need: a missing cached or cache-write price uses the input price.",
+	"prices_assistant_help": "A price for a Chat assistant's model is in USD per million-tokens. An input item is a cache miss (the plain input price), a cache hit or a cache write; an output item has no cache. Every price needs an input item with cache miss and an output item. SemOS uses it to work out what each turn costs, for spending limits. Remove the items you do not need: a missing cache hit or cache write price uses the input price.",
 	"prices_write": "write",
 	"prices_assistant_needs_model": "An assistant price needs the model name ({loc})",
 	"prices_model_choose": "Choose a model",

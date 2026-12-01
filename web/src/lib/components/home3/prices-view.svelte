@@ -4,6 +4,7 @@
 	import { listHarnessModels, type HarnessModel } from '$lib/services/harnessFrontendService';
 	import {
 		ASSISTANT_NAMES,
+		assistantCache,
 		assistantItems,
 		createPrice,
 		deletePrice,
@@ -110,7 +111,7 @@
 			const list = await listHarnessModels(assistant);
 			if (mine === modelsSeq) models = list;
 		} catch {
-			if (mine === modelsSeq) modelsError = m.prices_models_failed({ assistant: ASSISTANT_NAMES[assistant], loc: 'MID-20261201-13' });
+			if (mine === modelsSeq) modelsError = m.prices_models_failed({ assistant: ASSISTANT_NAMES[assistant], loc: 'MID-20261201-14' });
 		} finally {
 			if (mine === modelsSeq) modelsLoading = false;
 		}
@@ -123,11 +124,12 @@
 		if (!draft.assistant) return;
 		draft.price_type = 'llm';
 		if (itemsAreBlank(draft.items)) draft.items = assistantItems();
+		else draft.items = draft.items.map((i) => ({ ...i, cache: assistantCache(i.item_type, i.cache) }));
 	}
 
 	async function save() {
 		if (draft.assistant && !draft.model.trim()) {
-			formError = m.prices_assistant_needs_model({ loc: 'MID-20261201-30' });
+			formError = m.prices_assistant_needs_model({ loc: 'MID-20261201-32' });
 			return;
 		}
 		if (!draft.price_def_name.trim()) {
@@ -158,7 +160,7 @@
 				...draft,
 				price_def_name: draft.price_def_name.trim(),
 				model: draft.assistant ? draft.model.trim() : '',
-				items: draft.items.map((i) => ({ ...i, value: String(i.value).trim() }))
+				items: draft.items.map((i) => ({ ...i, cache: draft.assistant ? assistantCache(i.item_type, i.cache) : i.cache, value: String(i.value).trim() }))
 			};
 			if (editingID === null) await createPrice(input);
 			else await updatePrice(editingID, input);
@@ -273,6 +275,9 @@
 									><select
 										bind:value={item.item_type}
 										aria-label={m.prices_item_type({ value: i + 1 })}
+										onchange={() => {
+											if (draft.assistant) item.cache = assistantCache(item.item_type, item.cache);
+										}}
 										><option value="input">{m.prices_input()}</option><option value="output"
 											>{m.prices_output()}</option
 										></select
@@ -282,9 +287,11 @@
 									><select
 										bind:value={item.cache}
 										aria-label={m.prices_item_cache({ value: i + 1 })}
-										><option value="">-</option><option value="hit">{m.prices_hit()}</option><option
-											value="miss">{m.prices_miss()}</option
-										><option value="write">{m.prices_write()}</option></select
+										>{#if !(draft.assistant && item.item_type === 'input')}<option value="">-</option>{/if}{#if !(draft.assistant && item.item_type === 'output')}<option
+												value="hit">{m.prices_hit()}</option
+											><option value="miss">{m.prices_miss()}</option>{/if}{#if item.item_type === 'input'}<option
+												value="write">{m.prices_write()}</option
+											>{/if}</select
 									></td
 								>
 								<td

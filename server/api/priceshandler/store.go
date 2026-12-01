@@ -112,15 +112,23 @@ func validate(p *PriceDef) error {
 }
 
 // validateAssistantItems checks the items of an assistant price: dollars per million tokens, no time
-// span, with an input price and an output price. Nothing is left to be ignored silently.
+// span, with an input price and an output price. Nothing is left to be ignored silently. An input item
+// is a cache miss (the plain input price), a cache hit or a cache write; a blank cache on an input
+// item is stored as a miss. An output item has no cache.
 func validateAssistantItems(p *PriceDef) error {
 	var input, output bool
-	for i, item := range p.Items {
-		n := i + 1
+	for i := range p.Items {
+		item, n := &p.Items[i], i+1
 		if item.Unit != "million-tokens" || item.Currency != "USD" || item.TimeSpan != "" {
 			return fmt.Errorf("%w: item %d: an assistant price is in USD per million-tokens with no time span", ErrInvalid, n)
 		}
-		if item.ItemType == "input" && (item.Cache == "" || item.Cache == "miss") {
+		if item.ItemType == "input" && item.Cache == "" {
+			item.Cache = "miss"
+		}
+		if item.ItemType == "output" && item.Cache != "" {
+			return fmt.Errorf("%w: item %d: an output item has no cache", ErrInvalid, n)
+		}
+		if item.ItemType == "input" && item.Cache == "miss" {
 			input = true
 		}
 		if item.ItemType == "output" {
@@ -128,7 +136,7 @@ func validateAssistantItems(p *PriceDef) error {
 		}
 	}
 	if !input || !output {
-		return fmt.Errorf("%w: an assistant price needs an input item (cache -) and an output item", ErrInvalid)
+		return fmt.Errorf("%w: an assistant price needs an input item with cache miss and an output item", ErrInvalid)
 	}
 	return nil
 }

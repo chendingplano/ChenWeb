@@ -4,7 +4,7 @@ import { assistantItems, itemsAreBlank } from './prices-client';
 describe('assistant price items', () => {
 	test('the starter items are USD per million-tokens: input, cached, write, output', () => {
 		const items = assistantItems();
-		expect(items.map((i) => `${i.item_type}/${i.cache || '-'}`)).toEqual(['input/-', 'input/hit', 'input/write', 'output/-']);
+		expect(items.map((i) => `${i.item_type}/${i.cache || '-'}`)).toEqual(['input/miss', 'input/hit', 'input/write', 'output/-']);
 		expect(items.every((i) => i.unit === 'million-tokens' && i.currency === 'USD' && i.time_span === '')).toBe(true);
 	});
 	test('only a blank row may be replaced by the starter items', () => {
@@ -36,5 +36,23 @@ describe('model choices for an assistant price', () => {
 		expect(modelChoices(listed, 'old-model').at(-1)).toEqual({ value: 'old-model', label: 'old-model' });
 		expect(modelChoices(listed, 'CLAUDE-opus-x')).toHaveLength(3);
 		expect(modelChoices([], '')).toEqual([]);
+	});
+});
+
+import { assistantCache } from './prices-client';
+
+describe('cache of an assistant price item', () => {
+	test('an input item is a miss, a hit or a write; a blank becomes a miss', () => {
+		expect(assistantCache('input', '')).toBe('miss');
+		expect(assistantCache('input', 'miss')).toBe('miss');
+		expect(assistantCache('input', 'hit')).toBe('hit');
+		expect(assistantCache('input', 'write')).toBe('write');
+	});
+	test('an output item has no cache', () => {
+		for (const c of ['', 'hit', 'miss', 'write'] as const) expect(assistantCache('output', c)).toBe('');
+	});
+	test('the starter input row is a miss', async () => {
+		const { assistantItems } = await import('./prices-client');
+		expect(assistantItems()[0].cache).toBe('miss');
 	});
 });

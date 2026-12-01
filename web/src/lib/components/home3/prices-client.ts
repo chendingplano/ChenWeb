@@ -73,7 +73,7 @@ export function deletePrice(id: number): Promise<Envelope> {
 export function assistantItems(): PriceItem[] {
 	const base = { unit: 'million-tokens', currency: 'USD', time_span: '' as const, value: '' };
 	return [
-		{ ...base, item_name: 'input', item_type: 'input', cache: '' },
+		{ ...base, item_name: 'input', item_type: 'input', cache: 'miss' },
 		{ ...base, item_name: 'input-cache-hit', item_type: 'input', cache: 'hit' },
 		{ ...base, item_name: 'input-cache-write', item_type: 'input', cache: 'write' },
 		{ ...base, item_name: 'output', item_type: 'output', cache: '' }
@@ -106,4 +106,13 @@ export function modelChoices(models: HarnessModel[], current = ''): ModelChoice[
 	const chosen = current.trim();
 	if (chosen && !seen.has(chosen.toLowerCase())) out.push({ value: chosen, label: chosen });
 	return out;
+}
+
+/**
+ * The cache value that suits an item of an assistant price: an input item is a miss, a hit or a write
+ * (a blank becomes a miss, the plain input price), an output item has none.
+ */
+export function assistantCache(itemType: PriceItem['item_type'], cache: PriceItem['cache']): PriceItem['cache'] {
+	if (itemType === 'output') return '';
+	return cache === '' ? 'miss' : cache;
 }
