@@ -1,4 +1,5 @@
 import type { CanUseTool, PermissionResult, Query, SDKMessage, SDKUserMessage, query } from "@anthropic-ai/claude-agent-sdk";
+import { limitMessage } from "../common/accounts.ts";
 import { toBlocks, type Decision, type FrontendPermissionMode, type HarnessEvent } from "./protocol.ts";
 
 export type QueryFn = typeof query;
@@ -89,14 +90,18 @@ export class LiveSession {
   #model?: string;
   #idle?: ReturnType<typeof setTimeout>;
   #closed = false;
+  #limitReported = false;
   #onId: (id: string) => void;
   #onClose: () => void;
 
   readonly provider?: SessionProvider;
+  /** The account this session started on (see common/accounts.ts); a turn on another account restarts it. */
+  readonly accountId: string;
 
-  constructor(env: SessionEnvironment, options: { resume?: string; permissionMode: FrontendPermissionMode; model?: string; provider?: SessionProvider; instructions?: string; onId: (id: string) => void; onClose: () => void }) {
+  constructor(env: SessionEnvironment, options: { resume?: string; permissionMode: FrontendPermissionMode; model?: string; provider?: SessionProvider; instructions?: string; accountId?: string; onId: (id: string) => void; onClose: () => void }) {
     this.#env = env;
     this.provider = options.provider;
+    this.accountId = options.accountId ?? "none";
     this.#mode = options.permissionMode;
     this.#model = options.provider ? options.provider.modelId : options.model;
     this.#onId = options.onId;
@@ -126,6 +131,7 @@ export class LiveSession {
     if (this.#turn) throw new SessionBusyError("a turn is already running");
     clearTimeout(this.#idle);
     this.#log = [];
+    this.#limitReported = false;
     this.#subs = new Map([[emit, () => {}]]);
     const fanOut: Emit = (event) => { this.#log.push(event); for (const follower of this.#subs.keys()) follower(event); };
     const done = new Promise<void>((resolve) => { this.#turn = { emit: this.#named(fanOut), finish: resolve, interrupted: false }; });
@@ -254,6 +260,13 @@ export class LiveSession {
     if (message.type === "system" && message.subtype === "init") {
       if (!this.id || this.id !== message.session_id) { this.id = message.session_id; this.#onId(message.session_id); }
       emit?.({ type: "session", sessionId: message.session_id, model: message.model, cwd: message.cwd, permissionMode: message.permissionMode });
+      return;
+    }
+    if (message.type === "rate_limit_event" && message.rate_limit_info.status === "rejected" && emit && !this.#limitReported) {
+      // Warn and stop: SemOS never moves the message to another account.
+      this.#limitReported = true;
+      const info = message.rate_limit_info;
+      emit({ type: "error", message: limitMessage(info.rateLimitType === "five_hour" ? "five_hour" : info.rateLimitType?.startsWith("seven_day") ? "weekly" : undefined, info.resetsAt ? new Date(info.resetsAt * 1000).toISOString() : undefined, "MID-20261201-69") });
       return;
     }
     if (!emit) return;

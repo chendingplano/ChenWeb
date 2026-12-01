@@ -8,6 +8,8 @@ import { LiveSession, SessionBusyError, claudeCodeOptions, type SessionEnvironme
 import { KeyFile, keyName } from "../common/keyfile.ts";
 import { Bindings, ProviderStore, ProviderUnavailableError, activePlan, providerPrefix, providerSettingsEnv, resolveModel, writeSessionSettings } from "./providers.ts";
 import { routeByFolder } from "../common/folders.ts";
+import { AccountError, UsageCache, accountId, validateAccount, type Account, type Usage } from "../common/accounts.ts";
+import { accountEnv, readUsage } from "./accounts.ts";
 import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -21,7 +23,16 @@ export interface SessionStoreApi {
 }
 /** Third-party providers: the table, the keys, the session bindings and where session settings files go. Without it the gateway serves Anthropic only. */
 export interface ProviderSupport { store: ProviderStore; keys: KeyFile; bindings: Bindings; settingsDir: string }
-export interface GatewayOptions { secret: string; environment: SessionEnvironment; sessions?: SessionStoreApi; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport }
+/** systemApiKey is the pay-as-you-go key the system account uses; usage reads a subscription's usage (injected in tests). */
+export interface GatewayOptions { secret: string; environment: SessionEnvironment; sessions?: SessionStoreApi; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; systemApiKey?: string; usage?: (env: SessionEnvironment) => Promise<Usage> }
+
+/** Reads a subscription's usage by starting Claude Code on its environment and stopping it again. */
+export async function claudeCodeUsage(env: SessionEnvironment): Promise<Usage> {
+  const abort = new AbortController();
+  async function* idle(): AsyncGenerator<SDKUserMessage> { await new Promise((resolve) => abort.signal.addEventListener("abort", resolve)); }
+  const probe = env.query({ prompt: idle(), options: { ...claudeCodeOptions(env), abortController: abort } });
+  try { return await readUsage(probe); } finally { abort.abort(); }
+}
 
 /**
  * The models Claude Code offers this account, as its /model picker lists them.
@@ -81,9 +92,10 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
   const known = async (id: string) => isSessionId(id) && (live.has(id) || (await store.getSessionInfo(id, { dir: env.cwd })) !== undefined);
 
   const support = options.providers;
-  const openSession = (resume: string | undefined, permissionMode: FrontendPermissionMode, model: string | undefined, provider?: SessionProvider, instructions?: string) => {
-    const session: LiveSession = new LiveSession(env, {
-      resume, permissionMode, model, provider, instructions,
+  const usageCache = new UsageCache();
+  const openSession = (resume: string | undefined, permissionMode: FrontendPermissionMode, model: string | undefined, provider?: SessionProvider, instructions?: string, account?: Account) => {
+    const session: LiveSession = new LiveSession({ ...env, env: accountEnv(env.env, options.systemApiKey, account) }, {
+      resume, permissionMode, model, provider, instructions, accountId: accountId(account),
       onId: (id) => { live.set(id, session); if (provider) support?.bindings.set(id, provider.id, provider.value); },
       onClose: () => {
         for (const [id, s] of live) if (s === session) live.delete(id);
@@ -112,6 +124,16 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
         }
       }
       return json(200, support ? { models: [...models.list, ...provided], anthropic: "ok" } : { models: models.list });
+    }
+
+    if (request.method === "POST" && path === "/v1/usage") {
+      let account: Account | undefined; try { account = validateAccount((await readJSON(request, 64 * 1024) as { account?: unknown }).account); } catch { return json(400, { error: "invalid account (MID-20261201-30)" }); }
+      // Only a subscription has plan limits; an API key is paid by use.
+      if (!account || account.kind !== "subscription") return json(200, { available: false, windows: [], readAt: new Date().toISOString(), reason: "no_plan_limits" });
+      try {
+        const usage = await usageCache.get(accountId(account), () => (options.usage ?? claudeCodeUsage)({ ...env, env: accountEnv(env.env, options.systemApiKey, account) }));
+        return json(200, usage);
+      } catch { return json(502, { error: "Claude Code did not report usage (MID-20261201-36)" }); }
     }
 
     if (path === "/v1/providers" || path.startsWith("/v1/providers/")) {
@@ -165,6 +187,12 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-65:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-65)` }); }
     let session = turn.sessionId ? live.get(turn.sessionId) : undefined;
     if (turn.sessionId && !session && !(await known(turn.sessionId))) return json(404, { error: "session not found" });
+    // A session belongs to the account it started on; a turn on another account restarts it.
+    if (session && turn.account && session.accountId !== accountId(turn.account)) {
+      if (session.busy) return json(409, { error: "a turn is already running in this session" });
+      session.close();
+      session = undefined;
+    }
 
     // Who serves this turn. An existing session keeps the provider it started with.
     const bound = turn.sessionId ? (session?.provider ? { provider: session.provider.id, model: session.provider.value } : support?.bindings.get(turn.sessionId)) : undefined;
@@ -189,7 +217,10 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
         id: resolved.provider.id, name: resolved.provider.name, value: `${resolved.provider.id}:${resolved.model.alias}`, modelId: resolved.model.modelId,
         secret: resolved.key, settingsFile: writeSessionSettings(support.settingsDir, providerSettingsEnv(resolved)),
       } : undefined;
-      session = openSession(turn.sessionId, turn.permissionMode ?? "default", turn.model, provider, turn.instructions);
+      try { session = openSession(turn.sessionId, turn.permissionMode ?? "default", turn.model, provider, turn.instructions, turn.account); } catch (error) {
+        if (error instanceof AccountError) return json(error.status, { code: error.code, error: error.message });
+        throw error;
+      }
     }
     // Inside a provider, a model change goes to Claude Code as the provider's own model ID.
     const sdkModel = session.provider && resolved ? resolved.model.modelId : turn.model;
@@ -219,7 +250,7 @@ async function readJSON(request: Request, maximum: number): Promise<unknown> {
   return JSON.parse(text);
 }
 
-const SENSITIVE = /SECRET|PASSWORD|API_KEY|TOKEN|ENCRYPTION|CREDENTIAL|DATABASE_URL|_DSN$|_KEY$/i;
+const SENSITIVE = /SECRET|PASSWORD|API_KEY|TOKEN|ENCRYPTION|CREDENTIAL|DATABASE_URL|_DSN$|_KEY$/i; // also removes CLAUDE_CODE_SYSTEM_API_KEY from Claude Code's environment
 
 // Claude Code signs in the way it does in a terminal or IDE. Model API keys
 // would take precedence over that login, and ChenWeb's own secrets (present
@@ -248,7 +279,7 @@ if (import.meta.main) {
   // Session settings files hold keys; none survives a gateway restart.
   rmSync(join(stateDir, "sessions"), { recursive: true, force: true });
   const providers: ProviderSupport = { store: new ProviderStore(join(stateDir, "providers.json")), keys: new KeyFile(keysPath), bindings: new Bindings(join(stateDir, "bindings.json")), settingsDir: join(stateDir, "sessions") };
-  const handler = createFolderGateway({ secret, providers, environment: {
+  const handler = createFolderGateway({ secret, providers, systemApiKey: process.env.CLAUDE_CODE_SYSTEM_API_KEY || undefined, environment: {
     query, cwd, env: claudeCodeEnv(process.env, process.env.CLAUDE_CODE_GATEWAY_USE_API_KEY === "1"),
     idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
     detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000,

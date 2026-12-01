@@ -1,0 +1,111 @@
+package harnessfrontend
+
+import (
+	"context"
+	"encoding/base64"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/chendingplano/deepdoc/server/api/harnessaccounts"
+	"github.com/chendingplano/shared/go/api/ApiTypes"
+)
+
+// accountStore is a small in-memory harnessaccounts.Store.
+type accountStore struct {
+	modes map[string]string
+	creds map[string]harnessaccounts.Credential
+}
+
+func (s *accountStore) Mode(_ context.Context, u, a string) (string, error) {
+	return s.modes[u+"|"+a], nil
+}
+func (s *accountStore) SetMode(_ context.Context, u, a, m string) error {
+	s.modes[u+"|"+a] = m
+	return nil
+}
+func (s *accountStore) Credentials(_ context.Context, u, a string) ([]harnessaccounts.Credential, error) {
+	var out []harnessaccounts.Credential
+	for k, c := range s.creds {
+		if strings.HasPrefix(k, u+"|"+a+"|") {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+func (s *accountStore) SetCredential(_ context.Context, u, a string, c harnessaccounts.Credential) error {
+	s.creds[u+"|"+a+"|"+c.Kind] = c
+	return nil
+}
+func (s *accountStore) DeleteCredential(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
+
+func TestTurnRunsOnTheUsersAccount(t *testing.T) {
+	t.Setenv("TEST_ACCOUNT_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	accounts := harnessaccounts.NewService(&accountStore{modes: map[string]string{}, creds: map[string]harnessaccounts.Credential{}}, "TEST_ACCOUNT_KEY", []string{"claude-code"})
+	ctx := context.Background()
+	_ = accounts.SetMode(ctx, "own-user", "claude-code", harnessaccounts.ModeOwn)
+	_ = accounts.SetMode(ctx, "empty-user", "claude-code", harnessaccounts.ModeOwn)
+	_ = accounts.SetCredential(ctx, "own-user", "claude-code", harnessaccounts.KindSubscription, "sub-token-1234")
+	e, calls := fakeGatewayHandler(t, func(h *Handler) { h.WithAccounts(accounts) })
+	const turns = "/api/v1/harness-frontend/claude-code/turns"
+
+	// No choice made: the system account, with no secret from SemOS.
+	withUser(t, &ApiTypes.UserInfo{UserId: "new-user", Admin: true})
+	if rec := request(e, http.MethodPost, turns, `{"message":"hi"}`); rec.Code != http.StatusOK {
+		t.Fatalf("default: %d %s", rec.Code, rec.Body.String())
+	}
+	account, _ := (*calls)[len(*calls)-1].body["account"].(map[string]any)
+	if account["mode"] != "system" || account["kind"] != "api_key" || account["secret"] != nil {
+		t.Fatalf("system account sent %v", account)
+	}
+
+	// Own subscription reaches the gateway for that user.
+	withUser(t, &ApiTypes.UserInfo{UserId: "own-user", Admin: true})
+	request(e, http.MethodPost, turns, `{"message":"hi"}`)
+	account, _ = (*calls)[len(*calls)-1].body["account"].(map[string]any)
+	if account["mode"] != "own" || account["kind"] != "subscription" || account["secret"] != "sub-token-1234" {
+		t.Fatalf("own account sent %v", account)
+	}
+
+	// Own account with nothing set: refused here, nothing reaches the gateway.
+	withUser(t, &ApiTypes.UserInfo{UserId: "empty-user", Admin: true})
+	before := len(*calls)
+	rec := request(e, http.MethodPost, turns, `{"message":"hi"}`)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "own_account_empty") || !strings.Contains(rec.Body.String(), "MID-20261201-") || len(*calls) != before {
+		t.Fatalf("empty own account: %d %s, calls %d->%d", rec.Code, rec.Body.String(), before, len(*calls))
+	}
+	// An assistant without an account choice sends none.
+	if strings.Contains(rec.Body.String(), "sub-token") {
+		t.Fatal("a secret leaked into a refusal")
+	}
+}
+
+func TestUsageIsAskedOnlyForASubscription(t *testing.T) {
+	t.Setenv("TEST_ACCOUNT_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	accounts := harnessaccounts.NewService(&accountStore{modes: map[string]string{}, creds: map[string]harnessaccounts.Credential{}}, "TEST_ACCOUNT_KEY", []string{"claude-code"})
+	ctx := context.Background()
+	for _, u := range []string{"sub-user", "key-user"} {
+		_ = accounts.SetMode(ctx, u, "claude-code", harnessaccounts.ModeOwn)
+	}
+	_ = accounts.SetCredential(ctx, "sub-user", "claude-code", harnessaccounts.KindSubscription, "sub-token-1234")
+	_ = accounts.SetCredential(ctx, "key-user", "claude-code", harnessaccounts.KindAPIKey, "sk-key-5678")
+	e, calls := fakeGatewayHandler(t, func(h *Handler) { h.WithAccounts(accounts) })
+	const usage = "/api/v1/harness-frontend/claude-code/usage"
+
+	withUser(t, &ApiTypes.UserInfo{UserId: "key-user", Admin: true})
+	rec := request(e, http.MethodGet, usage, "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"available":false`) || len(*calls) != 0 {
+		t.Fatalf("api key: %d %s calls=%d", rec.Code, rec.Body.String(), len(*calls))
+	}
+	withUser(t, &ApiTypes.UserInfo{UserId: "sub-user", Admin: true})
+	if rec := request(e, http.MethodGet, usage, ""); rec.Code != http.StatusOK {
+		t.Fatalf("subscription: %d %s", rec.Code, rec.Body.String())
+	}
+	last := (*calls)[len(*calls)-1]
+	sent, _ := last.body["account"].(map[string]any)
+	if last.path != "/v1/usage" || sent["secret"] != "sub-token-1234" {
+		t.Fatalf("gateway got %s %v", last.path, last.body)
+	}
+}

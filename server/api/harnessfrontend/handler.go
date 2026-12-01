@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/chendingplano/deepdoc/server/api/harnessaccounts"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/labstack/echo/v4"
@@ -33,6 +35,35 @@ type Handler struct {
 	registry   *Registry
 	turnEnd    func(harness, sessionID, model string)
 	workspaces WorkspaceResolver
+	accounts   *harnessaccounts.Service
+}
+
+// WithAccounts makes every turn run on the account its user chose for the assistant, or refuses
+// the turn when that account is missing (openspec assistant-accounts).
+func (h *Handler) WithAccounts(s *harnessaccounts.Service) *Handler {
+	h.accounts = s
+	return h
+}
+
+// turnAccount resolves the account for a turn; nil means the assistant has no account choice.
+// On a refusal it has written the response.
+func (h *Handler) turnAccount(c echo.Context, rc ApiTypes.RequestContext, assistant string) (*harnessaccounts.Account, bool) {
+	if h.accounts == nil {
+		return nil, true
+	}
+	account, err := h.accounts.Resolve(c.Request().Context(), rc.IsAuthenticated().UserId, assistant)
+	if err == nil {
+		return account, true
+	}
+	status := http.StatusInternalServerError
+	body := map[string]string{"error": "the account for this turn could not be found (MID-20261201-59)"}
+	var refusal *harnessaccounts.Refusal
+	if errors.As(err, &refusal) {
+		status, body = refusal.HTTPStatus(), map[string]string{"code": refusal.Code, "error": refusal.Message}
+	}
+	rc.GetLogger().Warn("harness turn refused: no usable account", "loc", "MID-20261201-64", "harness", assistant, "status", status, "error", err.Error())
+	_ = c.JSON(status, body)
+	return nil, false
 }
 
 // WorkspaceResolver turns a workspace ID into the folder a session works in and SemOS's
@@ -100,6 +131,7 @@ func RegisterRoutes(group *echo.Group, h *Handler) {
 	group.GET("", h.ListHarnesses)
 	group.GET("/:harness/models", h.Models)
 	group.GET("/:harness/skills", h.Skills)
+	group.GET("/:harness/usage", h.Usage)
 	group.GET("/:harness/sessions", h.ListSessions)
 	group.GET("/:harness/sessions/:sessionId/messages", h.SessionMessages)
 	group.POST("/:harness/turns", h.Turn)
@@ -202,6 +234,26 @@ func (h *Handler) Skills(c echo.Context) error {
 	defer rc.Close()
 	response, err := host.Skills(c.Request().Context())
 	return h.passThrough(c, rc, host, "skills", response, err)
+}
+
+// Usage shows how much of the caller's own subscription is used, as the assistant reports it.
+// Only a subscription has plan limits; for an API key, and for an assistant with no account
+// choice, the answer is that no meter applies and the gateway is not asked.
+func (h *Handler) Usage(c echo.Context) error {
+	rc, host, ok := h.host(c, "20261201-471")
+	if !ok {
+		return nil
+	}
+	defer rc.Close()
+	account, ok := h.turnAccount(c, rc, host.Name())
+	if !ok {
+		return nil
+	}
+	if account == nil || account.Kind != harnessaccounts.KindSubscription {
+		return c.JSON(http.StatusOK, map[string]any{"available": false, "windows": []any{}, "reason": "no_plan_limits"})
+	}
+	response, err := host.Usage(c.Request().Context(), account)
+	return h.passThrough(c, rc, host, "usage", response, err)
 }
 
 func (h *Handler) ListSessions(c echo.Context) error {
@@ -327,9 +379,13 @@ func (h *Handler) Turn(c echo.Context) error {
 	if !ok {
 		return nil
 	}
+	account, ok := h.turnAccount(c, rc, host.Name())
+	if !ok {
+		return nil
+	}
 	ctx := c.Request().Context()
 	stream, refused, err := host.Turn(ctx, TurnRequest{SessionID: body.SessionID, Message: body.Message, PermissionMode: body.PermissionMode,
-		Model: body.Model, Cwd: cwd, Instructions: instructions})
+		Model: body.Model, Cwd: cwd, Instructions: instructions, Account: account})
 	if err != nil {
 		logger.Error("harness turn start failed", "harness", host.Name(), "session_id", body.SessionID, "error", err)
 		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable"})

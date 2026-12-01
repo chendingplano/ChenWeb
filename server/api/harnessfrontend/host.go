@@ -20,6 +20,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"github.com/chendingplano/deepdoc/server/api/harnessaccounts"
 )
 
 // Host is a protocol-v1 client for one harness gateway.
@@ -55,6 +57,9 @@ type TurnRequest struct {
 	Cwd string `json:"cwd,omitempty"`
 	// Instructions is SemOS's guidance, added to the harness's own system prompt.
 	Instructions string `json:"instructions,omitempty"`
+	// Account is whose subscription or API key the session uses; nil for an assistant with no
+	// account choice. It holds a secret and goes to the gateway only.
+	Account *harnessaccounts.Account `json:"account,omitempty"`
 }
 
 // inFolder adds the session folder to a gateway path; an empty folder keeps the default.
@@ -137,6 +142,11 @@ func (h *Host) Models(ctx context.Context) (Response, error) {
 
 func (h *Host) Skills(ctx context.Context) (Response, error) {
 	return h.relay(ctx, http.MethodGet, "/v1/skills", nil)
+}
+
+// Usage asks the gateway how much of the account's subscription is used.
+func (h *Host) Usage(ctx context.Context, account *harnessaccounts.Account) (Response, error) {
+	return h.relay(ctx, http.MethodPost, "/v1/usage", map[string]any{"account": account})
 }
 
 func (h *Host) ListSessions(ctx context.Context, limit, offset int) (Response, error) {

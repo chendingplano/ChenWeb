@@ -1,0 +1,31 @@
+## 1. Spikes (Mac)
+
+- [x] 1.1 Confirm Claude Code's SDK runs on a `claude setup-token` token, and whether usage can be read before the first turn; record the finding in design.md
+- [x] 1.2 Confirm Codex runs with a per-user Codex home holding a sign-in, and read its rate limits through the app-server; record the finding in design.md
+
+## 2. Server
+
+- [x] 2.1 Migration for `kb.assistant_account_modes` and `kb.assistant_credentials` (goose, db-migration skill)
+- [x] 2.2 `harnessaccounts` package: modes, encrypted credentials (shared AES-GCM), endpoints that never return secrets, logging with message IDs
+- [x] 2.3 Account resolution in `harnessfrontend` (order, refusal messages, default system, system API key from the provider table only) and forwarding the account to the gateway
+- [x] 2.4 A session is bound to the account it started on; a turn on another account restarts it (the gateway compares an account fingerprint), so a changed mode or credential takes effect on the next turn
+- [x] 2.5 Usage route `GET /api/v1/harness-frontend/:harness/usage` for the caller's own account (no gateway call for API keys). The pre-turn limit check was dropped: the assistant's own rejection stops the turn, which cannot be stale
+
+## 3. Gateways
+
+- [x] 3.1 Claude Code gateway: take the account per session (token or key), bind it to the session, report usage from rate-limit events, stop at `rejected`
+- [ ] 3.2 Codex gateway: per-user home or key per session, report rate limits, stop at the limit
+- [x] 3.3 Common account and usage types in `gateways/common/accounts.ts`; tests in `gateways/claude-code/accounts.test.ts`
+
+## 4. Web
+
+- [x] 4.1 Settings tab "Accounts": mode per assistant, own subscription and API key fields (write-only), i18n in English and Chinese
+- [x] 4.2 Usage meter next to the harness label in Chat with reset times on hover; refusals and limit messages arrive as the server's text with its message ID
+- [x] 4.3 Unit tests, i18n check, component-ID check
+
+## 5. Verify and document
+
+- [ ] 5.1 Go and gateway tests: order, default, no fallback, privacy, two users
+- [ ] 5.2 Live check on the Mac with the owner's subscriptions under own account and a system API key
+- [ ] 5.3 Update the Chat Explorer devdoc and handoff; register new reusable code if any with `create-reusable-module`
+- [ ] 5.4 Keep per-user spending control on the to-do list (the devdoc's limitations and the handoff's next steps; no separate to-do list exists): design, usage recording, limit setting

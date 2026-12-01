@@ -52,6 +52,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/docgenhandler"
 	"github.com/chendingplano/deepdoc/server/api/dspyhandler"
 	"github.com/chendingplano/deepdoc/server/api/flowhandler"
+	"github.com/chendingplano/deepdoc/server/api/harnessaccounts"
 	"github.com/chendingplano/deepdoc/server/api/harnessfrontend"
 	"github.com/chendingplano/deepdoc/server/api/harnessproviders"
 	"github.com/chendingplano/deepdoc/server/api/harnesssessions"
@@ -411,8 +412,13 @@ func RegisterRoutes(e *echo.Echo) error {
 			return fmt.Errorf("register %s harness front end: %w", gateway.label, err)
 		}
 	}
+	// Whose account each assistant's sessions use (openspec assistant-accounts).
+	accountService := harnessaccounts.NewService(&harnessaccounts.PGStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
+		"ASSISTANT_CREDENTIALS_KEY", []string{"claude-code", "codex"})
+	harnessaccounts.RegisterRoutes(apiGroup.Group("/harness-accounts"), harnessaccounts.NewHandler(accountService))
 	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).
-		WithWorkspaces(cloudfiles.SessionResolver{Service: filesService, ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) }})
+		WithWorkspaces(cloudfiles.SessionResolver{Service: filesService, ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) }}).
+		WithAccounts(accountService)
 	// Read-only index of every harness's sessions, filled by reading the
 	// gateways (openspec change harness-sessions-index).
 	if ApiTypes.ProjectDBHandle != nil {
