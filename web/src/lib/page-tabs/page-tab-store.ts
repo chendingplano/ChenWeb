@@ -74,6 +74,8 @@ export type SavedChatSession = {
 	harness?: string;
 	harnessSessionId?: string;
 	page?: { address: string; showIds: boolean };
+	/** The workspace the session works in (openspec chat-workspaces). */
+	workspaceId?: number;
 };
 
 export type SavedChatState = {
@@ -90,10 +92,12 @@ export type SavedChatState = {
 	scrollPositions: Record<string, number>;
 	sessionView?: 'tabs' | 'grid';
 	cardSizes?: Record<string, { w?: number; h?: number }>;
+	/** The workspace new sessions work in (openspec chat-workspaces). */
+	workspaceId?: number;
 	/** The Explorer tab's place and preview size (openspec chat-file-explorer). */
 	explorer?: {
 		view: 'top' | 'folder' | 'trash';
-		loc?: { space: 'cloud' | 'shared'; root: number; path: string };
+		loc?: { space: 'cloud' | 'shared' | 'workspace'; root: number; path: string };
 		entry?: { root: number; path: string; name: string } | null;
 		previewHeight?: number;
 	};
@@ -113,7 +117,7 @@ export function saveChatState(userId: string, state: SavedChatState, storage = s
 function validExplorerState(e: SavedChatState['explorer']): boolean {
 	if (!e || typeof e !== 'object' || !['top', 'folder', 'trash'].includes(e.view)) return false;
 	const loc = e.loc;
-	if (loc !== undefined && (!loc || !['cloud', 'shared'].includes(loc.space) || !Number.isInteger(loc.root) || typeof loc.path !== 'string')) return false;
+	if (loc !== undefined && (!loc || !['cloud', 'shared', 'workspace'].includes(loc.space) || !Number.isInteger(loc.root) || typeof loc.path !== 'string')) return false;
 	const entry = e.entry;
 	if (entry && (!Number.isInteger(entry.root) || typeof entry.path !== 'string' || typeof entry.name !== 'string')) return false;
 	return e.previewHeight === undefined || Number.isFinite(e.previewHeight);
@@ -126,6 +130,7 @@ export function loadChatState(userId: string, storage = sessionStore()): SavedCh
 		if (!['activeSessionId', 'agent', 'model', 'draft', 'result', 'skill'].every((key) => typeof state[key] === 'string')) return null;
 		if (typeof state.infoOpen !== 'boolean' || !['dialog', 'context', 'settings', 'explorer'].includes(state.infoTab)) return null;
 		if (state.explorer !== undefined && !validExplorerState(state.explorer)) state.explorer = undefined;
+		if (state.workspaceId !== undefined && !Number.isInteger(state.workspaceId)) state.workspaceId = undefined;
 		if (!Number.isFinite(state.infoWidth) || state.infoWidth < 280 || state.infoWidth > 560) return null;
 		if (!state.scrollPositions || typeof state.scrollPositions !== 'object' || Array.isArray(state.scrollPositions)
 			|| !Object.values(state.scrollPositions).every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) return null;
@@ -133,6 +138,7 @@ export function loadChatState(userId: string, storage = sessionStore()): SavedCh
 			&& (s.harness === undefined || typeof s.harness === 'string')
 			&& (s.provider === undefined || typeof s.provider === 'string')
 			&& (s.harnessSessionId === undefined || typeof s.harnessSessionId === 'string')
+			&& (s.workspaceId === undefined || Number.isInteger(s.workspaceId))
 			&& (!s.page || (s.harness && typeof s.page.address === 'string' && s.page.address.startsWith('/')
 				&& !s.page.address.startsWith('//') && typeof s.page.showIds === 'boolean')))) return null;
 		return state as SavedChatState;

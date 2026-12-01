@@ -30,7 +30,7 @@
 	import HarnessDialog from './harness-dialog.svelte';
 	import ExplorerTab, { EXPLORER_DRAG_TYPE, type ExplorerSaved } from './file-explorer/explorer-tab.svelte';
 	import ExplorerAsk from './file-explorer/explorer-ask.svelte';
-	import { filesApi } from './file-explorer/explorer-api';
+	import { filesApi, type Workspace } from './file-explorer/explorer-api';
 	import { appendDocLines, docLinePaths, docLines } from './file-explorer/doc-lines';
 	import { codeText, fileErrorText } from './file-explorer/explorer-messages';
 	import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
@@ -86,6 +86,8 @@
 		running?: boolean;
 		// Set for a page tab (/open-page): a harness tab that also shows a page.
 		page?: PageState;
+		// The workspace the session works in (openspec chat-workspaces).
+		workspaceId?: number;
 	};
 
 	type PageState = {
@@ -215,6 +217,18 @@
 	let explorerState = $state<ExplorerSaved | null>(null);
 	let explorerReload = $state(0);
 	let chatAsk = $state<ExplorerAsk | undefined>();
+	// Workspaces: the folder new harness sessions work in (openspec chat-workspaces).
+	let workspaces = $state<Workspace[]>([]);
+	let selectedWorkspaceId = $state<number | null>(null);
+
+	async function loadWorkspaces() {
+		const list = await filesApi.workspaces().catch(() => null);
+		workspaces = list?.workspaces ?? [];
+		if (!workspaces.some((ws) => ws.id === selectedWorkspaceId)) {
+			const used = [...workspaces].sort((a, b) => String(b.last_used_at ?? '').localeCompare(String(a.last_used_at ?? '')));
+			selectedWorkspaceId = used[0]?.id ?? null;
+		}
+	}
 	let sessionView = $state<'tabs' | 'grid'>('tabs');
 	// Display settings kept per user in the browser (default view, card size, remembered card sizes).
 	let displayPrefs = $state<ChatDisplayPrefs>({ ...DEFAULT_PREFS, cardSizes: {} });
@@ -299,12 +313,12 @@
 		saveChatState(stateUserId, {
 			sessions: sessions.map((session) => ({
 				id: session.id, title: session.title, harness: session.harness,
-				harnessSessionId: session.harnessSessionId, provider: session.provider,
+				harnessSessionId: session.harnessSessionId, provider: session.provider, workspaceId: session.workspaceId,
 				page: session.page ? { address: session.page.address, showIds: session.page.showIds } : undefined
 			})),
 			activeSessionId, agent: selectedAgent, model: selectedModel, draft,
 			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, scrollPositions, sessionView, cardSizes,
-			explorer: explorerState ?? undefined
+			explorer: explorerState ?? undefined, workspaceId: selectedWorkspaceId ?? undefined
 		});
 	});
 
@@ -339,6 +353,7 @@
 	});
 
 	onMount(async () => {
+		void loadWorkspaces();
 		const userId = appAuthStore.getUser()?.id;
 		stateUserId = String(userId ?? 'anonymous');
 		const savedView = loadChatState(stateUserId);
@@ -452,7 +467,7 @@
 		}));
 	}
 
-	function newHarnessTab(harness: string, existing?: { sessionId: string; title: string }): string {
+	function newHarnessTab(harness: string, existing?: { sessionId?: string; title?: string; workspaceId?: number }): string {
 		const id = `harness-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 		sessions = [
 			...sessions,
@@ -462,6 +477,7 @@
 				dialogs: [],
 				harness,
 				harnessSessionId: existing?.sessionId,
+				workspaceId: existing?.workspaceId ?? selectedWorkspaceId ?? undefined,
 				items: []
 			}
 		];
@@ -479,6 +495,7 @@
 				dialogs: [],
 				harness,
 				harnessSessionId: saved?.harnessSessionId,
+				workspaceId: selectedWorkspaceId ?? undefined,
 				items: [],
 				page: { startAddress: address, address, showIds: saved?.showIds ?? false, reloadHint: false }
 			}
@@ -518,7 +535,8 @@
 			saved.map(async (tab) => {
 				if (!tab.harnessSessionId) return;
 				try {
-					const messages = await getHarnessMessages(tab.harness, tab.harnessSessionId);
+					const workspaceId = sessions.find((session) => session.id === tab.id)?.workspaceId;
+					const messages = await getHarnessMessages(tab.harness, tab.harnessSessionId, workspaceId);
 					updateSession(tab.id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
 				} catch (error) {
 					addNotice(tab.id, error instanceof Error ? error.message : String(error));
@@ -530,7 +548,7 @@
 	async function restoreChatView(saved: SavedChatState) {
 		// Replace startup tabs, keeping the saved order, even if the API is temporarily down.
 		sessions = saved.sessions.map((tab) => ({
-			id: tab.id, title: tab.title, harness: tab.harness, harnessSessionId: tab.harnessSessionId, provider: tab.provider,
+			id: tab.id, title: tab.title, harness: tab.harness, harnessSessionId: tab.harnessSessionId, provider: tab.provider, workspaceId: tab.workspaceId,
 			dialogs: [], items: [], running: false,
 			page: tab.page ? { startAddress: tab.page.address, ...tab.page, reloadHint: false } : undefined
 		}));
@@ -541,6 +559,7 @@
 		infoOpen = saved.infoOpen;
 		infoTab = saved.infoTab;
 		explorerState = saved.explorer ?? null;
+		selectedWorkspaceId = saved.workspaceId ?? null;
 		infoWidth = saved.infoWidth;
 		sessionView = saved.sessionView === 'grid' ? 'grid' : 'tabs';
 		cardSizes = saved.cardSizes ?? {};
@@ -550,7 +569,7 @@
 		await Promise.all(sessions.map(async (tab) => {
 			if (tab.harness && tab.harnessSessionId) {
 				try {
-					const messages = await getHarnessMessages(tab.harness, tab.harnessSessionId);
+					const messages = await getHarnessMessages(tab.harness, tab.harnessSessionId, tab.workspaceId);
 					updateSession(tab.id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
 				} catch (error) {
 					addNotice(tab.id, error instanceof Error ? error.message : String(error));
@@ -586,7 +605,7 @@
 	async function loadHarnessSessions() {
 		if (!selectedHarness) return;
 		try {
-			harnessSessionList = await listHarnessSessions(selectedHarness);
+			harnessSessionList = await listHarnessSessions(selectedHarness, 30, selectedWorkspaceId ?? undefined);
 		} catch {
 			harnessSessionList = [];
 		}
@@ -597,7 +616,7 @@
 	async function openHarnessSession(entry: HarnessSession, harness = selectedHarness) {
 		if (!harness) return;
 		const open = sessions.find(
-			(session) => session.harness === harness && session.harnessSessionId === entry.sessionId
+			(session) => session.harness === harness && session.harnessSessionId === entry.sessionId && (session.workspaceId ?? null) === selectedWorkspaceId
 		);
 		if (open) {
 			activeSessionId = open.id;
@@ -605,10 +624,11 @@
 		}
 		const id = newHarnessTab(harness, {
 			sessionId: entry.sessionId,
-			title: entry.title || entry.firstPrompt || ''
+			title: entry.title || entry.firstPrompt || '',
+			workspaceId: selectedWorkspaceId ?? undefined
 		});
 		try {
-			const messages = await getHarnessMessages(harness, entry.sessionId);
+			const messages = await getHarnessMessages(harness, entry.sessionId, selectedWorkspaceId ?? undefined);
 			updateSession(id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
 		} catch (error) {
 			addNotice(id, error instanceof Error ? error.message : String(error));
@@ -621,7 +641,7 @@
 		// A session keeps the provider it started with: a model of another
 		// provider goes to a new session.
 		if (!tab.page && tab.harnessSessionId && tab.provider !== undefined && tab.provider !== providerOfModel(selectedModel)) {
-			const fresh = newHarnessTab(tab.harness);
+			const fresh = newHarnessTab(tab.harness, { workspaceId: tab.workspaceId });
 			addNotice(fresh, m.chatter_01_new_session_for_provider());
 			return sendHarnessMessage(input, fresh);
 		}
@@ -644,7 +664,7 @@
 		try {
 			await streamHarnessTurn(
 				harness,
-				{ session_id: tab.harnessSessionId, message, model, permission_mode: modeChoices.length ? selectedMode : undefined },
+				{ session_id: tab.harnessSessionId, message, model, permission_mode: modeChoices.length ? selectedMode : undefined, workspace_id: tab.workspaceId },
 				(event) => {
 					if (event.type === 'tool_use') toolNames.push(event.name);
 					updateSession(id, (session) => ({
@@ -661,7 +681,7 @@
 				m.chatter_01_harness_unavailable({
 					agent: selectedAgent,
 					detail: error instanceof Error ? error.message : String(error),
-					loc: 'MID-20261128-13'
+					loc: 'MID-20261128-84'
 				})
 			);
 		} finally {
@@ -679,7 +699,7 @@
 		const tab = activeSession;
 		if (!tab?.harness || !tab.harnessSessionId) return;
 		try {
-			await interruptHarnessTurn(tab.harness, tab.harnessSessionId);
+			await interruptHarnessTurn(tab.harness, tab.harnessSessionId, tab.workspaceId);
 		} catch (error) {
 			addNotice(tab.id, error instanceof Error ? error.message : String(error));
 		}
@@ -689,7 +709,7 @@
 		const tab = activeSession;
 		if (!tab?.harness || !tab.harnessSessionId) return;
 		try {
-			await decideHarnessPermission(tab.harness, tab.harnessSessionId, requestId, decision);
+			await decideHarnessPermission(tab.harness, tab.harnessSessionId, requestId, decision, tab.workspaceId);
 			updateSession(tab.id, (session) => ({
 				...session,
 				items: withDecision(session.items ?? [], requestId, decision.behavior === 'allow')
@@ -984,7 +1004,7 @@
 		const answer = await chatAsk?.ask({
 			anchor: composer?.getBoundingClientRect(),
 			title: m.chatter_01_drafts_title(),
-			message: `${m.chatter_01_drafts_question({ files: result.drafts.map((d) => d.location.path).join(', ') })} (MID-20261130-87)`,
+			message: `${m.chatter_01_drafts_question({ files: result.drafts.map((d) => d.location.path).join(', ') })} (MID-20261130-07)`,
 			choices: [
 				{ value: 'cancel', label: m.fexp_cancel() },
 				{ value: 'send', label: m.chatter_01_send_anyway() },
@@ -1684,6 +1704,30 @@
 			</div>
 		{:else}
 			<div class="flex-1 space-y-3 overflow-y-auto p-3" style="scrollbar-width:thin;">
+				<div class="rounded-xl p-3" style="background:{surface2}; border:1px solid {borderColor};">
+					<label class="mb-2 block text-xs font-semibold" style="color:{textMuted};" for="chatter-work-in">
+						{m.chatter_01_work_in()}
+					</label>
+					{#if workspaces.length}
+						<select
+							id="chatter-work-in"
+							value={selectedWorkspaceId ?? ''}
+							onchange={(event) => {
+								selectedWorkspaceId = Number(event.currentTarget.value) || null;
+								void loadHarnessSessions();
+							}}
+							class="w-full rounded-lg px-2 py-1.5 text-xs"
+							style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
+						>
+							{#each workspaces as ws (ws.id)}
+								<option value={ws.id}>{ws.kind === 'host' ? m.chatter_01_host_workspace_option({ name: ws.name }) : ws.name}</option>
+							{/each}
+						</select>
+						<p class="mt-1 text-xs" style="color:{textMuted};">{m.chatter_01_work_in_hint()}</p>
+					{:else}
+						<p class="text-xs" style="color:{textMuted};">{m.chatter_01_no_workspaces()}</p>
+					{/if}
+				</div>
 				<div class="rounded-xl p-3" style="background:{surface2}; border:1px solid {borderColor};">
 					<div class="mb-2 text-xs font-semibold" style="color:{textMuted};">
 						{m.chatter_01_agent_selector_list()}

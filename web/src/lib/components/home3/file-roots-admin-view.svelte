@@ -17,10 +17,23 @@
 	let error = $state('');
 	let notice = $state('');
 	let ask = $state<ExplorerAsk | undefined>();
-	let form = $state({ name: '', folder: '', kind: 'user' as 'user' | 'shared', for_new_users: false, first_owner: '' });
+	let form = $state({ name: '', folder: '', kind: 'user' as 'user' | 'shared' | 'workspace', for_new_users: false, first_owner: '' });
+
+	function kindLabel(kind: FileRoot['kind']): string {
+		switch (kind) {
+			case 'user':
+				return m.froots_kind_user();
+			case 'shared':
+				return m.froots_kind_shared();
+			case 'workspace':
+				return m.froots_kind_workspace();
+			default:
+				return m.froots_kind_host();
+		}
+	}
 	let editing = $state<{ id: number; name: string; folder: string; for_new_users: boolean } | null>(null);
 
-	const storeText = $derived(storeDir ? m.froots_store_dir({ folder: storeDir }) : `${m.froots_store_dir_missing()} (MID-20261130-23)`);
+	const storeText = $derived(storeDir ? m.froots_store_dir({ folder: storeDir }) : `${m.froots_store_dir_missing()} (MID-20261130-36)`);
 
 	function userLabel(u: User): string {
 		const name = `${u.first_name ?? ''} ${u.last_name ?? ''}`.trim() || u.name || u.email;
@@ -53,7 +66,7 @@
 		try {
 			await fileRootsApi.create(form);
 			form = { name: '', folder: '', kind: 'user', for_new_users: false, first_owner: '' };
-			notice = `${m.froots_created()} (MID-20261130-56)`;
+			notice = `${m.froots_created()} (MID-20261130-69)`;
 			await reload();
 		} catch (e) {
 			error = fileErrorText(e);
@@ -107,9 +120,9 @@
 					<tr>
 						<td><input bind:value={editing.name} aria-label={m.froots_name()} /></td>
 						<td><input bind:value={editing.folder} aria-label={m.froots_folder()} /></td>
-						<td>{root.kind === 'user' ? m.froots_kind_user() : m.froots_kind_shared()}</td>
+						<td>{kindLabel(root.kind)}</td>
 						<td>
-							{#if root.kind === 'user'}
+							{#if root.kind === 'user' || root.kind === 'workspace'}
 								<input type="checkbox" bind:checked={editing.for_new_users} aria-label={m.froots_for_new_users()} />
 							{/if}
 						</td>
@@ -123,12 +136,16 @@
 					<tr>
 						<td>{root.name}</td>
 						<td class="mono">{root.folder}</td>
-						<td>{root.kind === 'user' ? m.froots_kind_user() : m.froots_kind_shared()}</td>
+						<td>{kindLabel(root.kind)}</td>
 						<td>{root.for_new_users ? '✓' : ''}</td>
-						<td>{root.kind === 'user' ? root.users : ''}</td>
+						<td>{root.kind === 'user' || root.kind === 'workspace' ? root.users : ''}</td>
 						<td class="actions">
-							<button type="button" onclick={() => (editing = { id: root.id, name: root.name, folder: root.folder, for_new_users: root.for_new_users })}>{m.froots_edit()}</button>
-							<button type="button" onclick={(e) => remove(root, e)}>{m.froots_remove()}</button>
+							{#if root.kind === 'host'}
+								<span class="muted">{m.froots_from_config()}</span>
+							{:else}
+								<button type="button" onclick={() => (editing = { id: root.id, name: root.name, folder: root.folder, for_new_users: root.for_new_users })}>{m.froots_edit()}</button>
+								<button type="button" onclick={(e) => remove(root, e)}>{m.froots_remove()}</button>
+							{/if}
 						</td>
 					</tr>
 				{/if}
@@ -147,10 +164,13 @@
 			<select bind:value={form.kind}>
 				<option value="user">{m.froots_kind_user()}</option>
 				<option value="shared">{m.froots_kind_shared()}</option>
+				<option value="workspace">{m.froots_kind_workspace()}</option>
 			</select>
 		</label>
 		{#if form.kind === 'user'}
 			<label><input type="checkbox" bind:checked={form.for_new_users} /> {m.froots_for_new_users()}</label>
+		{:else if form.kind === 'workspace'}
+			<label><input type="checkbox" bind:checked={form.for_new_users} /> {m.froots_for_new_workspaces()}</label>
 		{:else}
 			<label>
 				{m.froots_first_owner()}

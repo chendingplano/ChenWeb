@@ -144,6 +144,8 @@ export type HarnessTurn = {
 	message: string;
 	model?: string;
 	permission_mode?: HarnessPermissionMode;
+	/** The workspace the session works in (openspec chat-workspaces); none uses the gateway's default folder. */
+	workspace_id?: number;
 };
 
 export type HarnessDecision = {
@@ -184,12 +186,17 @@ export async function listHarnesses(fetchFn: typeof fetch = fetch): Promise<stri
 
 const harnessPath = (harness: string, path: string) => `${BASE}/${encodeURIComponent(harness)}${path}`;
 
+/** Adds the session's workspace to a harness path. */
+const inWorkspace = (path: string, workspaceId?: number) =>
+	workspaceId ? `${path}${path.includes('?') ? '&' : '?'}workspace_id=${workspaceId}` : path;
+
 export async function listHarnessSessions(
 	harness: string,
 	limit = 30,
+	workspaceId?: number,
 	fetchFn: typeof fetch = fetch
 ): Promise<HarnessSession[]> {
-	const res = await fetchFn(harnessPath(harness, `/sessions?limit=${limit}`), {
+	const res = await fetchFn(harnessPath(harness, inWorkspace(`/sessions?limit=${limit}`, workspaceId)), {
 		credentials: 'same-origin',
 		cache: 'no-store'
 	});
@@ -199,10 +206,11 @@ export async function listHarnessSessions(
 export async function getHarnessMessages(
 	harness: string,
 	sessionId: string,
+	workspaceId?: number,
 	fetchFn: typeof fetch = fetch
 ): Promise<HarnessHistoryMessage[]> {
 	const res = await fetchFn(
-		harnessPath(harness, `/sessions/${encodeURIComponent(sessionId)}/messages?limit=500`),
+		harnessPath(harness, inWorkspace(`/sessions/${encodeURIComponent(sessionId)}/messages?limit=500`, workspaceId)),
 		{ credentials: 'same-origin', cache: 'no-store' }
 	);
 	return (await json<{ messages?: HarnessHistoryMessage[] }>(res)).messages ?? [];
@@ -213,10 +221,11 @@ export async function decideHarnessPermission(
 	sessionId: string,
 	requestId: string,
 	decision: HarnessDecision,
+	workspaceId?: number,
 	fetchFn: typeof fetch = fetch
 ): Promise<void> {
 	const res = await fetchFn(
-		harnessPath(harness, `/sessions/${encodeURIComponent(sessionId)}/permissions/${encodeURIComponent(requestId)}`),
+		harnessPath(harness, inWorkspace(`/sessions/${encodeURIComponent(sessionId)}/permissions/${encodeURIComponent(requestId)}`, workspaceId)),
 		{
 			method: 'POST',
 			credentials: 'same-origin',
@@ -230,9 +239,10 @@ export async function decideHarnessPermission(
 export async function interruptHarnessTurn(
 	harness: string,
 	sessionId: string,
+	workspaceId?: number,
 	fetchFn: typeof fetch = fetch
 ): Promise<void> {
-	const res = await fetchFn(harnessPath(harness, `/sessions/${encodeURIComponent(sessionId)}/interrupt`), {
+	const res = await fetchFn(harnessPath(harness, inWorkspace(`/sessions/${encodeURIComponent(sessionId)}/interrupt`, workspaceId)), {
 		method: 'POST',
 		credentials: 'same-origin'
 	});
@@ -322,7 +332,7 @@ export async function streamHarnessTurn(
 			if (signal?.aborted) return undefined;
 			try {
 				const again = await fetchFn(
-					harnessPath(harness, `/sessions/${encodeURIComponent(sessionId!)}/events?after=${lastId}`),
+					harnessPath(harness, inWorkspace(`/sessions/${encodeURIComponent(sessionId!)}/events?after=${lastId}`, turn.workspace_id)),
 					{ credentials: 'same-origin', headers: { Accept: 'text/event-stream' }, signal }
 				);
 				if (again.ok && again.body) return again;

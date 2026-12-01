@@ -24,9 +24,9 @@
 
 ## 4. Web
 
-- [ ] 4.1 Explorer: Workspaces at the top level; new, rename, delete workspace
-- [ ] 4.2 Chat: Work in picker, session workspace saved and sent, session list per workspace
-- [ ] 4.3 Messages in both languages; checks and build
+- [x] 4.1 Explorer: Workspaces at the top level; new, rename, delete workspace
+- [x] 4.2 Chat: Work in picker, session workspace saved and sent, session list per workspace
+- [x] 4.3 Messages in both languages; checks and build
 
 ## 5. Verify and document
 

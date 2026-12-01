@@ -32,6 +32,8 @@
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
 	import XIcon from '@lucide/svelte/icons/x';
+	import BriefcaseIcon from '@lucide/svelte/icons/briefcase';
+	import PlusIcon from '@lucide/svelte/icons/plus';
 	import {
 		filesApi,
 		rawUrl,
@@ -43,7 +45,9 @@
 		type Item,
 		type Listing,
 		type Top,
-		type TrashItem
+		type TrashItem,
+		type Workspace,
+		type WorkspaceList
 	} from './explorer-api';
 	import { fileErrorText } from './explorer-messages';
 	import ExplorerAsk from './explorer-ask.svelte';
@@ -72,6 +76,7 @@
 	type SortKey = 'name' | 'size' | 'modified';
 
 	let top = $state<Top | null>(null);
+	let workspaceList = $state<WorkspaceList | null>(null);
 	let place = $state<Place>({ view: 'top', loc: { space: 'cloud', root: 0, path: '' }, entry: null });
 	let history = $state<Place[]>([]);
 	let listing = $state<Listing | null>(null);
@@ -143,6 +148,46 @@
 		} catch (e) {
 			top = null;
 			error = fileErrorText(e);
+			return;
+		}
+		workspaceList = await filesApi.workspaces().catch(() => null);
+	}
+
+	function openWorkspace(ws: Workspace) {
+		void go({ view: 'folder', loc: { space: 'workspace', root: ws.id, path: '' }, entry: { root: ws.id, path: '', name: ws.name } });
+	}
+
+	async function newWorkspace(event: Event) {
+		const name = await ask?.prompt(anchorOf(event), m.fexp_new_workspace(), '', m.fexp_create());
+		if (!name) return;
+		try {
+			await filesApi.createWorkspace(name);
+			await loadTop();
+		} catch (e) {
+			notice = fileErrorText(e);
+		}
+	}
+
+	async function renameWorkspace(ws: Workspace) {
+		const anchor = listEl?.getBoundingClientRect();
+		const name = await ask?.prompt(anchor, m.fexp_rename_title({ name: ws.name }), ws.name, m.fexp_rename());
+		if (!name || name === ws.name) return;
+		try {
+			await filesApi.renameWorkspace(ws.id, name);
+			await loadTop();
+		} catch (e) {
+			notice = fileErrorText(e);
+		}
+	}
+
+	async function deleteWorkspace(ws: Workspace) {
+		const anchor = listEl?.getBoundingClientRect();
+		if (!(await ask?.confirm(anchor, m.fexp_delete(), m.fexp_delete_workspace_question({ name: ws.name }), m.fexp_delete()))) return;
+		try {
+			await filesApi.deleteWorkspace(ws.id);
+			await loadTop();
+		} catch (e) {
+			notice = fileErrorText(e);
 		}
 	}
 
@@ -189,7 +234,7 @@
 	function up() {
 		if (place.view !== 'folder') return void go({ ...place, view: 'top' });
 		const { loc, entry } = place;
-		if ((loc.space === 'cloud' && loc.path === '') || (loc.space === 'shared' && entry && loc.path === entry.path)) {
+		if ((loc.space === 'cloud' && loc.path === '') || (loc.space !== 'cloud' && entry && loc.path === entry.path)) {
 			return void go({ ...place, view: 'top' });
 		}
 		void go({ view: 'folder', loc: { ...loc, path: parentPath(loc.path) }, entry });
@@ -347,7 +392,7 @@
 	async function uploadFiles(files: FileList | File[]) {
 		const anchor = listEl?.getBoundingClientRect();
 		for (const file of Array.from(files)) {
-			notice = `${m.fexp_uploading({ name: file.name })} (MID-20261130-50)`;
+			notice = `${m.fexp_uploading({ name: file.name })} (MID-20261130-95)`;
 			try {
 				await filesApi.upload(place.loc, file);
 			} catch (e) {
@@ -502,6 +547,34 @@
 				{:else}
 					<p class="message">{top.cloud.error}</p>
 				{/if}
+				{#if workspaceList?.ready || workspaceList?.workspaces.length}
+					<div class="group group-row">
+						<span>{m.fexp_workspaces()}</span>
+						{#if workspaceList.ready}
+							<button type="button" class="small" title={m.fexp_new_workspace()} aria-label={m.fexp_new_workspace()} onclick={newWorkspace}><PlusIcon size={11} /></button>
+						{/if}
+					</div>
+					{#each workspaceList.workspaces as ws (ws.id)}
+						<div class="row indent ws-row">
+							<button type="button" class="ws-open" onclick={() => openWorkspace(ws)} title={ws.kind === 'host' ? m.fexp_host_workspace() : ws.name}>
+								<BriefcaseIcon size={14} /><span class="name">{ws.name}</span>
+								{#if ws.kind === 'host'}<span class="meta">{m.fexp_host_workspace()}</span>{/if}
+								{#if ws.over_limit}<span class="meta warn">{m.fexp_over_limit({ max: String(ws.max_gb) })}</span>{/if}
+							</button>
+							{#if ws.kind === 'server'}
+								<DropdownMenu.Root>
+									<DropdownMenu.Trigger class="menu-btn" title={m.fexp_more()} aria-label={m.fexp_more()}>
+										<EllipsisIcon size={14} />
+									</DropdownMenu.Trigger>
+									<DropdownMenu.Content>
+										<DropdownMenu.Item onclick={() => renameWorkspace(ws)}>{m.fexp_rename()}</DropdownMenu.Item>
+										<DropdownMenu.Item onclick={() => deleteWorkspace(ws)}>{m.fexp_delete()}</DropdownMenu.Item>
+									</DropdownMenu.Content>
+								</DropdownMenu.Root>
+							{/if}
+						</div>
+					{/each}
+				{/if}
 				<div class="group">{m.fexp_shared_files()}</div>
 				{#each top.shared as e (`${e.root_id}:${e.path}`)}
 					<button type="button" class="row indent" onclick={() => openEntry(e)} title={`${e.root_name} · ${e.path || '/'}`}>
@@ -519,7 +592,7 @@
 				<div class="row static">
 					{#if t.is_folder}<FolderIcon size={14} />{:else}<FileIcon size={14} />{/if}
 					<span class="name" title={t.location.path}>{t.name}</span>
-					<span class="meta">{t.location.space === 'cloud' ? m.fexp_cloud_files() : t.root_name} · {new Date(t.deleted_at).toLocaleDateString()}{t.deleted_by_name ? ` · ${t.deleted_by_name}` : ''}</span>
+					<span class="meta">{t.location.space === 'cloud' ? m.fexp_cloud_files() : t.location.space === 'workspace' ? m.fexp_workspaces() : t.root_name} · {new Date(t.deleted_at).toLocaleDateString()}{t.deleted_by_name ? ` · ${t.deleted_by_name}` : ''}</span>
 					<button type="button" class="small" onclick={() => restore(t)}>{m.fexp_restore()}</button>
 				</div>
 			{:else}
@@ -765,6 +838,32 @@
 	}
 	.row.static {
 		cursor: default;
+	}
+	.group-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding-right: 10px;
+	}
+	.ws-row {
+		padding-top: 0;
+		padding-bottom: 0;
+	}
+	.ws-open {
+		display: flex;
+		flex: 1;
+		min-width: 0;
+		align-items: center;
+		gap: 6px;
+		padding: 4px 0;
+		color: inherit;
+		text-align: left;
+		background: transparent;
+		border: none;
+		cursor: pointer;
+	}
+	.warn {
+		color: #e5484d;
 	}
 	.row.indent {
 		padding-left: 22px;

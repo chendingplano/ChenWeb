@@ -4,8 +4,8 @@
 const BASE = '/api/v1/files';
 const ROOTS = '/api/v1/system-admin/file-roots';
 
-export type Space = 'cloud' | 'shared';
-/** A file or folder: Cloud Files (root 0) or a shared root, and a relative path ('' = top). */
+export type Space = 'cloud' | 'shared' | 'workspace';
+/** A file or folder: Cloud Files (root 0), a shared root, or a workspace (root = its ID), and a relative path ('' = top). */
 export type Loc = { space: Space; root: number; path: string };
 export type Kind = 'text' | 'markdown' | 'pdf' | 'office' | 'typst' | 'image' | 'other' | '';
 
@@ -92,11 +92,24 @@ export type Person = { id: string; name: string; email: string };
 export type TypstError = { file: string; line: number; column: number; message: string };
 export type PathProblem = { path: string; code: string; error: string; loc: string };
 export type DraftRef = { path: string; location: Loc };
+/** A workspace: the folder a Chat session works in (openspec chat-workspaces). */
+export type Workspace = {
+	id: number;
+	name: string;
+	kind: 'server' | 'host';
+	size_bytes: number;
+	max_gb: number;
+	over_limit: boolean;
+	last_used_at?: string;
+	created_at: string;
+};
+export type WorkspaceList = { workspaces: Workspace[]; max_per_user: number; ready: boolean };
+
 export type FileRoot = {
 	id: number;
 	name: string;
 	folder: string;
-	kind: 'user' | 'shared';
+	kind: 'user' | 'shared' | 'workspace' | 'host';
 	for_new_users: boolean;
 	users: number;
 	created_at: string;
@@ -202,6 +215,10 @@ export const filesApi = {
 	removeGrant: (id: number) => call<{ ok: boolean }>('DELETE', `${BASE}/grants/${id}`),
 	people: (q: string) => call<{ people: Person[] }>('GET', `${BASE}/people?q=${encodeURIComponent(q)}`),
 	roles: () => call<{ roles: string[] }>('GET', `${BASE}/roles`),
+	workspaces: () => call<WorkspaceList>('GET', `${BASE}/workspaces`),
+	createWorkspace: (name: string) => call<Workspace>('POST', `${BASE}/workspaces`, { name }),
+	renameWorkspace: (id: number, name: string) => call<Workspace>('PUT', `${BASE}/workspaces/${id}`, { name }),
+	deleteWorkspace: (id: number) => call<{ ok: boolean }>('DELETE', `${BASE}/workspaces/${id}`),
 	checkPaths: (paths: string[]) => call<{ problems: PathProblem[]; drafts: DraftRef[] }>('POST', `${BASE}/check-paths`, { paths }),
 	typstPreview: (loc: Loc, body: string) =>
 		fetchPdf(`${BASE}/typst-preview`, {

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { agentForHarness, providerOfModel, HARNESS_BY_AGENT, listHarnessModels, streamHarnessTurn } from './harnessFrontendService';
+import { agentForHarness, providerOfModel, HARNESS_BY_AGENT, listHarnessModels, streamHarnessTurn, listHarnessSessions, getHarnessMessages, interruptHarnessTurn, decideHarnessPermission } from './harnessFrontendService';
 
 describe('harnessFrontendService', () => {
 	test('lists the harness models from the harness front-end API', async () => {
@@ -144,5 +144,29 @@ describe('providerOfModel', () => {
 		expect(providerOfModel('claude-opus-5-5')).toBe('');
 		expect(providerOfModel('opus[1m]')).toBe('');
 		expect(providerOfModel(undefined)).toBe('');
+	});
+});
+
+describe('workspaces', () => {
+	test('every harness call names the session workspace', async () => {
+		const urls: string[] = [];
+		const bodies: string[] = [];
+		const fetchFn = (async (url: string, init?: RequestInit) => {
+			urls.push(url);
+			if (init?.body) bodies.push(String(init.body));
+			return Response.json({ sessions: [], messages: [] });
+		}) as unknown as typeof fetch;
+		await listHarnessSessions('claude-code', 30, 7, fetchFn);
+		await getHarnessMessages('claude-code', 'abc', 7, fetchFn);
+		await interruptHarnessTurn('claude-code', 'abc', 7, fetchFn);
+		await decideHarnessPermission('claude-code', 'abc', 'r1', { behavior: 'allow' }, 7, fetchFn);
+		expect(urls).toEqual([
+			'/api/v1/harness-frontend/claude-code/sessions?limit=30&workspace_id=7',
+			'/api/v1/harness-frontend/claude-code/sessions/abc/messages?limit=500&workspace_id=7',
+			'/api/v1/harness-frontend/claude-code/sessions/abc/interrupt?workspace_id=7',
+			'/api/v1/harness-frontend/claude-code/sessions/abc/permissions/r1?workspace_id=7'
+		]);
+		await listHarnessSessions('claude-code', 30, undefined, fetchFn);
+		expect(urls.at(-1)).toBe('/api/v1/harness-frontend/claude-code/sessions?limit=30');
 	});
 });

@@ -50,7 +50,12 @@ const byCode: Record<string, (p: P) => string> = {
 	root_name_taken: (p) => m.fexp_err_root_name_taken({ name: p.name ?? '' }),
 	root_in_use: () => m.fexp_err_root_in_use(),
 	root_new_users_needed: () => m.fexp_err_root_new_users_needed(),
-	first_owner_missing: () => m.fexp_err_first_owner_missing()
+	first_owner_missing: () => m.fexp_err_first_owner_missing(),
+	workspace_limit: (p) => m.fexp_err_workspace_limit({ max: p.max ?? '' }),
+	workspaces_not_set_up: () => m.fexp_err_workspaces_not_set_up(),
+	workspace_too_large: (p) => m.fexp_err_workspace_too_large({ max: p.max ?? '' }),
+	host_workspace_fixed: () => m.fexp_err_host_workspace_fixed(),
+	root_from_config: () => m.fexp_err_root_from_config()
 };
 
 /** A refusal from the file service as text for the user, ending with its message ID. */
