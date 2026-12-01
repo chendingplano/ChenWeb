@@ -10008,6 +10008,8 @@
 	"acct_load_failed": "无法加载账户设置。（{loc}）",
 	"acct_save_failed": "无法保存账户设置。（{loc}）",
 	"acct_meter": "5小时 {five}% · 每周 {week}%",
+	"acct_meter_refresh": "刷新用量",
+	"acct_meter_none": "此账户暂无可用的用量读数 (MID-20261201-12)",
 	"acct_meter_title": "订阅用量。5小时额度将于 {five_reset} 重置；每周额度将于 {week_reset} 重置。",
 	"acct_subscription_signin": "ChatGPT 订阅",
 	"acct_signed_in_as": "已登录：{who}",

@@ -10008,6 +10008,8 @@
 	"acct_load_failed": "The account settings could not be loaded. ({loc})",
 	"acct_save_failed": "The account settings could not be saved. ({loc})",
 	"acct_meter": "5h {five}% · wk {week}%",
+	"acct_meter_refresh": "Refresh usage",
+	"acct_meter_none": "No usage reading is available for this account (MID-20261201-12)",
 	"acct_meter_title": "Subscription usage. The 5-hour window resets {five_reset}; the weekly window resets {week_reset}.",
 	"acct_subscription_signin": "ChatGPT subscription",
 	"acct_signed_in_as": "Signed in as {who}",

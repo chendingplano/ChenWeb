@@ -132,8 +132,8 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       if (!account || account.kind !== "subscription") return json(200, { available: false, windows: [], readAt: new Date().toISOString(), reason: "no_plan_limits" });
       try {
         const usage = await usageCache.get(accountId(account), () => (options.usage ?? claudeCodeUsage)({ ...env, env: accountEnv(env.env, options.systemApiKey, account) }));
-        return json(200, usage);
-      } catch { return json(502, { error: "Claude Code did not report usage (MID-20261201-36)" }); }
+        if (!usage.available || usage.windows.length === 0) console.warn(`usage for a subscription came back empty (reason ${usage.reason ?? "none"}, ${usage.windows.length} windows) MID-20261201-35`); return json(200, usage);
+      } catch (e) { console.error("usage read failed MID-20261201-36:", e instanceof Error ? e.message : e); return json(502, { error: "Claude Code did not report usage (MID-20261201-36)" }); }
     }
 
     if (path === "/v1/providers" || path.startsWith("/v1/providers/")) {

@@ -9,13 +9,22 @@
 
 	let usage = $state<Usage | null>(null);
 	let seq = 0;
+	let loading = $state(false);
+	let asked = $state(false); // the person pressed Refresh, so an empty reading is explained
+
+	function load() {
+		const mine = ++seq;
+		loading = true;
+		getUsage(harness)
+			.then((value) => { if (mine === seq) usage = value; })
+			.catch(() => { if (mine === seq) usage = null; })
+			.finally(() => { if (mine === seq) loading = false; });
+	}
 
 	$effect(() => {
 		reload;
-		const mine = ++seq;
-		getUsage(harness)
-			.then((value) => { if (mine === seq) usage = value; })
-			.catch(() => { if (mine === seq) usage = null; });
+		harness;
+		load();
 	});
 
 	const parts = $derived(meterParts(usage));
@@ -35,4 +44,19 @@
 	>
 		{m.acct_meter({ five: parts.five, week: parts.week })}
 	</span>
+{/if}
+<button
+	type="button"
+	data-cid="r-21"
+	class="rounded-lg px-2 py-1 text-xs"
+	style="background:{background}; color:{color};"
+	title={m.acct_meter_refresh()}
+	aria-label={m.acct_meter_refresh()}
+	disabled={loading}
+	onclick={() => { asked = true; load(); }}
+>
+	{loading ? '…' : '↻'}
+</button>
+{#if asked && !loading && !parts}
+	<span class="text-xs" style="color:{color};">{m.acct_meter_none()}</span>
 {/if}
