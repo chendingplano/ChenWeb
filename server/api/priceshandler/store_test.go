@@ -48,3 +48,69 @@ func TestValidatePriceDefRejects(t *testing.T) {
 		}
 	}
 }
+
+func assistantDef() PriceDef {
+	return PriceDef{PriceDefName: "codex-gpt", PriceType: "llm", Assistant: " codex ", Model: " model-x ", Items: []Item{
+		{ItemName: "input", ItemType: "input", Unit: "million-tokens", Currency: "usd", Value: "2.5"},
+		{ItemName: "input-cached", ItemType: "input", Cache: "hit", Unit: "million-tokens", Currency: "USD", Value: "0.25"},
+		{ItemName: "cache-write", ItemType: "input", Cache: "write", Unit: "million-tokens", Currency: "USD", Value: "3"},
+		{ItemName: "output", ItemType: "output", Unit: "million-tokens", Currency: "USD", Value: "10"},
+	}}
+}
+
+func TestAssistantPriceIsValidatedAndNormalized(t *testing.T) {
+	p := assistantDef()
+	if err := validate(&p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Assistant != "codex" || p.Model != "model-x" || p.Items[0].Currency != "USD" {
+		t.Fatalf("not normalized: %+v", p)
+	}
+}
+
+func TestAssistantPriceRejects(t *testing.T) {
+	cases := map[string]func(*PriceDef){
+		"unknown assistant":       func(p *PriceDef) { p.Assistant = "other" },
+		"model without assistant": func(p *PriceDef) { p.Assistant = "" },
+		"no model":                func(p *PriceDef) { p.Model = " " },
+		"service price":           func(p *PriceDef) { p.PriceType = "service" },
+		"not dollars":             func(p *PriceDef) { p.Items[0].Currency = "CN" },
+		"not per million tokens":  func(p *PriceDef) { p.Items[0].Unit = "token" },
+		"time span":               func(p *PriceDef) { p.Items[0].TimeSpan = "peak" },
+		"no input price":          func(p *PriceDef) { p.Items = []Item{p.Items[3]} },
+		"no output price":         func(p *PriceDef) { p.Items = p.Items[:3] },
+		"cache write as output":   func(p *PriceDef) { p.Items[3].Cache = "write" },
+		"input only with a cache": func(p *PriceDef) { p.Items = []Item{p.Items[1], p.Items[3]} },
+	}
+	for name, mutate := range cases {
+		p := assistantDef()
+		if name == "model without assistant" {
+			p.Assistant = ""
+		}
+		mutate(&p)
+		if err := validate(&p); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: got %v, want ErrInvalid", name, err)
+		}
+	}
+	// an ordinary definition may not name a model
+	p := validDef()
+	p.Model = "x"
+	if err := validate(&p); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a model on an ordinary price: %v", err)
+	}
+}
+
+func TestAssistantPricesAreReadFromTheItems(t *testing.T) {
+	ok := assistantDef()
+	_ = validate(&ok)
+	ordinary := validDef()
+	_ = validate(&ordinary)
+	got := assistantPricesOf([]PriceDef{ordinary, ok})
+	if len(got) != 1 {
+		t.Fatalf("only the assistant price counts: %+v", got)
+	}
+	want := AssistantPrice{Assistant: "codex", Model: "model-x", Input: 2.5, CachedInput: 0.25, Output: 10, CacheWrite: 3}
+	if got[0] != want {
+		t.Fatalf("got %+v, want %+v", got[0], want)
+	}
+}

@@ -44,6 +44,8 @@ func respondError(c echo.Context, rc ApiTypes.RequestContext, err error) error {
 		return c.JSON(http.StatusBadRequest, errorResponse{ErrorMsg: err.Error()})
 	case errors.Is(err, ErrNotFound):
 		return c.JSON(http.StatusNotFound, errorResponse{ErrorMsg: err.Error()})
+	case strings.Contains(err.Error(), "price_defs_assistant_model_unique"):
+		return c.JSON(http.StatusConflict, errorResponse{ErrorMsg: "a price for this assistant and model already exists"})
 	case strings.Contains(err.Error(), "23505"):
 		return c.JSON(http.StatusConflict, errorResponse{ErrorMsg: "this price definition name already exists"})
 	default:

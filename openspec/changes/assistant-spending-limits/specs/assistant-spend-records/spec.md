@@ -15,19 +15,31 @@ The system SHALL record each Chat assistant turn that ends, whether it completed
 - **WHEN** the browser disconnects while a turn is running and the turn later ends
 - **THEN** the turn is still recorded
 
-### Requirement: Cost comes from the assistant, else from a configured price
-When an assistant reports a cost greater than zero for a turn, the system SHALL record that cost. When it reports none, the system SHALL work the cost out from the turn's tokens and a price for the assistant and model in configuration (dollars per million input, cached-input and output tokens), and SHALL record the cost source as priced. Prices SHALL be read from configuration and SHALL NOT be written in code.
+### Requirement: Cost comes from the price defined for the model, else from the assistant
+When a price is defined for a turn's assistant and model on the Price Management page (dollars per million input, cached-input, cache-write and output tokens), the system SHALL work the cost out from the turn's tokens and that price and record the cost source as priced, whatever cost the assistant reported. When no price is defined and the assistant reported a cost greater than zero, the system SHALL record that cost as reported. Prices SHALL be read from the Price Management data, SHALL take effect within a minute of an edit without a restart, and SHALL NOT be written in code. For an assistant whose input token count includes its cached tokens (Codex), only the remaining input SHALL be charged at the input price.
 
-#### Scenario: A Codex turn with a configured price
+#### Scenario: A Codex turn with a defined price
 - **WHEN** a Codex turn ends with 1,000,000 input and 100,000 output tokens, no reported cost, and the model's price is $2 per million input and $8 per million output
 - **THEN** the recorded cost is $2.80 and the cost source is priced
 
+#### Scenario: A defined price beats a reported cost
+- **WHEN** a Claude Code turn reports $0.50 and a price is defined for its model that makes the turn cost $0.40
+- **THEN** the recorded cost is $0.40 and the cost source is priced
+
+#### Scenario: No price defined, cost reported
+- **WHEN** a Claude Code turn reports $0.12 and no price is defined for its model
+- **THEN** the recorded cost is $0.12 and the cost source is reported
+
+#### Scenario: An edited price applies without a restart
+- **WHEN** an administrator changes a model's price on the Price Management page
+- **THEN** turns that end more than a minute later are priced at the new price
+
 #### Scenario: A turn whose model has no price
-- **WHEN** a turn ends with tokens, no reported cost and no configured price for its model
+- **WHEN** a turn ends with tokens, no reported cost and no defined price for its model
 - **THEN** it is recorded with cost $0, cost source unpriced, and a warning naming the model is logged once
 
 #### Scenario: Missing prices never block
-- **WHEN** a turn would run for a model that has no configured price
+- **WHEN** a turn would run for a model that has no defined price
 - **THEN** the turn is not refused for that reason
 
 ### Requirement: Spending can be summed over a rolling window
@@ -36,3 +48,18 @@ The system SHALL be able to total a user's recorded cost over the last 5 hours a
 #### Scenario: Window edges
 - **WHEN** a user's turns cost $1 six hours ago, $2 four hours ago and $3 one hour ago on the system account
 - **THEN** the 5-hour system total is $5 and the weekly system total is $6
+
+### Requirement: A price definition can be tied to an assistant model
+The Price Management page SHALL let an administrator make a price definition the price of one model of a Chat assistant (Claude Code or Codex) by choosing the assistant and entering the model name. There SHALL be at most one such definition for each assistant and model, compared without case. Such a definition SHALL be an LLM price in USD per million-tokens with no time span, and SHALL have an input item with no cache and an output item; an input item with a cache hit SHALL be the cached-input price and one with a cache write the cache-write price. A definition that breaks these rules SHALL be refused with a message that says which rule.
+
+#### Scenario: Choosing an assistant
+- **WHEN** an administrator chooses Codex and enters a model name on the Price Management page
+- **THEN** the page offers input, cached-input, cache-write and output items in USD per million-tokens to fill in
+
+#### Scenario: One price for each model
+- **WHEN** an administrator saves a second definition for the same assistant and model, in another letter case
+- **THEN** it is refused and the first stays
+
+#### Scenario: Not dollars
+- **WHEN** an assistant price has an item in another currency
+- **THEN** it is refused

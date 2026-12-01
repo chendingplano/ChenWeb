@@ -3,7 +3,7 @@
 - The relay (`server/api/harnessfrontend/handler.go`) resolves the account for each turn (`turnAccount`), starts the turn on a gateway and copies the gateway's event stream to the browser (`relay`). The stream's last event, `result`, carries `costUsd` and `usage` (input, output, cache read, cache write tokens). Claude Code fills `costUsd`; Codex sends `costUsd: 0` with tokens.
 - A browser that loses its stream re-attaches through `Events`, which uses the same `relay` function. A turn can also end after the browser has gone: the gateway keeps running it.
 - `assistant-accounts` decides whose account a turn uses and stops a turn at a *subscription's own* limit as the assistant reports it. That stays as it is. The limits here are SemOS's own, in dollars.
-- No price table exists in the project. Model names and prices must live in configuration, never in code (`ChenWeb/CLAUDE.md`, *Model configuration*).
+- A Price Management page already exists (System Admin → System): price definitions (`public.price_defs`) with items (`public.price_items`: input or output, cache hit or miss, peak or off-peak, unit, currency, value). Nothing tied a definition to a model, and nothing used the prices. Model names and prices must stay out of code (`ChenWeb/CLAUDE.md`, *Model configuration*): that page is where they are kept.
 
 ## Goals / Non-Goals
 
@@ -22,16 +22,10 @@
 2. **Account mode is the scope.** Turns on the system account count toward the shared-key limits; turns on an own account (subscription or key) count toward the user's own limits. The row stores `account_mode` and `credential_kind`, so a report can tell a subscription turn from an own-key turn.
 3. **Where a turn is recorded.** In `relay`, when a turn started by `Turn` ends with a `result` event. `Events` (re-attach) never records, so a re-attached stream cannot count a turn twice. If the browser disconnects, `relay` keeps reading the gateway's stream, without writing it, until the `result` arrives or the stream ends, so that the cost is not lost. *Known loss:* a turn still running when ChenWeb restarts is not recorded. (A turn that errors or is interrupted is recorded with whatever cost it reported.)
 4. **Where a limit is checked.** In `Turn`, after the account is resolved and before the gateway is called. The check returns the first limit that is reached: shared-key limits apply to a system-account turn, own limits to an own-account turn. A reached limit answers 429 with a code and the message.
-5. **Pricing Codex from configuration.**
-   ```toml
-   [[assistant_prices]]
-   assistant = "codex"
-   model = "<model name as the gateway reports it>"
-   input_per_million = 0.0
-   cached_input_per_million = 0.0
-   output_per_million = 0.0
-   ```
-   Cost = tokens × price ÷ 1,000,000. Cache-write tokens are priced as input unless a `cache_write_per_million` is given. A reported `costUsd` greater than 0 is used as it is (`cost_source = reported`); otherwise a price is looked up (`priced`); with no price the turn is `unpriced` with cost 0, and a warning is logged once per model. The administrator page shows the count of unpriced turns, so a missing price is noticed. The file `config.local.toml` holds the real values; the repository holds none.
+5. **Prices live on the Price Management page.** A price definition may name an **assistant** (Claude Code or Codex) and a **model**; one price for each assistant and model (model compared without case). Such a definition is LLM-type, in **USD per million-tokens**, with no time span, and must have an input item (cache `-`) and an output item; a cache-hit input item is the cached-input price and a new cache value **write** is the cache-write price. A missing cached or cache-write price uses the input price. The page offers these as a starter set when an assistant is chosen. *Alternative:* a `[[assistant_prices]]` configuration table (built first, then removed): rejected because the page already exists, edits there need no restart, and an administrator does not have to touch files.
+   - **Which cost counts.** When a price is defined for the turn's assistant and model, the cost is the turn's tokens × that price (`cost_source = priced`), so the price an administrator keeps is what counts for every assistant. Otherwise a cost the assistant reported is used (`reported`). With neither, the turn is `unpriced` with cost 0, a warning naming the model is logged once, and the unpriced count appears on the screens. A missing price never blocks a turn.
+   - **Token counts.** Codex counts cached tokens inside its input count, so only the rest of the input is priced at the input price; Claude Code counts cache reads and writes apart from input, so they are added. This follows from the assistant, not the model.
+   - **Freshness.** ChenWeb reads the assistant prices again when they are older than a minute, so an edit on the page applies without a restart; if a read fails the last prices stay in use and the failure is logged.
 6. **Limits and their storage.**
    - `kb.assistant_limit_defaults`: one row for the shared-key default (`scope = 'shared'`), with the 5-hour and weekly dollar amounts.
    - `kb.assistant_limits`: a user's override of the shared-key limits (`scope = 'shared'`, written only by an administrator) and a user's own limits (`scope = 'own'`, written only by that user). A null amount means no limit on that window for an own limit, and "use the default" for a shared override.
@@ -51,8 +45,8 @@
 
 ## Migration Plan
 
-1. Goose migration creates the three tables (no data to move). Existing turns have no record, so spending starts at zero.
-2. Add `[assistant_prices]` for the models in use to `config.local.toml`. Without them Codex turns are unpriced, which never blocks a turn.
+1. Goose migrations create the three tables and add the assistant, model and cache-write support to the price tables (no data to move; existing price definitions are unchanged). Existing turns have no record, so spending starts at zero.
+2. On Price Management, add a price for each assistant model in use (Assistant and Model on the definition). Without one, a turn uses the cost the assistant reports, or is unpriced; neither blocks a turn.
 3. Set the shared-key default on the administrator page. Until it is set there is no shared-key limit. **A turn is never blocked by a missing setting.**
 4. Rollback: ignore the tables; the relay stops checking when the package is not registered. The migration's Down drops the tables.
 

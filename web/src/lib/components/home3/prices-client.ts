@@ -4,7 +4,7 @@ export type PriceItem = {
 	id?: number;
 	item_name: string;
 	item_type: 'input' | 'output';
-	cache: '' | 'hit' | 'miss';
+	cache: '' | 'hit' | 'miss' | 'write';
 	time_span: '' | 'peak' | 'off-peak';
 	unit: string;
 	currency: string;
@@ -12,10 +12,17 @@ export type PriceItem = {
 	value: string;
 };
 
+// The Chat assistants whose model prices can be defined (spending limits use them).
+export type PriceAssistant = '' | 'claude-code' | 'codex';
+export const ASSISTANT_NAMES: Record<Exclude<PriceAssistant, ''>, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+
 export type PriceDefInput = {
 	price_def_name: string;
 	price_type: PriceType;
 	description: string;
+	// Set both to make this the price of one model of a Chat assistant, in USD per million-tokens.
+	assistant: PriceAssistant;
+	model: string;
 	items: PriceItem[];
 };
 
@@ -58,4 +65,20 @@ export function updatePrice(id: number, input: PriceDefInput): Promise<Envelope>
 
 export function deletePrice(id: number): Promise<Envelope> {
 	return request(`/api/v1/prices/${id}`, { method: 'DELETE' });
+}
+
+/** The items of a new assistant price: input, cached input, cache write and output, in USD per million-tokens. */
+export function assistantItems(): PriceItem[] {
+	const base = { unit: 'million-tokens', currency: 'USD', time_span: '' as const, value: '' };
+	return [
+		{ ...base, item_name: 'input', item_type: 'input', cache: '' },
+		{ ...base, item_name: 'input-cache-hit', item_type: 'input', cache: 'hit' },
+		{ ...base, item_name: 'input-cache-write', item_type: 'input', cache: 'write' },
+		{ ...base, item_name: 'output', item_type: 'output', cache: '' }
+	];
+}
+
+/** True when the items are only the blank starter row, so that picking an assistant may replace them. */
+export function itemsAreBlank(items: PriceItem[]): boolean {
+	return items.every((i) => !i.item_name.trim() && !String(i.value).trim());
 }

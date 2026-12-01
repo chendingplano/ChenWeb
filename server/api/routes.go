@@ -418,14 +418,23 @@ func RegisterRoutes(e *echo.Echo) error {
 		"ASSISTANT_CREDENTIALS_KEY", []string{"claude-code", "codex"})
 	harnessaccounts.RegisterRoutes(apiGroup.Group("/harness-accounts"), harnessaccounts.NewHandler(accountService))
 	// What each assistant turn costs, and the per-user limits (openspec assistant-spending-limits).
-	var assistantPrices []harnessspending.Price
-	for _, p := range appconfig.GetAssistantPrices() {
-		assistantPrices = append(assistantPrices, harnessspending.Price{Assistant: p.Assistant, Model: p.Model, InputPerMillion: p.InputPerMillion,
-			CachedInputPerMillion: p.CachedInputPerMillion, OutputPerMillion: p.OutputPerMillion, CacheWritePerMillion: p.CacheWritePerMillion,
-			InputIncludesCached: p.InputIncludesCached == nil || *p.InputIncludesCached})
-	}
+	spendingLogger := loggerutil.CreateDefaultLogger("20261201-730")
+	// Prices come from Price Management (assistant and model on a price definition) and are read again
+	// every minute, so an edit there takes effect without a restart.
+	assistantPrices := harnessspending.NewLivePriceTable(func(ctx context.Context) ([]harnessspending.Price, error) {
+		if ApiTypes.ProjectDBHandle == nil {
+			return nil, errors.New("database unavailable")
+		}
+		defined, err := priceshandler.AssistantPrices(ctx, ApiTypes.ProjectDBHandle)
+		prices := make([]harnessspending.Price, 0, len(defined))
+		for _, p := range defined {
+			prices = append(prices, harnessspending.Price{Assistant: p.Assistant, Model: p.Model, InputPerMillion: p.Input,
+				CachedInputPerMillion: p.CachedInput, OutputPerMillion: p.Output, CacheWritePerMillion: p.CacheWrite})
+		}
+		return prices, err
+	}, time.Minute, spendingLogger)
 	spendingService := harnessspending.NewService(&harnessspending.PGStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
-		harnessspending.NewPriceTable(assistantPrices), loggerutil.CreateDefaultLogger("20261201-730"))
+		assistantPrices, spendingLogger)
 	harnessspending.RegisterRoutes(apiGroup.Group("/harness-accounts/spending"), apiGroup.Group("/system-admin/assistant-spending"),
 		&harnessspending.Handler{Service: spendingService, Users: auth.KratosListAllIdentities})
 	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).

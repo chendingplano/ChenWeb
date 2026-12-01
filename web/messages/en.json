@@ -10063,5 +10063,12 @@
 	"aspa_saved": "Saved",
 	"aspa_limit_invalid": "A limit must be empty or a dollar amount such as 5 or 2.50 ({loc})",
 	"aspa_save_failed": "The limit could not be saved ({loc})",
-	"nav_sysadmin_assistant_spending": "Assistant spending"
+	"nav_sysadmin_assistant_spending": "Assistant spending",
+	"prices_assistant": "Chat assistant (optional)",
+	"prices_assistant_none": "None (an ordinary price)",
+	"prices_model": "Model",
+	"prices_model_hint": "The model name as Chat shows it for a turn",
+	"prices_assistant_help": "A price for a Chat assistant's model is in USD per million-tokens, with an input item (cache -) and an output item. SemOS uses it to work out what each turn costs, for spending limits. Remove the items you do not need: a missing cached or cache-write price uses the input price.",
+	"prices_write": "write",
+	"prices_assistant_needs_model": "An assistant price needs the model name ({loc})"
 }

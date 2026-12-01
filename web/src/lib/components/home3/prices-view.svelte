@@ -2,12 +2,16 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
 	import {
+		ASSISTANT_NAMES,
+		assistantItems,
 		createPrice,
 		deletePrice,
+		itemsAreBlank,
 		listPrices,
 		updatePrice,
 		type PriceDef,
 		type PriceDefInput,
+		type PriceAssistant,
 		type PriceItem,
 		type PriceType
 	} from './prices-client';
@@ -28,6 +32,8 @@
 		price_def_name: '',
 		price_type,
 		description: '',
+		assistant: '',
+		model: '',
 		items: [emptyItem()]
 	});
 	function emptyItem(): PriceItem {
@@ -75,13 +81,29 @@
 			price_def_name: d.price_def_name,
 			price_type: d.price_type,
 			description: d.description,
+			assistant: d.assistant ?? '',
+			model: d.model ?? '',
 			items: d.items.map((item) => ({ ...item }))
 		};
 		formError = '';
 		window.scrollTo({ top: 0, behavior: 'smooth' });
 	}
 
+	// Picking an assistant offers the items of a model price; an assistant price is LLM and in dollars.
+	function assistantChosen() {
+		if (!draft.assistant) {
+			draft.model = '';
+			return;
+		}
+		draft.price_type = 'llm';
+		if (itemsAreBlank(draft.items)) draft.items = assistantItems();
+	}
+
 	async function save() {
+		if (draft.assistant && !draft.model.trim()) {
+			formError = m.prices_assistant_needs_model({ loc: 'MID-20261201-04' });
+			return;
+		}
 		if (!draft.price_def_name.trim()) {
 			formError = m.prices_price_definition_name_is_required();
 			return;
@@ -109,6 +131,7 @@
 			const input = {
 				...draft,
 				price_def_name: draft.price_def_name.trim(),
+				model: draft.assistant ? draft.model.trim() : '',
 				items: draft.items.map((i) => ({ ...i, value: String(i.value).trim() }))
 			};
 			if (editingID === null) await createPrice(input);
@@ -167,7 +190,23 @@
 					></select
 				></label
 			>
+			<label
+				>{m.prices_assistant()}<select bind:value={draft.assistant} onchange={assistantChosen}
+					><option value="">{m.prices_assistant_none()}</option>{#each Object.entries(ASSISTANT_NAMES) as [key, label] (key)}<option
+							value={key}>{label}</option
+						>{/each}</select
+				></label
+			>
+			{#if draft.assistant}
+				<label
+					>{m.prices_model()}<input
+						bind:value={draft.model}
+						placeholder={m.prices_model_hint()}
+					/></label
+				>
+			{/if}
 		</div>
+		{#if draft.assistant}<p class="muted" style={`color:${colors.muted}`}>{m.prices_assistant_help()}</p>{/if}
 		<label class="full"
 			>{m.prices_description()}<textarea
 				bind:value={draft.description}
@@ -217,7 +256,7 @@
 										aria-label={m.prices_item_cache({ value: i + 1 })}
 										><option value="">-</option><option value="hit">{m.prices_hit()}</option><option
 											value="miss">{m.prices_miss()}</option
-										></select
+										><option value="write">{m.prices_write()}</option></select
 									></td
 								>
 								<td
@@ -266,7 +305,7 @@
 			</div>
 			<datalist id="price-units"><option value="million-tokens"></option></datalist>
 			<datalist id="price-currencies"
-				><option value="CN"></option><option value="US"></option></datalist
+				><option value="CN"></option><option value="US"></option><option value="USD"></option></datalist
 			>
 		{:else}<p class="muted" style={`color:${colors.muted}`}>{m.prices_no_price_items_yet()}</p>{/if}
 		{#if formError}<p class="error" role="alert">{formError}</p>{/if}
@@ -325,7 +364,7 @@
 										onclick={() => (expandedID = expandedID === d.id ? null : d.id)}
 										aria-expanded={expandedID === d.id}>{d.price_def_name}</button
 									></td
-								><td>{typeLabels[d.price_type]}</td><td class="notes-preview"
+								><td>{typeLabels[d.price_type]}{#if d.assistant}<br /><span class="muted">{ASSISTANT_NAMES[d.assistant]} · {d.model}</span>{/if}</td><td class="notes-preview"
 									>{d.description || '—'}</td
 								><td>{d.items.length}</td><td class="actions"
 									><button class="text" onclick={() => edit(d)}>{m.prices_edit()}</button><button

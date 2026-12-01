@@ -182,15 +182,3 @@ default_language = ["zh-cn"]
 [[task-engines.doc-processor]]
 default_mode = "none"
 cross_peak_mode = "ignore"
-
-# Chat assistants: prices for turns that report tokens but no cost (Codex), so that spending limits
-# can count them (openspec assistant-spending-limits). Dollars per million tokens. Put the real
-# entries in config.local.toml; a model with no entry counts as $0 and is shown as unpriced.
-# [[assistant_prices]]
-# assistant = "codex"
-# model = "<the model name as the gateway reports it>"
-# input_per_million = 0.0
-# cached_input_per_million = 0.0   # 0: the input price
-# output_per_million = 0.0
-# cache_write_per_million = 0.0    # 0: the input price
-# input_includes_cached = true     # default: the input count already contains the cached tokens

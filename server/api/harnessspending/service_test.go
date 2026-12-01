@@ -107,27 +107,41 @@ func spend(store *memStore, user, mode string, cost float64, ago time.Duration) 
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
 
-func TestCostReportedPricedUnpriced(t *testing.T) {
-	table := NewPriceTable([]Price{{Assistant: "codex", Model: "m1", InputPerMillion: 2, OutputPerMillion: 8, InputIncludesCached: true, CachedInputPerMillion: 0.5}})
-	// reported wins, even with a price
-	if c, src := table.Cost("codex", "m1", Usage{Input: 1000}, 0.12); !near(c, 0.12) || src != SourceReported {
-		t.Fatalf("reported: %v %s", c, src)
-	}
+func TestCostPricedReportedUnpriced(t *testing.T) {
+	table := NewPriceTable([]Price{
+		{Assistant: "codex", Model: "m1", InputPerMillion: 2, CachedInputPerMillion: 0.5, OutputPerMillion: 8},
+		{Assistant: "claude-code", Model: "c1", InputPerMillion: 3, CachedInputPerMillion: 0.3, OutputPerMillion: 15, CacheWritePerMillion: 3.75},
+	})
 	// the spec's example: 1,000,000 input and 100,000 output at $2 and $8 = $2.80
 	if c, src := table.Cost("codex", "m1", Usage{Input: 1_000_000, Output: 100_000}, 0); !near(c, 2.80) || src != SourcePriced {
 		t.Fatalf("priced: %v %s", c, src)
 	}
-	// input includes cached: 600k of the 1M are cached at $0.50, the rest at $2
+	// a defined price is what counts, even when the assistant reported a cost
+	if c, src := table.Cost("codex", "m1", Usage{Input: 1_000_000}, 99); !near(c, 2) || src != SourcePriced {
+		t.Fatalf("price beats the reported cost: %v %s", c, src)
+	}
+	// Codex's input count includes the cached tokens: 600k of the 1M are cached at $0.50, the rest at $2
 	if c, _ := table.Cost("codex", "m1", Usage{Input: 1_000_000, CacheRead: 600_000}, 0); !near(c, 0.4*2+0.6*0.5) {
-		t.Fatalf("cached split: %v", c)
+		t.Fatalf("codex cached split: %v", c)
+	}
+	// Claude Code's input count leaves the cached tokens out: they are added, and cache writes have their own price
+	if c, _ := table.Cost("claude-code", "c1", Usage{Input: 1_000_000, CacheRead: 600_000, CacheWrite: 100_000, Output: 10_000}, 0); !near(c, 3+0.6*0.3+0.1*3.75+0.01*15) {
+		t.Fatalf("claude cached: %v", c)
 	}
 	// model case and spaces do not matter
 	if _, src := table.Cost(" Codex ", " M1 ", Usage{Input: 1}, 0); src != SourcePriced {
 		t.Fatal("lookup should ignore case")
 	}
-	// no price: cost 0, unpriced; no tokens at all: nothing to price
+	// no price: the reported cost; no price and none reported: cost 0, unpriced
+	if c, src := table.Cost("codex", "unknown", Usage{Input: 5}, 0.12); !near(c, 0.12) || src != SourceReported {
+		t.Fatalf("reported: %v %s", c, src)
+	}
 	if c, src := table.Cost("codex", "unknown", Usage{Input: 5}, 0); c != 0 || src != SourceUnpriced {
 		t.Fatalf("unpriced: %v %s", c, src)
+	}
+	// a turn with no tokens: a price has nothing to apply to, so the reported cost counts; with neither it is free, not unpriced
+	if c, src := table.Cost("codex", "m1", Usage{}, 0.3); !near(c, 0.3) || src != SourceReported {
+		t.Fatalf("no tokens: %v %s", c, src)
 	}
 	if _, src := table.Cost("codex", "unknown", Usage{}, 0); src == SourceUnpriced {
 		t.Fatal("a turn with no tokens is not unpriced")
@@ -136,6 +150,38 @@ func TestCostReportedPricedUnpriced(t *testing.T) {
 	plain := NewPriceTable([]Price{{Assistant: "a", Model: "m", InputPerMillion: 3, OutputPerMillion: 15}})
 	if c, _ := plain.Cost("a", "m", Usage{Input: 1_000_000, CacheWrite: 1_000_000}, 0); !near(c, 6) {
 		t.Fatalf("cache write default: %v", c)
+	}
+}
+
+func TestLivePriceTableFollowsEditsAndSurvivesFailures(t *testing.T) {
+	price := 2.0
+	fail := false
+	calls := 0
+	table := NewLivePriceTable(func(context.Context) ([]Price, error) {
+		calls++
+		if fail {
+			return nil, context.DeadlineExceeded
+		}
+		return []Price{{Assistant: "codex", Model: "m1", InputPerMillion: price}}, nil
+	}, 0, loggerutil.CreateDefaultLogger("20261201-911"))
+	if c, _ := table.Cost("codex", "m1", Usage{Input: 1_000_000}, 0); !near(c, 2) {
+		t.Fatalf("first read: %v", c)
+	}
+	price = 5 // an edit on the Price Management page
+	if c, _ := table.Cost("codex", "m1", Usage{Input: 1_000_000}, 0); !near(c, 5) {
+		t.Fatalf("after the edit: %v (loader called %d times)", c, calls)
+	}
+	fail = true // the source is down: the last prices stay in use
+	if c, src := table.Cost("codex", "m1", Usage{Input: 1_000_000}, 0); !near(c, 5) || src != SourcePriced {
+		t.Fatalf("source down: %v %s", c, src)
+	}
+	// a long time to live reads once
+	calls = 0
+	slow := NewLivePriceTable(func(context.Context) ([]Price, error) { calls++; return nil, nil }, time.Hour, nil)
+	slow.Cost("a", "m", Usage{Input: 1}, 0)
+	slow.Cost("a", "m", Usage{Input: 1}, 0)
+	if calls != 1 {
+		t.Fatalf("loader called %d times within the time to live", calls)
 	}
 }
 
