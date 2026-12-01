@@ -10,7 +10,7 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import SharedPdfViewer from '$lib/components/home3/shared-pdf-viewer.svelte';
-	import { filesApi, rawFolderUrl, FileApiError, baseName, joinPath, parentPath, type Item, type Loc, type TextResult, type TypstError } from './explorer-api';
+	import { filesApi, rawFolderUrl, FileApiError, baseName, joinPath, newEditorId, parentPath, type Item, type Loc, type TextResult, type TypstError } from './explorer-api';
 	import { createCodeView, setCodeText, withLineEnding } from './code-view';
 	import { fileErrorText } from './explorer-messages';
 	import ExplorerAsk from './explorer-ask.svelte';
@@ -35,7 +35,7 @@
 		onmoved?: (loc: Loc) => void;
 	} = $props();
 
-	const editorId = crypto.randomUUID();
+	const editorId = newEditorId();
 	// A draft saved more recently than this is taken to belong to another open window.
 	const OTHER_WINDOW_MS = 60_000;
 
