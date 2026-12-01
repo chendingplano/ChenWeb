@@ -209,18 +209,25 @@ type PathProblem struct {
 	Loc     string `json:"loc"`
 }
 
+// DraftRef is an attached file the caller has an unsynced draft of.
+type DraftRef struct {
+	Path     string   `json:"path"`
+	Location Location `json:"location"`
+}
+
 // CheckPaths checks the paths of a message's docN lines. A path inside a file root must exist
-// and be visible to the caller; paths outside every file root are not judged here.
-func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]PathProblem, *apiError) {
+// and be visible to the caller; paths outside every file root are not judged here. It also names
+// the attached files the caller has a draft of, since the assistant reads the synced file.
+func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]PathProblem, []DraftRef, *apiError) {
 	roots, err := s.Store.ListRoots(ctx)
 	if err != nil {
-		return nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-17")
+		return nil, nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-24")
 	}
 	cloudID := int64(0)
 	if cr, ok, cerr := s.Store.CloudRoot(ctx, c.UserID); cerr == nil && ok {
 		cloudID = cr.ID
 	}
-	problems := []PathProblem{}
+	problems, drafts := []PathProblem{}, []DraftRef{}
 	add := func(p string, e *apiError) {
 		problems = append(problems, PathProblem{Path: p, Code: e.Code, Message: e.Msg, Loc: e.Loc})
 	}
@@ -240,7 +247,7 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 			}
 			loc, ok := locationOf(c, root, cloudID, rel)
 			if !ok {
-				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-43"))
+				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-50"))
 				break
 			}
 			t, terr := s.resolve(ctx, c, loc)
@@ -248,26 +255,30 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 				terr = need(t, LevelView)
 			}
 			if terr == nil && !t.Exists {
-				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-51")
+				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-58")
 			}
 			if terr != nil {
 				add(p, terr)
+			} else if !t.IsDir {
+				if _, found, derr := s.Store.GetDraft(ctx, c.UserID, t.Root.ID, t.RootPath); derr == nil && found {
+					drafts = append(drafts, DraftRef{Path: p, Location: t.Loc})
+				}
 			}
 			break
 		}
 	}
-	return problems, nil
+	return problems, drafts, nil
 }
 
 // rootFolderProblem checks a folder for a new or changed file root: absolute, an existing
 // folder, not inside or around another root, and not around or inside the storage folder.
 func rootFolderProblem(folder string, others []Root, storeDir string) *apiError {
 	if !filepath.IsAbs(folder) {
-		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-66")
+		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-77")
 	}
 	info, err := os.Stat(folder)
 	if err != nil || !info.IsDir() {
-		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-70")
+		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-81")
 	}
 	overlaps := func(a, b string) bool {
 		a, b = filepath.Clean(a), filepath.Clean(b)
@@ -275,11 +286,11 @@ func rootFolderProblem(folder string, others []Root, storeDir string) *apiError 
 	}
 	for _, r := range others {
 		if overlaps(folder, r.Folder) {
-			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-78", "name", r.Name)
+			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-89", "name", r.Name)
 		}
 	}
 	if storeDir != "" && overlaps(folder, storeDir) {
-		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-82")
+		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-93")
 	}
 	return nil
 }

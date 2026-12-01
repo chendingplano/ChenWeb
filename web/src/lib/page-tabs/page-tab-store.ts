@@ -85,11 +85,18 @@ export type SavedChatState = {
 	result: string;
 	skill: string;
 	infoOpen: boolean;
-	infoTab: 'dialog' | 'context' | 'settings';
+	infoTab: 'dialog' | 'context' | 'settings' | 'explorer';
 	infoWidth: number;
 	scrollPositions: Record<string, number>;
 	sessionView?: 'tabs' | 'grid';
 	cardSizes?: Record<string, { w?: number; h?: number }>;
+	/** The Explorer tab's place and preview size (openspec chat-file-explorer). */
+	explorer?: {
+		view: 'top' | 'folder' | 'trash';
+		loc?: { space: 'cloud' | 'shared'; root: number; path: string };
+		entry?: { root: number; path: string; name: string } | null;
+		previewHeight?: number;
+	};
 };
 
 // sessionStorage survives reloads and server restarts while keeping browser tabs independent.
@@ -103,12 +110,22 @@ export function saveChatState(userId: string, state: SavedChatState, storage = s
 	}
 }
 
+function validExplorerState(e: SavedChatState['explorer']): boolean {
+	if (!e || typeof e !== 'object' || !['top', 'folder', 'trash'].includes(e.view)) return false;
+	const loc = e.loc;
+	if (loc !== undefined && (!loc || !['cloud', 'shared'].includes(loc.space) || !Number.isInteger(loc.root) || typeof loc.path !== 'string')) return false;
+	const entry = e.entry;
+	if (entry && (!Number.isInteger(entry.root) || typeof entry.path !== 'string' || typeof entry.name !== 'string')) return false;
+	return e.previewHeight === undefined || Number.isFinite(e.previewHeight);
+}
+
 export function loadChatState(userId: string, storage = sessionStore()): SavedChatState | null {
 	try {
 		const state = JSON.parse(storage?.getItem(CHAT_STATE_KEY + userId) ?? 'null');
 		if (!state || !Array.isArray(state.sessions)) return null;
 		if (!['activeSessionId', 'agent', 'model', 'draft', 'result', 'skill'].every((key) => typeof state[key] === 'string')) return null;
-		if (typeof state.infoOpen !== 'boolean' || !['dialog', 'context', 'settings'].includes(state.infoTab)) return null;
+		if (typeof state.infoOpen !== 'boolean' || !['dialog', 'context', 'settings', 'explorer'].includes(state.infoTab)) return null;
+		if (state.explorer !== undefined && !validExplorerState(state.explorer)) state.explorer = undefined;
 		if (!Number.isFinite(state.infoWidth) || state.infoWidth < 280 || state.infoWidth > 560) return null;
 		if (!state.scrollPositions || typeof state.scrollPositions !== 'object' || Array.isArray(state.scrollPositions)
 			|| !Object.values(state.scrollPositions).every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) return null;

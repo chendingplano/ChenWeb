@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -332,16 +334,23 @@ func TestBeaconSync(t *testing.T) {
 	_, err := f.s.SaveDraft(ctx, alice, loc, "draft", fp, "w1", false)
 	ok(t, err)
 	latest := "latest text"
-	ok(t, f.s.BeaconSync(ctx, alice, loc, &latest, "w1"))
+	ok(t, f.s.BeaconSync(ctx, alice, loc, &latest, "", "w1"))
 	if got, _ := os.ReadFile(disk); string(got) != latest {
 		t.Fatalf("file = %q", got)
 	}
 	// A conflict leaves the draft in place.
 	_, err = f.s.SaveDraft(ctx, alice, loc, "mine", fp, "w1", false)
 	ok(t, err)
-	wantCode(t, f.s.BeaconSync(ctx, alice, loc, nil, "w1"), "changed_meanwhile")
+	wantCode(t, f.s.BeaconSync(ctx, alice, loc, nil, "", "w1"), "changed_meanwhile")
 	if d, _ := f.s.GetDraft(ctx, alice, loc); d == nil {
 		t.Fatal("the draft must stay")
+	}
+	// Edits closed before their first draft save still reach the file.
+	_ = f.s.DiscardDraft(ctx, alice, loc)
+	early := "typed just before closing"
+	ok(t, f.s.BeaconSync(ctx, alice, loc, &early, fingerprintBytes([]byte(latest)), "w2"))
+	if got, _ := os.ReadFile(disk); string(got) != early {
+		t.Fatalf("file after an early close = %q", got)
 	}
 }
 
@@ -511,8 +520,13 @@ func TestCheckPaths(t *testing.T) {
 	f.write(t, f.cloud(alice, "a.md"), "x")
 	f.write(t, f.shared("Docs/b.md"), "x")
 	paths := []string{f.cloud(alice, "a.md"), f.cloud(alice, "missing.md"), f.shared("Docs/b.md"), "/Users/someone/Workspace/x.go", f.cloud(alice, "") + "/"}
-	problems, err := f.s.CheckPaths(ctx, alice, paths)
+	_, err := f.s.SaveDraft(ctx, alice, cloudLoc("a.md"), "draft", "fp", "w", false)
 	ok(t, err)
+	problems, drafts, err := f.s.CheckPaths(ctx, alice, paths)
+	ok(t, err)
+	if len(drafts) != 1 || drafts[0].Location.Path != "a.md" {
+		t.Fatalf("drafts = %+v", drafts)
+	}
 	codes := []string{}
 	for _, p := range problems {
 		codes = append(codes, filepath.Base(p.Path)+":"+p.Code)
@@ -520,7 +534,7 @@ func TestCheckPaths(t *testing.T) {
 	if strings.Join(codes, ",") != "missing.md:not_found,b.md:not_found" {
 		t.Fatalf("alice's problems = %v", codes)
 	}
-	problems, _ = f.s.CheckPaths(ctx, bob, []string{f.cloud(alice, "a.md")})
+	problems, _, _ = f.s.CheckPaths(ctx, bob, []string{f.cloud(alice, "a.md")})
 	if len(problems) != 1 || problems[0].Code != "not_allowed" {
 		t.Fatalf("bob reading alice's file: %+v", problems)
 	}
@@ -630,5 +644,142 @@ func TestTypstPreview(t *testing.T) {
 	ok(t, err)
 	if tf == nil {
 		t.Fatal("a file shared without subfolders must not reach other files")
+	}
+}
+
+func TestOfficePreview(t *testing.T) {
+	converter := os.Getenv("CLOUDFILES_TEST_SOFFICE")
+	if converter == "" {
+		t.Skip("CLOUDFILES_TEST_SOFFICE not set")
+	}
+	f := newFixture(t)
+	settings := f.s.Settings()
+	settings.Explorer.OfficeConverter = converter
+	settings.Explorer.ConvertTimeoutSeconds = 120
+	f.s.Settings = func() Settings { return settings }
+	ctx := context.Background()
+	f.write(t, f.cloud(alice, "letter.rtf"), `{\rtf1\ansi Hello from SemOS.}`)
+	res, tf, err := f.s.PDF(ctx, alice, cloudLoc("letter.rtf"))
+	ok(t, err)
+	if tf != nil || res.Temporary {
+		t.Fatalf("office preview: %+v %+v", res, tf)
+	}
+	data, _ := os.ReadFile(res.Path)
+	if !bytes.HasPrefix(data, []byte("%PDF")) {
+		t.Fatal("not a PDF")
+	}
+	// The second preview of the same content comes from the cache.
+	again, _, err := f.s.PDF(ctx, alice, cloudLoc("letter.rtf"))
+	ok(t, err)
+	if again.Path != res.Path {
+		t.Fatal("the cached PDF was not used")
+	}
+	settings.Explorer.OfficeConverter = "/no/such/soffice"
+	f.write(t, f.cloud(alice, "other.rtf"), `{\rtf1\ansi Other.}`)
+	_, _, err = f.s.PDF(ctx, alice, cloudLoc("other.rtf"))
+	wantCode(t, err, "office_unavailable")
+}
+
+// TestHTTPContract sends requests shaped exactly as the browser client sends them.
+func TestHTTPContract(t *testing.T) {
+	f := newFixture(t)
+	h := &Handler{Service: f.s, Logger: loggerutil.CreateDefaultLogger("20261130-903"), ValidRoles: func() []string { return nil }}
+	e := echo.New()
+	RegisterRoutes(e.Group("/api/v1/files"), e.Group("/api/v1/system-admin/file-roots"), h)
+	withUser(t, &ApiTypes.UserInfo{UserId: alice.UserID})
+	send := func(method, target, contentType string, body *bytes.Buffer) *httptest.ResponseRecorder {
+		if body == nil {
+			body = &bytes.Buffer{}
+		}
+		req := httptest.NewRequest(method, target, body)
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	jsonBody := func(v any) *bytes.Buffer {
+		b, _ := json.Marshal(v)
+		return bytes.NewBuffer(b)
+	}
+	decode := func(rec *httptest.ResponseRecorder, v any) {
+		t.Helper()
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Upload as FormData: space, root, path, replace, file.
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	_ = mw.WriteField("space", "cloud")
+	_ = mw.WriteField("root", "0")
+	_ = mw.WriteField("path", "")
+	_ = mw.WriteField("replace", "0")
+	fw, _ := mw.CreateFormFile("file", "notes.md")
+	_, _ = fw.Write([]byte("# Notes\n"))
+	_ = mw.Close()
+	var uploaded Item
+	decode(send(http.MethodPost, "/api/v1/files/upload", mw.FormDataContentType(), &form), &uploaded)
+	if uploaded.Name != "notes.md" || uploaded.Kind != "markdown" {
+		t.Fatalf("uploaded = %+v", uploaded)
+	}
+	var listing Listing
+	decode(send(http.MethodGet, "/api/v1/files/list?space=cloud&root=0&path=", "", nil), &listing)
+	if len(listing.Items) != 1 || !listing.CanEdit {
+		t.Fatalf("listing = %+v", listing)
+	}
+	var text TextResult
+	decode(send(http.MethodGet, "/api/v1/files/text?space=cloud&root=0&path=notes.md", "", nil), &text)
+	loc := map[string]any{"space": "cloud", "root": 0, "path": "notes.md"}
+	draft := map[string]any{"body": "# Notes\nmore\n", "base_fingerprint": text.Fingerprint, "editor_id": "ed-1", "take_over": false}
+	for k, v := range loc {
+		draft[k] = v
+	}
+	var saved map[string]DraftView
+	decode(send(http.MethodPut, "/api/v1/files/draft", "application/json", jsonBody(draft)), &saved)
+	if saved["draft"].EditorID != "ed-1" {
+		t.Fatalf("draft = %+v", saved)
+	}
+	// The beacon from a closing tab: JSON with the latest text.
+	beacon := map[string]any{"editor_id": "ed-1", "base_fingerprint": text.Fingerprint, "body": "# Notes\nfinal\n"}
+	for k, v := range loc {
+		beacon[k] = v
+	}
+	var okBody map[string]bool
+	decode(send(http.MethodPost, "/api/v1/files/draft/sync", "text/plain;charset=UTF-8", jsonBody(beacon)), &okBody)
+	if got, _ := os.ReadFile(f.cloud(alice, "notes.md")); string(got) != "# Notes\nfinal\n" {
+		t.Fatalf("file after the beacon = %q", got)
+	}
+	// A stale sync is refused with the current fingerprint for the conflict choices.
+	stale := map[string]any{"body": "x", "base_fingerprint": text.Fingerprint, "mode": "normal"}
+	for k, v := range loc {
+		stale[k] = v
+	}
+	rec := send(http.MethodPost, "/api/v1/files/sync", "application/json", jsonBody(stale))
+	var refusal apiError
+	_ = json.Unmarshal(rec.Body.Bytes(), &refusal)
+	if rec.Code != http.StatusConflict || refusal.Code != "changed_meanwhile" || refusal.Params["fingerprint"] == "" || refusal.Loc == "" {
+		t.Fatalf("stale sync: %d %s", rec.Code, rec.Body.String())
+	}
+	var vs map[string][]VersionView
+	decode(send(http.MethodGet, "/api/v1/files/versions?space=cloud&root=0&path=notes.md", "", nil), &vs)
+	if len(vs["versions"]) != 2 {
+		t.Fatalf("versions = %+v", vs)
+	}
+	if rec := send(http.MethodGet, "/api/v1/files/versions/"+strconv.FormatInt(vs["versions"][1].ID, 10)+"/content?download=1", "", nil); rec.Code != http.StatusOK ||
+		!strings.Contains(rec.Header().Get("Content-Disposition"), "notes.md") || rec.Body.String() != "# Notes\n" {
+		t.Fatalf("version content: %d %v %q", rec.Code, rec.Header(), rec.Body.String())
+	}
+	var checked struct {
+		Problems []PathProblem `json:"problems"`
+		Drafts   []DraftRef    `json:"drafts"`
+	}
+	decode(send(http.MethodPost, "/api/v1/files/check-paths", "application/json", jsonBody(map[string]any{"paths": []string{listing.Items[0].AssistantPath, f.cloud(alice, "gone.md")}})), &checked)
+	if len(checked.Problems) != 1 || checked.Problems[0].Code != "not_found" || checked.Problems[0].Loc == "" {
+		t.Fatalf("check-paths = %+v", checked)
 	}
 }

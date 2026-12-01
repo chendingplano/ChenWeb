@@ -382,18 +382,22 @@ func (s *Service) keepBoth(ctx context.Context, c Caller, t *target, body string
 }
 
 // BeaconSync is the sync sent as a browser tab closes: it stores the text as the draft when
-// given, then syncs the draft normally. A conflict leaves the draft in place.
-func (s *Service) BeaconSync(ctx context.Context, c Caller, loc Location, body *string, editorID string) *apiError {
+// given (base is the fingerprint the edits began from, for a draft not saved yet), then syncs the
+// draft normally. A conflict leaves the draft in place.
+func (s *Service) BeaconSync(ctx context.Context, c Caller, loc Location, body *string, base, editorID string) *apiError {
 	t, err := s.editTarget(ctx, c, loc)
 	if err != nil {
 		return err
 	}
 	d, found, derr := s.Store.GetDraft(ctx, c.UserID, t.Root.ID, t.RootPath)
 	if derr != nil {
-		return fail(500, "internal", "Your draft could not be read", "MID-20261130-93")
+		return fail(500, "internal", "Your draft could not be read", "MID-20261130-94")
 	}
 	if !found {
-		return nil
+		if body == nil {
+			return nil
+		}
+		d = Draft{BaseFingerprint: base, EditorID: editorID}
 	}
 	if body != nil && d.EditorID == editorID {
 		if _, serr := s.SaveDraft(ctx, c, loc, *body, d.BaseFingerprint, editorID, false); serr != nil {
@@ -423,7 +427,7 @@ func (s *Service) Versions(ctx context.Context, c Caller, loc Location) ([]Versi
 	}
 	vs, verr := s.Store.ListVersions(ctx, t.Root.ID, t.RootPath)
 	if verr != nil {
-		return nil, fail(500, "internal", "The versions could not be read", "MID-20261130-26")
+		return nil, fail(500, "internal", "The versions could not be read", "MID-20261130-30")
 	}
 	ids := []string{}
 	for _, v := range vs {
@@ -443,14 +447,14 @@ func (s *Service) Versions(ctx context.Context, c Caller, loc Location) ([]Versi
 func (s *Service) versionTarget(ctx context.Context, c Caller, id int64, level Level) (Version, *target, *apiError) {
 	v, found, err := s.Store.GetVersion(ctx, id)
 	if err != nil {
-		return Version{}, nil, fail(500, "internal", "The version could not be read", "MID-20261130-46")
+		return Version{}, nil, fail(500, "internal", "The version could not be read", "MID-20261130-50")
 	}
 	if !found {
-		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-49")
+		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-53")
 	}
 	root, ok, rerr := s.Store.GetRoot(ctx, v.RootID)
 	if rerr != nil || !ok {
-		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-53")
+		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-57")
 	}
 	cloudID := int64(0)
 	if cr, cok, cerr := s.Store.CloudRoot(ctx, c.UserID); cerr == nil && cok {
@@ -458,7 +462,7 @@ func (s *Service) versionTarget(ctx context.Context, c Caller, id int64, level L
 	}
 	loc, ok := locationOf(c, root, cloudID, v.Path)
 	if !ok {
-		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-61")
+		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-65")
 	}
 	t, terr := s.resolve(ctx, c, loc)
 	if terr != nil {
@@ -490,7 +494,7 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 	}
 	data, rerr := os.ReadFile(s.blobPath(v.RootID, v.Fingerprint))
 	if rerr != nil {
-		return nil, fail(500, "internal", "The version's content could not be read", "MID-20261130-93")
+		return nil, fail(500, "internal", "The version's content could not be read", "MID-20261130-97")
 	}
 	unlock := s.lock(t.Disk)
 	defer unlock()
@@ -498,7 +502,7 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 		return nil, err
 	}
 	if werr := atomicWrite(t.Disk, data); werr != nil {
-		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-01")
+		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-05")
 	}
 	nv, verr := s.recordFileVersion(ctx, t, "restore", c.UserID)
 	if verr != nil {
@@ -513,7 +517,7 @@ func (s *Service) KeepVersion(ctx context.Context, c Caller, id int64, kept bool
 		return err
 	}
 	if err := s.Store.SetVersionKept(ctx, id, kept); err != nil {
-		return fail(500, "internal", "The version could not be changed", "MID-20261130-16")
+		return fail(500, "internal", "The version could not be changed", "MID-20261130-20")
 	}
 	return nil
 }

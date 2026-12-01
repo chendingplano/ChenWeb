@@ -477,7 +477,7 @@ func (h *Handler) beaconSync(c echo.Context) error {
 	if err := readJSON(c, &req, h.bodyLimit()); err != nil {
 		return h.refuse(c, caller, "beacon-sync", err)
 	}
-	if err := h.Service.BeaconSync(c.Request().Context(), caller, req.Location, req.Body, req.EditorID); err != nil {
+	if err := h.Service.BeaconSync(c.Request().Context(), caller, req.Location, req.Body, req.BaseFingerprint, req.EditorID); err != nil {
 		return h.refuse(c, caller, "beacon-sync", err)
 	}
 	h.changed(caller, "beacon-sync", req.Location)
@@ -706,11 +706,11 @@ func (h *Handler) checkPaths(c echo.Context) error {
 	if err := readJSON(c, &req, 256<<10); err != nil {
 		return h.refuse(c, caller, "check-paths", err)
 	}
-	problems, err := h.Service.CheckPaths(c.Request().Context(), caller, req.Paths)
+	problems, drafts, err := h.Service.CheckPaths(c.Request().Context(), caller, req.Paths)
 	if err != nil {
 		return h.refuse(c, caller, "check-paths", err)
 	}
-	return c.JSON(http.StatusOK, map[string]any{"problems": problems})
+	return c.JSON(http.StatusOK, map[string]any{"problems": problems, "drafts": drafts})
 }
 
 // UserNamesFrom builds a UserNames function that looks users up one by one, for the few IDs a

@@ -95,6 +95,21 @@ describe('chat view state', () => {
 		expect(loadChatState('user-a', storage)).toEqual(next);
 	});
 
+	test('the Explorer tab keeps its place, and a damaged Explorer state is dropped alone', () => {
+		const storage = memory();
+		const withExplorer: SavedChatState = {
+			...state,
+			infoTab: 'explorer',
+			explorer: { view: 'folder', loc: { space: 'shared', root: 3, path: 'Projects/spec' }, entry: { root: 3, path: 'Projects', name: 'Projects' }, previewHeight: 300 }
+		};
+		saveChatState('user-a', withExplorer, storage);
+		expect(loadChatState('user-a', storage)).toEqual(withExplorer);
+		saveChatState('user-a', { ...withExplorer, explorer: { view: 'nowhere' } } as unknown as SavedChatState, storage);
+		const loaded = loadChatState('user-a', storage);
+		expect(loaded?.infoTab).toBe('explorer');
+		expect(loaded?.explorer).toBeUndefined();
+	});
+
 	test('invalid state and blocked storage do not prevent opening Chat', () => {
 		const storage = memory();
 		saveChatState('user-a', state, storage);

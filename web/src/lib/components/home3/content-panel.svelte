@@ -32,6 +32,7 @@
 	import FailedLLMCallsView from '$lib/components/home3/failed-llm-calls-view.svelte';
 	import AlertLogsView from '$lib/components/home3/alert-logs-view.svelte';
 	import SystemLogsView from '$lib/components/home3/system-logs-view.svelte';
+	import FileRootsAdminView from '$lib/components/home3/file-roots-admin-view.svelte';
 	import JetStreamEventsView from '$lib/components/home3/jetstream-events-view.svelte';
 	import JetStreamSubjectsView from '$lib/components/home3/jetstream-subjects-view.svelte';
 	import DiaryView from '$lib/components/home3/diary-view.svelte';
@@ -256,6 +257,7 @@
 		{ id: 'sysadmin-jetstream-subjects', component: JetStreamSubjectsView },
 		{ id: 'sysadmin-alert-logs', component: AlertLogsView },
 		{ id: 'sysadmin-system-logs', component: SystemLogsView },
+		{ id: 'sysadmin-file-roots', component: FileRootsAdminView },
 		{ id: 'sysadmin-failed-llm-calls', component: FailedLLMCallsView },
 		{ id: 'sysadmin-db-maint-log', component: DbMaintLogView },
 		{ id: 'sysadmin-system-build-info', component: BuildInfoView },

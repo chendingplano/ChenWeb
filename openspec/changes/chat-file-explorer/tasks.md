@@ -23,20 +23,20 @@
 
 ## 3. Explorer frontend
 
-- [ ] 3.1 Add CodeMirror 6 dependencies; `code-view.ts` (language by extension, read-only mode)
-- [ ] 3.2 `explorer-api.ts` and `doc-lines.ts` with unit tests for numbering, repeats and path extraction
-- [ ] 3.3 `explorer-tab.svelte`: toolbar (Back, Up, path bar, filter, Refresh, Attach (n)), top level, listing with sort, selection, chips, keys, upload by drag, new folder/file, rename, delete, trash view
-- [ ] 3.4 `file-preview.svelte`: text, Markdown, PDF, Office, Typst errors, images, no preview
-- [ ] 3.5 `file-editor.svelte`: drafts, Sync Changes, Discard, Edit here, resume notice, conflict choices with Compare, JSON check, Markdown/Typst preview, beacon on tab close
-- [ ] 3.6 `file-window.svelte`, `share-dialog.svelte`, `versions-dialog.svelte` with `movableDialog`
-- [ ] 3.7 Chat page: Explorer tab, "Photos and files" opens it, attach into the draft, drag onto the message box, reload at turn end, send-time check with Sync and send / Send anyway; page-tab store state
-- [ ] 3.8 File roots admin page (`sysadmin-file-roots`) in nav-rail and content-panel
-- [ ] 3.9 Messages in `en.json` and `zh-cn.json`; `bun run check` passes; text selection allowed
+- [x] 3.1 Add CodeMirror 6 dependencies; `code-view.ts` (language by extension, read-only mode)
+- [x] 3.2 `explorer-api.ts` and `doc-lines.ts` with unit tests for numbering, repeats and path extraction
+- [x] 3.3 `explorer-tab.svelte`: toolbar (Back, Up, path bar, filter, Refresh, Attach (n)), top level, listing with sort, selection, chips, keys, upload by drag, new folder/file, rename, delete, trash view
+- [x] 3.4 `file-preview.svelte`: text, Markdown, PDF, Office, Typst errors, images, no preview
+- [x] 3.5 `file-editor.svelte`: drafts, Sync Changes, Discard, Edit here, resume notice, conflict choices with Compare, JSON check, Markdown/Typst preview, beacon on tab close
+- [x] 3.6 `file-window.svelte`, `share-dialog.svelte`, `versions-dialog.svelte` with `movableDialog`
+- [x] 3.7 Chat page: Explorer tab, "Photos and files" opens it, attach into the draft, drag onto the message box, reload at turn end, send-time check with Sync and send / Send anyway; page-tab store state
+- [x] 3.8 File roots admin page (`sysadmin-file-roots`) in nav-rail and content-panel
+- [x] 3.9 Messages in `en.json` and `zh-cn.json`; `bun run check` passes; text selection allowed
 
 ## 4. Verify, document, register
 
-- [ ] 4.1 `go test` for the package and `go vet`; `bun run check`, unit tests, svelte compiler warning sweep
-- [ ] 4.2 Run the server in this workspace on spare ports and exercise the Explorer in a browser: browse, preview each kind, edit and sync, conflict, versions, rename, delete, restore, upload, share, attach
-- [ ] 4.3 Update the devdoc (storage folder, compile limit, assistant paths in step 1, what was built) and the related Chat devdoc
-- [ ] 4.4 Register the file service as a reusable module with `create-reusable-module`; run the catalogue check
-- [ ] 4.5 Add the release item
+- [x] 4.1 `go test` for the package and `go vet`; `bun run check`, unit tests, svelte compiler warning sweep
+- [ ] 4.2 Exercise the Explorer in a browser: browse, preview each kind, edit and sync, conflict, versions, rename, delete, restore, upload, share, attach. Done so far without a browser: the SQL store against the real database (`CLOUDFILES_TEST_PG=1`), real LibreOffice and Typst conversions, and an HTTP contract test with the browser's request shapes. Open: a person signed in on the dev site (sign-in cannot be automated here)
+- [x] 4.3 Update the devdoc (storage folder, compile limit, assistant paths in step 1, what was built); the Chat devdoc covers providers only and needs no change
+- [ ] 4.4 Register the file service as a reusable module with `create-reusable-module`; run the catalogue check. After the merge into ChenWeb: the catalogue checks that the files exist at their ChenWeb paths
+- [ ] 4.5 Add the release item. At the merge, on the build machine, so a build before the merge does not list it

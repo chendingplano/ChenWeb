@@ -28,6 +28,12 @@
 		type HarnessSession
 	} from '$lib/services/harnessFrontendService';
 	import HarnessDialog from './harness-dialog.svelte';
+	import ExplorerTab, { EXPLORER_DRAG_TYPE, type ExplorerSaved } from './file-explorer/explorer-tab.svelte';
+	import ExplorerAsk from './file-explorer/explorer-ask.svelte';
+	import { filesApi } from './file-explorer/explorer-api';
+	import { appendDocLines, docLinePaths, docLines } from './file-explorer/doc-lines';
+	import { codeText, fileErrorText } from './file-explorer/explorer-messages';
+	import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
 	import { modeText } from './harness-mode-text';
 	import {
 		applyEvent,
@@ -203,7 +209,12 @@
 	let promptDialogOpen = $state(false);
 	let textEditorOpen = $state(false);
 	let textEditorValue = $state('');
-	let infoTab = $state<'dialog' | 'context' | 'settings'>('dialog');
+	let infoTab = $state<'dialog' | 'context' | 'settings' | 'explorer'>('dialog');
+	// The Explorer tab (openspec chat-file-explorer): its remembered place, and a counter that
+	// tells it to list its folder again when an assistant turn ends.
+	let explorerState = $state<ExplorerSaved | null>(null);
+	let explorerReload = $state(0);
+	let chatAsk = $state<ExplorerAsk | undefined>();
 	let sessionView = $state<'tabs' | 'grid'>('tabs');
 	// Display settings kept per user in the browser (default view, card size, remembered card sizes).
 	let displayPrefs = $state<ChatDisplayPrefs>({ ...DEFAULT_PREFS, cardSizes: {} });
@@ -292,7 +303,8 @@
 				page: session.page ? { address: session.page.address, showIds: session.page.showIds } : undefined
 			})),
 			activeSessionId, agent: selectedAgent, model: selectedModel, draft,
-			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, scrollPositions, sessionView, cardSizes
+			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, scrollPositions, sessionView, cardSizes,
+			explorer: explorerState ?? undefined
 		});
 	});
 
@@ -528,6 +540,7 @@
 		selectedSkill = saved.skill;
 		infoOpen = saved.infoOpen;
 		infoTab = saved.infoTab;
+		explorerState = saved.explorer ?? null;
 		infoWidth = saved.infoWidth;
 		sessionView = saved.sessionView === 'grid' ? 'grid' : 'tabs';
 		cardSizes = saved.cardSizes ?? {};
@@ -653,6 +666,7 @@
 			);
 		} finally {
 			updateSession(id, (session) => ({ ...session, running: false }));
+			explorerReload += 1;
 			if (tab.page) {
 				const next = afterTurn(toolNames);
 				if (next === 'reload') pageTabs.get(id)?.reload();
@@ -912,6 +926,7 @@
 		}
 
 		if (!activeSession) return;
+		if (!(await checkAttachments(input))) return;
 		if (activeSession.harness) {
 			draft = '';
 			await sendHarnessMessage(input);
@@ -943,6 +958,65 @@
 				createdAt: new Date().toISOString()
 			});
 		}
+	}
+
+	// Checks the message's docN lines before sending: a missing file, or one the user may not see,
+	// stops the send. Attached files with unsynced drafts are offered a sync first, since the
+	// assistant reads the synced file.
+	async function checkAttachments(input: string): Promise<boolean> {
+		const paths = docLinePaths(input);
+		if (!paths.length) return true;
+		let result;
+		try {
+			result = await filesApi.checkPaths(paths);
+		} catch (error) {
+			commandNotice = fileErrorText(error);
+			return false;
+		}
+		if (result.problems.length) {
+			const numbers = new Map(docLines(input).map((line) => [line.path, `doc${line.n}`]));
+			commandNotice = result.problems
+				.map((p) => m.chatter_01_doc_line_problem({ line: numbers.get(p.path) ?? p.path, problem: codeText(p.code, p.error, p.loc) }))
+				.join(' ');
+			return false;
+		}
+		if (!result.drafts.length) return true;
+		const answer = await chatAsk?.ask({
+			anchor: composer?.getBoundingClientRect(),
+			title: m.chatter_01_drafts_title(),
+			message: `${m.chatter_01_drafts_question({ files: result.drafts.map((d) => d.location.path).join(', ') })} (MID-20261130-87)`,
+			choices: [
+				{ value: 'cancel', label: m.fexp_cancel() },
+				{ value: 'send', label: m.chatter_01_send_anyway() },
+				{ value: 'sync', label: m.chatter_01_sync_and_send(), primary: true }
+			]
+		});
+		if (!answer) return false;
+		if (answer.choice === 'send') return true;
+		for (const ref of result.drafts) {
+			try {
+				const { draft: saved } = await filesApi.getDraft(ref.location);
+				if (saved) await filesApi.sync(ref.location, saved.body, saved.base_fingerprint);
+			} catch (error) {
+				commandNotice = m.chatter_01_doc_line_problem({ line: ref.location.path, problem: fileErrorText(error) });
+				return false;
+			}
+		}
+		explorerReload += 1;
+		return true;
+	}
+
+	function attachPaths(paths: string[]) {
+		draft = appendDocLines(draft, paths);
+		void tick().then(() => {
+			composer?.focus();
+			composer?.setSelectionRange(draft.length, draft.length);
+		});
+	}
+
+	function openExplorer() {
+		infoOpen = true;
+		infoTab = 'explorer';
 	}
 
 	function applyPrompt(content: string) {
@@ -1282,6 +1356,15 @@
 			<textarea
 				bind:value={draft}
 				bind:this={composer}
+				ondragover={(event) => {
+					if (event.dataTransfer?.types.includes(EXPLORER_DRAG_TYPE)) event.preventDefault();
+				}}
+				ondrop={(event) => {
+					const data = event.dataTransfer?.getData(EXPLORER_DRAG_TYPE);
+					if (!data) return;
+					event.preventDefault();
+					attachPaths(JSON.parse(data) as string[]);
+				}}
 				oninput={updateSkillPicker}
 				onclick={updateSkillPicker}
 				onkeydown={skillKeydown}
@@ -1402,7 +1485,7 @@
 							{#if item === '---'}
 								<DropdownMenu.Separator />
 							{:else}
-								<DropdownMenu.Item>{item}</DropdownMenu.Item>
+								<DropdownMenu.Item onclick={item === m.chatter_01_photos_and_files() ? openExplorer : undefined}>{item}</DropdownMenu.Item>
 							{/if}
 						{/each}
 					</DropdownMenu.Content>
@@ -1528,6 +1611,14 @@
 			>
 				{m.chatter_01_settings()}
 			</button>
+			<button
+				class="ml-2 inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold"
+				style="background:{infoTab === 'explorer' ? accentTint : 'transparent'}; color:{infoTab === 'explorer' ? accent : textSecondary};"
+				onclick={() => (infoTab = 'explorer')}
+			>
+				<FolderOpenIcon class="h-3.5 w-3.5" />
+				{m.chatter_01_explorer()}
+			</button>
 		</div>
 
 		{#if infoTab === 'dialog'}
@@ -1569,6 +1660,16 @@
 						{m.chatter_01_no_dialog_history_yet()}
 					</div>
 				{/if}
+			</div>
+		{:else if infoTab === 'explorer'}
+			<div class="min-h-0 flex-1" style="color:{textPrimary};">
+				<ExplorerTab
+					{darkMode}
+					saved={explorerState}
+					reloadSignal={explorerReload}
+					onsave={(state) => (explorerState = state)}
+					onattach={attachPaths}
+				/>
 			</div>
 		{:else if infoTab === 'context'}
 			<div class="flex-1 overflow-y-auto p-3" style="scrollbar-width:thin;">
@@ -1694,6 +1795,7 @@
 		{/if}
 	</div>
 	{/if}
+	<ExplorerAsk bind:this={chatAsk} {darkMode} />
 
 	{#if promptDialogOpen}
 		<div
