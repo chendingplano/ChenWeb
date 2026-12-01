@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
+	import { listHarnessModels, type HarnessModel } from '$lib/services/harnessFrontendService';
 	import {
 		ASSISTANT_NAMES,
 		assistantItems,
@@ -8,6 +9,7 @@
 		deletePrice,
 		itemsAreBlank,
 		listPrices,
+		modelChoices,
 		updatePrice,
 		type PriceDef,
 		type PriceDefInput,
@@ -56,6 +58,12 @@
 	let error = $state('');
 	let formError = $state('');
 	let expandedID = $state<number | null>(null);
+	// The models Chat lists for the chosen assistant, fetched from its gateway.
+	let models = $state<HarnessModel[]>([]);
+	let modelsLoading = $state(false);
+	let modelsError = $state('');
+	let modelsSeq = 0;
+	const choices = $derived(modelChoices(models, draft.model));
 	const shown = $derived(filter === 'all' ? defs : defs.filter((d) => d.price_type === filter));
 
 	async function load() {
@@ -71,6 +79,7 @@
 	}
 
 	function newDef() {
+		void loadModels('');
 		editingID = null;
 		draft = empty(filter === 'all' ? 'llm' : filter);
 		formError = '';
@@ -86,22 +95,39 @@
 			items: d.items.map((item) => ({ ...item }))
 		};
 		formError = '';
+		void loadModels(d.assistant ?? '');
 		window.scrollTo({ top: 0, behavior: 'smooth' });
 	}
 
-	// Picking an assistant offers the items of a model price; an assistant price is LLM and in dollars.
-	function assistantChosen() {
-		if (!draft.assistant) {
-			draft.model = '';
-			return;
+	// The model list of an assistant, as Chat shows it. A failure is shown and leaves any chosen model selectable.
+	async function loadModels(assistant: PriceAssistant) {
+		const mine = ++modelsSeq;
+		models = [];
+		modelsError = '';
+		if (!assistant) return;
+		modelsLoading = true;
+		try {
+			const list = await listHarnessModels(assistant);
+			if (mine === modelsSeq) models = list;
+		} catch {
+			if (mine === modelsSeq) modelsError = m.prices_models_failed({ assistant: ASSISTANT_NAMES[assistant], loc: 'MID-20261201-13' });
+		} finally {
+			if (mine === modelsSeq) modelsLoading = false;
 		}
+	}
+
+	// Picking an assistant offers the items of a model price and its models; an assistant price is LLM and in dollars.
+	function assistantChosen() {
+		draft.model = '';
+		void loadModels(draft.assistant);
+		if (!draft.assistant) return;
 		draft.price_type = 'llm';
 		if (itemsAreBlank(draft.items)) draft.items = assistantItems();
 	}
 
 	async function save() {
 		if (draft.assistant && !draft.model.trim()) {
-			formError = m.prices_assistant_needs_model({ loc: 'MID-20261201-04' });
+			formError = m.prices_assistant_needs_model({ loc: 'MID-20261201-30' });
 			return;
 		}
 		if (!draft.price_def_name.trim()) {
@@ -199,13 +225,15 @@
 			>
 			{#if draft.assistant}
 				<label
-					>{m.prices_model()}<input
-						bind:value={draft.model}
-						placeholder={m.prices_model_hint()}
-					/></label
+					>{m.prices_model()}<select bind:value={draft.model} disabled={modelsLoading}
+						><option value="">{modelsLoading ? m.prices_models_loading() : m.prices_model_choose()}</option
+						>{#each choices as choice (choice.value)}<option value={choice.value}>{choice.label}</option
+							>{/each}</select
+					></label
 				>
 			{/if}
 		</div>
+		{#if modelsError}<p class="error" role="alert">{modelsError}</p>{/if}
 		{#if draft.assistant}<p class="muted" style={`color:${colors.muted}`}>{m.prices_assistant_help()}</p>{/if}
 		<label class="full"
 			>{m.prices_description()}<textarea

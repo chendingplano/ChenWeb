@@ -23,7 +23,7 @@
 
 - [x] 5.1 Settings → Accounts: a Spending block (shared key read-only, own limits editable, unpriced and notional notes); English and Chinese messages; component IDs
 - [x] 5.2 System Admin page "Assistant spending" (users table, default and override editing) added as a System Admin menu entry (`nav-rail.svelte`, `content-panel.svelte`; no `kb.page_config` row is needed); English and Chinese messages; component IDs
-- [x] 5.4 Price Management page: Assistant and Model on a definition, starter items, a cache-write value, USD suggestion, the assistant shown in the list; English and Chinese messages; client tests
+- [x] 5.4 Price Management page: Assistant and Model on a definition, starter items, a cache-write value, USD suggestion, the assistant shown in the list; the Model is a dropdown of the models Chat lists for the assistant (fetched from its gateway; kept when no longer listed); English and Chinese messages; client tests
 - [x] 5.3 Unit tests for the API client and the number formatting; `bun run check`
 
 ## 6. Verify and document

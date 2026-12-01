@@ -1,3 +1,5 @@
+import type { HarnessModel } from '$lib/services/harnessFrontendService';
+
 export type PriceType = 'service' | 'llm';
 
 export type PriceItem = {
@@ -81,4 +83,27 @@ export function assistantItems(): PriceItem[] {
 /** True when the items are only the blank starter row, so that picking an assistant may replace them. */
 export function itemsAreBlank(items: PriceItem[]): boolean {
 	return items.every((i) => !i.item_name.trim() && !String(i.value).trim());
+}
+
+export type ModelChoice = { value: string; label: string };
+
+/**
+ * The models to choose from for an assistant price, from the model list Chat shows: the name a turn
+ * reports (the resolved model, else the value) with its display name. Third-party provider models are
+ * left out: they are not billed on the assistant's own account. A model that is already chosen but is
+ * no longer listed stays selectable, so that editing a price never loses it.
+ */
+export function modelChoices(models: HarnessModel[], current = ''): ModelChoice[] {
+	const seen = new Set<string>();
+	const out: ModelChoice[] = [];
+	for (const m of models) {
+		if (m.provider) continue;
+		const value = (m.resolvedModel || m.value || '').trim();
+		if (!value || seen.has(value.toLowerCase())) continue;
+		seen.add(value.toLowerCase());
+		out.push({ value, label: m.displayName && m.displayName !== value ? `${m.displayName} (${value})` : value });
+	}
+	const chosen = current.trim();
+	if (chosen && !seen.has(chosen.toLowerCase())) out.push({ value: chosen, label: chosen });
+	return out;
 }

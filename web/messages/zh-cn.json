@@ -10070,5 +10070,8 @@
 	"prices_model_hint": "聊天中某个回合显示的模型名称",
 	"prices_assistant_help": "聊天助手模型的价格以美元计，单位为 million-tokens，需要一个输入项（缓存为 -）和一个输出项。SemOS 用它计算每个回合的费用，用于费用限额。请删除不需要的项：缺少缓存命中或缓存写入价格时，按输入价格计算。",
 	"prices_write": "写入",
-	"prices_assistant_needs_model": "助手价格需要填写模型名称（{loc}）"
+	"prices_assistant_needs_model": "助手价格需要填写模型名称（{loc}）",
+	"prices_model_choose": "选择模型",
+	"prices_models_loading": "正在加载模型…",
+	"prices_models_failed": "无法加载 {assistant} 的模型列表；聊天中它的网关没有响应（{loc}）"
 }

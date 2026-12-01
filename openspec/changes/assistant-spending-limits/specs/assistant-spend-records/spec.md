@@ -50,11 +50,12 @@ The system SHALL be able to total a user's recorded cost over the last 5 hours a
 - **THEN** the 5-hour system total is $5 and the weekly system total is $6
 
 ### Requirement: A price definition can be tied to an assistant model
-The Price Management page SHALL let an administrator make a price definition the price of one model of a Chat assistant (Claude Code or Codex) by choosing the assistant and entering the model name. There SHALL be at most one such definition for each assistant and model, compared without case. Such a definition SHALL be an LLM price in USD per million-tokens with no time span, and SHALL have an input item with no cache and an output item; an input item with a cache hit SHALL be the cached-input price and one with a cache write the cache-write price. A definition that breaks these rules SHALL be refused with a message that says which rule.
+The Price Management page SHALL let an administrator make a price definition the price of one model of a Chat assistant (Claude Code or Codex) by choosing the assistant and then one of the models Chat lists for that assistant (the list its gateway reports; a third-party provider's models are not offered). A model already chosen on a saved price SHALL stay selectable even when it is no longer listed. There SHALL be at most one such definition for each assistant and model, compared without case. Such a definition SHALL be an LLM price in USD per million-tokens with no time span, and SHALL have an input item with no cache and an output item; an input item with a cache hit SHALL be the cached-input price and one with a cache write the cache-write price. A definition that breaks these rules SHALL be refused with a message that says which rule.
 
 #### Scenario: Choosing an assistant
 - **WHEN** an administrator chooses Codex and enters a model name on the Price Management page
 - **THEN** the page offers input, cached-input, cache-write and output items in USD per million-tokens to fill in
+- **AND** the Model box is a list of that assistant's models
 
 #### Scenario: One price for each model
 - **WHEN** an administrator saves a second definition for the same assistant and model, in another letter case
