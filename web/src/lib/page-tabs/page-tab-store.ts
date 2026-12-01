@@ -89,6 +89,7 @@ export type SavedChatState = {
 	infoOpen: boolean;
 	infoTab: 'dialog' | 'context' | 'settings' | 'explorer';
 	infoWidth: number;
+	infoFloat?: { x: number; y: number; w: number; h: number } | null;
 	scrollPositions: Record<string, number>;
 	sessionView?: 'tabs' | 'grid';
 	cardSizes?: Record<string, { w?: number; h?: number }>;
@@ -132,6 +133,7 @@ export function loadChatState(userId: string, storage = sessionStore()): SavedCh
 		if (state.explorer !== undefined && !validExplorerState(state.explorer)) state.explorer = undefined;
 		if (state.workspaceId !== undefined && !Number.isInteger(state.workspaceId)) state.workspaceId = undefined;
 		if (!Number.isFinite(state.infoWidth) || state.infoWidth < 280 || state.infoWidth > 560) return null;
+		if (state.infoFloat != null && !['x', 'y', 'w', 'h'].every((k) => Number.isFinite(state.infoFloat[k]))) state.infoFloat = null;
 		if (!state.scrollPositions || typeof state.scrollPositions !== 'object' || Array.isArray(state.scrollPositions)
 			|| !Object.values(state.scrollPositions).every((v) => typeof v === 'number' && Number.isFinite(v) && v >= 0)) return null;
 		if (!state.sessions.every((s: SavedChatSession) => s && typeof s.id === 'string' && s.id && typeof s.title === 'string'

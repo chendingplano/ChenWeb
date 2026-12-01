@@ -154,6 +154,77 @@
 	let infoWidth = $state(360);
 	const infoMin = 280;
 	const infoMax = 560;
+	// Detached mode: the panel floats over the page; null means docked on the right.
+	const floatMinW = 280;
+	const floatMinH = 200;
+	let infoFloat = $state<{ x: number; y: number; w: number; h: number } | null>(null);
+
+	function clampFloat(f: { x: number; y: number; w: number; h: number }) {
+		const w = Math.max(floatMinW, Math.min(f.w, window.innerWidth));
+		const h = Math.max(floatMinH, Math.min(f.h, window.innerHeight));
+		return {
+			w, h,
+			x: Math.max(0, Math.min(f.x, window.innerWidth - w)),
+			y: Math.max(0, Math.min(f.y, window.innerHeight - h))
+		};
+	}
+
+	function detachInfo(e: MouseEvent) {
+		const r = (e.currentTarget as HTMLElement).closest('[data-info-panel]')?.getBoundingClientRect();
+		infoFloat = clampFloat({
+			x: (r?.left ?? window.innerWidth - infoWidth - 40) - 24,
+			y: (r?.top ?? 80) + 24,
+			w: infoWidth,
+			h: Math.min(r?.height ?? 600, window.innerHeight - 120)
+		});
+	}
+
+	function startFloatDrag(e: PointerEvent) {
+		if (!infoFloat || (e.target as HTMLElement).closest('button')) return;
+		const start = { ...infoFloat };
+		const sx = e.clientX, sy = e.clientY;
+		const move = (ev: PointerEvent) => {
+			infoFloat = clampFloat({ ...start, x: start.x + ev.clientX - sx, y: start.y + ev.clientY - sy });
+		};
+		const up = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+		e.preventDefault();
+	}
+
+	function startFloatResize(e: PointerEvent, edge: string) {
+		if (!infoFloat) return;
+		const start = { ...infoFloat };
+		const sx = e.clientX, sy = e.clientY;
+		const move = (ev: PointerEvent) => {
+			const dx = ev.clientX - sx, dy = ev.clientY - sy;
+			let { x, y, w, h } = start;
+			if (edge.includes('e')) w = start.w + dx;
+			if (edge.includes('s')) h = start.h + dy;
+			if (edge.includes('w')) { w = Math.max(floatMinW, start.w - dx); x = start.x + start.w - w; }
+			if (edge.includes('n')) { h = Math.max(floatMinH, start.h - dy); y = start.y + start.h - h; }
+			infoFloat = clampFloat({ x, y, w, h });
+		};
+		const up = () => {
+			window.removeEventListener('pointermove', move);
+			window.removeEventListener('pointerup', up);
+		};
+		window.addEventListener('pointermove', move);
+		window.addEventListener('pointerup', up);
+		e.preventDefault();
+		e.stopPropagation();
+	}
+
+	const resizeEdges: Record<string, string> = {
+		n: 'inset-x-2 top-0 h-1.5 cursor-ns-resize', s: 'inset-x-2 bottom-0 h-1.5 cursor-ns-resize',
+		e: 'inset-y-2 right-0 w-1.5 cursor-ew-resize', w: 'inset-y-2 left-0 w-1.5 cursor-ew-resize',
+		ne: 'right-0 top-0 h-3 w-3 cursor-nesw-resize', nw: 'left-0 top-0 h-3 w-3 cursor-nwse-resize',
+		se: 'bottom-0 right-0 h-3 w-3 cursor-nwse-resize', sw: 'bottom-0 left-0 h-3 w-3 cursor-nesw-resize'
+	};
+
 	let isDraggingInfo = false;
 	let dragStartX = 0;
 	let dragStartWidth = 0;
@@ -319,7 +390,7 @@
 				page: session.page ? { address: session.page.address, showIds: session.page.showIds } : undefined
 			})),
 			activeSessionId, agent: selectedAgent, model: selectedModel, draft,
-			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, scrollPositions, sessionView, cardSizes,
+			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, infoFloat, scrollPositions, sessionView, cardSizes,
 			explorer: explorerState ?? undefined, workspaceId: selectedWorkspaceId ?? undefined
 		});
 	});
@@ -563,6 +634,7 @@
 		explorerState = saved.explorer ?? null;
 		selectedWorkspaceId = saved.workspaceId ?? null;
 		infoWidth = saved.infoWidth;
+		infoFloat = saved.infoFloat ? clampFloat(saved.infoFloat) : null;
 		sessionView = saved.sessionView === 'grid' ? 'grid' : 'tabs';
 		cardSizes = saved.cardSizes ?? {};
 		scrollPositions = saved.scrollPositions;
@@ -853,7 +925,7 @@
 	// Card sizes in the grid. Cards in one row always share a height.
 	const MIN_CARD_WIDTH = 280;
 	const MIN_CARD_HEIGHT = 160;
-	let sessionGrid: HTMLDivElement | undefined;
+	let sessionGrid = $state<HTMLDivElement>();
 
 	// Shows the end of a card's conversation, and keeps following it as it grows
 	// until the user scrolls up.
@@ -1133,7 +1205,7 @@
 					<SettingsIcon class="h-3.5 w-3.5" />
 				</button>
 				{#if displaySettingsOpen}
-					<!-- svelte-ignore a11y_no_static_element_interactions -->
+					<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 					<div class="fixed inset-0 z-20" onclick={() => (displaySettingsOpen = false)}></div>
 					<div
 						class="absolute left-0 top-full z-30 mt-1 w-64 space-y-3 rounded-xl p-3 text-xs shadow-lg"
@@ -1221,7 +1293,7 @@
 		{:else}
 		<div class="flex min-h-0 flex-1 flex-wrap content-start items-stretch gap-3 overflow-y-auto p-3" data-session-grid bind:this={sessionGrid}>
 			{#each visibleSessions as session (session.id)}
-				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 				<div
 					class="relative flex max-w-full flex-col overflow-hidden rounded-xl"
 					data-session-card={session.id}
@@ -1590,6 +1662,7 @@
 	</div>
 
 	{#if infoOpen}
+	{#if !infoFloat}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		class="group flex w-1 cursor-col-resize items-center justify-center"
@@ -1598,12 +1671,27 @@
 	>
 		<div class="h-8 w-0.5 opacity-60 group-hover:opacity-100" style="background:{accent};"></div>
 	</div>
+	{/if}
 
 	<div
+		data-info-panel
 		class="flex flex-col overflow-hidden"
-		style="width:{infoWidth}px; background:{cardBg}; border-left:1px solid {borderColor};"
+		style={infoFloat
+			? `position:fixed; z-index:60; left:${infoFloat.x}px; top:${infoFloat.y}px; width:${infoFloat.w}px; height:${infoFloat.h}px; background:${cardBg}; border:1px solid ${borderColor}; border-radius:12px; box-shadow:0 12px 40px rgba(0,0,0,0.28);`
+			: `width:${infoWidth}px; background:${cardBg}; border-left:1px solid ${borderColor};`}
 	>
-		<div class="flex border-b p-2" style="border-color:{borderColor};">
+		{#if infoFloat}
+			{#each Object.entries(resizeEdges) as [edge, cls] (edge)}
+				<!-- svelte-ignore a11y_no_static_element_interactions -->
+				<div class="absolute z-10 select-none {cls}" onpointerdown={(e) => startFloatResize(e, edge)}></div>
+			{/each}
+		{/if}
+		<div
+			class="flex items-center border-b p-2"
+			style="border-color:{borderColor};{infoFloat ? ' cursor:move; touch-action:none;' : ''}"
+			role={infoFloat ? 'toolbar' : undefined}
+			onpointerdown={startFloatDrag}
+		>
 			<button
 				class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
 				style="background:{infoTab === 'dialog' ? accentTint : 'transparent'}; color:{infoTab ===
@@ -1642,6 +1730,24 @@
 				<FolderOpenIcon class="h-3.5 w-3.5" />
 				{m.chatter_01_explorer()}
 			</button>
+			<div class="ml-auto"></div>
+			{#if infoFloat}
+				<button
+					class="cursor-pointer select-none rounded-lg px-2 py-1 text-xs font-semibold"
+					style="color:{textSecondary};"
+					title={m.chatter_01_dock_panel()}
+					aria-label={m.chatter_01_dock_panel()}
+					onclick={() => (infoFloat = null)}
+				>⇥</button>
+			{:else}
+				<button
+					class="cursor-pointer select-none rounded-lg px-2 py-1 text-xs font-semibold"
+					style="color:{textSecondary};"
+					title={m.chatter_01_detach_panel()}
+					aria-label={m.chatter_01_detach_panel()}
+					onclick={detachInfo}
+				>⧉</button>
+			{/if}
 		</div>
 
 		{#if infoTab === 'dialog'}

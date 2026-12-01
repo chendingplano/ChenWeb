@@ -345,7 +345,8 @@
 		<table>
 			<thead>
 				<tr>
-					<th>{m.user_management_first_name()}</th>
+					<th>{m.user_management_user_id()}</th>
+						<th>{m.user_management_first_name()}</th>
 					<th>{m.user_management_last_name()}</th>
 					<th>{m.user_management_email()}</th>
 					<th>{m.user_management_phone()}</th>
@@ -357,15 +358,16 @@
 			<tbody>
 				{#if loading}
 					<tr>
-						<td colspan="7" class="empty-state">{m.user_management_loading_users_from_kratos()}</td>
+						<td colspan="8" class="empty-state">{m.user_management_loading_users_from_kratos()}</td>
 					</tr>
 				{:else if users.length === 0}
 					<tr>
-						<td colspan="7" class="empty-state">{m.user_management_no_kratos_users_were_returned()}</td>
+						<td colspan="8" class="empty-state">{m.user_management_no_kratos_users_were_returned()}</td>
 					</tr>
 				{:else}
 				{#each users as user (user.id)}
 					<tr>
+						<td class="user-id">{user.id}</td>
 						<td>{user.firstName || '—'}</td>
 						<td>{user.lastName || '—'}</td>
 						<td>{user.email || '—'}</td>
@@ -633,6 +635,11 @@
 		font-size: 11px;
 		letter-spacing: 0.12em;
 		text-transform: uppercase;
+	}
+	.user-id {
+		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+		font-size: 12px;
+		word-break: break-all;
 	}
 	.status, .chip {
 		display: inline-flex;
