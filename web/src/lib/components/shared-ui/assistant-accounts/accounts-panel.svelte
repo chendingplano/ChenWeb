@@ -2,15 +2,16 @@
 	// The Chat Settings tab's "Accounts" group (openspec assistant-accounts): for each assistant,
 	// whose account its sessions use, and the user's own subscription or API key.
 	import { m } from '$lib/paraglide/messages.js';
-	import { onMount } from 'svelte';
-	import { getAccounts, removeCredential, setCredential, setMode, type AccountView, type CredentialKind } from './accounts-api';
+	import { onDestroy, onMount } from 'svelte';
+	import { getAccounts, removeCredential, setCredential, setMode, signInState, startSignIn, type AccountView, type CredentialKind, type SignInStart, type SignInState } from './accounts-api';
 
 	let { surface, card, border, muted, text, accent }: { surface: string; card: string; border: string; muted: string; text: string; accent: string } = $props();
 
 	// Assistants with an account choice. A subscription field is offered only where the gateway can use one.
-	const ASSISTANTS: Record<string, { name: string; subscription: boolean }> = {
-		'claude-code': { name: 'Claude Code', subscription: true },
-		codex: { name: 'Codex', subscription: false }
+	// signIn: the subscription is a sign-in the assistant keeps itself (a web address and a code), not a pasted token.
+	const ASSISTANTS: Record<string, { name: string; subscription: boolean; signIn: boolean }> = {
+		'claude-code': { name: 'Claude Code', subscription: true, signIn: false },
+		codex: { name: 'Codex', subscription: true, signIn: true }
 	};
 
 	let accounts = $state<AccountView[]>([]);
@@ -21,14 +22,47 @@
 	// What the user typed, by assistant and kind. Cleared after saving; never shown again.
 	let typed = $state<Record<string, string>>({});
 
+	// The sign-in of an assistant that has one: what the user must do, and how far it got.
+	let signIns = $state<Record<string, { start?: SignInStart; state?: SignInState }>>({});
+	let polling: ReturnType<typeof setInterval> | undefined;
+
+	async function refreshSignIn(assistant: string) {
+		try {
+			const state = await signInState(assistant);
+			signIns[assistant] = { ...signIns[assistant], state };
+			if (state.signedIn && !state.pending && polling) { clearInterval(polling); polling = undefined; await load(); }
+		} catch { /* the sign-in line stays as it was */ }
+	}
+
+	async function beginSignIn(assistant: string) {
+		busy = true;
+		try {
+			const start = await startSignIn(assistant);
+			signIns[assistant] = { start, state: { signedIn: false, pending: true } };
+			problem = '';
+			clearInterval(polling);
+			let tries = 0;
+			// Codex saves the sign-in itself once the user has approved in the browser; check every 3 seconds, for 10 minutes.
+			polling = setInterval(() => { if (++tries > 200) { clearInterval(polling); polling = undefined; } else void refreshSignIn(assistant); }, 3000);
+			await load();
+		} catch (error) {
+			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-49' });
+		} finally {
+			busy = false;
+		}
+	}
+
+	onDestroy(() => clearInterval(polling));
+
 	async function load() {
 		try {
 			const settings = await getAccounts();
 			accounts = settings.accounts.filter((a) => ASSISTANTS[a.assistant]);
 			canStore = settings.can_store;
 			problem = '';
+			for (const a of accounts) if (ASSISTANTS[a.assistant]?.signIn && a.subscription && !signIns[a.assistant]?.state) void refreshSignIn(a.assistant);
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_load_failed({ loc: 'MID-20261201-31' });
+			problem = error instanceof Error ? error.message : m.acct_load_failed({ loc: 'MID-20261201-65' });
 		}
 		loaded = true;
 	}
@@ -41,7 +75,7 @@
 			problem = '';
 			await load();
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-44' });
+			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-78' });
 		} finally {
 			busy = false;
 		}
@@ -59,7 +93,7 @@
 	<div class="mb-1 text-xs font-semibold" style="color:{muted};">{m.acct_title()}</div>
 	<p class="mb-2 text-xs" style="color:{muted};">{m.acct_hint()}</p>
 	{#if loaded && !canStore}
-		<p class="mb-2 text-xs" style="color:#DC2626;">{m.acct_cannot_store({ loc: 'MID-20261201-62' })}</p>
+		<p class="mb-2 text-xs" style="color:#DC2626;">{m.acct_cannot_store({ loc: 'MID-20261201-96' })}</p>
 	{/if}
 	{#if problem}
 		<p class="mb-2 text-xs" style="color:#DC2626;">{problem}</p>
@@ -82,7 +116,32 @@
 			{#if account.mode === 'system'}
 				<p class="mt-1 text-xs" style="color:{muted};">{m.acct_system_hint()}</p>
 			{:else}
-				{#each (meta.subscription ? ['subscription', 'api_key'] : ['api_key']) as kind (kind)}
+				{#if meta.signIn}
+					{@const sign = signIns[account.assistant]}
+					<div class="mt-2">
+						<div class="text-xs" style="color:{muted};">{m.acct_subscription_signin()}
+							<span class="ml-1">
+								{#if sign?.state?.signedIn}{m.acct_signed_in_as({ who: sign.state.email ?? sign.state.plan ?? '' })}{:else if sign?.state?.pending}{m.acct_signin_pending()}{:else}{m.acct_not_signed_in()}{/if}
+							</span>
+						</div>
+						{#if sign?.start && !sign.state?.signedIn}
+							<p class="mt-1 text-xs" style="color:{text};">
+								{m.acct_signin_steps()}
+								<a href={sign.start.verificationUrl} target="_blank" rel="noopener noreferrer" style="color:{accent}; text-decoration:underline;">{sign.start.verificationUrl}</a>
+								<span class="ml-1 font-mono font-semibold" style="color:{text};">{sign.start.userCode}</span>
+							</p>
+						{/if}
+						<div class="mt-1 flex gap-1">
+							<button type="button" disabled={busy || !canStore} onclick={() => beginSignIn(account.assistant)}
+								class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold disabled:opacity-40" style="background:{accent}; color:#fff;">{m.acct_signin_button()}</button>
+							{#if account.subscription}
+								<button type="button" disabled={busy} onclick={() => run(() => removeCredential(account.assistant, 'subscription'))}
+									class="cursor-pointer rounded-lg px-2 py-1 text-xs" style="border:1px solid {border}; color:{text};">{m.acct_remove()}</button>
+							{/if}
+						</div>
+					</div>
+				{/if}
+				{#each (meta.signIn ? ['api_key'] : meta.subscription ? ['subscription', 'api_key'] : ['api_key']) as kind (kind)}
 					{@const stored = kind === 'subscription' ? account.subscription : account.api_key}
 					<div class="mt-2">
 						<label class="block text-xs" style="color:{muted};" for="acct-{account.assistant}-{kind}">
@@ -118,7 +177,7 @@
 						</div>
 					</div>
 				{/each}
-				<p class="mt-2 text-xs" style="color:{muted};">{meta.subscription ? m.acct_own_hint_claude_code() : m.acct_own_hint_codex()}</p>
+				<p class="mt-2 text-xs" style="color:{muted};">{meta.signIn ? m.acct_own_hint_codex() : m.acct_own_hint_claude_code()}</p>
 			{/if}
 		</div>
 	{/each}

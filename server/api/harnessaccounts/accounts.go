@@ -6,6 +6,7 @@ package harnessaccounts
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -114,18 +115,18 @@ func (s *Service) Resolve(ctx context.Context, user, assistant string) (*Account
 			}
 			if len(s.Key) == 0 {
 				return nil, &Refusal{Code: "credentials_key_missing", status: http.StatusServiceUnavailable,
-					Message: "Your own account cannot be used because the server has no credentials key; ask an administrator to set ASSISTANT_CREDENTIALS_KEY (MID-20261201-178)"}
+					Message: "Your own account cannot be used because the server has no credentials key; ask an administrator to set ASSISTANT_CREDENTIALS_KEY (MID-20261201-188)"}
 			}
 			secret, derr := security.DecryptString(c.Encrypted, s.Key)
 			if derr != nil {
 				return nil, &Refusal{Code: "credential_unreadable", status: http.StatusConflict,
-					Message: "Your saved " + strings.ReplaceAll(kind, "_", " ") + " cannot be read; enter it again in Settings (MID-20261201-223)"}
+					Message: "Your saved " + strings.ReplaceAll(kind, "_", " ") + " cannot be read; enter it again in Settings (MID-20261201-233)"}
 			}
 			return &Account{Mode: ModeOwn, Kind: kind, Secret: secret}, nil
 		}
 	}
 	return nil, &Refusal{Code: "own_account_empty", status: http.StatusConflict,
-		Message: "You chose your own account for " + assistant + " but have not added a subscription or an API key; add one in Settings (MID-20261201-280)"}
+		Message: "You chose your own account for " + assistant + " but have not added a subscription or an API key; add one in Settings (MID-20261201-290)"}
 }
 
 // SetMode records a user's choice.
@@ -161,6 +162,41 @@ func (s *Service) SetCredential(ctx context.Context, user, assistant, kind, valu
 		last = last[len(last)-4:]
 	}
 	return s.Store.SetCredential(ctx, user, assistant, Credential{Kind: kind, LastFour: last, Encrypted: encrypted, UpdatedAt: s.Now()})
+}
+
+// EnsureSignInKey returns the user's subscription "credential" for an assistant whose subscription
+// is a sign-in kept by the assistant itself (Codex): a random name for the sign-in's home on the
+// gateway, made on first use. The sign-in's tokens never reach SemOS.
+func (s *Service) EnsureSignInKey(ctx context.Context, user, assistant string) (*Account, error) {
+	if !s.Has(assistant) {
+		return nil, ErrUnknownAssistant
+	}
+	if len(s.Key) == 0 {
+		return nil, ErrNoKey
+	}
+	credentials, err := s.Store.Credentials(ctx, user, assistant)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range credentials {
+		if c.Kind != KindSubscription {
+			continue
+		}
+		secret, derr := security.DecryptString(c.Encrypted, s.Key)
+		if derr != nil {
+			break // unreadable: make a new sign-in below
+		}
+		return &Account{Mode: ModeOwn, Kind: KindSubscription, Secret: secret}, nil
+	}
+	random := make([]byte, 16)
+	if _, err := rand.Read(random); err != nil {
+		return nil, err
+	}
+	key := hex.EncodeToString(random)
+	if err := s.SetCredential(ctx, user, assistant, KindSubscription, key); err != nil {
+		return nil, err
+	}
+	return &Account{Mode: ModeOwn, Kind: KindSubscription, Secret: key}, nil
 }
 
 // View is a user's settings for one assistant. It never holds a secret.

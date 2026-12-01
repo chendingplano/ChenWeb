@@ -149,6 +149,12 @@ func (h *Host) Usage(ctx context.Context, account *harnessaccounts.Account) (Res
 	return h.relay(ctx, http.MethodPost, "/v1/usage", map[string]any{"account": account})
 }
 
+// AccountCall asks the gateway something about an account: "/v1/login/start" starts the
+// assistant's own sign-in, "/v1/login/state" asks how far it got.
+func (h *Host) AccountCall(ctx context.Context, path string, account *harnessaccounts.Account) (Response, error) {
+	return h.relay(ctx, http.MethodPost, path, map[string]any{"account": account})
+}
+
 func (h *Host) ListSessions(ctx context.Context, limit, offset int) (Response, error) {
 	return h.ListSessionsIn(ctx, "", limit, offset)
 }

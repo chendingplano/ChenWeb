@@ -10003,10 +10003,16 @@
 	"acct_save": "Save",
 	"acct_remove": "Remove",
 	"acct_own_hint_claude_code": "The subscription is used first; if it has none, the API key. When the subscription's limit is reached, the message stops and no other account is used. Get a token by running claude setup-token in a terminal.",
-	"acct_own_hint_codex": "Codex accepts an API key here for now. Subscription sign-in is not available yet.",
+	"acct_own_hint_codex": "The ChatGPT subscription is used first; if you have none, the API key. When the subscription's limit is reached, the message stops and no other account is used.",
 	"acct_cannot_store": "Saving credentials is turned off because the server has no credentials key. Ask an administrator to set ASSISTANT_CREDENTIALS_KEY. ({loc})",
 	"acct_load_failed": "The account settings could not be loaded. ({loc})",
 	"acct_save_failed": "The account settings could not be saved. ({loc})",
 	"acct_meter": "5h {five}% · wk {week}%",
-	"acct_meter_title": "Subscription usage. The 5-hour window resets {five_reset}; the weekly window resets {week_reset}."
+	"acct_meter_title": "Subscription usage. The 5-hour window resets {five_reset}; the weekly window resets {week_reset}.",
+	"acct_subscription_signin": "ChatGPT subscription",
+	"acct_signed_in_as": "Signed in as {who}",
+	"acct_signin_pending": "Waiting for you to finish signing in…",
+	"acct_not_signed_in": "Not signed in",
+	"acct_signin_steps": "Open this address, sign in, and enter the code:",
+	"acct_signin_button": "Sign in with ChatGPT"
 }

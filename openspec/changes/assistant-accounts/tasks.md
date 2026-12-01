@@ -15,7 +15,7 @@
 
 - [x] 3.1 Claude Code gateway: take the account per session (token or key), bind it to the session, report usage from rate-limit events, stop at `rejected`
 - [x] 3.2 Codex gateway, API keys: a home of its own per account key with the shared history linked, a harness per account, release and resume on an account change, system key from `CODEX_SYSTEM_API_KEY`
-- [ ] 3.4 Codex subscriptions: a ChatGPT sign-in saved in a per-user home (device-code sign-in from Settings), the usage meter from the app-server's rate-limits read, and the limit stop
+- [x] 3.4 Codex subscriptions: a ChatGPT sign-in saved in a per-user home (device-code sign-in from Settings), the usage meter from the app-server's rate-limits read, and the limit stop
 - [x] 3.3 Common account and usage types in `gateways/common/accounts.ts`; tests in `gateways/claude-code/accounts.test.ts`
 
 ## 4. Web
@@ -26,7 +26,7 @@
 
 ## 5. Verify and document
 
-- [ ] 5.1 Go and gateway tests: order, default, no fallback, privacy, two users
+- [x] 5.1 Go and gateway tests: order, default, no fallback, privacy, two users
 - [ ] 5.2 Live check on the Mac with the owner's subscriptions under own account and a system API key
-- [ ] 5.3 Update the Chat Explorer devdoc and handoff; register new reusable code if any with `create-reusable-module`
+- [x] 5.3 Chat Explorer devdoc and handoff updated. No reusable module registered: the account service, panel and meter serve this feature only (searched; the AES-GCM helpers and provider table are reused, not extended)
 - [ ] 5.4 Keep per-user spending control on the to-do list (the devdoc's limitations and the handoff's next steps; no separate to-do list exists): design, usage recording, limit setting

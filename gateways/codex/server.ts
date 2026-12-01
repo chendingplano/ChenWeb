@@ -11,14 +11,19 @@ import { join } from "node:path";
 import { appServer } from "./appserver.ts";
 import { routeByFolder } from "../common/folders.ts";
 import { CodexHarness, SessionBusyError, ProviderConflictError } from "./harness.ts";
-import { AccountError, accountId, type Account } from "../common/accounts.ts";
+import { AccountError, UsageCache, accountId, limitMessage, validateAccount, type Account, type Usage } from "../common/accounts.ts";
+import { LoginManager, readCodexUsage, reachedLimit } from "./subscription.ts";
+import type { Connect } from "./appserver.ts";
 import { accountHome } from "./accounts.ts";
 import { isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, type ModelOption } from "./protocol.ts";
 
 // Harness front-end protocol v1 for Codex. ChenWeb is the only client; every
 // route requires the gateway secret.
 /** harnessFor gives the harness that runs a turn on an account, or throws AccountError; without it every turn uses harness. */
-export interface GatewayOptions { secret: string; harness: CodexHarness; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; detachMs?: number; harnessFor?: (account: Account | undefined) => CodexHarness; allHarnesses?: () => CodexHarness[] }
+export interface GatewayOptions { secret: string; harness: CodexHarness; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; detachMs?: number; harnessFor?: (account: Account | undefined) => CodexHarness; allHarnesses?: () => CodexHarness[]; subscription?: SubscriptionSupport }
+
+/** What the gateway needs to sign in and read usage for an own Codex subscription: the account's home, and an app-server in it. */
+export interface SubscriptionSupport { home: (account: Account, forLogin: boolean) => string; connect: (home: string) => Connect }
 
 const MODELS_TTL_MS = 10 * 60_000;
 
@@ -37,6 +42,11 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
   // Only threads Codex keeps for the workspace folder can be read or resumed.
   const known = async (id: string) => isSessionId(id) && (await harness.known(id));
   // The harness that holds a live session, whichever account started it.
+  const sub = options.subscription;
+  const login = sub ? new LoginManager(sub.connect) : undefined;
+  const usageCache = new UsageCache(15_000);
+  const isOwnSubscription = (a: Account | undefined): a is Account => !!a && a.mode === "own" && a.kind === "subscription";
+  const usageOf = (account: Account): Promise<Usage> => usageCache.get(accountId(account), () => readCodexUsage(sub!.connect(sub!.home(account, false))));
   const holder = (id: string) => (options.allHarnesses?.() ?? [harness]).find((h) => h.isLive(id)) ?? harness;
 
   return async (request) => {
@@ -64,9 +74,22 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       }
     }
 
-    if (request.method === "POST" && path === "/v1/usage") {
-      // Codex accounts here are API keys, which have no plan limits; subscriptions come later.
-      return json(200, { available: false, windows: [], readAt: new Date().toISOString(), reason: "no_plan_limits" });
+    if (request.method === "POST" && (path === "/v1/usage" || path === "/v1/login/start" || path === "/v1/login/state")) {
+      let account: Account | undefined; try { account = validateAccount((await readJSON(request, 64 * 1024) as { account?: unknown }).account); } catch { return json(400, { error: "invalid account (MID-20261201-78)" }); }
+      try {
+        if (path === "/v1/usage") {
+          // Only a subscription has plan limits; an API key is paid by use.
+          if (!sub || !isOwnSubscription(account)) return json(200, { available: false, windows: [], readAt: new Date().toISOString(), reason: "no_plan_limits" });
+          return json(200, await usageOf(account));
+        }
+        if (!sub || !login || !isOwnSubscription(account)) return json(400, { error: "Signing in applies to your own Codex subscription only (MID-20261201-85)" });
+        const home = sub.home(account, true);
+        return json(200, path === "/v1/login/start" ? await login.start(home) : await login.state(home));
+      } catch (error) {
+        if (error instanceof AccountError) return json(error.status, { code: error.code, error: error.message });
+        console.error("Codex subscription request failed", error);
+        return json(502, { error: "Codex did not answer for this subscription (MID-20261201-91)" });
+      }
     }
 
     if (request.method === "GET" && path === "/v1/models") {
@@ -122,6 +145,12 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     try { run = options.harnessFor ? options.harnessFor(turn.account) : harness; } catch (error) {
       if (error instanceof AccountError) return json(error.status, { code: error.code, error: error.message });
       throw error;
+    }
+    // Warn and stop at the subscription's limit; never move the message to another account.
+    if (sub && isOwnSubscription(turn.account)) {
+      let usage: Usage | undefined; try { usage = await usageOf(turn.account); } catch { /* an unreadable meter does not block the turn */ }
+      const reached = usage && reachedLimit(usage);
+      if (reached) return json(429, { code: "usage_limit", error: limitMessage(reached.name, reached.resetsAt, "MID-20261201-53") });
     }
     if (turn.sessionId) {
       const current = holder(turn.sessionId);
@@ -205,6 +234,8 @@ if (import.meta.main) {
     const base = makeHarness(folder);
     const byAccount = new Map<string, CodexHarness>();
     return createGatewayHandler({ secret, harness: base, providers, detachMs,
+      subscription: { home: (account, forLogin) => accountHome({ stateDir, sharedHome, systemApiKey, account, forLogin })!,
+        connect: (home) => appServer({ bin, cwd: realpathSync(folder), env: { ...env, CODEX_HOME: home }, config: docs }) },
       allHarnesses: () => [base, ...byAccount.values()],
       harnessFor: (account) => {
         const home = accountHome({ stateDir, sharedHome, systemApiKey, account });

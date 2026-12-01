@@ -109,3 +109,38 @@ func TestUsageIsAskedOnlyForASubscription(t *testing.T) {
 		t.Fatalf("gateway got %s %v", last.path, last.body)
 	}
 }
+
+func TestSignInUsesOneStableHomeKeyPerUser(t *testing.T) {
+	t.Setenv("TEST_ACCOUNT_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	accounts := harnessaccounts.NewService(&accountStore{modes: map[string]string{}, creds: map[string]harnessaccounts.Credential{}}, "TEST_ACCOUNT_KEY", []string{"claude-code"})
+	e, calls := fakeGatewayHandler(t, func(h *Handler) { h.WithAccounts(accounts) })
+	const login = "/api/v1/harness-frontend/claude-code/account/login"
+
+	withUser(t, &ApiTypes.UserInfo{UserId: "u1", Admin: true})
+	if rec := request(e, http.MethodPost, login, ""); rec.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body.String())
+	}
+	first := (*calls)[len(*calls)-1]
+	sent, _ := first.body["account"].(map[string]any)
+	key, _ := sent["secret"].(string)
+	if first.path != "/v1/login/start" || sent["mode"] != "own" || sent["kind"] != "subscription" || len(key) != 32 {
+		t.Fatalf("gateway got %s %v", first.path, first.body)
+	}
+	// Asking again reuses the same home, and the state call carries it too.
+	request(e, http.MethodGet, login, "")
+	again := (*calls)[len(*calls)-1]
+	if again.path != "/v1/login/state" || again.body["account"].(map[string]any)["secret"] != key {
+		t.Fatalf("second call %s %v", again.path, again.body)
+	}
+	// Another user gets another home.
+	withUser(t, &ApiTypes.UserInfo{UserId: "u2", Admin: true})
+	request(e, http.MethodPost, login, "")
+	other := (*calls)[len(*calls)-1].body["account"].(map[string]any)["secret"]
+	if other == key {
+		t.Fatal("two users share one sign-in home")
+	}
+	// An assistant with no account choice has no sign-in.
+	if rec := request(e, http.MethodPost, "/api/v1/harness-frontend/codex/account/login", ""); rec.Code == http.StatusOK {
+		t.Fatalf("assistant without a choice: %d", rec.Code)
+	}
+}

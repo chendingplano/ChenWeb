@@ -132,6 +132,8 @@ func RegisterRoutes(group *echo.Group, h *Handler) {
 	group.GET("/:harness/models", h.Models)
 	group.GET("/:harness/skills", h.Skills)
 	group.GET("/:harness/usage", h.Usage)
+	group.POST("/:harness/account/login", h.StartLogin)
+	group.GET("/:harness/account/login", h.LoginState)
 	group.GET("/:harness/sessions", h.ListSessions)
 	group.GET("/:harness/sessions/:sessionId/messages", h.SessionMessages)
 	group.POST("/:harness/turns", h.Turn)
@@ -254,6 +256,40 @@ func (h *Handler) Usage(c echo.Context) error {
 	}
 	response, err := host.Usage(c.Request().Context(), account)
 	return h.passThrough(c, rc, host, "usage", response, err)
+}
+
+// StartLogin starts the assistant's own sign-in for the caller's subscription (Codex: a web
+// address and a one-time code). The caller's account for the assistant must be their own.
+func (h *Handler) StartLogin(c echo.Context) error {
+	return h.login(c, "/v1/login/start", "20261201-512")
+}
+
+// LoginState says how far the caller's sign-in got.
+func (h *Handler) LoginState(c echo.Context) error {
+	return h.login(c, "/v1/login/state", "20261201-513")
+}
+
+func (h *Handler) login(c echo.Context, path, loc string) error {
+	rc, host, ok := h.host(c, loc)
+	if !ok {
+		return nil
+	}
+	defer rc.Close()
+	if h.accounts == nil || !h.accounts.Has(host.Name()) {
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "this assistant has no sign-in of its own (MID-20261201-79)"})
+	}
+	account, err := h.accounts.EnsureSignInKey(c.Request().Context(), rc.IsAuthenticated().UserId, host.Name())
+	if err != nil {
+		status, message := http.StatusInternalServerError, "the sign-in could not be prepared (MID-20261201-83)"
+		if errors.Is(err, harnessaccounts.ErrNoKey) {
+			status, message = http.StatusServiceUnavailable, err.Error()+" (MID-20261201-85)"
+		}
+		rc.GetLogger().Error("assistant sign-in not prepared", "loc", "MID-20261201-87", "harness", host.Name(), "error", err.Error())
+		return c.JSON(status, map[string]string{"error": message})
+	}
+	rc.GetLogger().Info("assistant sign-in call", "harness", host.Name(), "path", path)
+	response, err := host.AccountCall(c.Request().Context(), path, account)
+	return h.passThrough(c, rc, host, "login", response, err)
 }
 
 func (h *Handler) ListSessions(c echo.Context) error {
