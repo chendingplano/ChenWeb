@@ -297,6 +297,9 @@ type AppConfigDef struct {
 	CloudFiles CloudFilesConfigSection `mapstructure:"cloud_files"`
 	// Workspaces configures Chat workspaces and host workspaces ([workspaces]).
 	Workspaces WorkspacesConfigSection `mapstructure:"workspaces"`
+	// AssistantPrices prices assistant turns that report tokens but no cost ([[assistant_prices]]);
+	// see assistant_prices_config.go.
+	AssistantPrices []AssistantPrice `mapstructure:"assistant_prices"`
 }
 
 type DeploymentConfigSection struct {

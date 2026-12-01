@@ -3,9 +3,10 @@
 	// whose account its sessions use, and the user's own subscription or API key.
 	import { m } from '$lib/paraglide/messages.js';
 	import { onDestroy, onMount } from 'svelte';
+	import SpendingBlock from './spending-block.svelte';
 	import { getAccounts, removeCredential, setCredential, setMode, signInState, startSignIn, submitSignInCode, type AccountView, type CredentialKind, type SignInStart, type SignInState } from './accounts-api';
 
-	let { surface, card, border, muted, text, accent }: { surface: string; card: string; border: string; muted: string; text: string; accent: string } = $props();
+	let { surface, card, border, muted, text, accent, reload = 0 }: { surface: string; card: string; border: string; muted: string; text: string; accent: string; reload?: number } = $props();
 
 	// Assistants with an account choice. A subscription field is offered only where the gateway can use one.
 	// signIn: the subscription is a sign-in the assistant keeps itself (a web address and a code), not a pasted token.
@@ -37,7 +38,7 @@
 			problem = '';
 			await load();
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-40' });
+			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-41' });
 		} finally {
 			busy = false;
 		}
@@ -64,7 +65,7 @@
 			polling = setInterval(() => { if (++tries > 200) { clearInterval(polling); polling = undefined; } else void refreshSignIn(assistant); }, 3000);
 			await load();
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-67' });
+			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-68' });
 		} finally {
 			busy = false;
 		}
@@ -80,7 +81,7 @@
 			problem = '';
 			for (const a of accounts) if (ASSISTANTS[a.assistant]?.signIn && a.subscription && !signIns[a.assistant]?.state) void refreshSignIn(a.assistant);
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_load_failed({ loc: 'MID-20261201-83' });
+			problem = error instanceof Error ? error.message : m.acct_load_failed({ loc: 'MID-20261201-84' });
 		}
 		loaded = true;
 	}
@@ -93,7 +94,7 @@
 			problem = '';
 			await load();
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-96' });
+			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-97' });
 		} finally {
 			busy = false;
 		}
@@ -111,7 +112,7 @@
 	<div class="mb-1 text-xs font-semibold" style="color:{muted};">{m.acct_title()}</div>
 	<p class="mb-2 text-xs" style="color:{muted};">{m.acct_hint()}</p>
 	{#if loaded && !canStore}
-		<p class="mb-2 text-xs" style="color:#DC2626;">{m.acct_cannot_store({ loc: 'MID-20261201-14' })}</p>
+		<p class="mb-2 text-xs" style="color:#DC2626;">{m.acct_cannot_store({ loc: 'MID-20261201-15' })}</p>
 	{/if}
 	{#if problem}
 		<p class="mb-2 text-xs" style="color:#DC2626;">{problem}</p>
@@ -214,4 +215,5 @@
 			{/if}
 		</div>
 	{/each}
+	<SpendingBlock {surface} {card} {border} {muted} {text} {accent} {reload} />
 </div>

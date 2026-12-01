@@ -226,9 +226,9 @@ func TestEventsRejectsBadInputWithALoc(t *testing.T) {
 	e, calls := fakeGateway(t)
 	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
 	for path, loc := range map[string]string{
-		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-68)",
-		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-75)",
-		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-75)",
+		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-76)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-83)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-83)",
 	} {
 		rec := request(e, http.MethodGet, path, "")
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), loc) {

@@ -56,6 +56,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/harnessfrontend"
 	"github.com/chendingplano/deepdoc/server/api/harnessproviders"
 	"github.com/chendingplano/deepdoc/server/api/harnesssessions"
+	"github.com/chendingplano/deepdoc/server/api/harnessspending"
 	"github.com/chendingplano/deepdoc/server/api/imagehandler"
 	"github.com/chendingplano/deepdoc/server/api/jetstreamhandler"
 	"github.com/chendingplano/deepdoc/server/api/kbhandler"
@@ -416,9 +417,21 @@ func RegisterRoutes(e *echo.Echo) error {
 	accountService := harnessaccounts.NewService(&harnessaccounts.PGStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
 		"ASSISTANT_CREDENTIALS_KEY", []string{"claude-code", "codex"})
 	harnessaccounts.RegisterRoutes(apiGroup.Group("/harness-accounts"), harnessaccounts.NewHandler(accountService))
+	// What each assistant turn costs, and the per-user limits (openspec assistant-spending-limits).
+	var assistantPrices []harnessspending.Price
+	for _, p := range appconfig.GetAssistantPrices() {
+		assistantPrices = append(assistantPrices, harnessspending.Price{Assistant: p.Assistant, Model: p.Model, InputPerMillion: p.InputPerMillion,
+			CachedInputPerMillion: p.CachedInputPerMillion, OutputPerMillion: p.OutputPerMillion, CacheWritePerMillion: p.CacheWritePerMillion,
+			InputIncludesCached: p.InputIncludesCached == nil || *p.InputIncludesCached})
+	}
+	spendingService := harnessspending.NewService(&harnessspending.PGStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
+		harnessspending.NewPriceTable(assistantPrices), loggerutil.CreateDefaultLogger("20261201-730"))
+	harnessspending.RegisterRoutes(apiGroup.Group("/harness-accounts/spending"), apiGroup.Group("/system-admin/assistant-spending"),
+		&harnessspending.Handler{Service: spendingService, Users: auth.KratosListAllIdentities})
 	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).
 		WithWorkspaces(cloudfiles.SessionResolver{Service: filesService, ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) }}).
-		WithAccounts(accountService)
+		WithAccounts(accountService).
+		WithSpending(spendingService)
 	// Read-only index of every harness's sessions, filled by reading the
 	// gateways (openspec change harness-sessions-index).
 	if ApiTypes.ProjectDBHandle != nil {
