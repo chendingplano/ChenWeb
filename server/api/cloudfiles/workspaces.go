@@ -329,7 +329,7 @@ func (s *Service) SyncHostWorkspaces(ctx context.Context, logger ApiTypes.JimoLo
 			logger.Error("host workspace skipped", "name", h.Name, "path", path, "reason", problem.Msg, "loc", problem.Loc)
 			continue
 		}
-		logger.Warn("host workspace registered: its sessions are not walled off", "name", h.Name, "path", path, "owner", h.Owner)
+		logger.Info("********* host workspace registered: its sessions are not walled off *********", "name", h.Name, "path", path, "owner", h.Owner)
 		valid = append(valid, HostEntry{Name: strings.TrimSpace(h.Name), Path: path, Owner: strings.TrimSpace(h.Owner)})
 	}
 	if err := s.Store.SyncHostWorkspaces(ctx, valid); err != nil {
