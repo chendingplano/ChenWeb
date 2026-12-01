@@ -1,6 +1,6 @@
 <script lang="ts">
 	// Read-only preview of one file, chosen by its kind (openspec chat-file-explorer).
-	import { onDestroy } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import type { EditorView } from '@codemirror/view';
 	import { m } from '$lib/paraglide/messages.js';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
@@ -63,8 +63,12 @@
 		}
 	}
 
+	// Reloads when the file changes, and only then: load() reads and writes pdfBlobUrl, and an effect that
+	// depended on it would start again each time a PDF arrived, revoking the address the viewer is using.
 	$effect(() => {
-		void load(loc, item);
+		const target = loc;
+		const file = item;
+		untrack(() => void load(target, file));
 	});
 
 	$effect(() => {
