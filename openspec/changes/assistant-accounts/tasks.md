@@ -16,17 +16,20 @@
 - [x] 3.1 Claude Code gateway: take the account per session (token or key), bind it to the session, report usage from rate-limit events, stop at `rejected`
 - [x] 3.2 Codex gateway, API keys: a home of its own per account key with the shared history linked, a harness per account, release and resume on an account change, system key from `CODEX_SYSTEM_API_KEY`
 - [x] 3.4 Codex subscriptions: a ChatGPT sign-in saved in a per-user home (device-code sign-in from Settings), the usage meter from the app-server's rate-limits read, and the limit stop
+- [ ] 3.5 Claude Code subscription sign-in: per-account `CLAUDE_CONFIG_DIR` home, start and finish `claude auth login` (address out, code in), status, sessions and usage on that home; tests with a fake login process
 - [x] 3.3 Common account and usage types in `gateways/common/accounts.ts`; tests in `gateways/claude-code/accounts.test.ts`
 
 ## 4. Web
 
 - [x] 4.1 Settings tab "Accounts": mode per assistant, own subscription and API key fields (write-only), i18n in English and Chinese
 - [x] 4.2 Usage meter next to the harness label in Chat with reset times on hover; refusals and limit messages arrive as the server's text with its message ID
+- [x] 4.4 Usage meter Refresh button (↻) that re-reads usage and says when no reading is available
+- [ ] 4.5 Settings → Accounts: Sign in with Claude (address, code field, state), pasted token kept as a fallback without a meter
 - [x] 4.3 Unit tests, i18n check, component-ID check
 
 ## 5. Verify and document
 
 - [x] 5.1 Go and gateway tests: order, default, no fallback, privacy, two users
-- [ ] 5.2 Live check on the Mac with the owner's subscriptions under own account and a system API key
+- [ ] 5.2 Live check on the Mac with the owner's subscriptions under own account and a system API key (Codex meter confirmed 2026-12-01; Claude meter waits for 3.5 and 4.5)
 - [x] 5.3 Chat Explorer devdoc and handoff updated. No reusable module registered: the account service, panel and meter serve this feature only (searched; the AES-GCM helpers and provider table are reused, not extended)
 - [ ] 5.4 Keep per-user spending control on the to-do list (the devdoc's limitations and the handoff's next steps; no separate to-do list exists): design, usage recording, limit setting
