@@ -52,9 +52,13 @@ A session is bound to its account when it starts (as sessions are already bound 
 - **Claude Code gateway:** the system account's key is `CLAUDE_CODE_SYSTEM_API_KEY` in the gateway's environment (never the machine's sign-in); an own subscription is passed as the session's sign-in token, an own API key as its key. Each session records an account fingerprint; a turn on another fingerprint closes the session and resumes it on the new account. A rejected rate-limit event ends the turn with the limit message. `POST /v1/usage` reads usage with Claude Code's experimental usage call, cached for a minute.
 - **Out of scope for now:** third-party providers in the provider table may have subscription plans; they still follow the table's plan order, not the account mode. Restricting the system account to pay-as-you-go plans there is a follow-up.
 
-## Codex needs a decision before it is built
+## Codex (built for API keys; subscriptions later)
 
-Codex's app-server keeps its sessions inside its sign-in folder (its home). So one folder per user, the only way to give each user their own Codex sign-in, would also split session history per user, and the gateway's session list (which uses one app-server per workspace folder) would have to list through the user's own home. A shared home with API keys passed by environment avoids that, but Codex prefers a ChatGPT sign-in saved in the shared home over a key. Options: (a) per-user homes for *own* accounts only, the shared home for system keys, listing sessions through the matching home; (b) API keys only for Codex in this change, subscriptions later. Recommended: (b) first, then (a).
+Findings from running Codex's app-server (2026-12-01): a ChatGPT sign-in saved in the Codex home wins over an API key in the environment, and forcing API login signs the app-server out instead of using the environment key. What works: a home folder of its own whose sign-in file holds the key (the app-server then reports an API-key account), with the shared home's `sessions` folder and `config.toml` linked in, so the session list still shows all 50 existing threads.
+
+So each account with an API key gets its own home under the gateway's state folder, named by the account's fingerprint (a changed key gets a new home), and its own harness per folder. The system account is the same with `CODEX_SYSTEM_API_KEY`. A session started on another account is released from the harness that holds it and resumed on the new one. An own Codex subscription is refused with a clear message for now, because it needs a ChatGPT sign-in saved in a per-user home (a device-code sign-in started from Settings). The Codex usage meter waits for that too: usage for a ChatGPT account comes from the app-server's rate-limits read, which works (spike 1.2).
+
+Known limit: each account home keeps its own small index of sessions, rebuilt from the shared `sessions` folder when the app-server starts.
 
 ## Risks / Trade-offs
 

@@ -1,12 +1,13 @@
 // Harness front-end protocol v1: what ChenWeb sends to a harness gateway and
 // the events it gets back. The protocol is harness-neutral; this copy matches
 // gateways/claude-code/protocol.ts, and this gateway implements it for Codex.
+import { validateAccount, type Account } from "../common/accounts.ts";
 
 export const PERMISSION_MODES = ["default", "acceptEdits", "plan"] as const;
 export type FrontendPermissionMode = typeof PERMISSION_MODES[number];
 
 /** instructions is SemOS's guidance (openspec chat-workspaces), given to Codex as developer instructions. */
-export interface TurnRequest { sessionId?: string; message: string; permissionMode?: FrontendPermissionMode; model?: string; instructions?: string }
+export interface TurnRequest { sessionId?: string; message: string; permissionMode?: FrontendPermissionMode; model?: string; instructions?: string; account?: Account }
 /** A model the harness offers, as its own model picker shows it. */
 export interface ModelOption { value: string; resolvedModel?: string; displayName: string; description: string; provider?: string; plan?: string }
 export interface Decision { behavior: "allow" | "deny"; updatedInput?: Record<string, unknown>; message?: string }
@@ -45,7 +46,7 @@ export function validateTurnRequest(value: unknown): TurnRequest {
   if (r.permissionMode !== undefined && !PERMISSION_MODES.includes(r.permissionMode)) throw new Error("invalid permission mode");
   if (r.model !== undefined && (typeof r.model !== "string" || !MODEL.test(r.model))) throw new Error("invalid model");
   if (r.instructions !== undefined && (typeof r.instructions !== "string" || r.instructions.length > 64_000)) throw new Error("invalid instructions");
-  return { sessionId: r.sessionId, message: r.message, permissionMode: r.permissionMode, model: r.model, instructions: r.instructions || undefined };
+  return { sessionId: r.sessionId, message: r.message, permissionMode: r.permissionMode, model: r.model, instructions: r.instructions || undefined, account: validateAccount(r.account) };
 }
 
 export function validateDecision(value: unknown): Decision {

@@ -11,11 +11,14 @@ import { join } from "node:path";
 import { appServer } from "./appserver.ts";
 import { routeByFolder } from "../common/folders.ts";
 import { CodexHarness, SessionBusyError, ProviderConflictError } from "./harness.ts";
+import { AccountError, accountId, type Account } from "../common/accounts.ts";
+import { accountHome } from "./accounts.ts";
 import { isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, type ModelOption } from "./protocol.ts";
 
 // Harness front-end protocol v1 for Codex. ChenWeb is the only client; every
 // route requires the gateway secret.
-export interface GatewayOptions { secret: string; harness: CodexHarness; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; detachMs?: number }
+/** harnessFor gives the harness that runs a turn on an account, or throws AccountError; without it every turn uses harness. */
+export interface GatewayOptions { secret: string; harness: CodexHarness; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; detachMs?: number; harnessFor?: (account: Account | undefined) => CodexHarness; allHarnesses?: () => CodexHarness[] }
 
 const MODELS_TTL_MS = 10 * 60_000;
 
@@ -33,6 +36,8 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
 
   // Only threads Codex keeps for the workspace folder can be read or resumed.
   const known = async (id: string) => isSessionId(id) && (await harness.known(id));
+  // The harness that holds a live session, whichever account started it.
+  const holder = (id: string) => (options.allHarnesses?.() ?? [harness]).find((h) => h.isLive(id)) ?? harness;
 
   return async (request) => {
     if (!options.secret || request.headers.get("authorization") !== `Bearer ${options.secret}`) return json(401, { error: "unauthorized" });
@@ -57,6 +62,11 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
         console.error("Could not list workspace skills", error);
         return json(502, { error: "Could not list workspace skills" });
       }
+    }
+
+    if (request.method === "POST" && path === "/v1/usage") {
+      // Codex accounts here are API keys, which have no plan limits; subscriptions come later.
+      return json(200, { available: false, windows: [], readAt: new Date().toISOString(), reason: "no_plan_limits" });
     }
 
     if (request.method === "GET" && path === "/v1/models") {
@@ -84,14 +94,14 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
 
     const interrupt = path.match(/^\/v1\/sessions\/([^/]+)\/interrupt$/);
     if (request.method === "POST" && interrupt) {
-      const interrupted = await harness.interrupt(decodeURIComponent(interrupt[1]!));
+      const interrupted = await holder(decodeURIComponent(interrupt[1]!)).interrupt(decodeURIComponent(interrupt[1]!));
       return json(interrupted ? 202 : 404, { status: interrupted ? "interrupt_requested" : "not_running" });
     }
 
     const permission = path.match(/^\/v1\/sessions\/([^/]+)\/permissions\/([^/]+)$/);
     if (request.method === "POST" && permission) {
       let decision; try { decision = validateDecision(await readJSON(request, 64 * 1024)); } catch { return json(400, { error: "invalid decision" }); }
-      const resolved = harness.decide(decodeURIComponent(permission[1]!), decodeURIComponent(permission[2]!), decision);
+      const resolved = holder(decodeURIComponent(permission[1]!)).decide(decodeURIComponent(permission[1]!), decodeURIComponent(permission[2]!), decision);
       return json(resolved ? 200 : 404, { status: resolved ? "resolved" : "not_found" });
     }
 
@@ -106,20 +116,31 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
     let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-08:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-08)` }); }
-    if (turn.sessionId && harness.isBusy(turn.sessionId)) return json(409, { error: "a turn is already running in this session" });
-    if (turn.sessionId && !harness.isLive(turn.sessionId)) {
+    // The harness for this turn's account. A session started on another account is released there
+    // and resumed here, so a changed mode or key takes effect on the next turn.
+    let run: CodexHarness;
+    try { run = options.harnessFor ? options.harnessFor(turn.account) : harness; } catch (error) {
+      if (error instanceof AccountError) return json(error.status, { code: error.code, error: error.message });
+      throw error;
+    }
+    if (turn.sessionId) {
+      const current = holder(turn.sessionId);
+      if (current.isBusy(turn.sessionId)) return json(409, { error: "a turn is already running in this session" });
+      if (current !== run && current.isLive(turn.sessionId)) current.release(turn.sessionId);
+    }
+    if (turn.sessionId && !run.isLive(turn.sessionId)) {
       let found; try { found = await known(turn.sessionId); } catch { return json(502, { error: "Codex is unavailable" }); }
       if (!found) return json(404, { error: "session not found" });
     }
 
-    try { await harness.prepare(turn); } catch (error) {
+    try { await run.prepare(turn); } catch (error) {
       if (error instanceof ProviderConflictError) return json(409, { error: error.message });
       if (error instanceof ProviderUnavailableError) return json(422, { error: error.message, provider: error.providerId });
       return json(502, { error: "Codex is unavailable" });
     }
 
     // A disconnected client does not stop the turn; it can attach again (see TurnRelay).
-    return relay.start(turn.sessionId, (emit, signal) => harness.runTurn(turn, emit, signal)
+    return relay.start(turn.sessionId, (emit, signal) => run.runTurn(turn, emit, signal)
       .catch((error) => emit({ type: "error", message: error instanceof SessionBusyError ? "A turn is already running." : "The turn could not start." })));
   };
 }
@@ -160,16 +181,19 @@ if (import.meta.main) {
   const docs = { project_doc_fallback_filenames: ["CLAUDE.md"] };
   const detachMs = (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000;
   const harnesses: CodexHarness[] = [];
-  // One harness per session folder; ChenWeb names the folder, the configured one is the default.
-  const makeHarness = (folder: string) => {
+  const sharedHome = process.env.CODEX_HOME ?? join(homedir(), ".codex");
+  const systemApiKey = process.env.CODEX_SYSTEM_API_KEY || undefined;
+  // One harness per session folder and account; ChenWeb names the folder, the configured one is the default.
+  const makeHarness = (folder: string, home?: string) => {
     const real = realpathSync(folder);
+    const homeEnv = home ? { ...env, CODEX_HOME: home } : env;
     const harness = new CodexHarness({
       providers,
       connectProvider: (r) => {
         const started = providerProcess(r, stateDir, env);
         return appServer({ bin, cwd: real, ...started, config: { ...started.config, ...docs }, scrub: (text) => scrub(text, r.key) });
       },
-      connect: appServer({ bin, cwd: real, env, config: docs }),
+      connect: appServer({ bin, cwd: real, env: homeEnv, config: docs }),
       cwd: real, idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
     });
     harnesses.push(harness);
@@ -177,7 +201,19 @@ if (import.meta.main) {
   };
   const hostname = process.env.CODEX_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.CODEX_GATEWAY_PORT ?? "4319");
-  Bun.serve({ hostname, port, fetch: routeByFolder(secret, cwd, (folder) => createGatewayHandler({ secret, harness: makeHarness(folder), providers, detachMs })), idleTimeout: 0 });
+  Bun.serve({ hostname, port, fetch: routeByFolder(secret, cwd, (folder) => {
+    const base = makeHarness(folder);
+    const byAccount = new Map<string, CodexHarness>();
+    return createGatewayHandler({ secret, harness: base, providers, detachMs,
+      allHarnesses: () => [base, ...byAccount.values()],
+      harnessFor: (account) => {
+        const home = accountHome({ stateDir, sharedHome, systemApiKey, account });
+        if (!home) return base;
+        const id = accountId(account);
+        if (!byAccount.has(id)) byAccount.set(id, makeHarness(folder, home));
+        return byAccount.get(id)!;
+      } });
+  }), idleTimeout: 0 });
   const closeAll = () => { for (const harness of harnesses) harness.close(); process.exit(0); };
   process.on("SIGINT", closeAll);
   process.on("SIGTERM", closeAll);

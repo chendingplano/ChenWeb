@@ -484,6 +484,15 @@ export class CodexHarness {
     if (keep) thread.idle = setTimeout(() => this.#unload(thread), this.#env.idleMs);
   }
 
+  /** Lets go of a live session that is not running a turn, so another harness can resume it (a turn on another account). */
+  release(id: string): boolean {
+    const thread = this.#threads.get(id);
+    if (!thread || thread.turn || this.#busy.has(id)) return false;
+    clearTimeout(thread.idle);
+    this.#unload(thread);
+    return true;
+  }
+
   #unload(thread: Thread) {
     if (thread.turn || this.#threads.get(thread.id) !== thread) return;
     this.#threads.delete(thread.id);

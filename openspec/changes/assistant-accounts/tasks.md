@@ -14,7 +14,8 @@
 ## 3. Gateways
 
 - [x] 3.1 Claude Code gateway: take the account per session (token or key), bind it to the session, report usage from rate-limit events, stop at `rejected`
-- [ ] 3.2 Codex gateway: per-user home or key per session, report rate limits, stop at the limit
+- [x] 3.2 Codex gateway, API keys: a home of its own per account key with the shared history linked, a harness per account, release and resume on an account change, system key from `CODEX_SYSTEM_API_KEY`
+- [ ] 3.4 Codex subscriptions: a ChatGPT sign-in saved in a per-user home (device-code sign-in from Settings), the usage meter from the app-server's rate-limits read, and the limit stop
 - [x] 3.3 Common account and usage types in `gateways/common/accounts.ts`; tests in `gateways/claude-code/accounts.test.ts`
 
 ## 4. Web
