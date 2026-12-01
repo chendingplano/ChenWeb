@@ -30,6 +30,6 @@
 ## 5. Verify and document
 
 - [x] 5.1 Go and gateway tests: order, default, no fallback, privacy, two users
-- [ ] 5.2 Live check on the Mac with the owner's subscriptions under own account and a system API key (Codex meter confirmed 2026-12-01; Claude meter waits for 3.5 and 4.5)
+- [x] 5.2 Live check on the Mac with the owner's subscriptions under own account and a system API key (Codex meter confirmed 2026-12-01; Claude meter confirmed after the Claude sign-in, 2026-12-01)
 - [x] 5.3 Chat Explorer devdoc and handoff updated. No reusable module registered: the account service, panel and meter serve this feature only (searched; the AES-GCM helpers and provider table are reused, not extended)
 - [ ] 5.4 Keep per-user spending control on the to-do list (the devdoc's limitations and the handoff's next steps; no separate to-do list exists): design, usage recording, limit setting
