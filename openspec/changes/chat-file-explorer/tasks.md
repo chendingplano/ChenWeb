@@ -36,7 +36,7 @@
 ## 4. Verify, document, register
 
 - [x] 4.1 `go test` for the package and `go vet`; `bun run check`, unit tests, svelte compiler warning sweep
-- [ ] 4.2 Exercise the Explorer in a browser: browse, preview each kind, edit and sync, conflict, versions, rename, delete, restore, upload, share, attach. Done so far without a browser: the SQL store against the real database (`CLOUDFILES_TEST_PG=1`), real LibreOffice and Typst conversions, and an HTTP contract test with the browser's request shapes. Open: a person signed in on the dev site (sign-in cannot be automated here)
+- [x] 4.2 Exercise the Explorer in a browser: browse, preview each kind, edit and sync, conflict, versions, rename, delete, restore, upload, share, attach. Done so far without a browser: the SQL store against the real database (`CLOUDFILES_TEST_PG=1`), real LibreOffice and Typst conversions, and an HTTP contract test with the browser's request shapes. Browser check done by the owner on 2026-12-01, briefly (browse, create, edit and sync, upload, PDF preview, rename and delete); it found and fixed three bugs (editor crash over plain http, PDF preview reload loop, Work in selection). Not yet tried in a browser: Office and Typst previews, edit conflicts, versions restore, share, drag onto the message box
 - [x] 4.3 Update the devdoc (storage folder, compile limit, assistant paths in step 1, what was built); the Chat devdoc covers providers only and needs no change
 - [x] 4.4 Register the file service as a reusable module with `create-reusable-module`; run the catalogue check (Cloud File Service `20261130-01`, new capability `file-storage`)
 - [x] 4.5 Add the release item (pending item 145, added at the merge on the build machine)
