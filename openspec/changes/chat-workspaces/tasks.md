@@ -30,6 +30,6 @@
 
 ## 5. Verify and document
 
-- [ ] 5.1 Live check: a Claude Code turn in a workspace through the real gateway
-- [ ] 5.2 Update the devdoc and the Cloud File Service module (row and doc)
-- [ ] 5.3 Release item
+- [x] 5.1 Live check: a Claude Code turn in a workspace through the real gateway (2026-12-01: ran in the workspace folder, answered with the guidance's check word, session listed only under that folder)
+- [x] 5.2 Update the devdoc and the Cloud File Service module (row and doc; 1.1.0)
+- [x] 5.3 Release item (pending item 146)
