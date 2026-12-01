@@ -10002,7 +10002,7 @@
 	"acct_api_key_placeholder": "粘贴您的 API 密钥",
 	"acct_save": "保存",
 	"acct_remove": "移除",
-	"acct_own_hint_claude_code": "优先使用订阅；没有订阅时使用 API 密钥。订阅额度用尽时，消息会停止，不会改用其他账户。在终端运行 claude setup-token 可获得令牌。",
+	"acct_own_hint_claude_code": "优先使用 Claude 订阅；没有订阅时使用 API 密钥。订阅额度用完后，消息会停止，不会改用其他账户。登录会替换之前粘贴的令牌。",
 	"acct_own_hint_codex": "优先使用 ChatGPT 订阅；没有订阅时使用 API 密钥。订阅额度用尽时，消息会停止，不会改用其他账户。",
 	"acct_cannot_store": "服务器没有凭据密钥，因此无法保存凭据。请管理员设置 ASSISTANT_CREDENTIALS_KEY。（{loc}）",
 	"acct_load_failed": "无法加载账户设置。（{loc}）",
@@ -10016,5 +10016,9 @@
 	"acct_signin_pending": "等待您完成登录…",
 	"acct_not_signed_in": "未登录",
 	"acct_signin_steps": "打开此网址，登录并输入验证码：",
+	"acct_signin_steps_code": "打开此地址并登录，然后粘贴页面显示的代码：",
+	"acct_signin_code_placeholder": "在此粘贴代码",
+	"acct_signin_finish": "完成登录",
+	"acct_signin_button_claude": "使用 Claude 登录",
 	"acct_signin_button": "使用 ChatGPT 登录"
 }

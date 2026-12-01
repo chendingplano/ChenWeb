@@ -10002,7 +10002,7 @@
 	"acct_api_key_placeholder": "Paste your API key",
 	"acct_save": "Save",
 	"acct_remove": "Remove",
-	"acct_own_hint_claude_code": "The subscription is used first; if it has none, the API key. When the subscription's limit is reached, the message stops and no other account is used. Get a token by running claude setup-token in a terminal.",
+	"acct_own_hint_claude_code": "The Claude subscription is used first; if you have none, the API key. When the subscription's limit is reached, the message stops and no other account is used. Signing in replaces a token pasted earlier.",
 	"acct_own_hint_codex": "The ChatGPT subscription is used first; if you have none, the API key. When the subscription's limit is reached, the message stops and no other account is used.",
 	"acct_cannot_store": "Saving credentials is turned off because the server has no credentials key. Ask an administrator to set ASSISTANT_CREDENTIALS_KEY. ({loc})",
 	"acct_load_failed": "The account settings could not be loaded. ({loc})",
@@ -10016,5 +10016,9 @@
 	"acct_signin_pending": "Waiting for you to finish signing in…",
 	"acct_not_signed_in": "Not signed in",
 	"acct_signin_steps": "Open this address, sign in, and enter the code:",
+	"acct_signin_steps_code": "Open this address, sign in, then paste the code the page shows:",
+	"acct_signin_code_placeholder": "Paste the code here",
+	"acct_signin_finish": "Finish sign-in",
+	"acct_signin_button_claude": "Sign in with Claude",
 	"acct_signin_button": "Sign in with ChatGPT"
 }

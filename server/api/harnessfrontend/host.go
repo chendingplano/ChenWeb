@@ -152,7 +152,16 @@ func (h *Host) Usage(ctx context.Context, account *harnessaccounts.Account) (Res
 // AccountCall asks the gateway something about an account: "/v1/login/start" starts the
 // assistant's own sign-in, "/v1/login/state" asks how far it got.
 func (h *Host) AccountCall(ctx context.Context, path string, account *harnessaccounts.Account) (Response, error) {
-	return h.relay(ctx, http.MethodPost, path, map[string]any{"account": account})
+	return h.AccountCallWith(ctx, path, account, nil)
+}
+
+// AccountCallWith is AccountCall with more fields in the body, such as the sign-in code.
+func (h *Host) AccountCallWith(ctx context.Context, path string, account *harnessaccounts.Account, extra map[string]any) (Response, error) {
+	body := map[string]any{"account": account}
+	for name, value := range extra {
+		body[name] = value
+	}
+	return h.relay(ctx, http.MethodPost, path, body)
 }
 
 func (h *Host) ListSessions(ctx context.Context, limit, offset int) (Response, error) {

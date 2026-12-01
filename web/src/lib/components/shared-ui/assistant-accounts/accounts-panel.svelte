@@ -3,14 +3,14 @@
 	// whose account its sessions use, and the user's own subscription or API key.
 	import { m } from '$lib/paraglide/messages.js';
 	import { onDestroy, onMount } from 'svelte';
-	import { getAccounts, removeCredential, setCredential, setMode, signInState, startSignIn, type AccountView, type CredentialKind, type SignInStart, type SignInState } from './accounts-api';
+	import { getAccounts, removeCredential, setCredential, setMode, signInState, startSignIn, submitSignInCode, type AccountView, type CredentialKind, type SignInStart, type SignInState } from './accounts-api';
 
 	let { surface, card, border, muted, text, accent }: { surface: string; card: string; border: string; muted: string; text: string; accent: string } = $props();
 
 	// Assistants with an account choice. A subscription field is offered only where the gateway can use one.
 	// signIn: the subscription is a sign-in the assistant keeps itself (a web address and a code), not a pasted token.
 	const ASSISTANTS: Record<string, { name: string; subscription: boolean; signIn: boolean }> = {
-		'claude-code': { name: 'Claude Code', subscription: true, signIn: false },
+		'claude-code': { name: 'Claude Code', subscription: true, signIn: true },
 		codex: { name: 'Codex', subscription: true, signIn: true }
 	};
 
@@ -25,6 +25,23 @@
 	// The sign-in of an assistant that has one: what the user must do, and how far it got.
 	let signIns = $state<Record<string, { start?: SignInStart; state?: SignInState }>>({});
 	let polling: ReturnType<typeof setInterval> | undefined;
+	// The code the user pastes back for an assistant whose sign-in asks for one (Claude Code).
+	let codes = $state<Record<string, string>>({});
+
+	async function finishSignIn(assistant: string) {
+		busy = true;
+		try {
+			const state = await submitSignInCode(assistant, codes[assistant] ?? '');
+			signIns[assistant] = { state };
+			codes[assistant] = '';
+			problem = '';
+			await load();
+		} catch (error) {
+			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-40' });
+		} finally {
+			busy = false;
+		}
+	}
 
 	async function refreshSignIn(assistant: string) {
 		try {
@@ -41,12 +58,13 @@
 			signIns[assistant] = { start, state: { signedIn: false, pending: true } };
 			problem = '';
 			clearInterval(polling);
+			if (start.needsCode) { await load(); return; } // the sign-in ends when the user pastes the code
 			let tries = 0;
 			// Codex saves the sign-in itself once the user has approved in the browser; check every 3 seconds, for 10 minutes.
 			polling = setInterval(() => { if (++tries > 200) { clearInterval(polling); polling = undefined; } else void refreshSignIn(assistant); }, 3000);
 			await load();
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-49' });
+			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-67' });
 		} finally {
 			busy = false;
 		}
@@ -62,7 +80,7 @@
 			problem = '';
 			for (const a of accounts) if (ASSISTANTS[a.assistant]?.signIn && a.subscription && !signIns[a.assistant]?.state) void refreshSignIn(a.assistant);
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_load_failed({ loc: 'MID-20261201-65' });
+			problem = error instanceof Error ? error.message : m.acct_load_failed({ loc: 'MID-20261201-83' });
 		}
 		loaded = true;
 	}
@@ -75,7 +93,7 @@
 			problem = '';
 			await load();
 		} catch (error) {
-			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-78' });
+			problem = error instanceof Error ? error.message : m.acct_save_failed({ loc: 'MID-20261201-96' });
 		} finally {
 			busy = false;
 		}
@@ -93,7 +111,7 @@
 	<div class="mb-1 text-xs font-semibold" style="color:{muted};">{m.acct_title()}</div>
 	<p class="mb-2 text-xs" style="color:{muted};">{m.acct_hint()}</p>
 	{#if loaded && !canStore}
-		<p class="mb-2 text-xs" style="color:#DC2626;">{m.acct_cannot_store({ loc: 'MID-20261201-96' })}</p>
+		<p class="mb-2 text-xs" style="color:#DC2626;">{m.acct_cannot_store({ loc: 'MID-20261201-14' })}</p>
 	{/if}
 	{#if problem}
 		<p class="mb-2 text-xs" style="color:#DC2626;">{problem}</p>
@@ -126,14 +144,29 @@
 						</div>
 						{#if sign?.start && !sign.state?.signedIn}
 							<p class="mt-1 text-xs" style="color:{text};">
-								{m.acct_signin_steps()}
+								{sign.start.needsCode ? m.acct_signin_steps_code() : m.acct_signin_steps()}
 								<a href={sign.start.verificationUrl} target="_blank" rel="noopener noreferrer" style="color:{accent}; text-decoration:underline;">{sign.start.verificationUrl}</a>
-								<span class="ml-1 font-mono font-semibold" style="color:{text};">{sign.start.userCode}</span>
+								{#if !sign.start.needsCode}<span class="ml-1 font-mono font-semibold" style="color:{text};">{sign.start.userCode}</span>{/if}
 							</p>
+							{#if sign.start.needsCode}
+								<div class="mt-1 flex gap-1">
+									<input
+										id="acct-{account.assistant}-code"
+										type="text"
+										autocomplete="off"
+										bind:value={codes[account.assistant]}
+										placeholder={m.acct_signin_code_placeholder()}
+										class="min-w-0 flex-1 rounded-lg px-2 py-1 text-xs"
+										style="background:{surface}; color:{text}; border:1px solid {border};"
+									/>
+									<button type="button" disabled={busy || !(codes[account.assistant] ?? '').trim()} onclick={() => finishSignIn(account.assistant)}
+										class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold disabled:opacity-40" style="background:{accent}; color:#fff;">{m.acct_signin_finish()}</button>
+								</div>
+							{/if}
 						{/if}
 						<div class="mt-1 flex gap-1">
 							<button type="button" disabled={busy || !canStore} onclick={() => beginSignIn(account.assistant)}
-								class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold disabled:opacity-40" style="background:{accent}; color:#fff;">{m.acct_signin_button()}</button>
+								class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold disabled:opacity-40" style="background:{accent}; color:#fff;">{account.assistant === 'claude-code' ? m.acct_signin_button_claude() : m.acct_signin_button()}</button>
 							{#if account.subscription}
 								<button type="button" disabled={busy} onclick={() => run(() => removeCredential(account.assistant, 'subscription'))}
 									class="cursor-pointer rounded-lg px-2 py-1 text-xs" style="border:1px solid {border}; color:{text};">{m.acct_remove()}</button>
@@ -177,7 +210,7 @@
 						</div>
 					</div>
 				{/each}
-				<p class="mt-2 text-xs" style="color:{muted};">{meta.signIn ? m.acct_own_hint_codex() : m.acct_own_hint_claude_code()}</p>
+				<p class="mt-2 text-xs" style="color:{muted};">{account.assistant === 'claude-code' ? m.acct_own_hint_claude_code() : meta.signIn ? m.acct_own_hint_codex() : ''}</p>
 			{/if}
 		</div>
 	{/each}

@@ -144,3 +144,36 @@ func TestSignInUsesOneStableHomeKeyPerUser(t *testing.T) {
 		t.Fatalf("assistant without a choice: %d", rec.Code)
 	}
 }
+
+func TestSignInCodeReachesTheGatewayWithTheAccount(t *testing.T) {
+	t.Setenv("TEST_ACCOUNT_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	accounts := harnessaccounts.NewService(&accountStore{modes: map[string]string{}, creds: map[string]harnessaccounts.Credential{}}, "TEST_ACCOUNT_KEY", []string{"claude-code"})
+	e, calls := fakeGatewayHandler(t, func(h *Handler) { h.WithAccounts(accounts) })
+	const code = "/api/v1/harness-frontend/claude-code/account/login/code"
+
+	withUser(t, &ApiTypes.UserInfo{UserId: "u1", Admin: true})
+	if rec := request(e, http.MethodPost, code, `{"code":"  abc#def  "}`); rec.Code != http.StatusOK {
+		t.Fatalf("code: %d %s", rec.Code, rec.Body.String())
+	}
+	last := (*calls)[len(*calls)-1]
+	sent, _ := last.body["account"].(map[string]any)
+	if last.path != "/v1/login/code" || last.body["code"] != "abc#def" || len(sent["secret"].(string)) != 32 {
+		t.Fatalf("gateway got %s %v", last.path, last.body)
+	}
+	before := len(*calls)
+	if rec := request(e, http.MethodPost, code, `{"code":"  "}`); rec.Code != http.StatusBadRequest || len(*calls) != before {
+		t.Fatalf("empty code: %d, gateway calls %d -> %d", rec.Code, before, len(*calls))
+	}
+}
+
+func TestSignInReplacesATokenPastedBeforeSignInsExisted(t *testing.T) {
+	t.Setenv("TEST_ACCOUNT_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	accounts := harnessaccounts.NewService(&accountStore{modes: map[string]string{}, creds: map[string]harnessaccounts.Credential{}}, "TEST_ACCOUNT_KEY", []string{"claude-code"})
+	if err := accounts.SetCredential(context.Background(), "u1", "claude-code", harnessaccounts.KindSubscription, "sk-ant-oat01-pasted-token"); err != nil {
+		t.Fatal(err)
+	}
+	account, err := accounts.EnsureSignInKey(context.Background(), "u1", "claude-code")
+	if err != nil || len(account.Secret) != 32 || strings.HasPrefix(account.Secret, "sk-ant") {
+		t.Fatalf("got %v, %v: a pasted token must not become the sign-in's folder name", account, err)
+	}
+}

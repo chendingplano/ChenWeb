@@ -41,6 +41,7 @@ export function limitMessage(window: string | undefined, resetsAt: string | unde
 export class UsageCache {
   #entries = new Map<string, { usage: Usage; expires: number }>();
   constructor(private readonly ttlMs = 60_000, private readonly now = () => Date.now()) {}
+  forget(id: string) { this.#entries.delete(id); }
   async get(id: string, read: () => Promise<Usage>): Promise<Usage> {
     const hit = this.#entries.get(id);
     if (hit && hit.expires > this.now()) return hit.usage;

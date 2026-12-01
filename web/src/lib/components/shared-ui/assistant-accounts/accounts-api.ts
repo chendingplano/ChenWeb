@@ -37,10 +37,12 @@ export const setCredential = (assistant: string, kind: CredentialKind, value: st
 	call<void>(`${ACCOUNTS}/${encodeURIComponent(assistant)}/credentials/${kind}`, { method: 'PUT', body: JSON.stringify({ value }) });
 export const removeCredential = (assistant: string, kind: CredentialKind) =>
 	call<void>(`${ACCOUNTS}/${encodeURIComponent(assistant)}/credentials/${kind}`, { method: 'DELETE' });
-/** The address and one-time code for signing in to an assistant's own subscription (Codex). */
-export type SignInStart = { verificationUrl: string; userCode: string };
+/** The address and one-time code for signing in to an assistant's own subscription (Codex: a one-time code to enter there; Claude Code: a code to paste back). */
+export type SignInStart = { verificationUrl: string; userCode: string; needsCode?: boolean };
 export type SignInState = { signedIn: boolean; pending: boolean; email?: string; plan?: string };
 export const startSignIn = (harness: string) => call<SignInStart>(`${FRONTEND}/${encodeURIComponent(harness)}/account/login`, { method: 'POST' });
+export const submitSignInCode = (harness: string, code: string) =>
+	call<SignInState>(`${FRONTEND}/${encodeURIComponent(harness)}/account/login/code`, { method: 'POST', body: JSON.stringify({ code }) });
 export const signInState = (harness: string) => call<SignInState>(`${FRONTEND}/${encodeURIComponent(harness)}/account/login`);
 
 export const getUsage = (harness: string) => call<Usage>(`${FRONTEND}/${encodeURIComponent(harness)}/usage`);

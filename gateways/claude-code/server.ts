@@ -9,7 +9,8 @@ import { KeyFile, keyName } from "../common/keyfile.ts";
 import { Bindings, ProviderStore, ProviderUnavailableError, activePlan, providerPrefix, providerSettingsEnv, resolveModel, writeSessionSettings } from "./providers.ts";
 import { routeByFolder } from "../common/folders.ts";
 import { AccountError, UsageCache, accountId, validateAccount, type Account, type Usage } from "../common/accounts.ts";
-import { accountEnv, readUsage } from "./accounts.ts";
+import { accountEnv, readUsage, signInHome } from "./accounts.ts";
+import { ClaudeLoginManager, claudeExecutable } from "./login.ts";
 import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -24,7 +25,7 @@ export interface SessionStoreApi {
 /** Third-party providers: the table, the keys, the session bindings and where session settings files go. Without it the gateway serves Anthropic only. */
 export interface ProviderSupport { store: ProviderStore; keys: KeyFile; bindings: Bindings; settingsDir: string }
 /** systemApiKey is the pay-as-you-go key the system account uses; usage reads a subscription's usage (injected in tests). */
-export interface GatewayOptions { secret: string; environment: SessionEnvironment; sessions?: SessionStoreApi; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; systemApiKey?: string; usage?: (env: SessionEnvironment) => Promise<Usage> }
+export interface GatewayOptions { secret: string; environment: SessionEnvironment; sessions?: SessionStoreApi; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; systemApiKey?: string; accountsDir?: string; login?: ClaudeLoginManager; usage?: (env: SessionEnvironment) => Promise<Usage> }
 
 /** Reads a subscription's usage by starting Claude Code on its environment and stopping it again. */
 export async function claudeCodeUsage(env: SessionEnvironment): Promise<Usage> {
@@ -94,7 +95,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
   const support = options.providers;
   const usageCache = new UsageCache();
   const openSession = (resume: string | undefined, permissionMode: FrontendPermissionMode, model: string | undefined, provider?: SessionProvider, instructions?: string, account?: Account) => {
-    const session: LiveSession = new LiveSession({ ...env, env: accountEnv(env.env, options.systemApiKey, account) }, {
+    const session: LiveSession = new LiveSession({ ...env, env: accountEnv(env.env, options.systemApiKey, account, options.accountsDir) }, {
       resume, permissionMode, model, provider, instructions, accountId: accountId(account),
       onId: (id) => { live.set(id, session); if (provider) support?.bindings.set(id, provider.id, provider.value); },
       onClose: () => {
@@ -126,14 +127,30 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       return json(200, support ? { models: [...models.list, ...provided], anthropic: "ok" } : { models: models.list });
     }
 
+    if (request.method === "POST" && (path === "/v1/login/start" || path === "/v1/login/state" || path === "/v1/login/code")) {
+      let body: { account?: unknown; code?: unknown }; try { body = await readJSON(request, 64 * 1024) as typeof body; } catch { return json(400, { error: "invalid request (MID-20261201-31)" }); }
+      let account: Account | undefined; try { account = validateAccount(body.account); } catch { return json(400, { error: "invalid account (MID-20261201-32)" }); }
+      const home = account && options.accountsDir ? signInHome(options.accountsDir, account) : undefined;
+      if (!options.login || !home) return json(400, { error: "Signing in applies to your own Claude subscription only (MID-20261201-34)" });
+      try {
+        if (path === "/v1/login/start") return json(200, await options.login.start(home));
+        if (path === "/v1/login/state") return json(200, await options.login.state(home));
+        const code = typeof body.code === "string" ? body.code.trim() : "";
+        if (!code || code.length > 2048 || /[\s\u0000-\u001f]/.test(code)) return json(400, { error: "That code does not look right; copy it from the sign-in page exactly (MID-20261201-39)" });
+        if (!await options.login.submit(home, code)) return json(422, { error: "Claude Code did not accept that code; start the sign-in again (MID-20261201-40)" });
+        usageCache.forget(accountId(account));
+        return json(200, await options.login.state(home));
+      } catch (error) { console.error("Claude sign-in request failed MID-20261201-43:", error instanceof Error ? error.message : error); return json(502, { error: "Claude Code could not do that sign-in step (MID-20261201-43)" }); }
+    }
+
     if (request.method === "POST" && path === "/v1/usage") {
-      let account: Account | undefined; try { account = validateAccount((await readJSON(request, 64 * 1024) as { account?: unknown }).account); } catch { return json(400, { error: "invalid account (MID-20261201-30)" }); }
+      let account: Account | undefined; try { account = validateAccount((await readJSON(request, 64 * 1024) as { account?: unknown }).account); } catch { return json(400, { error: "invalid account (MID-20261201-47)" }); }
       // Only a subscription has plan limits; an API key is paid by use.
       if (!account || account.kind !== "subscription") return json(200, { available: false, windows: [], readAt: new Date().toISOString(), reason: "no_plan_limits" });
       try {
-        const usage = await usageCache.get(accountId(account), () => (options.usage ?? claudeCodeUsage)({ ...env, env: accountEnv(env.env, options.systemApiKey, account) }));
-        if (!usage.available || usage.windows.length === 0) console.warn(`usage for a subscription came back empty (reason ${usage.reason ?? "none"}, ${usage.windows.length} windows) MID-20261201-35`); return json(200, usage);
-      } catch (e) { console.error("usage read failed MID-20261201-36:", e instanceof Error ? e.message : e); return json(502, { error: "Claude Code did not report usage (MID-20261201-36)" }); }
+        const usage = await usageCache.get(accountId(account), () => (options.usage ?? claudeCodeUsage)({ ...env, env: accountEnv(env.env, options.systemApiKey, account, options.accountsDir) }));
+        if (!usage.available || usage.windows.length === 0) console.warn(`usage for a subscription came back empty (reason ${usage.reason ?? "none"}, ${usage.windows.length} windows) MID-20261201-52`); return json(200, usage);
+      } catch (e) { console.error("usage read failed MID-20261201-53:", e instanceof Error ? e.message : e); return json(502, { error: "Claude Code did not report usage (MID-20261201-53)" }); }
     }
 
     if (path === "/v1/providers" || path.startsWith("/v1/providers/")) {
@@ -170,9 +187,9 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
     if (request.method === "GET" && followed) {
       const after = Number(url.searchParams.get("after") ?? "-1");
-      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-51)" });
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-90)" });
       const attached = live.get(decodeURIComponent(followed[1]!));
-      if (!attached?.replayable) return json(404, { error: "no running or finished turn to attach to (MID-20261128-53)" });
+      if (!attached?.replayable) return json(404, { error: "no running or finished turn to attach to (MID-20261128-92)" });
       const encoder = new TextEncoder();
       let controller!: ReadableStreamDefaultController<Uint8Array>;
       const send = (event: HarnessEvent) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* disconnected client */ } };
@@ -184,7 +201,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     }
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-65:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-65)` }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-04:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-04)` }); }
     let session = turn.sessionId ? live.get(turn.sessionId) : undefined;
     if (turn.sessionId && !session && !(await known(turn.sessionId))) return json(404, { error: "session not found" });
     // A session belongs to the account it started on; a turn on another account restarts it.
@@ -279,7 +296,9 @@ if (import.meta.main) {
   // Session settings files hold keys; none survives a gateway restart.
   rmSync(join(stateDir, "sessions"), { recursive: true, force: true });
   const providers: ProviderSupport = { store: new ProviderStore(join(stateDir, "providers.json")), keys: new KeyFile(keysPath), bindings: new Bindings(join(stateDir, "bindings.json")), settingsDir: join(stateDir, "sessions") };
-  const handler = createFolderGateway({ secret, providers, systemApiKey: process.env.CLAUDE_CODE_SYSTEM_API_KEY || undefined, environment: {
+  const accountsDir = join(stateDir, "accounts");
+  const login = new ClaudeLoginManager(claudeExecutable(), () => { const e = { ...claudeCodeEnv(process.env, false) }; for (const n of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"]) delete e[n]; return e; });
+  const handler = createFolderGateway({ secret, providers, accountsDir, login, systemApiKey: process.env.CLAUDE_CODE_SYSTEM_API_KEY || undefined, environment: {
     query, cwd, env: claudeCodeEnv(process.env, process.env.CLAUDE_CODE_GATEWAY_USE_API_KEY === "1"),
     idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
     detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000,
