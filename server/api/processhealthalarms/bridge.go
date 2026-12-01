@@ -110,7 +110,7 @@ func Run(ctx context.Context, db *sql.DB, logger ApiTypes.JimoLogger) {
 		}
 		cancel()
 		if err != nil && logger != nil {
-			logger.Error("process health alarm delivery failed; local monitor incidents retained", "error", err)
+			logger.Error("process health alarm delivery failed; local monitor incidents retained (ChenWeb#84) (MID-20261201-13)", "error", err)
 		}
 		select {
 		case <-ctx.Done():

@@ -30,11 +30,15 @@ func AppendRestarts(path string, records []RestartRecord) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0750); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0640)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
+	// The monitor runs as root; the application imports these records as an unprivileged user.
+	if err := f.Chmod(0644); err != nil {
+		return err
+	}
 	for _, r := range records {
 		if err := json.NewEncoder(f).Encode(r); err != nil {
 			return err
