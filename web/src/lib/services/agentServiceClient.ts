@@ -1,3 +1,4 @@
+import { randomId } from '$lib/random-id';
 import { AgentSSEDecoder, type AgentSource, type AgentStreamEvent } from './agentServiceStream';
 
 const BASE = '/api/v1/agent-services';
@@ -60,7 +61,7 @@ export async function streamAgentRun(
 	const response = await fetch(`${BASE}/conversations/${encodeURIComponent(conversationId)}/runs`, {
 		method: 'POST', credentials: 'same-origin', cache: 'no-store', signal,
 		headers: { 'content-type': 'application/json' },
-		body: JSON.stringify({ message, permission_mode: permissionMode, idempotency_key: crypto.randomUUID() })
+		body: JSON.stringify({ message, permission_mode: permissionMode, idempotency_key: randomId() })
 	});
 	if (!response.ok) {
 		let message = `Agent unavailable (${response.status})`;

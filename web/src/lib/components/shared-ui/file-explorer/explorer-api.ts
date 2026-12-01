@@ -1,6 +1,8 @@
 // Client for /api/v1/files, the Chat Explorer's file service (openspec chat-file-explorer), and
 // for /api/v1/system-admin/file-roots. Every refusal comes back as a FileApiError carrying the
 // server's code, parameters and message ID, so the page can show it in the user's language.
+import { randomId } from '$lib/random-id';
+
 const BASE = '/api/v1/files';
 const ROOTS = '/api/v1/system-admin/file-roots';
 
@@ -275,13 +277,5 @@ export function baseName(path: string): string {
 	return path.slice(path.lastIndexOf('/') + 1);
 }
 
-/**
- * A random ID for one open editor. crypto.randomUUID exists only on secure pages (HTTPS or
- * localhost); SemOS is also opened over plain http on a LAN address, where it is undefined.
- * getRandomValues works everywhere.
- */
-export function newEditorId(): string {
-	if (typeof crypto.randomUUID === 'function') return crypto.randomUUID();
-	const bytes = crypto.getRandomValues(new Uint8Array(16));
-	return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
+/** A random ID for one open editor (see random-id.ts for why not crypto.randomUUID). */
+export const newEditorId = randomId;
