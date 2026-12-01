@@ -2334,3 +2334,37 @@ func TestConvertedEventUnfinishedScopeSkipsCompletedProcessors(t *testing.T) {
 		t.Fatalf("processors run = %v", got)
 	}
 }
+
+func TestArchiveStartRequestIsAcknowledgedWithoutProcessing(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{433: {ID: 433, InputDocType: "zip", ParserName: "docling", StatusRaw: "[]"}}}
+	svc := &ControlService{InputStore: store}
+	err := svc.HandleStartDocProcessingEvent(context.Background(), []byte(`{"record_id":433,"user_id":"test-user","run_scope":"unfinished","operation":["chunking"]}`))
+	if err != nil {
+		t.Fatalf("archive request should be acknowledged: %v", err)
+	}
+	if store.records[433].StatusRaw != "[]" {
+		t.Fatal("archive status was changed")
+	}
+}
+
+func TestArchiveEventUsesStoredTypeWhenPayloadOmitsType(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{433: {ID: 433, InputDocType: " ZIP ", ParserName: "docling", StatusRaw: "[]"}}}
+	svc := &ControlService{InputStore: store}
+	if err := svc.RunEvent(context.Background(), []byte(`{"record_id":433,"user_id":"test-user"}`)); err != nil {
+		t.Fatalf("archive delivery should be acknowledged: %v", err)
+	}
+	if store.records[433].StatusRaw != "[]" {
+		t.Fatal("archive status was changed")
+	}
+}
+
+func TestPreflightDoesNotSkipPDFWithoutParserResult(t *testing.T) {
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{434: {ID: 434, InputDocType: "pdf", ParserName: "docling", StatusRaw: "[]"}}}
+	svc := &ControlService{InputStore: store}
+	if err := svc.preflightInput(context.Background(), LineFileGeneratedEvent{RecordID: 434}); err == nil || errors.Is(err, errArchiveContainer) {
+		t.Fatalf("expected PDF validation failure, got %v", err)
+	}
+	if err := svc.preflightInput(context.Background(), LineFileGeneratedEvent{RecordID: 435}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("expected load error, got %v", err)
+	}
+}

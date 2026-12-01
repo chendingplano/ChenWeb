@@ -311,6 +311,13 @@ func (s *ControlService) HandleStartDocProcessingEvent(ctx context.Context, payl
 	slotCtx := context.WithoutCancel(ctx)
 
 	for _, rec := range records {
+		// Archives contain documents; they have no parser result of their own.
+		if strings.EqualFold(strings.TrimSpace(rec.InputDocType), "zip") {
+			if s.Logger != nil {
+				s.Logger.Info("archive container skipped (ChenWeb#83) (MID-20261201-17)", "record_id", rec.ID)
+			}
+			continue
+		}
 		if s.LeaseDB != nil {
 			if err := SaveInitialPipelinePlan(ctx, s.LeaseDB, rec.ID, cmd.DocProcessors); err != nil {
 				return err
@@ -867,7 +874,13 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 		}
 		return nil
 	}
-	if !s.preflightInput(ctx, evt) {
+	if err := s.preflightInput(ctx, evt); err != nil {
+		if errors.Is(err, errArchiveContainer) {
+			if s.Logger != nil {
+				s.Logger.Info("archive container skipped (ChenWeb#83) (MID-20261201-80)", "record_id", evt.RecordID)
+			}
+			return nil
+		}
 		if s.Logger != nil {
 			s.Logger.Info("finish processing request",
 				"record_id", evt.RecordID,
@@ -1913,9 +1926,11 @@ func splitProcessorsByPhase(processors []Processor) ([]Processor, []Processor) {
 	return phaseA, phaseB
 }
 
-func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGeneratedEvent) bool {
+var errArchiveContainer = errors.New("archive container (ChenWeb#83) (MID-20261201-29)")
+
+func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGeneratedEvent) error {
 	if s.InputStore == nil {
-		return true
+		return nil
 	}
 	_, recordSpan := otel.Tracer(docProcessorTracerName).Start(ctx, "doc_processor.record.load",
 		trace.WithAttributes(attribute.Int64("doc.record_id", evt.RecordID)),
@@ -1929,12 +1944,12 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 			if s.Logger != nil {
 				s.Logger.Error("kb.inputs record not found", "record_id", evt.RecordID)
 			}
-			return false
+			return err
 		}
 		if s.Logger != nil {
 			s.Logger.Error("load kb.inputs record failed", "record_id", evt.RecordID, "error", err)
 		}
-		return false
+		return err
 	}
 	recordSpan.SetAttributes(
 		attribute.String("doc.parser_name", strings.TrimSpace(rec.ParserName)),
@@ -1943,13 +1958,16 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 	recordSpan.SetStatus(codes.Ok, "success")
 	recordSpan.End()
 
+	if strings.EqualFold(strings.TrimSpace(rec.InputDocType), "zip") {
+		return errArchiveContainer
+	}
 	if strings.TrimSpace(rec.ParserName) == "" {
 		s.persistControlFailure(ctx, rec, errors.New("(MID_26042401) missing parser name"))
-		return false
+		return errors.New("(MID_26042404) preflight input failed")
 	}
 	if strings.TrimSpace(rec.ResultFilename) == "" {
 		s.persistControlFailure(ctx, rec, errors.New("(MID_26042402) missing result filename"))
-		return false
+		return errors.New("(MID_26042404) preflight input failed")
 	}
 
 	_, resolveSpan := otel.Tracer(docProcessorTracerName).Start(ctx, "doc_processor.input_file.resolve",
@@ -1964,7 +1982,7 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 		resolveSpan.SetStatus(codes.Error, err.Error())
 		resolveSpan.End()
 		s.persistControlFailure(ctx, rec, err)
-		return false
+		return errors.New("(MID_26042404) preflight input failed")
 	}
 	resolveSpan.SetAttributes(attribute.String("doc.input_path", inputPath))
 	resolveSpan.SetStatus(codes.Ok, "success")
@@ -1984,14 +2002,14 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 			validateSpan.SetStatus(codes.Error, procErr.Error())
 			validateSpan.End()
 			s.persistControlFailure(ctx, rec, procErr)
-			return false
+			return errors.New("(MID_26042404) preflight input failed")
 		}
 		procErr := fmt.Errorf("(MID_26042406) stat input file: %w", err)
 		validateSpan.RecordError(procErr)
 		validateSpan.SetStatus(codes.Error, procErr.Error())
 		validateSpan.End()
 		s.persistControlFailure(ctx, rec, procErr)
-		return false
+		return errors.New("(MID_26042404) preflight input failed")
 	}
 	if fi.Size() == 0 {
 		procErr := errors.New("(MID_26042403) input file empty")
@@ -1999,12 +2017,12 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 		validateSpan.SetStatus(codes.Error, procErr.Error())
 		validateSpan.End()
 		s.persistControlFailure(ctx, rec, procErr)
-		return false
+		return errors.New("(MID_26042404) preflight input failed")
 	}
 	validateSpan.SetAttributes(attribute.Int64("doc.input_size_bytes", fi.Size()))
 	validateSpan.SetStatus(codes.Ok, "success")
 	validateSpan.End()
-	return true
+	return nil
 }
 
 func (s *ControlService) resolveProductionPlanFacts(ctx context.Context, evt LineFileGeneratedEvent) (ProductionPlanFacts, error) {
