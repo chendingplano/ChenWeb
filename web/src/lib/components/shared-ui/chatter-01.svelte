@@ -297,10 +297,14 @@
 	async function loadWorkspaces() {
 		const list = await filesApi.workspaces().catch(() => null);
 		workspaces = list?.workspaces ?? [];
-		if (!workspaces.some((ws) => ws.id === selectedWorkspaceId)) {
-			const used = [...workspaces].sort((a, b) => String(b.last_used_at ?? '').localeCompare(String(a.last_used_at ?? '')));
-			selectedWorkspaceId = used[0]?.id ?? null;
-		}
+		pickWorkspace();
+	}
+	// Keeps the chosen workspace if it still exists, else the one used last. Runs after the list loads
+	// and after saved tab state is restored, whichever finishes last.
+	function pickWorkspace() {
+		if (!workspaces.length || workspaces.some((ws) => ws.id === selectedWorkspaceId)) return;
+		const used = [...workspaces].sort((a, b) => String(b.last_used_at ?? '').localeCompare(String(a.last_used_at ?? '')));
+		selectedWorkspaceId = used[0]?.id ?? null;
 	}
 	let sessionView = $state<'tabs' | 'grid'>('tabs');
 	// Display settings kept per user in the browser (default view, card size, remembered card sizes).
@@ -633,6 +637,7 @@
 		infoTab = saved.infoTab;
 		explorerState = saved.explorer ?? null;
 		selectedWorkspaceId = saved.workspaceId ?? null;
+		pickWorkspace();
 		infoWidth = saved.infoWidth;
 		infoFloat = saved.infoFloat ? clampFloat(saved.infoFloat) : null;
 		sessionView = saved.sessionView === 'grid' ? 'grid' : 'tabs';
@@ -1829,7 +1834,7 @@
 							style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
 						>
 							{#each workspaces as ws (ws.id)}
-								<option value={ws.id}>{ws.kind === 'host' ? m.chatter_01_host_workspace_option({ name: ws.name }) : ws.name}</option>
+								<option value={ws.id} selected={ws.id === selectedWorkspaceId}>{ws.kind === 'host' ? m.chatter_01_host_workspace_option({ name: ws.name }) : ws.name}</option>
 							{/each}
 						</select>
 						<p class="mt-1 text-xs" style="color:{textMuted};">{m.chatter_01_work_in_hint()}</p>
