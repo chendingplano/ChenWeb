@@ -3,7 +3,7 @@ import type { CanUseTool, Options, SDKMessage, SDKUserMessage } from "@anthropic
 import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { claudeCodeEnv, createGatewayHandler, type ProviderSupport, type SessionStoreApi } from "./server.ts";
+import { claudeCodeEnv, createFolderGateway, createGatewayHandler, type ProviderSupport, type SessionStoreApi } from "./server.ts";
 import { KeyFile } from "../common/keyfile.ts";
 import { Bindings, ProviderStore } from "./providers.ts";
 import type { QueryFn } from "./session.ts";
@@ -201,11 +201,11 @@ describe("turns", () => {
     const { call, events } = gateway(answer);
     const none = await call("GET", `/v1/sessions/${SESSION}/events`);
     expect(none.status).toBe(404);
-    expect((await none.json()).error).toContain("(MID-20261128-44)");
+    expect((await none.json()).error).toContain("(MID-20261128-53)");
     await events(await call("POST", "/v1/turns", { message: "hi" }));
     const bad = await call("GET", `/v1/sessions/${SESSION}/events?after=soon`);
     expect(bad.status).toBe(400);
-    expect((await bad.json()).error).toContain("(MID-20261128-42)");
+    expect((await bad.json()).error).toContain("(MID-20261128-51)");
   });
 
   test("a turn that nobody follows any more is interrupted after detachMs", async () => {
@@ -509,5 +509,41 @@ describe("provider failures", () => {
     expect(error).toMatchObject({ provider: "acme" });
     expect(error.message).toContain("Acme");
     expect(error.message).toContain("rejected the key");
+  });
+});
+
+describe("session folders", () => {
+  test("each folder has its own sessions and the guidance is appended to the system prompt", async () => {
+    const claude = fakeClaude(answer);
+    const workspace = mkdtempSync(join(tmpdir(), "gw-ws-"));
+    const listed: string[] = [];
+    const sessions: SessionStoreApi = {
+      ...store(),
+      listSessions: (async (opts: { dir: string }) => { listed.push(opts.dir); return []; }) as unknown as SessionStoreApi["listSessions"],
+    };
+    const handler = createFolderGateway({ secret: SECRET, sessions, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin", CLAUDE_CONFIG_DIR: emptyConfigDir() }, idleMs: 60_000 } });
+    const call = (method: string, path: string, body?: unknown) =>
+      handler(new Request(`http://gateway.test${path}`, { method, headers: { authorization: `Bearer ${SECRET}` }, body: body === undefined ? undefined : JSON.stringify(body) }));
+    const turn = await call("POST", "/v1/turns", { message: "hi", cwd: workspace, instructions: "SemOS guidance" });
+    expect(turn.status).toBe(200);
+    await turn.text();
+    expect(claude.calls[0]!.cwd).toBe(workspace);
+    expect(claude.calls[0]!.systemPrompt).toEqual({ type: "preset", preset: "claude_code", append: "SemOS guidance" });
+    await call("GET", `/v1/sessions?cwd=${encodeURIComponent(workspace)}`);
+    await call("GET", "/v1/sessions");
+    expect(listed).toEqual([workspace, "/work"]);
+    const bad = await call("GET", "/v1/sessions?cwd=relative/path");
+    expect(bad.status).toBe(400);
+    expect((await bad.json()).error).toContain("(MID-20261130-");
+    const missing = await call("POST", "/v1/turns", { message: "hi", cwd: join(workspace, "nope") });
+    expect(missing.status).toBe(400);
+    const anonymous = await handler(new Request(`http://gateway.test/v1/sessions?cwd=${encodeURIComponent(workspace)}`));
+    expect(anonymous.status).toBe(401);
+  });
+
+  test("a turn without guidance keeps Claude Code's own prompt", async () => {
+    const { claude, call } = gateway(answer);
+    await (await call("POST", "/v1/turns", { message: "hi" })).text();
+    expect(claude.calls[0]!.systemPrompt).toEqual({ type: "preset", preset: "claude_code" });
   });
 });

@@ -9,6 +9,7 @@ import { realpathSync } from "node:fs";
 import { readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { appServer } from "./appserver.ts";
+import { routeByFolder } from "../common/folders.ts";
 import { CodexHarness, SessionBusyError, ProviderConflictError } from "./harness.ts";
 import { isSessionId, validateDecision, validateTurnRequest, type HarnessEvent, type ModelOption } from "./protocol.ts";
 
@@ -97,14 +98,14 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
     if (request.method === "GET" && followed) {
       const after = Number(url.searchParams.get("after") ?? "-1");
-      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-00)" });
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-01)" });
       const attached = relay.attach(decodeURIComponent(followed[1]!), after);
-      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-02)" });
+      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-03)" });
       return attached;
     }
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-07:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-07)` }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-08:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-08)` }); }
     if (turn.sessionId && harness.isBusy(turn.sessionId)) return json(409, { error: "a turn is already running in this session" });
     if (turn.sessionId && !harness.isLive(turn.sessionId)) {
       let found; try { found = await known(turn.sessionId); } catch { return json(502, { error: "Codex is unavailable" }); }
@@ -155,16 +156,30 @@ if (import.meta.main) {
   const providers: ProviderSupport = { store: new ProviderStore(join(stateDir, "providers.json"), "responses"), keys: new KeyFile(process.env.CODEX_PROVIDER_KEYS_FILE ?? join(homedir(), ".config", "chenweb", "provider-keys.env")), stateDir };
   const bin = process.env.CODEX_BIN || "codex";
   const env = codexEnv(process.env);
-  const harness = new CodexHarness({
-    providers,
-    connectProvider: (r) => appServer({ bin, cwd, ...providerProcess(r, stateDir, env), scrub: (text) => scrub(text, r.key) }),
-    connect: appServer({ bin: process.env.CODEX_BIN || "codex", cwd, env: codexEnv(process.env) }),
-    cwd, idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
-  });
+  // Codex reads AGENTS.md; a workspace's guidance is in CLAUDE.md (openspec chat-workspaces).
+  const docs = { project_doc_fallback_filenames: ["CLAUDE.md"] };
+  const detachMs = (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000;
+  const harnesses: CodexHarness[] = [];
+  // One harness per session folder; ChenWeb names the folder, the configured one is the default.
+  const makeHarness = (folder: string) => {
+    const real = realpathSync(folder);
+    const harness = new CodexHarness({
+      providers,
+      connectProvider: (r) => {
+        const started = providerProcess(r, stateDir, env);
+        return appServer({ bin, cwd: real, ...started, config: { ...started.config, ...docs }, scrub: (text) => scrub(text, r.key) });
+      },
+      connect: appServer({ bin, cwd: real, env, config: docs }),
+      cwd: real, idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
+    });
+    harnesses.push(harness);
+    return harness;
+  };
   const hostname = process.env.CODEX_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.CODEX_GATEWAY_PORT ?? "4319");
-  Bun.serve({ hostname, port, fetch: createGatewayHandler({ secret, harness, providers, detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000 }), idleTimeout: 0 });
-  process.on("SIGINT", () => { harness.close(); process.exit(0); });
-  process.on("SIGTERM", () => { harness.close(); process.exit(0); });
+  Bun.serve({ hostname, port, fetch: routeByFolder(secret, cwd, (folder) => createGatewayHandler({ secret, harness: makeHarness(folder), providers, detachMs })), idleTimeout: 0 });
+  const closeAll = () => { for (const harness of harnesses) harness.close(); process.exit(0); };
+  process.on("SIGINT", closeAll);
+  process.on("SIGTERM", closeAll);
   console.log(`Codex gateway listening on http://${hostname}:${port} (workspace ${cwd})`);
 }

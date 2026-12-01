@@ -33,11 +33,12 @@ export interface SessionEnvironment {
 const DEFAULT_DETACH_MS = 10 * 60_000;
 
 /** Claude Code's own options for a session, as a terminal or IDE would start it. */
-export function claudeCodeOptions(env: SessionEnvironment) {
+export function claudeCodeOptions(env: SessionEnvironment, instructions?: string) {
   return {
     cwd: env.cwd,
     env: env.env,
-    systemPrompt: { type: "preset", preset: "claude_code" } as const,
+    // SemOS's guidance (openspec chat-workspaces) is added after Claude Code's own prompt.
+    systemPrompt: instructions ? { type: "preset", preset: "claude_code", append: instructions } as const : { type: "preset", preset: "claude_code" } as const,
     tools: { type: "preset", preset: "claude_code" } as const,
     settingSources: ["user", "project", "local"] as ("user" | "project" | "local")[],
   };
@@ -93,7 +94,7 @@ export class LiveSession {
 
   readonly provider?: SessionProvider;
 
-  constructor(env: SessionEnvironment, options: { resume?: string; permissionMode: FrontendPermissionMode; model?: string; provider?: SessionProvider; onId: (id: string) => void; onClose: () => void }) {
+  constructor(env: SessionEnvironment, options: { resume?: string; permissionMode: FrontendPermissionMode; model?: string; provider?: SessionProvider; instructions?: string; onId: (id: string) => void; onClose: () => void }) {
     this.#env = env;
     this.provider = options.provider;
     this.#mode = options.permissionMode;
@@ -103,7 +104,7 @@ export class LiveSession {
     this.id = options.resume;
     this.#query = env.query({ prompt: this.#input, options: {
       // Claude Code as it runs in a terminal or IDE: its own prompt, tools and settings.
-      ...claudeCodeOptions(env),
+      ...claudeCodeOptions(env, options.instructions),
       abortController: this.#abort,
       permissionMode: options.permissionMode,
       // A provider session takes its model, endpoint and key from its flag

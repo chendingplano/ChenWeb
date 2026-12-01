@@ -7,6 +7,7 @@ import { ManagedEnvError, checkAnthropicSettings } from "./settingscheck.ts";
 import { LiveSession, SessionBusyError, claudeCodeOptions, type SessionEnvironment, type SessionProvider } from "./session.ts";
 import { KeyFile, keyName } from "../common/keyfile.ts";
 import { Bindings, ProviderStore, ProviderUnavailableError, activePlan, providerPrefix, providerSettingsEnv, resolveModel, writeSessionSettings } from "./providers.ts";
+import { routeByFolder } from "../common/folders.ts";
 import { rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -61,6 +62,14 @@ const intParam = (url: URL, name: string, fallback: number, max: number) => {
   return Number.isInteger(value) && value >= 0 ? Math.min(value, max) : fallback;
 };
 
+/**
+ * The gateway: one handler per session folder (openspec chat-workspaces), the configured folder
+ * when a request names none. Providers, keys and bindings are shared by all folders.
+ */
+export function createFolderGateway(options: GatewayOptions): (request: Request) => Promise<Response> {
+  return routeByFolder(options.secret, options.environment.cwd, (cwd) => createGatewayHandler({ ...options, environment: { ...options.environment, cwd } }));
+}
+
 export function createGatewayHandler(options: GatewayOptions): (request: Request) => Promise<Response> {
   const env = options.environment;
   const store = options.sessions ?? { listSessions, getSessionInfo, getSessionMessages };
@@ -72,9 +81,9 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
   const known = async (id: string) => isSessionId(id) && (live.has(id) || (await store.getSessionInfo(id, { dir: env.cwd })) !== undefined);
 
   const support = options.providers;
-  const openSession = (resume: string | undefined, permissionMode: FrontendPermissionMode, model: string | undefined, provider?: SessionProvider) => {
+  const openSession = (resume: string | undefined, permissionMode: FrontendPermissionMode, model: string | undefined, provider?: SessionProvider, instructions?: string) => {
     const session: LiveSession = new LiveSession(env, {
-      resume, permissionMode, model, provider,
+      resume, permissionMode, model, provider, instructions,
       onId: (id) => { live.set(id, session); if (provider) support?.bindings.set(id, provider.id, provider.value); },
       onClose: () => {
         for (const [id, s] of live) if (s === session) live.delete(id);
@@ -139,9 +148,9 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
     if (request.method === "GET" && followed) {
       const after = Number(url.searchParams.get("after") ?? "-1");
-      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-42)" });
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-51)" });
       const attached = live.get(decodeURIComponent(followed[1]!));
-      if (!attached?.replayable) return json(404, { error: "no running or finished turn to attach to (MID-20261128-44)" });
+      if (!attached?.replayable) return json(404, { error: "no running or finished turn to attach to (MID-20261128-53)" });
       const encoder = new TextEncoder();
       let controller!: ReadableStreamDefaultController<Uint8Array>;
       const send = (event: HarnessEvent) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* disconnected client */ } };
@@ -153,7 +162,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     }
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-56:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-56)` }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-65:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-65)` }); }
     let session = turn.sessionId ? live.get(turn.sessionId) : undefined;
     if (turn.sessionId && !session && !(await known(turn.sessionId))) return json(404, { error: "session not found" });
 
@@ -180,7 +189,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
         id: resolved.provider.id, name: resolved.provider.name, value: `${resolved.provider.id}:${resolved.model.alias}`, modelId: resolved.model.modelId,
         secret: resolved.key, settingsFile: writeSessionSettings(support.settingsDir, providerSettingsEnv(resolved)),
       } : undefined;
-      session = openSession(turn.sessionId, turn.permissionMode ?? "default", turn.model, provider);
+      session = openSession(turn.sessionId, turn.permissionMode ?? "default", turn.model, provider, turn.instructions);
     }
     // Inside a provider, a model change goes to Claude Code as the provider's own model ID.
     const sdkModel = session.provider && resolved ? resolved.model.modelId : turn.model;
@@ -239,7 +248,7 @@ if (import.meta.main) {
   // Session settings files hold keys; none survives a gateway restart.
   rmSync(join(stateDir, "sessions"), { recursive: true, force: true });
   const providers: ProviderSupport = { store: new ProviderStore(join(stateDir, "providers.json")), keys: new KeyFile(keysPath), bindings: new Bindings(join(stateDir, "bindings.json")), settingsDir: join(stateDir, "sessions") };
-  const handler = createGatewayHandler({ secret, providers, environment: {
+  const handler = createFolderGateway({ secret, providers, environment: {
     query, cwd, env: claudeCodeEnv(process.env, process.env.CLAUDE_CODE_GATEWAY_USE_API_KEY === "1"),
     idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
     detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000,

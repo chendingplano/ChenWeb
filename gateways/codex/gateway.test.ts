@@ -108,6 +108,12 @@ describe("turns", () => {
     expect(codex.of("thread/start")[0]!.params).toEqual({ cwd: "/work", modelProvider: "openai", model: "gpt-5.6-sol" });
   });
 
+  test("SemOS guidance goes to Codex as developer instructions", async () => {
+    const { codex, call, events } = gateway(answer);
+    await events(await call("POST", "/v1/turns", { message: "hello", instructions: "SemOS guidance" }));
+    expect(codex.of("thread/start")[0]!.params).toEqual({ cwd: "/work", modelProvider: "openai", model: "gpt-5.6-sol", developerInstructions: "SemOS guidance" });
+  });
+
   test("separate agent messages are kept apart", async () => {
     const { call, events } = gateway(({ notify, complete }) => {
       notify("item/agentMessage/delta", { itemId: "m1", delta: "First." });

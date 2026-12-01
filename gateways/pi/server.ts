@@ -1,6 +1,7 @@
 import { TurnRelay } from "../common/turnrelay.ts";
 import { PiProfiles } from "../common/pi-ai-profile.ts";
 import { runPiProviderCheck } from "../common/provider-check.ts";
+import { routeByFolder } from "../common/folders.ts";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -82,14 +83,14 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
     if (request.method === "GET" && followed) {
       const after = Number(url.searchParams.get("after") ?? "-1");
-      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-85)" });
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-86)" });
       const attached = relay.attach(decodeURIComponent(followed[1]!), after);
-      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-87)" });
+      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-88)" });
       return attached;
     }
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-92:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-92)` }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-93:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-93)` }); }
     if (turn.sessionId && harness.isBusy(turn.sessionId)) return json(409, { error: "a turn is already running in this session" });
     // Only sessions Pi recorded for the workspace folder can be resumed.
     let known = false;
@@ -139,14 +140,24 @@ if (import.meta.main) {
   const cwd = realpathSync(process.env.PI_HARNESS_WORKSPACE);
   const idleMinutes = Number(process.env.PI_HARNESS_SESSION_IDLE_MINUTES ?? "30");
   const detachMinutes = Number(process.env.PI_HARNESS_DETACH_MINUTES ?? "10");
-  const harness = new PiHarness({
-    spawn: piProcess({ bin: process.env.PI_HARNESS_BIN || "pi", cwd, env: piEnv(process.env, passList(process.env.PI_HARNESS_PASS_ENV)) }),
-    cwd, sessionDir: sessionDir(agentDir(process.env), cwd), idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
-  });
+  const env = piEnv(process.env, passList(process.env.PI_HARNESS_PASS_ENV));
+  const harnesses: PiHarness[] = [];
+  // One harness per session folder (openspec chat-workspaces); the configured folder is the default.
+  const makeHarness = (folder: string) => {
+    const real = realpathSync(folder);
+    const harness = new PiHarness({
+      spawn: piProcess({ bin: process.env.PI_HARNESS_BIN || "pi", cwd: real, env }),
+      cwd: real, sessionDir: sessionDir(agentDir(process.env), real), idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
+    });
+    harnesses.push(harness);
+    return harness;
+  };
+  const detachMs = (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000;
   const hostname = process.env.PI_HARNESS_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.PI_HARNESS_GATEWAY_PORT ?? "4321");
-  Bun.serve({ hostname, port, fetch: createGatewayHandler({ secret, harness, detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000 }), idleTimeout: 0 });
-  process.on("SIGINT", () => { harness.close(); process.exit(0); });
-  process.on("SIGTERM", () => { harness.close(); process.exit(0); });
+  Bun.serve({ hostname, port, fetch: routeByFolder(secret, cwd, (folder) => createGatewayHandler({ secret, harness: makeHarness(folder), detachMs })), idleTimeout: 0 });
+  const closeAll = () => { for (const harness of harnesses) harness.close(); process.exit(0); };
+  process.on("SIGINT", closeAll);
+  process.on("SIGTERM", closeAll);
   console.log(`Pi gateway listening on http://${hostname}:${port} (workspace ${cwd})`);
 }

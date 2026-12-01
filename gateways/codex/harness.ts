@@ -183,7 +183,8 @@ export class CodexHarness {
         const sandbox = SANDBOX_MODE[mode];
         const chosen = route.model ?? (id ? undefined : (await this.models())[0]?.value);
         if (!id && !chosen) throw new Error("Codex did not offer a default model");
-        const params = { modelProvider: route.provider, ...(chosen ? { model: chosen } : {}), ...(sandbox ? { sandbox } : {}) };
+        const params = { modelProvider: route.provider, ...(chosen ? { model: chosen } : {}), ...(sandbox ? { sandbox } : {}),
+          ...(request.instructions ? { developerInstructions: request.instructions } : {}) };
         const started = id
           ? await conn.request("thread/resume", { threadId: id, ...params })
           : await conn.request("thread/start", { cwd: this.#env.cwd, ...params });

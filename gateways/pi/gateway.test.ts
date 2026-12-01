@@ -135,6 +135,12 @@ const answer: Script = ({ message, emit }) => {
 };
 
 describe("pi gateway", () => {
+  test("SemOS guidance is appended to Pi's system prompt when its process starts", async () => {
+    const { pi, call, events } = gateway(answer);
+    await events(await call("POST", "/v1/turns", { message: "hello", instructions: "SemOS guidance" }));
+    expect(pi.spawns.at(-1)).toEqual(["--append-system-prompt", "SemOS guidance"]);
+  });
+
   test("requires the secret", async () => {
     const { call } = gateway(answer);
     expect((await call("GET", "/health", undefined, "wrong")).status).toBe(401);

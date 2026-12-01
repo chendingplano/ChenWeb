@@ -155,7 +155,7 @@ export class PiHarness {
       if (!session) {
         const path = id ? this.#file(id)?.path : undefined;
         if (id && !path) { emit({ type: "error", message: "The session's file was not found." }); return; }
-        session = await this.#open(path);
+        session = await this.#open(path, request.instructions);
         id = session.id;
         this.#busy.add(id);
       }
@@ -230,10 +230,11 @@ export class PiHarness {
   }
 
   /** Starts a Pi process for a new session, or for an existing session file. */
-  async #open(path: string | undefined): Promise<Session> {
+  async #open(path: string | undefined, instructions?: string): Promise<Session> {
     let session: Session | undefined;
     let conn: PiConnection | undefined;
-    conn = await this.#env.spawn(path ? ["--session", path] : [], {
+    const args = [...(path ? ["--session", path] : []), ...(instructions ? ["--append-system-prompt", instructions] : [])];
+    conn = await this.#env.spawn(args, {
       event: (event) => { if (session) this.#event(session, event); },
       uiRequest: (request) => { if (session) void this.#dialog(session, request); else if (conn) cancelDialog(conn, request); },
       closed: () => { if (session) this.#lost(session); },

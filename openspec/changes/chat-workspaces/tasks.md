@@ -16,11 +16,11 @@
 ## 3. Relay and gateways
 
 - [x] 3.1 Relay: `workspace_id` on turns and session calls; `cwd` and `instructions` forwarded; tests
-- [ ] 3.2 Shared gateway helper: folder from request, validation, per-folder map
-- [ ] 3.3 Claude Code: per-folder handlers; appended system prompt; tests
-- [ ] 3.4 Codex: per-folder harnesses; developer instructions; `CLAUDE.md` fallback; tests
-- [ ] 3.5 Pi: per-folder harnesses; `--append-system-prompt`; tests
-- [ ] 3.6 DeepSeek Harness: per-folder harnesses; tests
+- [x] 3.2 Shared gateway helper: folder from request, validation, per-folder map
+- [x] 3.3 Claude Code: per-folder handlers; appended system prompt; tests
+- [x] 3.4 Codex: per-folder harnesses; developer instructions; `CLAUDE.md` fallback; tests
+- [x] 3.5 Pi: per-folder harnesses; `--append-system-prompt`; tests
+- [x] 3.6 DeepSeek Harness: per-folder harnesses; tests
 
 ## 4. Web
 
