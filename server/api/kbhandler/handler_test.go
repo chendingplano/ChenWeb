@@ -1,6 +1,7 @@
 package kbhandler
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -767,5 +768,121 @@ func TestPeakWaitingFilterIncludesAdmissionAndUnclosedCallHolds(t *testing.T) {
 	// holds since the record's latest run started match whatever their run_id.
 	if strings.Contains(where, "h.run_id IS NULL AND") {
 		t.Errorf("peak waiting filter matches holds by time only when run_id is NULL: %s", where)
+	}
+}
+
+func setupListInputsSingleRowMock(t *testing.T) (sqlmock.Sqlmock, func()) {
+	t.Helper()
+	stubListInputsUser(t, &ApiTypes.UserInfo{UserId: "admin-1", Roles: []string{"admin"}})
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New failed: %v", err)
+	}
+	oldDB := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = db
+
+	expectResolveInputTablePlural(mock)
+	mock.ExpectQuery(regexp.QuoteMeta(`SELECT COUNT(1) FROM kb.inputs i`)).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(1)))
+	expectResolveNameColumnStaging(mock)
+	expectResolveParserNameColumn(mock, true)
+	dataQuery := regexp.QuoteMeta(`SELECT
+    i.id,
+    i.staging_filename AS name,
+    COALESCE(i.parser_name, '') AS parser_name,
+    i.type,
+    i.user_id,
+    i.home_knowledge_store_id,
+    i.title,
+    i.doc_no,
+    i.processing_mode,
+    i.source,
+    i.file_name,
+    i.backup_filename,
+    i.result_filename,
+    i.publish_date,
+    i.authors,
+    i.owner,
+    COALESCE(i.status, '[]'::jsonb) AS status,
+    i.create_time,
+    i.modify_time,
+    i.public_info,
+    i.private_info,
+    i.doc_metadata::text,
+    i.notes,
+    i.error_msg,
+    i.doc_origin AS doc_origin
+FROM kb.inputs i
+ ORDER BY i.create_time DESC NULLS LAST, i.id DESC LIMIT $1 OFFSET $2`)
+	rows := sqlmock.NewRows([]string{
+		"id", "name", "parser_name", "type", "user_id", "home_knowledge_store_id", "title", "doc_no", "processing_mode", "source", "file_name",
+		"backup_filename", "result_filename", "publish_date", "authors", "owner",
+		"status", "create_time", "modify_time", "public_info", "private_info", "doc_metadata",
+		"notes", "error_msg", "doc_origin",
+	}).AddRow(
+		int64(101), "Report A", "mineru", "pdf", "user-alpha", int64(7), "Annual Report", nil, "auto", "upload", "/tmp/report-a.pdf",
+		"/backup/report-a.pdf", "/result/report-a.json", time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), "Alice", int64(7),
+		`[]`, time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC), time.Date(2026, 3, 2, 12, 10, 0, 0, time.UTC),
+		`{}`, `{}`, `{}`, "note", "", "local",
+	)
+	mock.ExpectQuery(dataQuery).WithArgs(50, 0).WillReturnRows(rows)
+	return mock, func() {
+		ApiTypes.ProjectDBHandle = oldDB
+		db.Close()
+	}
+}
+
+func TestListInputsStoreMembershipsCanceledByCaller(t *testing.T) {
+	mock, cleanup := setupListInputsSingleRowMock(t)
+	defer cleanup()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	mock.ExpectQuery(`SELECT input_id, knowledge_store_id FROM kb\.knowledge_store_inputs`).
+		WillReturnError(context.Canceled)
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/kb/inputs", nil).WithContext(ctx)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	if err := ListInputs(c); err != nil {
+		t.Fatalf("ListInputs returned error: %v", err)
+	}
+	if rec.Body.Len() != 0 {
+		t.Fatalf("expected empty body on caller cancellation, got status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestListInputsStoreMembershipsErrorOnActiveRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{name: "database error", err: errors.New("connection reset")},
+		{name: "spurious canceled error on active request", err: context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock, cleanup := setupListInputsSingleRowMock(t)
+			defer cleanup()
+
+			mock.ExpectQuery(`SELECT input_id, knowledge_store_id FROM kb\.knowledge_store_inputs`).
+				WillReturnError(tc.err)
+
+			e := echo.New()
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/kb/inputs", nil)
+			rec := httptest.NewRecorder()
+			c := e.NewContext(req, rec)
+
+			if err := ListInputs(c); err != nil {
+				t.Fatalf("ListInputs returned error: %v", err)
+			}
+			if rec.Code != http.StatusInternalServerError {
+				t.Fatalf("expected 500, got %d body=%s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), "CWB_KB_016") {
+				t.Fatalf("expected CWB_KB_016 error body, got %s", rec.Body.String())
+			}
+		})
 	}
 }

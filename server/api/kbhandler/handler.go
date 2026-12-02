@@ -1,8 +1,10 @@
 package kbhandler
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -412,7 +414,11 @@ func ListInputs(c echo.Context) error {
 		}
 		memberships, err := storeMemberships(c.Request().Context(), db, ids)
 		if err != nil {
-			logger.Error("load document stores failed", "err", err)
+			if errors.Is(err, context.Canceled) && errors.Is(c.Request().Context().Err(), context.Canceled) {
+				logger.Info("load document stores canceled by caller (ChenWeb#89) (MID-20261201-18)", "loc", "MID-20261201-18", "err", err)
+				return nil
+			}
+			logger.Error("load document stores failed (ChenWeb#89) (MID-20261201-21)", "loc", "MID-20261201-21", "err", err)
 			return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to load document stores (CWB_KB_016)"})
 		}
 		for i := range results {
