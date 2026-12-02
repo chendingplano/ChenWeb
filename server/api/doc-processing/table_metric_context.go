@@ -931,7 +931,43 @@ func tableMetricEvidence(metric map[string]any) []string {
 	return out
 }
 
+var latexTableMatchReplacer = strings.NewReplacer(
+	`\leqslant`, "≤",
+	`\geqslant`, "≥",
+	`\leq`, "≤",
+	`\geq`, "≥",
+	`\le`, "≤",
+	`\ge`, "≥",
+	`\times`, "×",
+	`\pm`, "±",
+	`\sigma`, "σ",
+	`\delta`, "δ",
+	`\alpha`, "α",
+	`\beta`, "β",
+	`\gamma`, "γ",
+	`\lambda`, "λ",
+	`\eta`, "η",
+	`\mu`, "μ",
+	`\pi`, "π",
+	`\phi`, "φ",
+	`\psi`, "ψ",
+	`\omega`, "ω",
+	`\Delta`, "δ",
+	`\Psi`, "ψ",
+	`\mathrm`, "",
+	`\mathbf`, "",
+	`\text`, "",
+	"$", "",
+	"_", "",
+	"^", "",
+	"{", "",
+	"}", "",
+)
+
 func normalizeTableMatchText(s string) string {
+	if strings.ContainsAny(s, `$\\`) {
+		s = latexTableMatchReplacer.Replace(s)
+	}
 	s = strings.ToLower(norm.NFKC.String(s))
 	return strings.Join(strings.Fields(s), "")
 }
@@ -980,7 +1016,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),

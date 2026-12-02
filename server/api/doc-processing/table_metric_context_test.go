@@ -712,3 +712,41 @@ func TestTableHeaderQuantityMatchesEveryCollectionMember(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildTableMetricContextMatchesLatexFormulaCells(t *testing.T) {
+	html := `<table>` +
+		`<tr><td rowspan="3" colspan="2"></td><td> $\Psi = \delta_{\mathrm{f}}e + 1$ </td><td></td><td></td><td></td></tr>` +
+		`<tr><td> $\beta = 1.33\delta_{\mathrm{f}}e + 1$ </td><td></td><td></td><td></td></tr>` +
+		`<tr><td> $\gamma = \Psi /T$ </td><td></td><td></td><td></td></tr>` +
+		`<tr><td rowspan="2">Limit</td><td rowspan="2">Calc</td><td> $\eta = \delta_{\mathrm{f}}^{3}/d_{1}$ </td><td></td><td></td><td></td></tr>` +
+		`<tr><td> $\lambda = \gamma + \eta$ </td><td></td><td></td><td></td></tr>` +
+		`<tr><td> $1.5[\sigma]_{\mathrm{f}}^{\mathrm{t}}$ or $2.5[\sigma]_{\mathrm{n}}^{\mathrm{t}}$ </td><td colspan="2">Axial stress $\sigma_{\mathrm{H}}$ MPa</td><td></td><td></td><td></td></tr>` +
+		`<tr><td> $[\sigma]_{\mathrm{f}}^{\mathrm{t}} =$ </td><td colspan="2">Radial stress $\sigma_{\mathrm{R}}$ MPa</td><td></td><td></td><td></td></tr>` +
+		`<tr><td> $[\sigma]_{\mathrm{f}}^{\mathrm{t}} =$ </td><td colspan="2">Hoop stress $\sigma_{\mathrm{T}}$ MPa</td><td></td><td></td><td></td></tr>` +
+		`<tr><td> $[\sigma]_{\mathrm{f}}^{\mathrm{t}} =$ </td><td colspan="2">Combined stress MPa</td><td></td><td></td><td></td></tr>` +
+		`<tr><td>Stiffness index $J \leqslant 1$ </td><td colspan="2"> $J = 52.14 V_1$ </td><td colspan="3"> $J = 52.14 V_2$ </td></tr>` +
+		`<tr><td colspan="6">Note: substitute coefficients</td></tr>` +
+		`</table>`
+	idx := newTableLineIndex([]Line{{LineNo: 90, LineType: "table", Content: html}})
+
+	m1 := map[string]any{
+		"source_line_spans": []string{"90"},
+		"metric_name":       "Axial stress limit",
+		"metric_value":      "1.5[σ]ft or 2.5[σ]nt",
+		"metric_unit":       "MPa",
+	}
+	r1 := buildTableMetricContext(idx, m1)
+	if len(r1.Refs) != 1 || len(r1.Refs[0].Rows) != 1 || r1.Refs[0].Rows[0] != "r3" {
+		t.Fatalf("expected row r3 for LaTeX expression metric, got %+v", r1)
+	}
+
+	m2 := map[string]any{
+		"source_line_spans": []string{"90"},
+		"metric_name":       "Stiffness index J",
+		"metric_value":      "1",
+	}
+	r2 := buildTableMetricContext(idx, m2)
+	if len(r2.Refs) != 1 || len(r2.Refs[0].Rows) != 1 || r2.Refs[0].Rows[0] != "r7" {
+		t.Fatalf("expected row r7 for LaTeX symbol-in-name metric, got %+v", r2)
+	}
+}
