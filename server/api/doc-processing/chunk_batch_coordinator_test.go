@@ -283,3 +283,20 @@ func TestChunkBatchMarksUnrecoveredChunkFailure(t *testing.T) {
 	}
 	t.Fatal("missing reference step")
 }
+
+func TestChunkBatchReportsMissingArtifact(t *testing.T) {
+	t.Setenv("ARTIFACT_DIR", t.TempDir())
+	dir := t.TempDir()
+	writeLineFile(t, filepath.Join(dir, "source_opendata.txt"))
+	svc := &ControlService{
+		InputStore: &fakeDocMetadataStore{rec: DocMetadataInputRecord{
+			ID: 372, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"),
+			StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: "[]",
+		}},
+		Processors: []Processor{&fakeBatchProc{name: "extract_provisions"}},
+	}
+	err := svc.handleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"372","operation":["extract_provisions"]}`))
+	if err == nil || !strings.Contains(err.Error(), "chunk artifact not found") {
+		t.Fatalf("error=%v, want missing chunk artifact details", err)
+	}
+}

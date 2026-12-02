@@ -137,7 +137,16 @@ func (s *ControlService) runProcessorsChunkBatched(
 	}
 
 	// Try context buffer first; fall back to artifact file.
-	chunks := loadChunksFromBufferOrArtifact(ctx, rec, lines, recordID)
+	chunks, chunkErr := loadChunksFromBufferOrArtifact(ctx, rec, lines, recordID)
+	if chunkErr != nil {
+		if s.Logger != nil {
+			s.Logger.Error("chunk batch: load chunks failed (ChenWeb#15) (MID-20261201-43)", "record_id", recordID, "error", chunkErr, "loc", "MID-20261201-43")
+		}
+		*requestFailed = true
+		*firstErr = fmt.Errorf("chunk batch could not load chunks: %w (ChenWeb#15) (MID-20261201-46)", chunkErr)
+		recordError(phaseBSpan, *firstErr)
+		return
+	}
 	if len(chunks) == 0 {
 		if s.Logger != nil {
 			s.Logger.Error("chunk batch: no chunks found", "record_id", recordID)
@@ -715,17 +724,13 @@ func loadChunksFromBufferOrArtifact(
 	rec DocMetadataInputRecord,
 	lines []Line,
 	recordID int64,
-) []Chunk {
+) ([]Chunk, error) {
 	if buf := ChunkBufferFromContext(ctx); buf != nil && len(buf.Chunks) > 0 {
-		return buf.Chunks
+		return buf.Chunks, nil
 	}
 	artifactBase := buildChunkArtifactBaseName(rec.StagingFilename, rec.ParserName)
 	artDir := strings.TrimSpace(os.Getenv("ARTIFACT_DIR"))
-	chunks, err := loadChunksFromArtifactFile(artDir, recordID, artifactBase+".chunks", lines)
-	if err != nil {
-		return nil
-	}
-	return chunks
+	return loadChunksFromArtifactFile(artDir, recordID, artifactBase+".chunks", lines)
 }
 
 // recordError records an error on an OpenTelemetry span.
