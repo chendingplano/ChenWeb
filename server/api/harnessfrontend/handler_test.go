@@ -188,7 +188,9 @@ func TestTurnEndHookGetsSessionAndModel(t *testing.T) {
 	type ended struct{ harness, session, model string }
 	var got []ended
 	e, _ := fakeGatewayHandler(t, func(h *Handler) {
-		h.WithTurnEnd(func(harness, session, model string) { got = append(got, ended{harness, session, model}) })
+		h.WithTurnEnd(func(harness, session, model string, _ WorkspaceSession) {
+			got = append(got, ended{harness, session, model})
+		})
 	})
 	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
 
@@ -226,9 +228,9 @@ func TestEventsRejectsBadInputWithALoc(t *testing.T) {
 	e, calls := fakeGateway(t)
 	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
 	for path, loc := range map[string]string{
-		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-62)",
-		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-69)",
-		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-69)",
+		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-68)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-75)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-75)",
 	} {
 		rec := request(e, http.MethodGet, path, "")
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), loc) {

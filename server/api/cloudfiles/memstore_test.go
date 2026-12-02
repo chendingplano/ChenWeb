@@ -500,7 +500,17 @@ func (m *memStore) SetWorkspaceSize(ctx context.Context, id, size int64) error {
 	return nil
 }
 
-func (m *memStore) TouchWorkspace(ctx context.Context, id int64) error { return nil }
+func (m *memStore) TouchWorkspace(ctx context.Context, id int64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	w, ok := m.spaces[id]
+	if ok {
+		at := m.now()
+		w.LastUsedAt = &at
+		m.spaces[id] = w
+	}
+	return nil
+}
 
 func (m *memStore) ForNewRoot(ctx context.Context, kind string) (Root, bool, error) {
 	m.mu.Lock()

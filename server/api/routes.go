@@ -452,7 +452,25 @@ func RegisterRoutes(e *echo.Echo) error {
 	// gateways (openspec change harness-sessions-index).
 	if ApiTypes.ProjectDBHandle != nil {
 		retentionDays := envInt("HARNESS_SESSIONS_RETENTION_DAYS", 90)
-		syncer := harnesssessions.NewSyncer(ApiTypes.ProjectDBHandle, harnessFrontends, retentionDays)
+		syncer := harnesssessions.NewSyncer(ApiTypes.ProjectDBHandle, harnessFrontends, retentionDays).
+			WithFolders(func(ctx context.Context, since time.Time) ([]harnesssessions.Folder, error) {
+				used, err := filesService.UsedSessionFolders(ctx, since, func(userID string) ([]string, error) {
+					user, lerr := auth.KratosGetIdentityByID(filesLogger, userID)
+					if lerr != nil || user == nil {
+						return nil, fmt.Errorf("user %s not found: %v", userID, lerr)
+					}
+					return user.Roles, nil
+				}, appconfig.GetAccessRoles(nil))
+				folders := make([]harnesssessions.Folder, 0, len(used))
+				for _, ref := range used {
+					folder := harnesssessions.Folder{Cwd: ref.Cwd}
+					if ref.Wall != nil {
+						folder.Wall = ref.Wall
+					}
+					folders = append(folders, folder)
+				}
+				return folders, err
+			})
 		harnessFrontendHandler.WithTurnEnd(syncer.TurnEnded)
 		harnesssessions.RegisterRoutes(apiGroup.Group("/harness-sessions"),
 			harnesssessions.NewHandler(func() *sql.DB { return ApiTypes.ProjectDBHandle }, syncer, retentionDays))

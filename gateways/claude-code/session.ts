@@ -1,4 +1,4 @@
-import type { CanUseTool, PermissionResult, Query, SDKMessage, SDKUserMessage, query } from "@anthropic-ai/claude-agent-sdk";
+import type { CanUseTool, PermissionResult, Query, SDKMessage, SDKUserMessage, SpawnOptions, SpawnedProcess, query } from "@anthropic-ai/claude-agent-sdk";
 import { limitMessage } from "../common/accounts.ts";
 import { toBlocks, type Decision, type FrontendPermissionMode, type HarnessEvent } from "./protocol.ts";
 
@@ -29,6 +29,8 @@ export interface SessionEnvironment {
   idleMs: number;
   /** A running turn that no client follows for this long is interrupted. Default 10 minutes. */
   detachMs?: number;
+  /** Starts Claude Code somewhere else: in a walled session, inside the workspace's container (openspec walled-off-sessions). */
+  spawn?: (options: SpawnOptions) => SpawnedProcess;
 }
 
 const DEFAULT_DETACH_MS = 10 * 60_000;
@@ -42,6 +44,7 @@ export function claudeCodeOptions(env: SessionEnvironment, instructions?: string
     systemPrompt: instructions ? { type: "preset", preset: "claude_code", append: instructions } as const : { type: "preset", preset: "claude_code" } as const,
     tools: { type: "preset", preset: "claude_code" } as const,
     settingSources: ["user", "project", "local"] as ("user" | "project" | "local")[],
+    ...(env.spawn ? { spawnClaudeCodeProcess: env.spawn } : {}),
   };
 }
 
@@ -266,7 +269,7 @@ export class LiveSession {
       // Warn and stop: SemOS never moves the message to another account.
       this.#limitReported = true;
       const info = message.rate_limit_info;
-      emit({ type: "error", message: limitMessage(info.rateLimitType === "five_hour" ? "five_hour" : info.rateLimitType?.startsWith("seven_day") ? "weekly" : undefined, info.resetsAt ? new Date(info.resetsAt * 1000).toISOString() : undefined, "MID-20261201-69") });
+      emit({ type: "error", message: limitMessage(info.rateLimitType === "five_hour" ? "five_hour" : info.rateLimitType?.startsWith("seven_day") ? "weekly" : undefined, info.resetsAt ? new Date(info.resetsAt * 1000).toISOString() : undefined, "MID-20261201-72") });
       return;
     }
     if (!emit) return;

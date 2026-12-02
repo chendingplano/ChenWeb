@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readlinkSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AccountError, accountId, type Account } from "../common/accounts.ts";
 
@@ -13,7 +13,7 @@ import { AccountError, accountId, type Account } from "../common/accounts.ts";
  * Returns undefined when the caller sent no account (an old ChenWeb): the shared home stays in use.
  * forLogin lets the sign-in itself start in a home that has no sign-in yet.
  */
-export function accountHome(options: { stateDir: string; sharedHome: string; systemApiKey?: string; account: Account | undefined; forLogin?: boolean }): string | undefined {
+export function accountHome(options: { stateDir: string; sharedHome: string; systemApiKey?: string; account: Account | undefined; forLogin?: boolean; walledHistory?: string }): string | undefined {
   const { account } = options;
   if (!account) return undefined;
   let key: string | undefined;
@@ -31,8 +31,25 @@ export function accountHome(options: { stateDir: string; sharedHome: string; sys
     renameSync(temp, join(home, "auth.json"));
     chmodSync(join(home, "auth.json"), 0o600);
   }
-  linkShared(home, options.sharedHome);
+  if (options.walledHistory) linkHistory(home, options.walledHistory);
+  else linkShared(home, options.sharedHome);
   return home;
+}
+
+/**
+ * On a walled gateway an account home's session history is its user's own (openspec
+ * walled-off-sessions): `sessions` links into the user's Codex home, replacing a link to the
+ * gateway's shared home, and nothing else is linked.
+ */
+export function linkHistory(home: string, userCodexHome: string) {
+  const target = join(userCodexHome, "sessions");
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  const link = join(home, "sessions");
+  let current: string | undefined;
+  try { if (lstatSync(link).isSymbolicLink()) current = readlinkSync(link); else return; } catch { /* absent */ }
+  if (current === target) return;
+  if (current !== undefined) unlinkSync(link);
+  symlinkSync(target, link);
 }
 
 /** Links the shared home's session history and configuration into an account's home. */

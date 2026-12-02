@@ -27,10 +27,18 @@ export class RpcError extends Error {
 
 export const CLIENT_INFO = { name: "chenweb_harness_frontend", title: "ChenWeb", version: "0.1.0" };
 
-export function acpServer(options: { bin: string; cwd: string; env: Record<string, string | undefined> }): Connect {
+/** A started dsh process, as Bun.spawn returns it with stdin and stdout piped. */
+export interface Proc { stdin: { write(text: string): unknown; flush(): unknown; end(): unknown }; stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(): void }
+
+/** Starts the dsh program; a walled session starts it inside its container (openspec walled-off-sessions). */
+export type SpawnDsh = (argv: string[], env: Record<string, string | undefined>, cwd: string) => Promise<Proc>;
+
+const spawnHere: SpawnDsh = async (argv, env, cwd) => Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+
+export function acpServer(options: { bin: string; cwd: string; env: Record<string, string | undefined>; spawn?: SpawnDsh }): Connect {
   return async (handlers) => {
     // dsh writes only protocol frames to stdout; its diagnostics go to stderr.
-    const proc = Bun.spawn([options.bin, "--profile", "acp"], { cwd: options.cwd, env: options.env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const proc = await (options.spawn ?? spawnHere)([options.bin, "--profile", "acp"], options.env, options.cwd);
     const waiting = new Map<number, { resolve: (value: any) => void; reject: (error: Error) => void }>();
     let nextId = 0;
     let closed = false;

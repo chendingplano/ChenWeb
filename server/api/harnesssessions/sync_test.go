@@ -28,6 +28,8 @@ type fakeGateway struct {
 	status    map[string]int      // session id -> forced history status
 	down      bool
 	listCalls int
+	byCwd     map[string][]map[string]any // a workspace folder's sessions, by cwd
+	walls     []string                    // "<cwd> <wall header>" of each list and history call
 }
 
 func (g *fakeGateway) handler(w http.ResponseWriter, r *http.Request) {
@@ -42,16 +44,22 @@ func (g *fakeGateway) handler(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"status":"ok","cwd":"/work"}`)
 	case r.URL.Path == "/v1/sessions":
 		g.listCalls++
+		g.walls = append(g.walls, r.URL.Query().Get("cwd")+" "+r.Header.Get(harnessfrontend.WallHeader))
 		offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
 		limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-		end := min(offset+limit, len(g.sessions))
+		sessions := g.sessions
+		if cwd := r.URL.Query().Get("cwd"); cwd != "" {
+			sessions = g.byCwd[cwd]
+		}
+		end := min(offset+limit, len(sessions))
 		page := []map[string]any{}
-		if offset < len(g.sessions) {
-			page = g.sessions[offset:end]
+		if offset < len(sessions) {
+			page = sessions[offset:end]
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{"sessions": page})
 	case strings.HasPrefix(r.URL.Path, "/v1/sessions/") && strings.HasSuffix(r.URL.Path, "/messages"):
 		id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sessions/"), "/messages")
+		g.walls = append(g.walls, r.URL.Query().Get("cwd")+" "+r.Header.Get(harnessfrontend.WallHeader))
 		if code := g.status[id]; code != 0 {
 			http.Error(w, "forced", code)
 			return
@@ -108,8 +116,11 @@ func any12() []driver.Value {
 }
 
 func expectIndexed(mock sqlmock.Sqlmock, rows ...[]driver.Value) {
-	r := sqlmock.NewRows([]string{"session_id", "ms", "missing_listings"})
+	r := sqlmock.NewRows([]string{"session_id", "ms", "missing_listings", "directory"})
 	for _, row := range rows {
+		if len(row) == 3 {
+			row = append(row, "/work")
+		}
 		r.AddRow(row...)
 	}
 	mock.ExpectQuery(`SELECT session_id`).WithArgs("pi").WillReturnRows(r)
@@ -299,7 +310,7 @@ func TestSyncOneRecordsModelAndProvider(t *testing.T) {
 	mock.ExpectExec(`INSERT INTO kb.harness_messages`).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectExec(`INSERT INTO kb.harness_messages`).WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()
-	if err := s.SyncOne(context.Background(), "pi", "s1", "deepseek:deepseek-v4-flash"); err != nil {
+	if err := s.SyncOne(context.Background(), "pi", "s1", "deepseek:deepseek-v4-flash", Folder{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -310,7 +321,7 @@ func TestSyncOneRecordsModelAndProvider(t *testing.T) {
 func TestSyncOneGatewayHasNoSession(t *testing.T) {
 	gw := &fakeGateway{}
 	s, mock := newTestSyncer(t, gw, 90)
-	if err := s.SyncOne(context.Background(), "pi", "missing", ""); !errors.Is(err, errSessionGone) {
+	if err := s.SyncOne(context.Background(), "pi", "missing", "", Folder{}); !errors.Is(err, errSessionGone) {
 		t.Fatalf("err = %v", err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -338,5 +349,57 @@ func TestPurgeDisabledWhenRetentionZero(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil { // no statement at all
 		t.Fatal(err)
+	}
+}
+
+func TestSyncHarnessCoversUsedWorkspaces(t *testing.T) {
+	ws := "/srv/ws/u-1/ws-7"
+	gw := &fakeGateway{
+		sessions:  []map[string]any{session("d1", "Default", fixedNow.Add(-time.Hour))},
+		byCwd:     map[string][]map[string]any{ws: {session("w1", "Pumps", fixedNow.Add(-time.Minute))}},
+		histories: map[string][]string{"d1": {userMsg}, "w1": {userMsg, assistantMsg}},
+	}
+	s, mock := newTestSyncer(t, gw, 90)
+	var asked []time.Time
+	s.WithFolders(func(_ context.Context, since time.Time) ([]Folder, error) {
+		asked = append(asked, since)
+		return []Folder{{Cwd: ws, Wall: map[string]any{"user": "u-1", "workspace": 7}}}, nil
+	})
+	// "elsewhere" is a session of a workspace not listed this time: it is not counted missing.
+	expectIndexed(mock, []driver.Value{"elsewhere", int64(1), 0, "/srv/ws/u-2/ws-9"})
+	expectSessionWrite(mock, "d1", 1)
+	mock.ExpectBegin()
+	args := any12()
+	args[0], args[1], args[6] = "pi", "w1", ws
+	mock.ExpectExec(`INSERT INTO kb.harness_sessions`).WithArgs(args...).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(`DELETE FROM kb.harness_messages`).WithArgs("pi", "w1").WillReturnResult(sqlmock.NewResult(0, 0))
+	mock.ExpectExec(`INSERT INTO kb.harness_messages`).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectExec(`INSERT INTO kb.harness_messages`).WillReturnResult(sqlmock.NewResult(1, 1))
+	mock.ExpectCommit()
+	expectReconcile(mock)
+	if err := s.SyncHarness(context.Background(), "pi"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+	// The workspace's list and history calls carry its folder and folder list; the default folder's carry neither.
+	withWall := 0
+	for _, call := range gw.walls {
+		if strings.HasPrefix(call, ws+" ") && len(call) > len(ws)+1 {
+			withWall++
+		} else if call != " " {
+			t.Fatalf("unexpected call %q", call)
+		}
+	}
+	if withWall != 3 { // the list, and the history read until an empty page
+		t.Fatalf("workspace calls with a folder list = %d (%v)", withWall, gw.walls)
+	}
+	// The first sync looks back over the retention window, the next one only since the last success.
+	if len(asked) != 1 || !asked[0].Equal(fixedNow.Add(-90*24*time.Hour)) {
+		t.Fatalf("since = %v", asked)
+	}
+	if since := s.foldersSince(s.lastSuccess("pi")); !since.Equal(fixedNow.Add(-time.Hour)) {
+		t.Fatalf("next since = %v", since)
 	}
 }

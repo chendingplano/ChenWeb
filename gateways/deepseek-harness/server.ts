@@ -1,6 +1,9 @@
 import { TurnRelay } from "../common/turnrelay.ts";
 import { readOnlyProfiles } from "../common/pi-ai-profile.ts";
-import { routeByFolder } from "../common/folders.ts";
+import { routeByFolder, type WalledFolder, type WalledRouting } from "../common/folders.ts";
+import { KeyProxy } from "../common/keyproxy.ts";
+import { Walls, startChecks, walledSettings } from "../common/walled.ts";
+import { walledAcp } from "./walled.ts";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -77,14 +80,14 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
     if (request.method === "GET" && followed) {
       const after = Number(url.searchParams.get("after") ?? "-1");
-      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-80)" });
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-83)" });
       const attached = relay.attach(decodeURIComponent(followed[1]!), after);
-      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-82)" });
+      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-85)" });
       return attached;
     }
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-87:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-87)` }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-90:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-90)` }); }
     if (turn.sessionId && harness.isBusy(turn.sessionId)) return json(409, { error: "a turn is already running in this session" });
     // Only sessions dsh recorded for the workspace folder can be resumed.
     if (turn.sessionId && !harness.known(turn.sessionId)) return json(404, { error: "session not found" });
@@ -140,9 +143,32 @@ if (import.meta.main) {
     return harness;
   };
   const detachMs = (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000;
+  // Walled sessions (openspec walled-off-sessions): Linux only, refused elsewhere.
+  const walled = walledSettings(process.env);
+  let walledRouting: WalledRouting | undefined;
+  const walledKey = process.env.DEEPSEEK_HARNESS_SYSTEM_API_KEY || undefined;
+  if (walled) {
+    const proxy = new KeyProxy();
+    proxy.listen(walled.proxyAddr);
+    const walls = new Walls({ settings: walled, harness: "deepseek-harness", proxy });
+    await walls.removeLeftovers();
+    await startChecks(walled, ["dsh", "--version"]);
+    walledRouting = { walls, stateDir: process.env.DEEPSEEK_HARNESS_STATE_DIR ?? join(homedir(), ".config", "chenweb", "deepseek-harness-gateway") };
+    if (!walledKey) console.error("DEEPSEEK_HARNESS_SYSTEM_API_KEY is not set: walled DeepSeek Harness sessions will be refused (MID-20261202-57)");
+    console.log(`DeepSeek Harness sessions in workspaces are walled off in containers (image ${walled.image}, key proxy ${walled.proxyAddr})`);
+  }
+  const makeWalledHandler = (folder: string, walledFolder: WalledFolder) => {
+    if (!walledKey) return async () => Response.json({ error: "DeepSeek Harness has no API key for walled sessions; ask an administrator to set DEEPSEEK_HARNESS_SYSTEM_API_KEY (MID-20261202-61)" }, { status: 503 });
+    const harness = new DeepSeekHarness({
+      connect: walledAcp({ folder, walled: walledFolder, gatewayDshHome: process.env.DSH_HOME || join(homedir(), ".dsh"), apiKey: walledKey }),
+      cwd: folder, sessionsRoot: join(walledFolder.home, ".dsh", "sessions"), idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
+    });
+    harnesses.push(harness);
+    return createGatewayHandler({ secret, harness, detachMs });
+  };
   const hostname = process.env.DEEPSEEK_HARNESS_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.DEEPSEEK_HARNESS_GATEWAY_PORT ?? "4320");
-  Bun.serve({ hostname, port, fetch: routeByFolder(secret, cwd, (folder) => createGatewayHandler({ secret, harness: makeHarness(folder), detachMs })), idleTimeout: 0 });
+  Bun.serve({ hostname, port, fetch: routeByFolder(secret, cwd, (folder, walledFolder) => walledFolder ? makeWalledHandler(folder, walledFolder) : createGatewayHandler({ secret, harness: makeHarness(folder), detachMs }), walledRouting), idleTimeout: 0 });
   const closeAll = () => { for (const harness of harnesses) harness.close(); process.exit(0); };
   process.on("SIGINT", closeAll);
   process.on("SIGTERM", closeAll);

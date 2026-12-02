@@ -21,29 +21,29 @@
 
 ## 4. Gateways: launcher and key proxy (`gateways/common`)
 
-- [ ] 4.1 `walled.ts`: settings (`SEMOS_WALLED`, `_RUNTIME`, `_IMAGE`, `_NETWORK`, `_PROXY_ADDR`, `_IDLE_MINUTES`, `_MEMORY`, `_CPUS`, `_PIDS`), Linux-only check, folder-list header parsing and checks (absolute, existing, `cwd` among rw mounts, from a caller with the secret), wall hash
-- [ ] 4.2 `walled.ts`: container start (`run -d --init --name … --label … --user uid:gid --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp --network … limits, identity mounts`), `exec` spawn returning a process with stdin/stdout/exit like `Bun.spawn`, replace on hash change, idle stop, removal of leftovers at start, `stopContaining(paths)`; Podman `--userns=keep-id`; unit tests on the built arguments with a fake runtime
-- [ ] 4.3 Start checks: network present, harness program in the image (`--version`), reach check from a throwaway container (proxy and a public address open; a server port and a private address closed); refuse walled start otherwise
-- [ ] 4.4 `keyproxy.ts`: token issue/revoke per container, upstream table, header swap (`x-api-key` / `authorization: Bearer`), streaming forward, 401 for unknown/revoked tokens and for upstreams not given to the token, log line without keys or bodies; tests with a fake upstream, including SSE streaming and revocation
-- [ ] 4.5 `POST /v1/walls/stop` route (secret required) and `walled` on `/health`, shared by the four gateways
-- [ ] 4.6 Per-user homes `<state dir>/homes/<user id>/` (0700), with seeding of harness settings without keys
+- [x] 4.1 `walled.ts`: settings (`SEMOS_WALLED`, `_RUNTIME`, `_IMAGE`, `_NETWORK`, `_PROXY_ADDR`, `_IDLE_MINUTES`, `_MEMORY`, `_CPUS`, `_PIDS`), Linux-only check, folder-list header parsing and checks (absolute, existing, `cwd` among rw mounts, from a caller with the secret), wall hash
+- [x] 4.2 `walled.ts`: container start (`run -d --init --name … --label … --user uid:gid --cap-drop=ALL --security-opt=no-new-privileges --read-only --tmpfs /tmp --network … limits, identity mounts`), `exec` spawn returning a process with stdin/stdout/exit like `Bun.spawn`, replace on hash change, idle stop, removal of leftovers at start, `stopContaining(paths)`; Podman `--userns=keep-id`; unit tests on the built arguments with a fake runtime
+- [x] 4.3 Start checks: network present, harness program in the image (`--version`), reach check from a throwaway container (proxy and a public address open; a server port and a private address closed); refuse walled start otherwise
+- [x] 4.4 `keyproxy.ts`: token issue/revoke per container, upstream table, header swap (`x-api-key` / `authorization: Bearer`), streaming forward, 401 for unknown/revoked tokens and for upstreams not given to the token, log line without keys or bodies; tests with a fake upstream, including SSE streaming and revocation
+- [x] 4.5 `POST /v1/walls/stop` route (secret required) and `walled` on `/health`, shared by the four gateways
+- [x] 4.6 Per-user homes `<state dir>/homes/<user id>/` (0700), with seeding of harness settings without keys
 
 ## 5. Gateways: each harness
 
-- [ ] 5.1 Claude Code: walled folder handlers made with the user's home; `spawnClaudeCodeProcess` through the launcher; system account and providers through the proxy (settings file in the user's home, mode 0600); sign-in folders mounted only for their user; session listing from the user's home; tests
-- [ ] 5.2 Codex: app-server through the launcher; system key, provider keys and own API keys through the proxy; account homes mounted for their user, history links into the user's home; thread list and usage meter unchanged; tests
-- [ ] 5.3 Pi: RPC process through the launcher; seeded `models.json` with proxy base URLs and the token; session listing from the user's home; tests
-- [ ] 5.4 DeepSeek Harness: ACP process through the launcher with proxied provider settings, or a walled-session refusal with a message if spike 1.3 found no base-URL setting; tests
-- [ ] 5.5 All four gateway suites and `tsc --noEmit` green; message IDs renumbered
+- [x] 5.1 Claude Code: walled folder handlers made with the user's home; `spawnClaudeCodeProcess` through the launcher; system account and providers through the proxy (settings file in the user's home, mode 0600); sign-in folders mounted only for their user; session listing from the user's home; tests
+- [x] 5.2 Codex: app-server through the launcher; system key, provider keys and own API keys through the proxy; account homes mounted for their user, history links into the user's home; thread list and usage meter unchanged; tests
+- [x] 5.3 Pi: RPC process through the launcher; seeded `models.json` with proxy base URLs and the token; session listing from the user's home; tests
+- [x] 5.4 DeepSeek Harness: ACP process through the launcher with proxied provider settings, or a walled-session refusal with a message if spike 1.3 found no base-URL setting; tests
+- [x] 5.5 All four gateway suites and `tsc --noEmit` green; message IDs renumbered
 
 ## 6. Sessions index
 
-- [ ] 6.1 `harnesssessions`: index every server workspace with activity in the retention window, through the relay with `cwd` and the folder list; tests
+- [x] 6.1 `harnesssessions`: index every server workspace with activity in the retention window, through the relay with `cwd` and the folder list; tests
 
 ## 7. Session image
 
-- [ ] 7.1 `docker/semos-session/Dockerfile` (Debian; Node, Bun, Git, Python, Go; Claude Code, Codex, Pi, DeepSeek Harness at build-argument versions; no secrets; no user baked in)
-- [ ] 7.2 `scripts/build-semos-session-image.sh`: reads the versions the gateways expect, tags `semos-session:<hash>`, prints the tag for `SEMOS_WALLED_IMAGE`; `mise` task
+- [x] 7.1 `docker/semos-session/Dockerfile` (Debian; Node, Bun, Git, Python, Go; Claude Code, Codex, Pi, DeepSeek Harness at build-argument versions; no secrets; no user baked in)
+- [x] 7.2 `scripts/build-semos-session-image.sh`: reads the versions the gateways expect, tags `semos-session:<hash>`, prints the tag for `SEMOS_WALLED_IMAGE`; `mise` task
 
 ## 8. Verify on the Linux test server (only after the owner says it is ready)
 

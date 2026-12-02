@@ -24,9 +24,17 @@ export type Spawn = (args: string[], handlers: PiHandlers) => Promise<PiConnecti
 
 export class CommandError extends Error {}
 
-export function piProcess(options: { bin: string; cwd: string; env: Record<string, string | undefined>; args?: string[] }): Spawn {
+/** A started Pi process, as Bun.spawn returns it with stdin and stdout piped. */
+export interface Proc { stdin: { write(text: string): unknown; flush(): unknown; end(): unknown }; stdout: ReadableStream<Uint8Array>; exited: Promise<number>; kill(): void }
+
+/** Starts the Pi program; a walled session starts it inside its container (openspec walled-off-sessions). */
+export type SpawnPi = (argv: string[], env: Record<string, string | undefined>, cwd: string) => Promise<Proc>;
+
+const spawnHere: SpawnPi = async (argv, env, cwd) => Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+
+export function piProcess(options: { bin: string; cwd: string; env: Record<string, string | undefined>; args?: string[]; spawn?: SpawnPi }): Spawn {
   return async (args, handlers) => {
-    const proc = Bun.spawn([options.bin, "--mode", "rpc", ...(options.args ?? []), ...args], { cwd: options.cwd, env: options.env, stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    const proc = await (options.spawn ?? spawnHere)([options.bin, "--mode", "rpc", ...(options.args ?? []), ...args], options.env, options.cwd);
     const waiting = new Map<string, { resolve: (value: any) => void; reject: (error: Error) => void }>();
     let nextId = 0;
     let closed = false;

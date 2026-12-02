@@ -26,10 +26,18 @@ export class RpcError extends Error {
 
 export const CLIENT_INFO = { name: "chenweb_harness_frontend", title: "ChenWeb", version: "0.1.0" };
 
-export function appServer(options: { bin: string; cwd: string; env: Record<string, string | undefined>; config?: Record<string, unknown>; scrub?: (text: string) => string }): Connect {
+/** A started app-server process, as Bun.spawn returns it with every stream piped. */
+export interface Proc { stdin: { write(text: string): unknown; flush(): unknown }; stdout: ReadableStream<Uint8Array>; stderr: ReadableStream<Uint8Array>; exited: Promise<number>; kill(): void }
+
+/** Starts the app-server program; a walled session starts it inside its container (openspec walled-off-sessions). */
+export type SpawnAppServer = (argv: string[], env: Record<string, string | undefined>, cwd: string) => Promise<Proc>;
+
+const spawnHere: SpawnAppServer = async (argv, env, cwd) => Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+
+export function appServer(options: { bin: string; cwd: string; env: Record<string, string | undefined>; config?: Record<string, unknown>; scrub?: (text: string) => string; spawn?: SpawnAppServer }): Connect {
   return async (handlers) => {
     const args = Object.entries(options.config ?? {}).flatMap(([name, value]) => ["-c", `${name}=${value && typeof value === "object" && !Array.isArray(value) ? "{}" : JSON.stringify(value)}`]);
-    const proc = Bun.spawn([options.bin, "app-server", ...args], { cwd: options.cwd, env: options.env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    const proc = await (options.spawn ?? spawnHere)([options.bin, "app-server", ...args], options.env, options.cwd);
     void (async () => {
       const decoder = new TextDecoder();
       let line = "";

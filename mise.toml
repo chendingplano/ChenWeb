@@ -82,6 +82,10 @@ run = 'cd gateways/deepseek-harness && bun install --frozen-lockfile && bun run 
 description = "Run the private gateway that lets ChenWeb front Pi (uses Pi's own login in ~/.pi/agent)."
 run = 'cd gateways/pi && bun install --frozen-lockfile && bun run gateway'
 
+[tasks.build-semos-session-image]
+description = "Build the session image for walled-off Chat sessions (Linux servers; openspec walled-off-sessions) and print its tag for SEMOS_WALLED_IMAGE."
+run = 'scripts/build-semos-session-image.sh'
+
 [tasks.dev-agent-services]
 description = "Start ChenWeb API, web UI, and the loopback-only Pi gateway together."
 run = '''

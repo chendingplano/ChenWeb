@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/shared/go/api/loggerutil"
@@ -256,4 +257,34 @@ func TestAccessChangesStopWalledSessions(t *testing.T) {
 	ok(t, err)
 	expect("walled sessions off")
 	_ = main
+}
+
+func TestUsedSessionFoldersCarryTheOwnersFolderList(t *testing.T) {
+	f, main, valves := wallFixture(t)
+	ctx := context.Background()
+	ok(t, nilErr(f.store.TouchWorkspace(ctx, main)))
+	f.clock = f.clock.Add(2 * time.Hour)
+	roles := func(user string) ([]string, error) { return bob.Roles, nil }
+	refs, err := f.s.UsedSessionFolders(ctx, f.clock.Add(-3*time.Hour), roles, bob.ValidRoles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Only the workspace used in the window; its folder list is the one bob's own requests get.
+	if len(refs) != 1 || refs[0].Wall == nil {
+		t.Fatalf("refs = %+v", refs)
+	}
+	own, aerr := f.s.SessionWall(ctx, bob, main)
+	ok(t, aerr)
+	if strings.Join(mountText(refs[0].Wall), "\n") != strings.Join(mountText(own), "\n") || !strings.HasSuffix(refs[0].Cwd, "/ws-"+strconv.FormatInt(main, 10)) {
+		t.Fatalf("folder %s, list %v; bob's own list %v", refs[0].Cwd, mountText(refs[0].Wall), mountText(own))
+	}
+	_ = valves // created, never used: not listed
+	if refs, _ = f.s.UsedSessionFolders(ctx, f.clock.Add(-time.Hour), roles, bob.ValidRoles); len(refs) != 0 {
+		t.Fatalf("nothing used in the last hour, yet %+v", refs)
+	}
+	// Walled sessions off: the folder without a list.
+	f.walled = false
+	if refs, _ = f.s.UsedSessionFolders(ctx, f.clock.Add(-3*time.Hour), roles, bob.ValidRoles); len(refs) != 1 || refs[0].Wall != nil {
+		t.Fatalf("unwalled refs = %+v", refs)
+	}
 }

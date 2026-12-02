@@ -9,7 +9,10 @@ import { realpathSync } from "node:fs";
 import { readdir, access } from "node:fs/promises";
 import { join } from "node:path";
 import { appServer } from "./appserver.ts";
-import { routeByFolder } from "../common/folders.ts";
+import { routeByFolder, type WalledRouting } from "../common/folders.ts";
+import { KeyProxy } from "../common/keyproxy.ts";
+import { Walls, startChecks, walledSettings } from "../common/walled.ts";
+import { walledHarness } from "./walled.ts";
 import { CodexHarness, SessionBusyError, ProviderConflictError } from "./harness.ts";
 import { AccountError, UsageCache, accountId, limitMessage, validateAccount, type Account, type Usage } from "../common/accounts.ts";
 import { LoginManager, readCodexUsage, reachedLimit } from "./subscription.ts";
@@ -75,20 +78,20 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     }
 
     if (request.method === "POST" && (path === "/v1/usage" || path === "/v1/login/start" || path === "/v1/login/state")) {
-      let account: Account | undefined; try { account = validateAccount((await readJSON(request, 64 * 1024) as { account?: unknown }).account); } catch { return json(400, { error: "invalid account (MID-20261201-78)" }); }
+      let account: Account | undefined; try { account = validateAccount((await readJSON(request, 64 * 1024) as { account?: unknown }).account); } catch { return json(400, { error: "invalid account (MID-20261201-81)" }); }
       try {
         if (path === "/v1/usage") {
           // Only a subscription has plan limits; an API key is paid by use.
           if (!sub || !isOwnSubscription(account)) return json(200, { available: false, windows: [], readAt: new Date().toISOString(), reason: "no_plan_limits" });
           return json(200, await usageOf(account));
         }
-        if (!sub || !login || !isOwnSubscription(account)) return json(400, { error: "Signing in applies to your own Codex subscription only (MID-20261201-85)" });
+        if (!sub || !login || !isOwnSubscription(account)) return json(400, { error: "Signing in applies to your own Codex subscription only (MID-20261201-88)" });
         const home = sub.home(account, true);
         return json(200, path === "/v1/login/start" ? await login.start(home) : await login.state(home));
       } catch (error) {
         if (error instanceof AccountError) return json(error.status, { code: error.code, error: error.message });
         console.error("Codex subscription request failed", error);
-        return json(502, { error: "Codex did not answer for this subscription (MID-20261201-91)" });
+        return json(502, { error: "Codex did not answer for this subscription (MID-20261201-94)" });
       }
     }
 
@@ -131,14 +134,14 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
     if (request.method === "GET" && followed) {
       const after = Number(url.searchParams.get("after") ?? "-1");
-      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-01)" });
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-37)" });
       const attached = relay.attach(decodeURIComponent(followed[1]!), after);
-      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-03)" });
+      if (!attached) return json(404, { error: "no running or finished turn to attach to (MID-20261128-39)" });
       return attached;
     }
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-08:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-08)` }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-44:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-44)` }); }
     // The harness for this turn's account. A session started on another account is released there
     // and resumed here, so a changed mode or key takes effect on the next turn.
     let run: CodexHarness;
@@ -150,7 +153,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     if (sub && isOwnSubscription(turn.account)) {
       let usage: Usage | undefined; try { usage = await usageOf(turn.account); } catch { /* an unreadable meter does not block the turn */ }
       const reached = usage && reachedLimit(usage);
-      if (reached) return json(429, { code: "usage_limit", error: limitMessage(reached.name, reached.resetsAt, "MID-20261201-53") });
+      if (reached) return json(429, { code: "usage_limit", error: limitMessage(reached.name, reached.resetsAt, "MID-20261201-56") });
     }
     if (turn.sessionId) {
       const current = holder(turn.sessionId);
@@ -228,9 +231,36 @@ if (import.meta.main) {
     harnesses.push(harness);
     return harness;
   };
+  // Walled sessions (openspec walled-off-sessions): Linux only, refused elsewhere.
+  const walled = walledSettings(process.env);
+  let walledRouting: WalledRouting | undefined;
+  if (walled) {
+    const proxy = new KeyProxy();
+    proxy.listen(walled.proxyAddr);
+    const walls = new Walls({ settings: walled, harness: "codex", proxy });
+    await walls.removeLeftovers();
+    await startChecks(walled, ["codex", "--version"]);
+    walledRouting = { walls, stateDir };
+    console.log(`Codex sessions in workspaces are walled off in containers (image ${walled.image}, key proxy ${walled.proxyAddr})`);
+  }
+  const idleMs = (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000;
   const hostname = process.env.CODEX_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.CODEX_GATEWAY_PORT ?? "4319");
-  Bun.serve({ hostname, port, fetch: routeByFolder(secret, cwd, (folder) => {
+  Bun.serve({ hostname, port, fetch: routeByFolder(secret, cwd, (folder, walledFolder) => {
+    if (walledFolder) {
+      // A walled workspace: every app-server runs in its container (one harness per account, as unwalled).
+      const options = { folder, walled: walledFolder, docs, stateDir, systemApiKey, providers, idleMs };
+      const base = walledHarness(options, undefined, true);
+      harnesses.push(base);
+      const byAccount = new Map<string, CodexHarness>();
+      return createGatewayHandler({ secret, harness: base, providers, detachMs,
+        allHarnesses: () => [base, ...byAccount.values()],
+        harnessFor: (account) => {
+          const id = accountId(account);
+          if (!byAccount.has(id)) { const made = walledHarness(options, account); harnesses.push(made); byAccount.set(id, made); }
+          return byAccount.get(id)!;
+        } });
+    }
     const base = makeHarness(folder);
     const byAccount = new Map<string, CodexHarness>();
     return createGatewayHandler({ secret, harness: base, providers, detachMs,
@@ -244,7 +274,7 @@ if (import.meta.main) {
         if (!byAccount.has(id)) byAccount.set(id, makeHarness(folder, home));
         return byAccount.get(id)!;
       } });
-  }), idleTimeout: 0 });
+  }, walledRouting), idleTimeout: 0 });
   const closeAll = () => { for (const harness of harnesses) harness.close(); process.exit(0); };
   process.on("SIGINT", closeAll);
   process.on("SIGTERM", closeAll);

@@ -201,11 +201,11 @@ describe("turns", () => {
     const { call, events } = gateway(answer);
     const none = await call("GET", `/v1/sessions/${SESSION}/events`);
     expect(none.status).toBe(404);
-    expect((await none.json()).error).toContain("(MID-20261128-92)");
+    expect((await none.json()).error).toContain("(MID-20261128-07)");
     await events(await call("POST", "/v1/turns", { message: "hi" }));
     const bad = await call("GET", `/v1/sessions/${SESSION}/events?after=soon`);
     expect(bad.status).toBe(400);
-    expect((await bad.json()).error).toContain("(MID-20261128-90)");
+    expect((await bad.json()).error).toContain("(MID-20261128-05)");
   });
 
   test("a turn that nobody follows any more is interrupted after detachMs", async () => {

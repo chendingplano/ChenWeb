@@ -1,13 +1,17 @@
 import { runProviderCheck } from "../common/provider-check.ts";
 import { providerRoutes } from "../common/provider-routes.ts";
 import { getSessionInfo, getSessionMessages, listSessions, query } from "@anthropic-ai/claude-agent-sdk";
+import type { SessionStore } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { toHistoryMessage, isSessionId, validateDecision, validateTurnRequest, type FrontendPermissionMode, type HarnessEvent, type ModelOption } from "./protocol.ts";
 import { ManagedEnvError, checkAnthropicSettings } from "./settingscheck.ts";
 import { LiveSession, SessionBusyError, claudeCodeOptions, type SessionEnvironment, type SessionProvider } from "./session.ts";
 import { KeyFile, keyName } from "../common/keyfile.ts";
 import { Bindings, ProviderStore, ProviderUnavailableError, activePlan, providerPrefix, providerSettingsEnv, resolveModel, writeSessionSettings } from "./providers.ts";
-import { routeByFolder } from "../common/folders.ts";
+import { routeByFolder, type WalledFolder, type WalledRouting } from "../common/folders.ts";
+import { KeyProxy } from "../common/keyproxy.ts";
+import { WallError, Walls, startChecks, walledSettings } from "../common/walled.ts";
+import { homeConfig, homeSessionStore, walledSession } from "./walled.ts";
 import { AccountError, UsageCache, accountId, validateAccount, type Account, type Usage } from "../common/accounts.ts";
 import { accountEnv, readUsage, signInHome } from "./accounts.ts";
 import { ClaudeLoginManager, claudeExecutable } from "./login.ts";
@@ -25,7 +29,17 @@ export interface SessionStoreApi {
 /** Third-party providers: the table, the keys, the session bindings and where session settings files go. Without it the gateway serves Anthropic only. */
 export interface ProviderSupport { store: ProviderStore; keys: KeyFile; bindings: Bindings; settingsDir: string }
 /** systemApiKey is the pay-as-you-go key the system account uses; usage reads a subscription's usage (injected in tests). */
-export interface GatewayOptions { secret: string; environment: SessionEnvironment; sessions?: SessionStoreApi; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; systemApiKey?: string; accountsDir?: string; login?: ClaudeLoginManager; usage?: (env: SessionEnvironment) => Promise<Usage> }
+/** walled is set for a walled workspace folder's handler (openspec walled-off-sessions). */
+export interface GatewayOptions { secret: string; environment: SessionEnvironment; sessions?: SessionStoreApi; models?: () => Promise<ModelOption[]>; providers?: ProviderSupport; systemApiKey?: string; accountsDir?: string; login?: ClaudeLoginManager; usage?: (env: SessionEnvironment) => Promise<Usage>; walled?: WalledFolder }
+
+/** The SDK's session readers, reading a config folder's sessions instead of the gateway's own. */
+export function sessionsIn(store: SessionStore): SessionStoreApi {
+  return {
+    listSessions: ((o) => listSessions({ ...o, sessionStore: store })) as typeof listSessions,
+    getSessionInfo: ((id, o) => getSessionInfo(id, { ...o, sessionStore: store })) as typeof getSessionInfo,
+    getSessionMessages: ((id, o) => getSessionMessages(id, { ...o, sessionStore: store })) as typeof getSessionMessages,
+  };
+}
 
 /** Reads a subscription's usage by starting Claude Code on its environment and stopping it again. */
 export async function claudeCodeUsage(env: SessionEnvironment): Promise<Usage> {
@@ -78,13 +92,14 @@ const intParam = (url: URL, name: string, fallback: number, max: number) => {
  * The gateway: one handler per session folder (openspec chat-workspaces), the configured folder
  * when a request names none. Providers, keys and bindings are shared by all folders.
  */
-export function createFolderGateway(options: GatewayOptions): (request: Request) => Promise<Response> {
-  return routeByFolder(options.secret, options.environment.cwd, (cwd) => createGatewayHandler({ ...options, environment: { ...options.environment, cwd } }));
+export function createFolderGateway(options: GatewayOptions, walled?: WalledRouting): (request: Request) => Promise<Response> {
+  return routeByFolder(options.secret, options.environment.cwd, (cwd, folder) => createGatewayHandler({ ...options, environment: { ...options.environment, cwd }, walled: folder }), walled);
 }
 
 export function createGatewayHandler(options: GatewayOptions): (request: Request) => Promise<Response> {
   const env = options.environment;
-  const store = options.sessions ?? { listSessions, getSessionInfo, getSessionMessages };
+  // A walled folder's sessions are in its user's home (openspec walled-off-sessions).
+  const store = options.sessions ?? (options.walled ? sessionsIn(homeSessionStore(homeConfig(options.walled.home))) : { listSessions, getSessionInfo, getSessionMessages });
   const live = new Map<string, LiveSession>();
   const listModels = options.models ?? (() => claudeCodeModels(env));
   let models: { list: ModelOption[]; expires: number } | undefined;
@@ -94,8 +109,8 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
 
   const support = options.providers;
   const usageCache = new UsageCache();
-  const openSession = (resume: string | undefined, permissionMode: FrontendPermissionMode, model: string | undefined, provider?: SessionProvider, instructions?: string, account?: Account) => {
-    const session: LiveSession = new LiveSession({ ...env, env: accountEnv(env.env, options.systemApiKey, account, options.accountsDir) }, {
+  const openSession = (sessionEnv: SessionEnvironment, resume: string | undefined, permissionMode: FrontendPermissionMode, model: string | undefined, provider?: SessionProvider, instructions?: string, account?: Account) => {
+    const session: LiveSession = new LiveSession(sessionEnv, {
       resume, permissionMode, model, provider, instructions, accountId: accountId(account),
       onId: (id) => { live.set(id, session); if (provider) support?.bindings.set(id, provider.id, provider.value); },
       onClose: () => {
@@ -128,29 +143,29 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     }
 
     if (request.method === "POST" && (path === "/v1/login/start" || path === "/v1/login/state" || path === "/v1/login/code")) {
-      let body: { account?: unknown; code?: unknown }; try { body = await readJSON(request, 64 * 1024) as typeof body; } catch { return json(400, { error: "invalid request (MID-20261201-31)" }); }
-      let account: Account | undefined; try { account = validateAccount(body.account); } catch { return json(400, { error: "invalid account (MID-20261201-32)" }); }
+      let body: { account?: unknown; code?: unknown }; try { body = await readJSON(request, 64 * 1024) as typeof body; } catch { return json(400, { error: "invalid request (MID-20261201-46)" }); }
+      let account: Account | undefined; try { account = validateAccount(body.account); } catch { return json(400, { error: "invalid account (MID-20261201-47)" }); }
       const home = account && options.accountsDir ? signInHome(options.accountsDir, account) : undefined;
-      if (!options.login || !home) return json(400, { error: "Signing in applies to your own Claude subscription only (MID-20261201-34)" });
+      if (!options.login || !home) return json(400, { error: "Signing in applies to your own Claude subscription only (MID-20261201-49)" });
       try {
         if (path === "/v1/login/start") return json(200, await options.login.start(home));
         if (path === "/v1/login/state") return json(200, await options.login.state(home));
         const code = typeof body.code === "string" ? body.code.trim() : "";
-        if (!code || code.length > 2048 || /[\s\u0000-\u001f]/.test(code)) return json(400, { error: "That code does not look right; copy it from the sign-in page exactly (MID-20261201-39)" });
-        if (!await options.login.submit(home, code)) return json(422, { error: "Claude Code did not accept that code; start the sign-in again (MID-20261201-40)" });
+        if (!code || code.length > 2048 || /[\s\u0000-\u001f]/.test(code)) return json(400, { error: "That code does not look right; copy it from the sign-in page exactly (MID-20261201-54)" });
+        if (!await options.login.submit(home, code)) return json(422, { error: "Claude Code did not accept that code; start the sign-in again (MID-20261201-55)" });
         usageCache.forget(accountId(account));
         return json(200, await options.login.state(home));
-      } catch (error) { console.error("Claude sign-in request failed MID-20261201-43:", error instanceof Error ? error.message : error); return json(502, { error: "Claude Code could not do that sign-in step (MID-20261201-43)" }); }
+      } catch (error) { console.error("Claude sign-in request failed MID-20261201-58:", error instanceof Error ? error.message : error); return json(502, { error: "Claude Code could not do that sign-in step (MID-20261201-58)" }); }
     }
 
     if (request.method === "POST" && path === "/v1/usage") {
-      let account: Account | undefined; try { account = validateAccount((await readJSON(request, 64 * 1024) as { account?: unknown }).account); } catch { return json(400, { error: "invalid account (MID-20261201-47)" }); }
+      let account: Account | undefined; try { account = validateAccount((await readJSON(request, 64 * 1024) as { account?: unknown }).account); } catch { return json(400, { error: "invalid account (MID-20261201-62)" }); }
       // Only a subscription has plan limits; an API key is paid by use.
       if (!account || account.kind !== "subscription") return json(200, { available: false, windows: [], readAt: new Date().toISOString(), reason: "no_plan_limits" });
       try {
         const usage = await usageCache.get(accountId(account), () => (options.usage ?? claudeCodeUsage)({ ...env, env: accountEnv(env.env, options.systemApiKey, account, options.accountsDir) }));
-        if (!usage.available || usage.windows.length === 0) console.warn(`usage for a subscription came back empty (reason ${usage.reason ?? "none"}, ${usage.windows.length} windows) MID-20261201-52`); return json(200, usage);
-      } catch (e) { console.error("usage read failed MID-20261201-53:", e instanceof Error ? e.message : e); return json(502, { error: "Claude Code did not report usage (MID-20261201-53)" }); }
+        if (!usage.available || usage.windows.length === 0) console.warn(`usage for a subscription came back empty (reason ${usage.reason ?? "none"}, ${usage.windows.length} windows) MID-20261201-67`); return json(200, usage);
+      } catch (e) { console.error("usage read failed MID-20261201-68:", e instanceof Error ? e.message : e); return json(502, { error: "Claude Code did not report usage (MID-20261201-68)" }); }
     }
 
     if (path === "/v1/providers" || path.startsWith("/v1/providers/")) {
@@ -187,9 +202,9 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
     if (request.method === "GET" && followed) {
       const after = Number(url.searchParams.get("after") ?? "-1");
-      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-90)" });
+      if (!Number.isInteger(after) || after < -1) return json(400, { error: "after must be an event number or -1 (MID-20261128-05)" });
       const attached = live.get(decodeURIComponent(followed[1]!));
-      if (!attached?.replayable) return json(404, { error: "no running or finished turn to attach to (MID-20261128-92)" });
+      if (!attached?.replayable) return json(404, { error: "no running or finished turn to attach to (MID-20261128-07)" });
       const encoder = new TextEncoder();
       let controller!: ReadableStreamDefaultController<Uint8Array>;
       const send = (event: HarnessEvent) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* disconnected client */ } };
@@ -201,7 +216,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     }
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-04:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-04)` }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-19:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-19)` }); }
     let session = turn.sessionId ? live.get(turn.sessionId) : undefined;
     if (turn.sessionId && !session && !(await known(turn.sessionId))) return json(404, { error: "session not found" });
     // A session belongs to the account it started on; a turn on another account restarts it.
@@ -230,14 +245,26 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
           throw error;
         }
       }
-      const provider: SessionProvider | undefined = resolved && support ? {
-        id: resolved.provider.id, name: resolved.provider.name, value: `${resolved.provider.id}:${resolved.model.alias}`, modelId: resolved.model.modelId,
-        secret: resolved.key, settingsFile: writeSessionSettings(support.settingsDir, providerSettingsEnv(resolved)),
-      } : undefined;
-      try { session = openSession(turn.sessionId, turn.permissionMode ?? "default", turn.model, provider, turn.instructions, turn.account); } catch (error) {
+      // Whose account, and where Claude Code runs: in a walled folder inside its container, through the key proxy.
+      let sessionEnv: SessionEnvironment;
+      let settingsFile: string | undefined;
+      try {
+        if (options.walled) {
+          ({ environment: sessionEnv, settingsFile } = await walledSession({ base: env, walled: options.walled, account: turn.account, systemApiKey: options.systemApiKey, accountsDir: options.accountsDir, resolved: resolved && support ? resolved : undefined }));
+        } else {
+          sessionEnv = { ...env, env: accountEnv(env.env, options.systemApiKey, turn.account, options.accountsDir) };
+          if (resolved && support) settingsFile = writeSessionSettings(support.settingsDir, providerSettingsEnv(resolved));
+        }
+      } catch (error) {
         if (error instanceof AccountError) return json(error.status, { code: error.code, error: error.message });
+        if (error instanceof WallError) { console.error("walled session not started MID-20261202-60:", error.message); return json(503, { error: error.message }); }
         throw error;
       }
+      const provider: SessionProvider | undefined = resolved && support ? {
+        id: resolved.provider.id, name: resolved.provider.name, value: `${resolved.provider.id}:${resolved.model.alias}`, modelId: resolved.model.modelId,
+        secret: resolved.key, settingsFile: settingsFile!,
+      } : undefined;
+      session = openSession(sessionEnv, turn.sessionId, turn.permissionMode ?? "default", turn.model, provider, turn.instructions, turn.account);
     }
     // Inside a provider, a model change goes to Claude Code as the provider's own model ID.
     const sdkModel = session.provider && resolved ? resolved.model.modelId : turn.model;
@@ -298,11 +325,23 @@ if (import.meta.main) {
   const providers: ProviderSupport = { store: new ProviderStore(join(stateDir, "providers.json")), keys: new KeyFile(keysPath), bindings: new Bindings(join(stateDir, "bindings.json")), settingsDir: join(stateDir, "sessions") };
   const accountsDir = join(stateDir, "accounts");
   const login = new ClaudeLoginManager(claudeExecutable(), () => { const e = { ...claudeCodeEnv(process.env, false) }; for (const n of ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR"]) delete e[n]; return e; });
+  // Walled sessions (openspec walled-off-sessions): Linux only, refused elsewhere.
+  const walled = walledSettings(process.env);
+  let walledRouting: WalledRouting | undefined;
+  if (walled) {
+    const proxy = new KeyProxy();
+    proxy.listen(walled.proxyAddr);
+    const walls = new Walls({ settings: walled, harness: "claude-code", proxy });
+    await walls.removeLeftovers();
+    await startChecks(walled, ["claude", "--version"]);
+    walledRouting = { walls, stateDir };
+    console.log(`Claude Code sessions in workspaces are walled off in containers (image ${walled.image}, key proxy ${walled.proxyAddr})`);
+  }
   const handler = createFolderGateway({ secret, providers, accountsDir, login, systemApiKey: process.env.CLAUDE_CODE_SYSTEM_API_KEY || undefined, environment: {
     query, cwd, env: claudeCodeEnv(process.env, process.env.CLAUDE_CODE_GATEWAY_USE_API_KEY === "1"),
     idleMs: (Number.isFinite(idleMinutes) && idleMinutes > 0 ? idleMinutes : 30) * 60_000,
     detachMs: (Number.isFinite(detachMinutes) && detachMinutes > 0 ? detachMinutes : 10) * 60_000,
-  } });
+  } }, walledRouting);
   const hostname = process.env.CLAUDE_CODE_GATEWAY_HOST ?? "127.0.0.1";
   const port = Number(process.env.CLAUDE_CODE_GATEWAY_PORT ?? "4318");
   Bun.serve({ hostname, port, fetch: handler, idleTimeout: 0 });

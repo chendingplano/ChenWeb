@@ -50,12 +50,23 @@ type HarnessStatus struct {
 	Failed      int        `json:"failed"`
 }
 
+// Folder is a workspace folder whose sessions the index also covers (openspec walled-off-sessions):
+// its folder and, for a walled session, its folder list for the gateway.
+type Folder struct {
+	Cwd  string
+	Wall any
+}
+
+// Folders returns the server workspaces with activity since a time.
+type Folders func(ctx context.Context, since time.Time) ([]Folder, error)
+
 type Syncer struct {
 	db            *sql.DB
 	hosts         Hosts
 	retentionDays int
 	logger        ApiTypes.JimoLogger
 	now           func() time.Time
+	folders       Folders
 
 	mu     sync.Mutex
 	status map[string]*HarnessStatus
@@ -93,8 +104,36 @@ func (e *epochMillis) UnmarshalJSON(b []byte) error {
 }
 
 type indexedSession struct {
-	sourceMS int64
-	missing  int
+	sourceMS  int64
+	missing   int
+	directory string
+}
+
+// WithFolders makes the index cover the sessions of server workspaces too, not only each gateway's
+// default folder. The first sync of a harness covers every workspace with activity in the retention
+// window; later ones cover those used since the harness's previous successful sync, since every
+// change to a workspace's sessions goes through the relay, which marks the workspace used.
+func (s *Syncer) WithFolders(f Folders) *Syncer {
+	s.folders = f
+	return s
+}
+
+// foldersSince is how far back the next sync of a harness looks for used workspaces.
+func (s *Syncer) foldersSince(lastSuccess *time.Time) time.Time {
+	since := s.cutoff()
+	if lastSuccess != nil {
+		if recent := lastSuccess.Add(-time.Hour); recent.After(since) {
+			since = recent
+		}
+	}
+	return since
+}
+
+// listedIn is a listed session and the folder it was listed in.
+type listedIn struct {
+	session   listedSession
+	folder    Folder
+	directory string
 }
 
 func (s *Syncer) cutoff() time.Time {
@@ -122,25 +161,62 @@ func (s *Syncer) SyncHarness(ctx context.Context, name string) (err error) {
 	if !ok {
 		return ErrUnknownHarness
 	}
+	lastSuccess := s.lastSuccess(name)
 	st, ok := s.begin(name)
 	if !ok {
 		return ErrSyncRunning
 	}
 	defer func() { s.end(name, st, err) }()
 
-	listed, err := s.listAll(ctx, host)
-	if err != nil {
-		return err // the index is untouched
+	defaultDir := s.directory(ctx, host)
+	folders := []Folder{{}}
+	if s.folders != nil {
+		used, ferr := s.folders(ctx, s.foldersSince(lastSuccess))
+		if ferr != nil {
+			return fmt.Errorf("the used workspaces could not be read: %w", ferr)
+		}
+		folders = append(folders, used...)
+	}
+	var listed []listedIn
+	listedDirs := map[string]bool{}
+	for _, folder := range folders {
+		fctx, werr := harnessfrontend.WithWall(ctx, folder.Wall)
+		if werr != nil {
+			return werr
+		}
+		items, lerr := s.listAll(fctx, host, folder.Cwd)
+		if lerr != nil {
+			return lerr // the index is untouched
+		}
+		dir := defaultDir
+		if folder.Cwd != "" {
+			dir = sanitizeText(folder.Cwd)
+		}
+		listedDirs[dir] = true
+		for _, item := range items {
+			listed = append(listed, listedIn{session: item, folder: folder, directory: dir})
+		}
 	}
 	st.Listed = len(listed)
-	directory := s.directory(ctx, host)
-	existing, err := s.loadIndexed(ctx, name)
+	indexed, err := s.loadIndexed(ctx, name)
 	if err != nil {
 		return err
 	}
+	// Only sessions of the folders listed now can be found missing.
+	existing := map[string]indexedSession{}
+	for id, have := range indexed {
+		dir := have.directory
+		if dir == "" {
+			dir = defaultDir
+		}
+		if listedDirs[dir] {
+			existing[id] = have
+		}
+	}
 	cutoff := s.cutoff()
 	listedIDs := make(map[string]bool, len(listed))
-	for _, ls := range listed {
+	for _, entry := range listed {
+		ls := entry.session
 		if ls.SessionID == "" {
 			continue
 		}
@@ -148,13 +224,14 @@ func (s *Syncer) SyncHarness(ctx context.Context, name string) (err error) {
 		if !cutoff.IsZero() && ls.LastModified > 0 && int64(ls.LastModified) < cutoff.UnixMilli() {
 			continue // older than the retention window: the harness keeps it, the index does not
 		}
-		if have, ok := existing[ls.SessionID]; ok && have.sourceMS == int64(ls.LastModified) && ls.LastModified != 0 {
+		if have, ok := indexed[ls.SessionID]; ok && have.sourceMS == int64(ls.LastModified) && ls.LastModified != 0 {
 			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if err := s.syncSession(ctx, name, host, directory, ls, ""); err != nil {
+		fctx, _ := harnessfrontend.WithWall(ctx, entry.folder.Wall)
+		if err := s.syncSession(fctx, name, host, entry.folder.Cwd, entry.directory, ls, ""); err != nil {
 			st.Failed++
 			s.logger.Warn("harness session sync failed", "harness", name, "session_id", ls.SessionID, "error", err)
 			continue
@@ -167,31 +244,49 @@ func (s *Syncer) SyncHarness(ctx context.Context, name string) (err error) {
 	return s.reconcile(ctx, name, existing, listedIDs)
 }
 
-// TurnEnded brings one session up to date after a turn that ended in Chat.
-// It never blocks the caller and failures only reach the log: the next timed
-// sync repairs the session.
-func (s *Syncer) TurnEnded(harness, sessionID, model string) {
+func (s *Syncer) lastSuccess(name string) *time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if st := s.status[name]; st != nil && st.LastSuccess != nil {
+		at := *st.LastSuccess
+		return &at
+	}
+	return nil
+}
+
+// TurnEnded brings one session up to date after a turn that ended in Chat, in the workspace the
+// turn ran in. It never blocks the caller and failures only reach the log: the next timed sync
+// repairs the session.
+func (s *Syncer) TurnEnded(harness, sessionID, model string, ws harnessfrontend.WorkspaceSession) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
-		if err := s.SyncOne(ctx, harness, sessionID, model); err != nil {
+		if err := s.SyncOne(ctx, harness, sessionID, model, Folder{Cwd: ws.Cwd, Wall: ws.Wall}); err != nil {
 			s.logger.Warn("harness session sync after turn failed", "harness", harness, "session_id", sessionID, "error", err)
 		}
 	}()
 }
 
-// SyncOne reads one session and replaces its rows. model is the model the
-// turn ran on; empty keeps what the index already knows.
-func (s *Syncer) SyncOne(ctx context.Context, harness, sessionID, model string) error {
+// SyncOne reads one session of a folder (the zero Folder: the gateway's default) and replaces its
+// rows. model is the model the turn ran on; empty keeps what the index already knows.
+func (s *Syncer) SyncOne(ctx context.Context, harness, sessionID, model string, folder Folder) error {
 	host, ok := s.hosts.Get(harness)
 	if !ok {
 		return ErrUnknownHarness
 	}
+	ctx, err := harnessfrontend.WithWall(ctx, folder.Wall)
+	if err != nil {
+		return err
+	}
 	ls := listedSession{SessionID: sessionID}
-	if found, ok := s.findListed(ctx, host, sessionID); ok {
+	if found, ok := s.findListed(ctx, host, folder.Cwd, sessionID); ok {
 		ls = found
 	}
-	return s.syncSession(ctx, harness, host, s.directory(ctx, host), ls, model)
+	directory := sanitizeText(folder.Cwd)
+	if directory == "" {
+		directory = s.directory(ctx, host)
+	}
+	return s.syncSession(ctx, harness, host, folder.Cwd, directory, ls, model)
 }
 
 func (s *Syncer) begin(name string) (*HarnessStatus, bool) {
@@ -238,10 +333,10 @@ func (s *Syncer) Status() []HarnessStatus {
 	return out
 }
 
-func (s *Syncer) listAll(ctx context.Context, host *harnessfrontend.Host) ([]listedSession, error) {
+func (s *Syncer) listAll(ctx context.Context, host *harnessfrontend.Host, cwd string) ([]listedSession, error) {
 	var all []listedSession
 	for page := 0; page < maxListPages; page++ {
-		items, err := s.listPage(ctx, host, page*listPage)
+		items, err := s.listPage(ctx, host, cwd, page*listPage)
 		if err != nil {
 			return nil, err
 		}
@@ -253,8 +348,8 @@ func (s *Syncer) listAll(ctx context.Context, host *harnessfrontend.Host) ([]lis
 	return nil, fmt.Errorf("%s lists more than %d sessions", host.Name(), maxListPages*listPage)
 }
 
-func (s *Syncer) listPage(ctx context.Context, host *harnessfrontend.Host, offset int) ([]listedSession, error) {
-	response, err := host.ListSessions(ctx, listPage, offset)
+func (s *Syncer) listPage(ctx context.Context, host *harnessfrontend.Host, cwd string, offset int) ([]listedSession, error) {
+	response, err := host.ListSessionsIn(ctx, cwd, listPage, offset)
 	if err != nil {
 		return nil, fmt.Errorf("%s gateway unreachable: %w", host.Name(), err)
 	}
@@ -272,9 +367,9 @@ func (s *Syncer) listPage(ctx context.Context, host *harnessfrontend.Host, offse
 
 // findListed looks for a recently used session in the first pages of the
 // list, which every gateway sorts most recent first.
-func (s *Syncer) findListed(ctx context.Context, host *harnessfrontend.Host, id string) (listedSession, bool) {
+func (s *Syncer) findListed(ctx context.Context, host *harnessfrontend.Host, cwd, id string) (listedSession, bool) {
 	for page := 0; page < findListedPages; page++ {
-		items, err := s.listPage(ctx, host, page*listPage)
+		items, err := s.listPage(ctx, host, cwd, page*listPage)
 		if err != nil {
 			return listedSession{}, false
 		}
@@ -309,9 +404,9 @@ var errSessionGone = errors.New("the gateway no longer has this session")
 
 // fetchMessages reads a session's whole history, page by page. truncated is
 // set when the history is longer than the index keeps.
-func (s *Syncer) fetchMessages(ctx context.Context, host *harnessfrontend.Host, id string) (raw []json.RawMessage, truncated bool, err error) {
+func (s *Syncer) fetchMessages(ctx context.Context, host *harnessfrontend.Host, cwd, id string) (raw []json.RawMessage, truncated bool, err error) {
 	for offset := 0; ; offset += historyPage {
-		response, err := host.SessionMessages(ctx, id, historyPage, offset)
+		response, err := host.SessionMessagesIn(ctx, cwd, id, historyPage, offset)
 		if err != nil {
 			return nil, false, fmt.Errorf("%s gateway unreachable: %w", host.Name(), err)
 		}
@@ -366,8 +461,8 @@ VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb)`
 // syncSession reads one session and replaces its row and messages in one
 // transaction, so a reader never sees old and new messages mixed and a failure
 // leaves the previous rows as they were.
-func (s *Syncer) syncSession(ctx context.Context, harness string, host *harnessfrontend.Host, directory string, ls listedSession, model string) error {
-	raw, truncated, err := s.fetchMessages(ctx, host, ls.SessionID)
+func (s *Syncer) syncSession(ctx context.Context, harness string, host *harnessfrontend.Host, cwd, directory string, ls listedSession, model string) error {
+	raw, truncated, err := s.fetchMessages(ctx, host, cwd, ls.SessionID)
 	if err != nil {
 		return err
 	}
@@ -419,7 +514,7 @@ func (s *Syncer) syncSession(ctx context.Context, harness string, host *harnessf
 
 func (s *Syncer) loadIndexed(ctx context.Context, harness string) (map[string]indexedSession, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT session_id, COALESCE((EXTRACT(EPOCH FROM source_updated) * 1000)::bigint, 0), missing_listings
+		SELECT session_id, COALESCE((EXTRACT(EPOCH FROM source_updated) * 1000)::bigint, 0), missing_listings, COALESCE(directory, '')
 		FROM kb.harness_sessions WHERE harness_name = $1`, harness)
 	if err != nil {
 		return nil, err
@@ -429,7 +524,7 @@ func (s *Syncer) loadIndexed(ctx context.Context, harness string) (map[string]in
 	for rows.Next() {
 		var id string
 		var have indexedSession
-		if err := rows.Scan(&id, &have.sourceMS, &have.missing); err != nil {
+		if err := rows.Scan(&id, &have.sourceMS, &have.missing, &have.directory); err != nil {
 			return nil, err
 		}
 		out[id] = have

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Walled-off sessions (openspec walled-off-sessions). On a Linux server a Chat session in a
@@ -81,21 +82,21 @@ func (s *Service) SessionWall(ctx context.Context, c Caller, workspaceID int64) 
 		return nil, err
 	}
 	if t.Workspace.Kind != "server" {
-		return nil, badRequest("host_workspace_unwalled", "A host workspace is not walled off", "MID-20261202-84")
+		return nil, badRequest("host_workspace_unwalled", "A host workspace is not walled off", "MID-20261202-85")
 	}
 	mounts := []Mount{{Path: t.Disk, RW: true, Name: t.Workspace.Name, Level: LevelOwn}}
 	if root, ok, cerr := s.Store.CloudRoot(ctx, c.UserID); cerr != nil {
-		return nil, fail(500, "internal", "Cloud Files could not be read", "MID-20261202-88")
+		return nil, fail(500, "internal", "Cloud Files could not be read", "MID-20261202-89")
 	} else if ok {
 		folder := filepath.Join(root.Folder, c.UserID)
 		if merr := os.MkdirAll(folder, 0o755); merr != nil {
-			return nil, fail(500, "internal", "Your Cloud Files folder could not be made", "MID-20261202-92")
+			return nil, fail(500, "internal", "Your Cloud Files folder could not be made", "MID-20261202-93")
 		}
 		mounts = append(mounts, Mount{Path: folder, RW: true, Level: LevelOwn})
 	}
 	grants, gerr := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if gerr != nil {
-		return nil, fail(500, "internal", "Your shared folders could not be read", "MID-20261202-98")
+		return nil, fail(500, "internal", "Your shared folders could not be read", "MID-20261202-99")
 	}
 	roots := map[int64]Root{}
 	narrow := []Unreachable{}
@@ -199,7 +200,7 @@ func (w *Wall) reachable(path string) bool {
 // notReachable is the send-time warning for a docN path the user may read but the assistant
 // cannot reach in a walled session.
 func notReachable(path string) PathProblem {
-	e := fail(http.StatusOK, "not_reachable", "The assistant cannot reach this file: it is shared with you without its folder", "MID-20261202-02")
+	e := fail(http.StatusOK, "not_reachable", "The assistant cannot reach this file: it is shared with you without its folder", "MID-20261202-03")
 	return PathProblem{Path: path, Code: e.Code, Message: e.Msg, Loc: e.Loc}
 }
 
@@ -210,4 +211,45 @@ func (s *Service) stopWalls(paths ...string) {
 		return
 	}
 	s.StopWalls(paths)
+}
+
+// SessionFolderRef is a server workspace whose sessions the harness sessions index covers: its
+// folder and, when walled sessions are on, its folder list as the workspace's user would get it.
+type SessionFolderRef struct {
+	Cwd  string
+	Wall *Wall
+}
+
+// UsedSessionFolders lists the server workspaces used since a time (openspec walled-off-sessions,
+// sessions index). roles gives each owner's roles, so the folder list matches the one the owner's
+// own requests get; a workspace whose owner cannot be looked up is left out this time.
+func (s *Service) UsedSessionFolders(ctx context.Context, since time.Time, roles func(userID string) ([]string, error), validRoles []string) ([]SessionFolderRef, error) {
+	list, err := s.Store.ServerWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := []SessionFolderRef{}
+	for _, ws := range list {
+		if ws.LastUsedAt == nil || ws.LastUsedAt.Before(since) {
+			continue
+		}
+		root, ok, rerr := s.Store.GetRoot(ctx, ws.RootID)
+		if rerr != nil || !ok {
+			continue
+		}
+		ref := SessionFolderRef{Cwd: diskPath(root.Folder, ws.Path)}
+		if s.Settings().Walled {
+			owned, lerr := roles(ws.UserID)
+			if lerr != nil {
+				continue
+			}
+			wall, werr := s.SessionWall(ctx, Caller{UserID: ws.UserID, Roles: owned, ValidRoles: validRoles}, ws.ID)
+			if werr != nil {
+				continue
+			}
+			ref.Wall = wall
+		}
+		out = append(out, ref)
+	}
+	return out, nil
 }
