@@ -140,4 +140,63 @@ with sync_playwright() as p:
         assert len(documents) == document_count, documents
     assert not errors, errors
     print('PASS: returning to Product Review preserves the URL and both language switches retain the mounted form and unfinished text')
+    # Start on Document Structure, then select Markdown Files through the menu.
+    # Shallow navigation changes the address bar without changing page.url;
+    # translating the menu must not restore that original section.
+    page.route('**/api/v1/kb/default-store', lambda route: route.fulfill(json={
+        'status': True, 'record': {'id': 1, 'name': 'Test store'}
+    }))
+    page.route('**/api/v1/kb/inputs?**', lambda route: route.fulfill(json={
+        'status': True, 'results': [], 'total': 0, 'page': 1
+    }))
+    page.goto(BASE + '/home3/knowledge?section=kb-doc-structure&dark=1#document')
+    expect(page.locator('.doc-structure')).to_be_visible()
+    page.locator('[data-entry-key="kb-doc-wiki"]').click()
+    page.locator('[data-entry-key="kb-doc-structure"]').click()
+    page.locator('[data-entry-key="kb-markdown-files"]').click()
+    markdown = page.locator('.markdown-files')
+    expect(markdown).to_be_visible()
+    markdown.evaluate('(el) => el.dataset.preserved = "yes"')
+    original_url = page.url
+    document_count = len(documents)
+    for language_button, language_item in [('Switch language', '中文'), ('切换语言', 'English')]:
+        page.get_by_role('button', name=language_button, exact=True).click()
+        page.get_by_role('menuitem', name=language_item, exact=True).click()
+        expect(markdown).to_be_visible()
+        expect(markdown).to_have_attribute('data-preserved', 'yes')
+        expect(page.locator('.doc-structure')).not_to_be_visible()
+        assert page.url == original_url, page.url
+        assert len(documents) == document_count
+    assert not errors, errors
+    print('PASS: Markdown Files remains active after navigating from Document Structure and switching languages in both directions')
+
+    # A controlled overflowing pane models translated text wrapping to a
+    # different height above the viewport. Chrome scroll anchoring otherwise
+    # moves the pane even though the component remains mounted.
+    page.evaluate('''() => {
+        const style = document.createElement('style');
+        style.textContent = '#locale-scroll-fixture .translated {height:100px}' +
+            'html[lang="zh-cn"] #locale-scroll-fixture .translated {height:200px}';
+        document.head.append(style);
+        const pane = document.createElement('div');
+        pane.id = 'locale-scroll-fixture';
+        pane.style.cssText = 'position:fixed;bottom:0;right:0;width:200px;height:150px;overflow:auto';
+        pane.innerHTML = '<div class="translated"></div>' +
+            Array.from({length:30}, (_, i) => '<div style="height:30px;width:500px">' + i + '</div>').join('');
+        document.body.append(pane);
+        pane.scrollTop = 350;
+        pane.scrollLeft = 70;
+    }''')
+    for language_button, language_item in [('Switch language', '中文'), ('切换语言', 'English')]:
+        page.get_by_role('button', name=language_button, exact=True).click()
+        page.get_by_role('menuitem', name=language_item, exact=True).click()
+        # Force layout and allow scroll anchoring to finish before asserting.
+        page.evaluate('''async () => {
+            document.querySelector('#locale-scroll-fixture').getBoundingClientRect();
+            await new Promise(requestAnimationFrame);
+            await new Promise(requestAnimationFrame);
+        }''')
+        position = page.locator('#locale-scroll-fixture').evaluate('(el) => [el.scrollTop, el.scrollLeft]')
+        assert position == [350, 70], f'Language switch moved the pane: {position}'
+    print('PASS: language switches preserve vertical and horizontal pane positions when translated content changes height')
     browser.close()

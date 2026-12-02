@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { onMount, type Snippet } from 'svelte';
+	import { onMount, untrack, type Snippet } from 'svelte';
 	import { page } from '$app/state';
 	import { theme } from '$lib/stores/theme.svelte';
 	import { goto, replaceState } from '$app/navigation';
@@ -507,9 +507,13 @@
 	const virtualSections: KbSectionId[] = ['kb-metric-wiki', 'kb-artifact-wiki'];
 
 	$effect(() => {
+		const section = initialSection;
+		// Menu labels react to locale changes. Validate without subscribing to
+		// those labels, or a translation restores the original URL's section
+		// after a menu selection made with shallow replaceState navigation.
 		const found =
-			virtualSections.includes(initialSection) ||
-			menuItems.some((item) => flattenMenu([item]).some((child) => child.id === initialSection));
+			virtualSections.includes(section) ||
+			untrack(() => menuItems.some((item) => flattenMenu([item]).some((child) => child.id === section)));
 		if (found) {
 			if (initialSection === 'kb-doc-wiki') {
 				// The Knowledge Wiki menu entry is a collapsible parent. Treat a

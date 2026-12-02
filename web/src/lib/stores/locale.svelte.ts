@@ -1,4 +1,5 @@
 import { browser } from '$app/environment';
+import { tick } from 'svelte';
 import {
 	getLocale,
 	setLocale,
@@ -17,9 +18,19 @@ export function initializeClientLocale() {
 	const persistLocale = setLocale;
 	overwriteGetLocale(() => locale!);
 	overwriteSetLocale(async (next) => {
+		// Translation changes text heights. Preserve every scrolling pane before
+		// the browser's scroll anchoring moves it to follow the resized content.
+		const positions = Array.from(document.querySelectorAll('*'))
+			.filter((element) => element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth)
+			.map((element) => ({ element, top: element.scrollTop, left: element.scrollLeft }));
 		await persistLocale(next, { reload: false });
 		locale = next;
 		document.documentElement.lang = next;
+		await tick();
+		for (const { element, top, left } of positions) {
+			element.scrollTop = top;
+			element.scrollLeft = left;
+		}
 	});
 	document.documentElement.lang = locale;
 }

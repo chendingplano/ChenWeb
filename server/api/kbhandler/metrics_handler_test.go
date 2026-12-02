@@ -913,3 +913,18 @@ func TestArtifactWebCleanupRootsUsesConfiguredArtifactWeb(t *testing.T) {
 		t.Fatalf("roots=%v, want only %q", roots, child)
 	}
 }
+
+func TestContentTypeForImageFiles(t *testing.T) {
+	for _, tc := range []struct{ path, want string }{
+		{"photo.png", "image/png"},
+		{"photo.JPG", "image/jpeg"},
+		{"animation.gif", "image/gif"},
+		{"photo.webp", "image/webp"},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			if got := contentTypeFor("image", tc.path); got != tc.want {
+				t.Errorf("contentTypeFor(image, %q) = %q, want %q", tc.path, got, tc.want)
+			}
+		})
+	}
+}

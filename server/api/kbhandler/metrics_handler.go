@@ -1436,6 +1436,10 @@ func contentTypeFor(docType, path string) string {
 		return "image/png"
 	case ".jpg", ".jpeg":
 		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
 	}
 	return "application/octet-stream"
 }

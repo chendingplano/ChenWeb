@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { tick } from 'svelte';
+	import { getLocale } from '$lib/paraglide/runtime';
+	import { onDestroy, tick, untrack } from 'svelte';
 	import KbInputRecordBrowser from './kb-input-record-browser.svelte';
 	import PdfViewWindow from './pdf-view-window.svelte';
+	import SharedPdfViewer from './shared-pdf-viewer.svelte';
+	import ImageViewer from '$lib/components/shared-ui/image-viewer/image-viewer.svelte';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import { splitMarkdownPages } from './markdown-page-sync';
 	import type { KbInputRecord } from '$lib/services/kbService';
@@ -26,6 +29,56 @@
 	let zoom = $state(0.7);
 	let imageBaseUrl = $state('');
 
+	let viewMode = $state<'markdown' | 'office'>('markdown');
+	let officeBusy = $state(false);
+	let officeError = $state('');
+	let officePdfUrl = $state('');
+	let officePdfKey = $state(0);
+	let officePage = $state(1);
+	let officeNumPages = $state(0);
+	let officeZoom = $state(0.65);
+	let gdocBusy = $state(false);
+	let actionError = $state('');
+	let downloadMenuOpen = $state(false);
+	let downloadMenuEl = $state<HTMLDivElement | undefined>();
+	let locale = $derived(getLocale());
+	$effect(() => {
+		locale;
+		const record = untrack(() => selected);
+		if (record) untrack(() => { void selectRecord(record); });
+	});
+
+	function clearOfficePreview() {
+		if (officePdfUrl) {
+			URL.revokeObjectURL(officePdfUrl);
+			officePdfUrl = '';
+		}
+		officeBusy = false;
+		officeError = '';
+	}
+
+	onDestroy(() => {
+		clearOfficePreview();
+	});
+
+	$effect(() => {
+		if (!downloadMenuOpen) return;
+		const onDocClick = (e: MouseEvent) => {
+			if (downloadMenuEl && !downloadMenuEl.contains(e.target as Node)) {
+				downloadMenuOpen = false;
+			}
+		};
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') downloadMenuOpen = false;
+		};
+		document.addEventListener('click', onDocClick);
+		document.addEventListener('keydown', onKeyDown);
+		return () => {
+			document.removeEventListener('click', onDocClick);
+			document.removeEventListener('keydown', onKeyDown);
+		};
+	});
+
 	async function selectRecord(record: KbInputRecord) {
 		request?.abort();
 		const controller = new AbortController();
@@ -37,6 +90,10 @@
 		busy = true;
 		error = false;
 		unavailable = false;
+		viewMode = 'markdown';
+		clearOfficePreview();
+		actionError = '';
+		downloadMenuOpen = false;
 		page = 1;
 		numPages = 0;
 		progress = linked ? 0 : null;
@@ -46,7 +103,7 @@
 			window.location.origin
 		).href;
 		try {
-			const response = await fetch(`/api/v1/kb/inputs/${record.id}/markdown`, {
+			const response = await fetch(`/api/v1/kb/inputs/${record.id}/markdown?lang=${getLocale()}`, {
 				signal: controller.signal
 			});
 			if (response.status === 404) {
@@ -134,6 +191,102 @@
 			if (Math.abs(markdownPane.scrollTop - top) > 1) markdownPane.scrollTop = top;
 		});
 	});
+	async function viewAsOfficeDoc() {
+		if (!selected) return;
+		const recordId = selected.id;
+		viewMode = 'office';
+		actionError = '';
+		if (officePdfUrl) return;
+		officeBusy = true;
+		officeError = '';
+		try {
+			const resp = await fetch(`/api/v1/kb/inputs/${recordId}/markdown/office-preview?lang=${getLocale()}`);
+			if (!resp.ok) {
+				let msg = m.markdown_files_office_error();
+				try {
+					const data = await resp.json();
+					if (data?.error_msg) msg = data.error_msg;
+				} catch { /* ignore */ }
+				throw new Error(msg);
+			}
+			const blob = await resp.blob();
+			if (selected?.id !== recordId) return;
+			officePdfUrl = URL.createObjectURL(blob);
+			officePdfKey += 1;
+			officePage = 1;
+			officeNumPages = 0;
+		} catch (e) {
+			if (selected?.id === recordId) {
+				officeError = e instanceof Error ? e.message : m.markdown_files_office_error();
+			}
+		} finally {
+			if (selected?.id === recordId) officeBusy = false;
+		}
+	}
+
+	async function viewAsGoogleDoc() {
+		if (!selected || gdocBusy) return;
+		const recordId = selected.id;
+		gdocBusy = true;
+		actionError = '';
+		try {
+			const resp = await fetch(`/api/v1/kb/inputs/${recordId}/markdown/gdoc?lang=${getLocale()}`, {
+				method: 'POST'
+			});
+			const data = await resp.json().catch(() => ({}));
+			if (resp.status === 401 && data?.needs_auth && data?.auth_url) {
+				const popup = window.open(data.auth_url, 'gdrive-auth', 'width=540,height=680');
+				if (!popup) {
+					actionError = m.markdown_files_gdoc_popup_blocked();
+					return;
+				}
+				await new Promise<void>((resolve, reject) => {
+					const timer = window.setInterval(() => {
+						if (popup.closed) {
+							window.clearInterval(timer);
+							window.removeEventListener('message', onMsg);
+							reject(new Error('closed'));
+						}
+					}, 400);
+					const onMsg = (ev: MessageEvent) => {
+						if (ev.origin !== window.location.origin) return;
+						if (ev.data?.type === 'gdrive-auth-success') {
+							window.clearInterval(timer);
+							window.removeEventListener('message', onMsg);
+							resolve();
+						}
+					};
+					window.addEventListener('message', onMsg);
+				}).then(async () => {
+					gdocBusy = false;
+					await viewAsGoogleDoc();
+				}).catch(() => {
+					/* user closed popup without completing auth */
+				});
+				return;
+			}
+			if (!resp.ok || !data?.url) {
+				throw new Error(data?.error_msg || m.markdown_files_gdoc_error());
+			}
+			window.open(data.url, '_blank', 'noopener,noreferrer');
+		} catch (e) {
+			actionError = e instanceof Error ? e.message : m.markdown_files_gdoc_error();
+		} finally {
+			gdocBusy = false;
+		}
+	}
+
+	function triggerDownload(format: 'md' | 'docx') {
+		if (!selected) return;
+		downloadMenuOpen = false;
+		actionError = '';
+		const a = document.createElement('a');
+		a.href = `/api/v1/kb/inputs/${selected.id}/markdown/download?format=${format}&lang=${getLocale()}`;
+		a.download = '';
+		document.body.appendChild(a);
+		a.click();
+		a.remove();
+	}
 </script>
 
 <div class="markdown-files select-text" class:dark={darkMode} data-cid="p-1">
@@ -155,54 +308,129 @@
 		<section class="markdown-panel" data-cid="p-3">
 			<div class="toolbar">
 				<strong>{m.markdown_files_title()}</strong>
-				<label
-					><input
-						type="checkbox"
-						bind:checked={linked}
-						onchange={toggleLink}
-					/>{m.markdown_files_sync()}</label
-				>
-			</div>
-			<p class="hint">{m.markdown_files_sync_hint()}</p>
-			<div
-				class="markdown-scroll"
-				bind:this={markdownPane}
-				onscroll={markdownScrolled}
-				data-cid="p-4"
-			>
-				{#if busy}
-					<p role="status">{m.markdown_files_loading()}</p>
-				{:else if error}
-					<p role="alert">{m.markdown_files_error()}</p>
-					<button onclick={() => selected && selectRecord(selected)}
-						>{m.markdown_files_retry()}</button
-					>
-				{:else if unavailable}
-					<p role="status">{m.markdown_files_unavailable()}</p>
-				{:else if selected}
-					{#each (pages.length ? pages : [{page: 1, text: source}]) as segment, index (segment.page)}
-					<div data-markdown-page={segment.page}>
-					<MarkdownViewer
-						math={true}
-						source={segment.text}
-						allowImages
-						allowHtmlTables
-						{imageBaseUrl}
-						emptyText={m.markdown_files_empty()}
-						ariaLabel={m.markdown_files_title()}
-					/>
-					{#if numPages > 0 && (pages.length > 1 || numPages === 1) && (pages[index + 1]?.page === segment.page + 1 || (!pages[index + 1] && segment.page === numPages))}
-						<p class="page-end">- {m.markdown_files_page_end({ page: String(segment.page), totalPages: String(numPages) })} -</p>
+				<div class="toolbar-actions">
+					{#if selected && !busy && !error && !unavailable}
+						{#if viewMode === 'office'}
+							<button
+								type="button"
+								class="tool-btn active"
+								onclick={() => (viewMode = 'markdown')}
+							>{m.markdown_files_view_markdown()}</button>
+						{:else}
+							<button
+								type="button"
+								class="tool-btn"
+								onclick={viewAsOfficeDoc}
+								disabled={officeBusy}
+							>{officeBusy ? m.markdown_files_office_loading() : m.markdown_files_view_office_doc()}</button>
+						{/if}
+						<button
+							type="button"
+							class="tool-btn"
+							onclick={viewAsGoogleDoc}
+							disabled={gdocBusy}
+						>{gdocBusy ? m.markdown_files_gdoc_loading() : m.markdown_files_view_google_doc()}</button>
+						<div class="dropdown" bind:this={downloadMenuEl}>
+							<button
+								type="button"
+								class="tool-btn"
+								aria-haspopup="menu"
+								aria-expanded={downloadMenuOpen}
+								onclick={() => (downloadMenuOpen = !downloadMenuOpen)}
+							>{m.markdown_files_download()} ▾</button>
+							{#if downloadMenuOpen}
+								<div class="dropdown-menu" role="menu">
+									<button
+										type="button"
+										class="dropdown-item"
+										role="menuitem"
+										onclick={() => triggerDownload('md')}
+									>{m.markdown_files_download_markdown()}</button>
+									<button
+										type="button"
+										class="dropdown-item"
+										role="menuitem"
+										onclick={() => triggerDownload('docx')}
+									>{m.markdown_files_download_office_doc()}</button>
+								</div>
+							{/if}
+						</div>
 					{/if}
-					</div>
-					{/each}
-				{:else}
-					<p>{m.markdown_files_select()}</p>
-				{/if}
+					<label
+						><input
+							type="checkbox"
+							bind:checked={linked}
+							onchange={toggleLink}
+						/>{m.markdown_files_sync()}</label
+					>
+				</div>
 			</div>
+			{#if actionError}
+				<p class="action-error" role="alert">{actionError}</p>
+			{/if}
+			<p class="hint">{m.markdown_files_sync_hint()}</p>
+			{#if viewMode === 'office' && selected && !busy && !error && !unavailable}
+				<div class="office-preview" data-cid="p-6">
+					{#if officeBusy}
+						<p class="office-status" role="status">{m.markdown_files_office_loading()}</p>
+					{:else if officeError}
+						<div class="office-status">
+							<p role="alert">{officeError}</p>
+							<button type="button" onclick={() => { officeError = ''; void viewAsOfficeDoc(); }}>{m.markdown_files_retry()}</button>
+						</div>
+					{:else if officePdfUrl}
+						<SharedPdfViewer
+							inputId={officePdfKey}
+							fileUrl={officePdfUrl}
+							bind:page={officePage}
+							bind:numPages={officeNumPages}
+							bind:zoom={officeZoom}
+						/>
+					{/if}
+				</div>
+			{:else}
+				<div
+					class="markdown-scroll"
+					bind:this={markdownPane}
+					onscroll={markdownScrolled}
+					data-cid="p-4"
+				>
+					{#if busy}
+						<p role="status">{m.markdown_files_loading()}</p>
+					{:else if error}
+						<p role="alert">{m.markdown_files_error()}</p>
+						<button onclick={() => selected && selectRecord(selected)}
+							>{m.markdown_files_retry()}</button
+						>
+					{:else if unavailable}
+						<p role="status">{m.markdown_files_unavailable()}</p>
+					{:else if selected}
+						{#each (pages.length ? pages : [{page: 1, text: source}]) as segment, index (segment.page)}
+						<div data-markdown-page={segment.page}>
+						<MarkdownViewer
+							math={true}
+							source={segment.text}
+							allowImages
+							allowHtmlTables
+							{imageBaseUrl}
+							emptyText={m.markdown_files_empty()}
+							ariaLabel={m.markdown_files_title()}
+						/>
+						{#if numPages > 0 && (pages.length > 1 || numPages === 1) && (pages[index + 1]?.page === segment.page + 1 || (!pages[index + 1] && segment.page === numPages))}
+							<p class="page-end">- {m.markdown_files_page_end({ page: String(segment.page), totalPages: String(numPages) })} -</p>
+						{/if}
+						</div>
+						{/each}
+					{:else}
+						<p>{m.markdown_files_select()}</p>
+					{/if}
+				</div>
+			{/if}
 		</section>
 		<section class="pdf-panel" data-cid="p-5" aria-label={m.markdown_files_source_pdf()}>
-			{#if selected}
+			{#if selected && selected.type?.trim().toLowerCase() === 'image'}
+				<ImageViewer src={`/api/v1/kb/inputs/${selected.id}/file`} orientationSrc={`/api/v1/kb/inputs/${selected.id}/orientation`} alt={selected.title || selected.name || selected.file_name || ''} />
+			{:else if selected}
 				<PdfViewWindow
 					inputId={selected.id}
 					fileUrl={`/api/v1/kb/inputs/${selected.id}/file`}
@@ -288,9 +516,86 @@
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: 12px;
-		padding: 14px 16px;
+		gap: 10px 12px;
+		padding: 12px 16px;
 		border-bottom: 1px solid var(--line);
+	}
+	.toolbar-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.tool-btn {
+		background: transparent;
+		color: var(--ink);
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		padding: 4px 10px;
+		font-size: 12px;
+		line-height: 1.4;
+		cursor: pointer;
+	}
+	.tool-btn:hover:not(:disabled) {
+		border-color: var(--brass);
+	}
+	.tool-btn.active {
+		border-color: var(--brass);
+		background: rgba(182, 132, 34, 0.14);
+	}
+	.tool-btn:disabled {
+		opacity: 0.6;
+		cursor: wait;
+	}
+	.dropdown {
+		position: relative;
+	}
+	.dropdown-menu {
+		position: absolute;
+		right: 0;
+		top: calc(100% + 4px);
+		min-width: 170px;
+		background: var(--panel);
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+		padding: 4px;
+		z-index: 20;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+	.dropdown-item {
+		width: 100%;
+		text-align: left;
+		border: 0;
+		border-radius: 4px;
+		padding: 6px 10px;
+		font-size: 12px;
+		background: transparent;
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.dropdown-item:hover {
+		background: rgba(182, 132, 34, 0.14);
+	}
+	.action-error {
+		margin: 0;
+		padding: 8px 16px;
+		font-size: 12px;
+		color: var(--crimson);
+		border-bottom: 1px solid var(--line);
+	}
+	.office-preview {
+		flex: 1;
+		min-height: 0;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+	}
+	.office-status {
+		padding: 20px;
+		font-size: 13px;
 	}
 	label {
 		display: flex;

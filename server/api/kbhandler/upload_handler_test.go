@@ -332,3 +332,87 @@ func TestUploadInputsRefusesStoreTheUserMayNotUse(t *testing.T) {
 		t.Fatalf("expectations: %v", err)
 	}
 }
+
+func TestUploadInputsDuplicateImageCreatesDuplicatedRecord(t *testing.T) {
+	stubStoreUser(t, "user-alpha", "k_engineer")
+	stagingDir := t.TempDir()
+	t.Setenv("UPLOAD_FILE_STAGING_DIR", stagingDir)
+
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New failed: %v", err)
+	}
+	defer db.Close()
+
+	oldDB := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = db
+	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
+
+	expectResolveInputTablePlural(mock)
+	expectStoreAccess(mock, storeAccessRows().AddRow(int64(7), "Standards", "active", "", []byte(`["k_engineer"]`)))
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WithArgs("5eb63bbbe01eeed093cb22bb8f5acdc3").
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(831)))
+	mock.ExpectQuery(`INSERT INTO kb\.inputs`).
+		WithArgs(
+			"user-alpha",
+			int64(7),
+			nil,
+			"auto_offpeak",
+			"image",
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+			nil,
+			"opendata",
+			"photo.jpg",
+			sqlmock.AnyArg(),
+			"5eb63bbbe01eeed093cb22bb8f5acdc3",
+		).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(832)))
+	mock.ExpectQuery(`SELECT result_filename, file_name, doc_metadata::text\s+FROM kb\.inputs\s+WHERE id = \$1 AND parse_state = 'parsed_success'`).
+		WithArgs(int64(831)).
+		WillReturnRows(sqlmock.NewRows([]string{"result_filename", "file_name", "doc_metadata"}).
+			AddRow("/artifacts/0/831/result.json", "/artifacts/0/831/photo.jpg", `{"image_description":"a cat"}`))
+	mock.ExpectExec(`UPDATE kb\.inputs SET\s+status = \$1::jsonb,\s+parser_name = 'image',\s+result_filename = \$2,\s+file_name = \$3,\s+doc_metadata = COALESCE\(doc_metadata, '\{\}'::jsonb\) \|\| COALESCE\(\$4::jsonb, '\{\}'::jsonb\),\s+modify_time = NOW\(\)\s+WHERE id = \$5`).
+		WithArgs(sqlmock.AnyArg(), "/artifacts/0/831/result.json", "/artifacts/0/831/photo.jpg", `{"image_description":"a cat"}`, int64(832)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectExec(`INSERT INTO kb\.knowledge_store_inputs`).
+		WithArgs(sqlmock.AnyArg(), int64(832), "user-alpha").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+
+	body, contentType := buildUploadMultipartBody(t, map[string]string{
+		"type":                "image",
+		"parser_name":         "opendata",
+		"knowledge_store_ids": "7",
+		"processing_mode":     "auto_offpeak",
+	}, map[string]string{
+		"photo.jpg": "hello world",
+	})
+
+	c, rec := newUploadInputsContext(t, body, contentType)
+	if err := UploadInputs(c); err != nil {
+		t.Fatalf("UploadInputs returned error: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d, body=%s", rec.Code, rec.Body.String())
+	}
+
+	var payload uploadInputsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !payload.Status || payload.Count != 1 || len(payload.IDs) != 1 || payload.IDs[0] != 832 || len(payload.JoinedIDs) != 0 {
+		t.Fatalf("unexpected payload: %+v", payload)
+	}
+	if _, err := os.Stat(stagingDir + "/photo.jpg"); !os.IsNotExist(err) {
+		t.Fatalf("expected duplicate staged file to be removed, stat err=%v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet db expectations: %v", err)
+	}
+}

@@ -1608,9 +1608,9 @@
 								</td>
 								<td class="cell file-name-cell" title={record.file_name ?? '-'} style="color:{textPrimary};">
 									<span class="ellipsis-cell">
-										{#if (record.file_name ?? '').trim().toLowerCase().endsWith('.pdf')}
+										{#if (record.file_name ?? '').trim() && (record.type?.trim().toLowerCase() === 'image' || record.file_name!.trim().toLowerCase().endsWith('.pdf'))}
 											<a
-												href={`/api/v1/kb/inputs/${record.id}/file`}
+												href={record.type?.trim().toLowerCase() === 'image' ? `/home3/image-viewer?id=${record.id}` : `/api/v1/kb/inputs/${record.id}/file`}
 												target="_blank"
 												rel="noopener noreferrer"
 												style="color:{accent}; text-decoration:underline;"

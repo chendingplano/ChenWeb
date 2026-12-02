@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
 	"github.com/chendingplano/deepdoc/server/api/llmrun"
@@ -214,31 +215,47 @@ func UploadInputs(c echo.Context) error {
 				ErrorMsg: "failed to save uploaded file (CWB_KB_U_022)",
 			})
 		}
-		// A file whose content is already a document joins that document: it gains this
-		// upload's stores and is not parsed, processed or indexed again. ZIP archives are
-		// always extracted, since a second archive may hold other files.
+		// A non-image, non-ZIP file whose content is already a document joins that document:
+		// it gains this upload's stores and is not parsed, processed or indexed again. ZIP
+		// archives are always extracted, since a second archive may hold other files.
+		// Image uploads always create a new kb.inputs record; if a record with the same MD5
+		// already exists, the new record is marked as duplicated instead of running image
+		// description again.
+		var dupOfID int64
+		var isDupImage bool
 		if docType != "zip" {
 			existingID, found, err := findInputByMD5(ctx, tx, fileMD5)
-			if err == nil && found {
-				err = addStoreMemberships(ctx, tx, existingID, storeIDs, userID)
-			}
 			if err != nil {
 				_ = os.Remove(destPath)
 				rollback()
-				logger.Error("join existing kb input failed", "filename", fileHeader.Filename, "md5", fileMD5, "err", err)
+				logger.Error("check existing kb input by md5 failed", "filename", fileHeader.Filename, "md5", fileMD5, "err", err, "loc", "MID-20261202-34")
 				return c.JSON(http.StatusInternalServerError, errorResponse{
 					Status:   false,
-					ErrorMsg: "failed to add stores to the existing document (CWB_KB_U_029)",
+					ErrorMsg: "failed to check existing document by md5 (MID-20261202-34)",
 				})
 			}
-			if found {
+			if found && docType == "image" {
+				dupOfID = existingID
+				isDupImage = true
+			} else if found {
+				if err := addStoreMemberships(ctx, tx, existingID, storeIDs, userID); err != nil {
+					_ = os.Remove(destPath)
+					rollback()
+					logger.Error("join existing kb input failed", "filename", fileHeader.Filename, "md5", fileMD5, "err", err)
+					return c.JSON(http.StatusInternalServerError, errorResponse{
+						Status:   false,
+						ErrorMsg: "failed to add stores to the existing document (CWB_KB_U_029)",
+					})
+				}
 				_ = os.Remove(destPath)
 				logger.Info("upload joined existing kb input", "filename", fileHeader.Filename, "input_id", existingID, "knowledge_store_ids", storeIDs)
 				joinedIDs = append(joinedIDs, existingID)
 				continue
 			}
 		}
-		savedPaths = append(savedPaths, destPath)
+		if !isDupImage {
+			savedPaths = append(savedPaths, destPath)
+		}
 
 		recordID, err := insertUploadedInputRecord(
 			tx,
@@ -261,7 +278,12 @@ func UploadInputs(c echo.Context) error {
 				MD5:                  &fileMD5,
 			},
 		)
-		if err == nil && docType == "image" {
+		if err == nil && docType == "image" && isDupImage {
+			err = markDuplicateImageRecord(ctx, tx, inputTable, recordID, dupOfID, destPath, logger)
+			if err == nil {
+				_ = os.Remove(destPath)
+			}
+		} else if err == nil && docType == "image" {
 			runID := llmrun.Next(ctx)
 			if runID == 0 {
 				err = fmt.Errorf("failed to allocate image description run ID (MID-20261202-67)")
@@ -362,6 +384,60 @@ LIMIT 1`, md5Hex).Scan(&id)
 		return 0, false, err
 	}
 	return id, true, nil
+}
+
+// markDuplicateImageRecord marks a newly inserted image record as duplicated of dupOfID,
+// copying artifact paths and image description metadata when the original is parsed_success.
+func markDuplicateImageRecord(ctx context.Context, tx *sql.Tx, inputTable string, recordID, dupOfID int64, destPath string, logger ApiTypes.JimoLogger) error {
+	statusJSON, err := json.Marshal([]map[string]any{{
+		"operation":   "parsed",
+		"proc_status": "duplicated",
+		"dup_rcd_id":  dupOfID,
+		"start_time":  time.Now().Format("2006-01-02 15:04:05"),
+	}})
+	if err != nil {
+		return err
+	}
+
+	var resultFilename, fileName, docMetadata sql.NullString
+	err = tx.QueryRowContext(ctx, fmt.Sprintf(`
+SELECT result_filename, file_name, doc_metadata::text
+FROM %s
+WHERE id = $1 AND parse_state = 'parsed_success'`, inputTable), dupOfID).Scan(&resultFilename, &fileName, &docMetadata)
+	if err != nil && err != sql.ErrNoRows {
+		return err
+	}
+
+	if err == nil {
+		var metaParam any
+		if docMetadata.Valid && strings.TrimSpace(docMetadata.String) != "" {
+			metaParam = docMetadata.String
+		}
+		_, execErr := tx.ExecContext(ctx, fmt.Sprintf(`
+UPDATE %s SET
+	status = $1::jsonb,
+	parser_name = 'image',
+	result_filename = $2,
+	file_name = $3,
+	doc_metadata = COALESCE(doc_metadata, '{}'::jsonb) || COALESCE($4::jsonb, '{}'::jsonb),
+	modify_time = NOW()
+WHERE id = $5`, inputTable), string(statusJSON), resultFilename, fileName, metaParam, recordID)
+		if execErr == nil {
+			logger.Info("image upload marked duplicated with copied metadata", "record_id", recordID, "dup_rcd_id", dupOfID, "loc", "MID-20261202-26")
+		}
+		return execErr
+	}
+
+	_, execErr := tx.ExecContext(ctx, fmt.Sprintf(`
+UPDATE %s SET
+	status = $1::jsonb,
+	parser_name = 'image',
+	modify_time = NOW()
+WHERE id = $2`, inputTable), string(statusJSON), recordID)
+	if execErr == nil {
+		logger.Info("image upload marked duplicated", "record_id", recordID, "dup_rcd_id", dupOfID, "loc", "MID-20261202-38")
+	}
+	return execErr
 }
 
 func insertUploadedInputRecord(tx *sql.Tx, inputTable string, req uploadedInputInsert) (int64, error) {
