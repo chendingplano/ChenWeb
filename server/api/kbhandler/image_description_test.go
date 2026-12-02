@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
@@ -17,48 +18,72 @@ import (
 )
 
 func TestDescribeUploadedImageUsesVisionChat(t *testing.T) {
-	calls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls++
-		var body map[string]any
-		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-			t.Error(err)
-		}
-		messages, _ := body["messages"].([]any)
-		if len(messages) == 0 {
-			t.Error("missing messages")
-		} else {
-			parts, _ := messages[0].(map[string]any)["content"].([]any)
-			if len(parts) != 2 || parts[0].(map[string]any)["text"] != "Custom image description instructions." || parts[1].(map[string]any)["type"] != "image_url" {
-				t.Errorf("missing image: %v", parts)
+	for _, custom := range []bool{true, false} {
+		t.Run(fmt.Sprintf("custom=%t", custom), func(t *testing.T) {
+			promptText := "Describe in {language}."
+			if !custom {
+				data, err := os.ReadFile("../../../prompts/prompt-image-description-v3.md")
+				if err != nil {
+					t.Fatal(err)
+				}
+				promptText = strings.TrimSpace(string(data))
 			}
-		}
-		if _, ok := body["logprobs"]; ok {
-			t.Error("decision logprobs sent to vision chat")
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"English description. 中文描述。"},"finish_reason":"stop"}]}`)
-	}))
-	defer server.Close()
-	dir := t.TempDir()
-	write := func(name, content string) string {
-		p := filepath.Join(dir, name)
-		if err := os.WriteFile(p, []byte(content), 0600); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	t.Setenv("IMAGE_DESCRIPTION_MODEL_NAME", "vision-fixture")
-	t.Setenv("MODEL_DEF_FILE", write("models.toml", fmt.Sprintf("[vision-fixture]\nmodel_type='llm'\nmodel_name='fixture-vision'\napi_key='test-only'\nbase_url='%s'\ntimeout_sec=5\n", server.URL)))
-	t.Setenv("PROMPT_DIR", dir)
-	t.Setenv("IMAGE_DESCRIPTION_PROMPT", " prompt-custom-image-v2.md ")
-	write("prompt-custom-image-v2.md", "Custom image description instructions.")
-	image := write("sample.png", "\x89PNG\r\n\x1a\nimage")
-	logger := loggerutil.CreateDefaultLogger("20261202-594")
-	defer logger.Close()
-	got, err := describeUploadedImage(context.Background(), image, "test-user", logger)
-	if err != nil || got != "English description. 中文描述。" || calls != 1 {
-		t.Fatalf("description=%q calls=%d error=%v", got, calls, err)
+			calls := 0
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				messages, _ := body["messages"].([]any)
+				if len(messages) == 0 {
+					t.Error("missing messages")
+				} else {
+					parts, _ := messages[0].(map[string]any)["content"].([]any)
+					if len(parts) != 2 || parts[0].(map[string]any)["text"] != strings.ReplaceAll(promptText, "{language}", []string{"English", "Simplified Chinese"}[calls-1]) || parts[1].(map[string]any)["type"] != "image_url" {
+						t.Errorf("missing image: %v", parts)
+					}
+				}
+				if thinking, ok := body["thinking"].(map[string]any); !ok || thinking["type"] != "disabled" {
+					t.Errorf("reasoning not disabled: %v", body["thinking"])
+				}
+				if _, ok := body["logprobs"]; ok {
+					t.Error("decision logprobs sent to vision chat")
+				}
+				w.Header().Set("Content-Type", "application/json")
+				content := "English description."
+				if calls == 2 {
+					content = "中文描述。"
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content}, "finish_reason": "stop"}}})
+			}))
+			defer server.Close()
+			dir := t.TempDir()
+			write := func(name, content string) string {
+				p := filepath.Join(dir, name)
+				if err := os.WriteFile(p, []byte(content), 0600); err != nil {
+					t.Fatal(err)
+				}
+				return p
+			}
+			t.Setenv("IMAGE_DESCRIPTION_MODEL_NAME", "vision-fixture")
+			t.Setenv("IMAGE_DESCRIPTION_REASONING", "off")
+			t.Setenv("MODEL_DEF_FILE", write("models.toml", fmt.Sprintf("[vision-fixture]\nmodel_type='llm'\nmodel_name='fixture-vision'\napi_key='test-only'\nbase_url='%s'\ntimeout_sec=5\n", server.URL)))
+			t.Setenv("PROMPT_DIR", dir)
+			t.Setenv("IMAGE_DESCRIPTION_PROMPT", " prompt-custom-image-v2.md ")
+			write("prompt-custom-image-v2.md", "Describe in {language}.")
+			if !custom {
+				t.Setenv("IMAGE_DESCRIPTION_PROMPT", "")
+				write("prompt-image-description-v3.md", promptText)
+			}
+			image := write("sample.png", "\x89PNG\r\n\x1a\nimage")
+			logger := loggerutil.CreateDefaultLogger("20261202-594")
+			defer logger.Close()
+			got, chinese, err := describeUploadedImage(context.Background(), image, "test-user", 42, 73, logger)
+			if err != nil || got != "English description." || chinese != "中文描述。" || calls != 2 {
+				t.Fatalf("description=%q calls=%d error=%v", got, calls, err)
+			}
+		})
 	}
 }
 

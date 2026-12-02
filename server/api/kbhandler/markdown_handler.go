@@ -88,6 +88,12 @@ func GetInputMarkdown(c echo.Context) error {
 		logger.Info("markdown unavailable", "input_id", id, "err", err)
 		return fail(404, "Markdown file is not available")
 	}
+	if c.QueryParam("lang") == "zh-cn" {
+		localized := strings.TrimSuffix(markdown, ".md") + ".zh-cn.md"
+		if info, statErr := os.Stat(localized); statErr == nil && info.Mode().IsRegular() {
+			markdown = localized
+		}
+	}
 	root, err := os.OpenRoot(filepath.Dir(markdown))
 	if err != nil {
 		logger.Error("open markdown directory failed", "err", err)
@@ -111,6 +117,9 @@ func GetInputMarkdown(c echo.Context) error {
 			contentType = "image/webp"
 		case ".gif":
 			contentType = "image/gif"
+		case ".svg":
+			contentType = "image/svg+xml; charset=utf-8"
+			c.Response().Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 		default:
 			return fail(404, "unsupported Markdown image")
 		}

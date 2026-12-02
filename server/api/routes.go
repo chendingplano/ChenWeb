@@ -963,6 +963,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.POST("/kb/inputs/check-md5", kbhandler.CheckMD5s)
 	apiGroup.DELETE("/kb/inputs/:id", kbhandler.DeleteInput)
 	apiGroup.GET("/kb/inputs/:id/file", kbhandler.GetInputFile)
+	apiGroup.GET("/kb/inputs/:id/orientation", kbhandler.GetInputOrientation)
 	apiGroup.GET("/kb/inputs/:id/markdown", kbhandler.GetInputMarkdown)
 	apiGroup.GET("/kb/inputs/:id/markdown/assets/*", kbhandler.GetInputMarkdown)
 	apiGroup.GET("/kb/inputs/:id/line-image", kbhandler.GetLineImage)

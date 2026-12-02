@@ -4,6 +4,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -46,7 +47,7 @@ func TestGetInputMarkdown(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(recordDir, "images"), 0755); err != nil {
 		t.Fatal(err)
 	}
-	for name, body := range map[string]string{"sample.md": "# Document", "sample_content_list.json": `{"pages":[]}`, "images/figure.png": "image"} {
+	for name, body := range map[string]string{"sample.md": "# Document", "sample_content_list.json": `{"pages":[]}`, "images/figure.png": "image", "images/chart.svg": `<svg xmlns="http://www.w3.org/2000/svg"><text x="20" y="30">Review</text></svg>`} {
 		if err := os.WriteFile(filepath.Join(recordDir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -67,6 +68,7 @@ func TestGetInputMarkdown(t *testing.T) {
 		{"markdown", "", "", 200, "# Document"},
 		{"page metadata", "", "?pages=1", 200, `{"pages":[]}`},
 		{"image", "images/figure.png", "", 200, "image"},
+		{"chart", "images/chart.svg", "", 200, `<svg xmlns="http://www.w3.org/2000/svg"><text x="20" y="30">Review</text></svg>`},
 		{"missing", "images/missing.png", "", 404, ""},
 		{"traversal", "../../secret.png", "", 404, ""},
 		{"symlink", "images/escape.png", "", 404, ""},
@@ -97,6 +99,11 @@ func TestGetInputMarkdown(t *testing.T) {
 			}
 			if tc.body != "" && rec.Body.String() != tc.body {
 				t.Fatalf("body %q", rec.Body.String())
+			}
+			if tc.name == "chart" {
+				if rec.Header().Get("Content-Type") != "image/svg+xml; charset=utf-8" || !strings.Contains(rec.Header().Get("Content-Security-Policy"), "sandbox") {
+					t.Errorf("missing SVG content type or sandbox: %v", rec.Header())
+				}
 			}
 			if err := mock.ExpectationsWereMet(); err != nil {
 				t.Fatal(err)
