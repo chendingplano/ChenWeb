@@ -302,15 +302,23 @@ func resolveProductV2Spans(items []any, lines productSourceLines) ([]string, str
 				}
 			}
 		case m[3] != "":
+			lineRows := productV2LineRows(start, lines[start])
 			found := false
 			var labels []string
-			for _, row := range productV2LineRows(start, lines[start]) {
+			for _, row := range lineRows {
 				if row.id == m[3] {
 					found = true
 					break
 				}
 				if row.id != "" {
 					labels = append(labels, m[1]+"#"+row.id)
+				}
+			}
+			if !found {
+				if repairedID, ok := repairProductV2RowID(m[3], lineRows); ok {
+					m[3] = repairedID
+					span = m[1] + "#" + repairedID
+					found = true
 				}
 			}
 			if !found && strings.HasPrefix(m[3], "h") {
@@ -338,7 +346,7 @@ func resolveProductV2Spans(items []any, lines productSourceLines) ([]string, str
 				return nil, "", fmt.Errorf("span %q cites a row that line %d does not have; line %d has no table rows, cite it as %d", span, start, start, start)
 			}
 			if !found {
-				return nil, "", fmt.Errorf("span %q cites a row that line %d does not have; use the exact label of the row supporting the claim. Labels in the input: %s (ChenWeb#51)", span, start, strings.Join(labels, ", "))
+				return nil, "", fmt.Errorf("span %q cites a row that line %d does not have; use the exact label of the row supporting the claim. Labels in the input: %s (ChenWeb#51) (ChenWeb#86)", span, start, strings.Join(labels, ", "))
 			}
 			if rows[start] == nil {
 				rows[start] = map[string]bool{}
@@ -458,4 +466,93 @@ func productV2RowID(label string) bool {
 	}
 	_, err := strconv.Atoi(label[1:])
 	return err == nil
+}
+
+// repairProductV2RowID repairs unambiguous nonexistent row citations (ChenWeb#86):
+//  1. r0 -> h0 when the table has h0 (data rows are 1-based, so r0 never exists).
+//  2. r<N> -> the unique data row carrying serial number <N> in a repeated index
+//     column of a side-by-side numbered table (e.g. "No. | Step | No. | Step").
+func repairProductV2RowID(rowID string, lineRows []productV2LineRow) (string, bool) {
+	if rowID == "r0" {
+		for _, row := range lineRows {
+			if row.id == "h0" {
+				return "h0", true
+			}
+		}
+		return "", false
+	}
+	if !strings.HasPrefix(rowID, "r") {
+		return "", false
+	}
+	nStr := rowID[1:]
+	if n, err := strconv.Atoi(nStr); err != nil || n <= 0 {
+		return "", false
+	}
+	var headers []string
+	for _, row := range lineRows {
+		if row.id == "h0" {
+			headers = splitTrimmedCells(row.text)
+			break
+		}
+	}
+	if len(headers) < 4 {
+		return "", false
+	}
+	// Find repeated column positions whose earlier twin holds positive integers.
+	var repeatedIndexCols []int
+	for c2 := 1; c2 < len(headers); c2++ {
+		if headers[c2] == "" {
+			continue
+		}
+		for c1 := 0; c1 < c2; c1++ {
+			if headers[c1] == headers[c2] {
+				if hasIntegerCellInCol(lineRows, c1) && hasIntegerCellInCol(lineRows, c2) {
+					repeatedIndexCols = append(repeatedIndexCols, c2)
+				}
+				break
+			}
+		}
+	}
+	if len(repeatedIndexCols) == 0 {
+		return "", false
+	}
+	var matched string
+	for _, row := range lineRows {
+		if !strings.HasPrefix(row.id, "r") {
+			continue
+		}
+		cells := splitTrimmedCells(row.text)
+		for _, col := range repeatedIndexCols {
+			if col < len(cells) && cells[col] == nStr {
+				if matched != "" && matched != row.id {
+					return "", false
+				}
+				matched = row.id
+			}
+		}
+	}
+	return matched, matched != ""
+}
+
+func splitTrimmedCells(text string) []string {
+	parts := strings.Split(text, "|")
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return parts
+}
+
+func hasIntegerCellInCol(lineRows []productV2LineRow, col int) bool {
+	for _, row := range lineRows {
+		if !strings.HasPrefix(row.id, "r") {
+			continue
+		}
+		cells := splitTrimmedCells(row.text)
+		if col < len(cells) {
+			if n, err := strconv.Atoi(cells[col]); err == nil && n > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }

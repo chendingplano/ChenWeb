@@ -246,30 +246,66 @@ func TestProductsV2NamesEveryInvalidRowSpan(t *testing.T) {
 }
 
 func TestProductsV2RetryNamesContinuationTableLabels(t *testing.T) {
-	// Production alerts 21662 and 21663 cited the first continuation row as r0.
 	lines := productSourceLines{
 		386: "386#h0: 10 |  | 卷筒 | 运转正常,无异常声响\n386#r1: 11 | 回转机构 | 开式齿轮 | 啮合良好;润滑良好",
 	}
+	// A genuinely absent row label still fails with the valid labels listed (ChenWeb#51).
 	var payload map[string]any
-	if err := json.Unmarshal([]byte(`{"v":2,"p":[{"n":"卷筒","t":"cmp","r":"perf","d":"要求卷筒运转正常、无异常声响。","s":["386#r0"],"o":"m","q":0.9}]}`), &payload); err != nil {
+	if err := json.Unmarshal([]byte(`{"v":2,"p":[{"n":"卷筒","t":"cmp","r":"perf","d":"要求卷筒运转正常、无异常声响。","s":["386#r9"],"o":"m","q":0.9}]}`), &payload); err != nil {
 		t.Fatal(err)
 	}
 	_, err := decodeProductMergedV2(payload, lines)
 	if err == nil {
 		t.Fatal("decode accepted a row label absent from the input")
 	}
-	for _, label := range []string{"386#r0", "386#h0", "386#r1", "ChenWeb#51"} {
+	for _, label := range []string{"386#r9", "386#h0", "386#r1", "ChenWeb#51", "ChenWeb#86"} {
 		if !strings.Contains(err.Error(), label) {
 			t.Errorf("retry text does not name %s: %v", label, err)
 		}
 	}
-	payload["p"].([]any)[0].(map[string]any)["s"] = []any{"386#h0"}
-	corrected, err := decodeProductMergedV2(payload, lines)
+	// r0 never exists in a 1-based TableGrid; repair unambiguously to h0 (ChenWeb#86).
+	payload["p"].([]any)[0].(map[string]any)["s"] = []any{"386#r0"}
+	repaired, err := decodeProductMergedV2(payload, lines)
 	if err != nil {
+		t.Fatalf("r0 repair failed: %v", err)
+	}
+	prod := repaired["products"].([]any)[0].(map[string]any)
+	if got := prod["evidence_quote"]; got != "10 |  | 卷筒 | 运转正常,无异常声响" {
+		t.Errorf("decoded evidence = %q", got)
+	}
+	if spans := prod["evidence_lines"].([]string); len(spans) != 1 || spans[0] != "386#h0" {
+		t.Errorf("repaired spans = %v, want [386#h0]", spans)
+	}
+}
+
+func TestProductsV2RepairsSideBySideSerialNumberRowCitations(t *testing.T) {
+	lines := productSourceLines{
+		625: strings.Join([]string{
+			"625#h0: No. | Step | No. | Step",
+			"625#r1: 1 | Pump pre-check | 5 | Motor check",
+			"625#r2: 2 | Valve install | 6 | Pump other parts",
+			"625#r3: 3 | Shaft align | 7 | Pump regulator",
+			"625#r4: 4 | Base grouting |  | ",
+		}, "\n"),
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(`{"v":2,"p":[{"n":"Pump","t":"eq","r":"sc","d":"Lists pump steps.","s":["625#r1","625#r6","625#r7"],"o":"d","q":0.9}]}`), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if got := corrected["products"].([]any)[0].(map[string]any)["evidence_quote"]; got != "10 |  | 卷筒 | 运转正常,无异常声响" {
-		t.Errorf("decoded evidence = %q", got)
+	decoded, err := decodeProductMergedV2(payload, lines)
+	if err != nil {
+		t.Fatalf("decodeProductMergedV2 failed: %v", err)
+	}
+	prod := decoded["products"].([]any)[0].(map[string]any)
+	want := []string{"625#r1", "625#r2", "625#r3"}
+	got := prod["evidence_lines"].([]string)
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("repaired spans = %v, want %v", got, want)
+	}
+	// A serial number not present in any repeated index column still fails.
+	payload["p"].([]any)[0].(map[string]any)["s"] = []any{"625#r99"}
+	if _, err := decodeProductMergedV2(payload, lines); err == nil {
+		t.Fatal("expected error for nonexistent serial 625#r99")
 	}
 }
 
