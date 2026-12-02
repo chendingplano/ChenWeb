@@ -10,6 +10,9 @@ import (
 	"path/filepath"
 	"testing"
 
+	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
+	fileconverters "github.com/chendingplano/deepdoc/server/api/file-converters"
+	"github.com/chendingplano/shared/go/api/imagedescription"
 	"github.com/chendingplano/shared/go/api/loggerutil"
 )
 
@@ -56,5 +59,34 @@ func TestDescribeUploadedImageUsesVisionChat(t *testing.T) {
 	got, err := describeUploadedImage(context.Background(), image, "test-user", logger)
 	if err != nil || got != "English description. 中文描述。" || calls != 1 {
 		t.Fatalf("description=%q calls=%d error=%v", got, calls, err)
+	}
+}
+
+func TestImageArtifactsResolveLikePDFArtifacts(t *testing.T) {
+	root := t.TempDir()
+	source := filepath.Join(root, "photo.png")
+	if err := os.WriteFile(source, []byte("image"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := imagedescription.WriteArtifacts(filepath.Join(root, "0", "42"), source, "A room.\n中文描述。")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := docprocessing.ResolveInputFilePath(docprocessing.LineFileGeneratedEvent{RecordID: 42}, files.JSON, "image", source)
+	if err != nil || got != files.Lines {
+		t.Fatalf("line path=%s error=%v", got, err)
+	}
+	markdown, err := findInputMarkdown(filepath.Dir(files.Source), "photo")
+	if err != nil || markdown != files.Markdown {
+		t.Fatalf("markdown=%s error=%v", markdown, err)
+	}
+	converted, err := fileconverters.ConvertMineruFile(files.JSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := os.ReadFile(files.Lines)
+	actual, _ := os.ReadFile(converted)
+	if string(actual) != string(want) {
+		t.Fatalf("image lines differ from canonical converter: %q vs %q", actual, want)
 	}
 }

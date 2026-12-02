@@ -12,11 +12,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
+	"github.com/chendingplano/shared/go/api/imagedescription"
 	"github.com/labstack/echo/v4"
 )
 
@@ -188,10 +190,14 @@ func UploadInputs(c echo.Context) error {
 	}
 
 	savedPaths := make([]string, 0, len(files))
+	artifactDirs := []string{}
 	recordIDs := make([]int64, 0, len(files))
 	joinedIDs := make([]int64, 0)
 	rollback := func() {
 		_ = tx.Rollback()
+		for _, dir := range artifactDirs {
+			_ = os.RemoveAll(dir)
+		}
 		for _, path := range savedPaths {
 			_ = os.Remove(path)
 		}
@@ -239,7 +245,7 @@ func UploadInputs(c echo.Context) error {
 			if err != nil {
 				rollback()
 				logger.Error("image description failed", "err", err)
-				return c.JSON(http.StatusBadGateway, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("image description failed: %v (MID-20261202-42)", err)})
+				return c.JSON(http.StatusBadGateway, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("image description failed: %v (MID-20261202-48)", err)})
 			}
 		}
 		recordID, err := insertUploadedInputRecord(
@@ -264,8 +270,24 @@ func UploadInputs(c echo.Context) error {
 			},
 		)
 		if err == nil && description != "" {
-			metadata, _ := json.Marshal(map[string]string{"image_description": description})
-			_, err = tx.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET doc_metadata = COALESCE(doc_metadata, '{}'::jsonb) || $1::jsonb WHERE id = $2", inputTable), string(metadata), recordID)
+			root := strings.TrimSpace(os.Getenv("ARTIFACT_DIR"))
+			if root == "" {
+				err = fmt.Errorf("ARTIFACT_DIR is required for image artifacts (MID-20261202-75)")
+			} else {
+				dir := filepath.Join(root, strconv.FormatInt(recordID/1000, 10), strconv.FormatInt(recordID, 10))
+				var artifacts imagedescription.Artifacts
+				artifacts, err = imagedescription.WriteArtifacts(dir, destPath, description)
+				if err == nil {
+					artifactDirs = append(artifactDirs, dir)
+					metadata, _ := json.Marshal(map[string]string{"image_description": description})
+					_, err = tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET
+                        doc_metadata = COALESCE(doc_metadata, '{}'::jsonb) || $1::jsonb,
+                        result_filename = $2, file_name = $3, parser_name = 'image',
+                        status = '[{"operation":"parsed","proc_status":"success"},{"operation":"converted","proc_status":"success"}]'::jsonb
+                        WHERE id = $4`, inputTable), string(metadata), artifacts.JSON, artifacts.Source, recordID)
+					logger.Info("image artifacts generated", "record_id", recordID, "directory", dir)
+				}
+			}
 		}
 		if err == nil {
 			err = addStoreMemberships(ctx, tx, recordID, storeIDs, userID)

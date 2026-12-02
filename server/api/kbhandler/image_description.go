@@ -65,5 +65,5 @@ func describeUploadedImage(ctx context.Context, path, userID string, logger ApiT
 	}
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(def.TimeoutSec)*time.Second)
 	defer cancel()
-	return imagedescription.Describe(ctx, client, llm.Request{Model: def.ModelName, UserID: userID, PromptName: promptRef, CallReason: "image_description"}, data, prompt)
+	return imagedescription.Describe(ctx, client, llm.Request{Model: def.ModelName, UserID: userID, PromptName: promptRef, CallReason: "image_description", CallLoc: "MID-20261202-68"}, data, prompt)
 }
