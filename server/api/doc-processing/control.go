@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -1065,6 +1066,9 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 		requested := make(map[string]bool, len(evt.Operations))
 		for _, op := range evt.Operations {
 			requested[canonicalOperationName(op)] = true
+		}
+		if s.needsMissingChunkingDependency(ctx, evt, requested) {
+			requested["chunking"] = true
 		}
 		selectedAvailable := make([]Processor, 0, len(availableProcessors))
 		for _, processor := range availableProcessors {
@@ -2447,6 +2451,63 @@ func (s *ControlService) selectRunProcessors(processors []Processor, ops []strin
 	return selected
 }
 
+func (s *ControlService) needsMissingChunkingDependency(ctx context.Context, evt LineFileGeneratedEvent, requested map[string]bool) bool {
+	if requested["chunking"] || s.InputStore == nil || evt.RecordID <= 0 {
+		return false
+	}
+	needsChunking := false
+	for op := range requested {
+		if requiresChunkingDependency(op) {
+			needsChunking = true
+			break
+		}
+	}
+	if !needsChunking {
+		return false
+	}
+	artDir := strings.TrimSpace(os.Getenv("ARTIFACT_DIR"))
+	if artDir == "" {
+		return false
+	}
+	rec, err := s.InputStore.GetInputRecord(ctx, evt.RecordID)
+	if err != nil {
+		return false
+	}
+	stagingName := strings.TrimSpace(rec.StagingFilename)
+	if stagingName == "" {
+		stagingName = strings.TrimSpace(evt.Filename)
+	}
+	artifactBase := buildChunkArtifactBaseName(stagingName, rec.ParserName)
+	chunkPath := filepath.Join(artDir, strconv.FormatInt(evt.RecordID/1000, 10), strconv.FormatInt(evt.RecordID, 10), artifactBase+".chunks")
+	info, err := os.Stat(chunkPath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			if s.Logger != nil {
+				s.Logger.Info("chunk artifact missing; auto-including chunking dependency (ChenWeb#85) (MID-20261201-86)",
+					"loc", "MID-20261201-86",
+					"record_id", evt.RecordID,
+					"chunk_path", chunkPath,
+					"requested", evt.Operations,
+				)
+			}
+			return true
+		}
+		return false
+	}
+	if info.IsDir() || info.Size() == 0 {
+		if s.Logger != nil {
+			s.Logger.Info("chunk artifact empty; auto-including chunking dependency (ChenWeb#85) (MID-20261201-99)",
+				"loc", "MID-20261201-99",
+				"record_id", evt.RecordID,
+				"chunk_path", chunkPath,
+				"requested", evt.Operations,
+			)
+		}
+		return true
+	}
+	return false
+}
+
 // applyPlanEnforcement drops any already-selected processor named in
 // excluded. excluded is empty in plan-only mode, when the resolved pipeline
 // declares no explicit Processors, and whenever FinalizeRoutingPlan left a
@@ -2749,6 +2810,7 @@ func requiresChunkingDependency(op string) bool {
 	switch canonicalOperationName(op) {
 	case "generate_summaries",
 		"generate_topics",
+		"extract_summaries",
 		"generate_scene_blocks",
 		"extract_entity",
 		"extract_relation",
@@ -2758,6 +2820,7 @@ func requiresChunkingDependency(op string) bool {
 		"extract_metrics_simple",
 		"extract_provisions",
 		"extract_references",
+		"extract_products",
 		"extract_metric_definitions",
 		"extract_product_structure",
 		"extract_test_methods",

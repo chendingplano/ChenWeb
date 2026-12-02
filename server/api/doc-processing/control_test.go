@@ -570,6 +570,93 @@ func TestControlService_SkipsSatisfiedAutoDependenciesOnRerun(t *testing.T) {
 	}
 }
 
+func TestControlService_AutoIncludesChunkingWhenChunkArtifactMissing(t *testing.T) {
+	t.Setenv("RUN_DOC_PROCESSOR_CONCURRENT", "false")
+	artDir := t.TempDir()
+	t.Setenv("ARTIFACT_DIR", artDir)
+	dir := t.TempDir()
+	inputPath := filepath.Join(dir, "source.pdf")
+	writeLineFile(t, filepath.Join(dir, "source_mineru.txt"))
+	if err := os.WriteFile(inputPath, []byte("pdf placeholder"), 0o644); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+
+	got := make([]string, 0, 4)
+	store := &fakeDocMetadataStore{rec: DocMetadataInputRecord{
+		ID:              372,
+		ParserName:      "mineru",
+		ResultFilename:  filepath.Join(dir, "source_mineru.txt"),
+		StagingFilename: inputPath,
+		StatusRaw: `[
+			{"operation":"chunked","proc_status":"success"}
+		]`,
+	}}
+	svc := &ControlService{
+		InputStore: store,
+		Processors: []Processor{
+			fakeProcessor{name: "extract_doc_metadata", calls: &got},
+			fakeProcessor{name: "static_analyzer", calls: &got},
+			fakeProcessor{name: "chunking", calls: &got},
+			fakeProcessor{name: "extract_provisions", calls: &got},
+		},
+	}
+
+	svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"372","operation":["extract_doc_metadata","static_analyzer","extract_provisions"]}`))
+
+	want := []string{"extract_doc_metadata", "static_analyzer", "chunking", "extract_provisions"}
+	if !equalStrings(got, want) {
+		t.Fatalf("calls=%v, want %v", got, want)
+	}
+}
+
+func TestControlService_SkipsChunkingWhenChunkArtifactExists(t *testing.T) {
+	t.Setenv("RUN_DOC_PROCESSOR_CONCURRENT", "false")
+	artDir := t.TempDir()
+	t.Setenv("ARTIFACT_DIR", artDir)
+	dir := t.TempDir()
+	inputPath := filepath.Join(dir, "source.pdf")
+	writeLineFile(t, filepath.Join(dir, "source_mineru.txt"))
+	if err := os.WriteFile(inputPath, []byte("pdf placeholder"), 0o644); err != nil {
+		t.Fatalf("write input: %v", err)
+	}
+
+	chunkDir := filepath.Join(artDir, "0", "372")
+	if err := os.MkdirAll(chunkDir, 0o755); err != nil {
+		t.Fatalf("mkdir chunkDir: %v", err)
+	}
+	chunkFile := filepath.Join(chunkDir, "source_mineru.chunks")
+	if err := os.WriteFile(chunkFile, []byte("1-10\n"), 0o644); err != nil {
+		t.Fatalf("write chunkFile: %v", err)
+	}
+
+	got := make([]string, 0, 4)
+	store := &fakeDocMetadataStore{rec: DocMetadataInputRecord{
+		ID:              372,
+		ParserName:      "mineru",
+		ResultFilename:  filepath.Join(dir, "source_mineru.txt"),
+		StagingFilename: inputPath,
+		StatusRaw: `[
+			{"operation":"static_analyzer","proc_status":"success"},
+			{"operation":"chunking","proc_status":"success"}
+		]`,
+	}}
+	svc := &ControlService{
+		InputStore: store,
+		Processors: []Processor{
+			fakeProcessor{name: "static_analyzer", calls: &got},
+			fakeProcessor{name: "chunking", calls: &got},
+			fakeProcessor{name: "extract_provisions", calls: &got},
+		},
+	}
+
+	svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"372","operation":["extract_provisions"]}`))
+
+	want := []string{"extract_provisions"}
+	if !equalStrings(got, want) {
+		t.Fatalf("calls=%v, want %v", got, want)
+	}
+}
+
 func TestControlService_DefaultsToConfiguredOrder(t *testing.T) {
 	t.Setenv("RUN_DOC_PROCESSOR_CONCURRENT", "false")
 	got := make([]string, 0, 3)
