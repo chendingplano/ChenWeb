@@ -160,6 +160,8 @@ Claude Code: the Agent SDK's `spawnClaudeCodeProcess` replaces the host executab
 
 `harnesssessions` indexes, for each harness, the default folder as today plus every server workspace with activity in the index's retention window. It calls the session list with `cwd` and the folder list, through the same relay code.
 
+As built: the first sync of a harness after the server starts lists every workspace used in the retention window; later syncs list the workspaces used since the harness's previous successful sync (minus an hour). Listing a Codex or DeepSeek Harness workspace starts its container, so listing every workspace of the window every ten minutes would keep containers running for good; every change to a workspace's sessions goes through the relay, which marks the workspace used, so nothing is missed. Only sessions of the folders listed in a sync can be counted missing. The turn-end hook carries the workspace, so a turn's session is indexed at once. The folder list for a workspace is worked out with its owner's roles, looked up from the identity service, so it matches the owner's own requests and never replaces their running container.
+
 ## Reused modules
 
 - **Cloud File Service** (`20261130-01`, file-storage), **extended**:

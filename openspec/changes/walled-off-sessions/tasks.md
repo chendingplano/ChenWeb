@@ -47,7 +47,7 @@
 
 ## 8. Verify on the Linux test server (only after the owner says it is ready)
 
-- [ ] 8.1 Server setup written as a runbook section: runtime (Docker or rootless Podman), the `semos-sessions` network, firewall rules (`DOCKER-USER` and `INPUT` for the bridge), gateways as a non-root account, the image build
+- [x] 8.1 Server setup written as a runbook section: runtime (Docker or rootless Podman), the `semos-sessions` network, firewall rules (`DOCKER-USER` and `INPUT` for the bridge), gateways as a non-root account, the image build
 - [ ] 8.2 Live check: a turn, an approval, resume after idle stop, and session listing for each of the four harnesses in a server workspace; `ls /` inside shows only the expected folders; files written are owned by the server account
 - [ ] 8.3 Live check: Postgres port and a local-network address unreachable from a container; proxy and a public site reachable; no API key visible to the model (ask it to print the environment and its settings); a copied token refused after the container stops
 - [ ] 8.4 Live check: removing a grant stops the container at once; a nested view/edit pair behaves as specified; a narrow grant is absent and the send-time warning appears
@@ -55,7 +55,7 @@
 
 ## 9. Documents and catalogue
 
-- [ ] 9.1 Chat Explorer devdoc: *What the assistants can read* (real paths, narrow grants, key proxy, one container per workspace and harness), build order, limitations (role removal waits for the next request; homes not measured); the hand-off; release item
-- [ ] 9.2 Update the Cloud File Service module row and doc (`20261130-01`: `SessionWall`, unreachable check, stop notifications, version) and run `modules.py check`
-- [ ] 9.3 Register the container launcher (`gateways/common/walled.ts`) and the key proxy (`gateways/common/keyproxy.ts`) with the create-reusable-module skill
+- [x] 9.1 Chat Explorer devdoc: *What the assistants can read* (real paths, narrow grants, key proxy, one container per workspace and harness), build order, limitations (role removal waits for the next request; homes not measured); the hand-off; release item
+- [x] 9.2 Update the Cloud File Service module row and doc (`20261130-01`: `SessionWall`, unreachable check, stop notifications, version) and run `modules.py check`
+- [x] 9.3 Register the container launcher (`gateways/common/walled.ts`) and the key proxy (`gateways/common/keyproxy.ts`) with the create-reusable-module skill
 - [ ] 9.4 Sync the specs to `openspec/specs` when archiving
