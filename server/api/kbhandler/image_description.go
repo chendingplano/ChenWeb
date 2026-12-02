@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/chendingplano/deepdoc/server/api/decisionmodel"
 	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/imagedescription"
@@ -18,7 +17,7 @@ import (
 func describeUploadedImage(ctx context.Context, path, userID string, logger ApiTypes.JimoLogger) (string, error) {
 	ref := strings.TrimSpace(os.Getenv("IMAGE_DESCRIPTION_MODEL_NAME"))
 	if ref == "" {
-		return "", fmt.Errorf("set IMAGE_DESCRIPTION_MODEL_NAME to a vision-capable model profile (MID-20261202-21)")
+		return "", fmt.Errorf("set IMAGE_DESCRIPTION_MODEL_NAME to a vision-capable model profile (MID-20261202-20)")
 	}
 	modelsPath, err := docprocessing.ResolveModelsFilePath("MODEL_DEF_FILE")
 	if err != nil {
@@ -34,11 +33,14 @@ func describeUploadedImage(ctx context.Context, path, userID string, logger ApiT
 	}
 	def, ok := models[ref]
 	if !ok || strings.TrimSpace(def.ModelName) == "" || def.TimeoutSec <= 0 {
-		return "", fmt.Errorf("image description model profile is missing or incomplete (MID-20261202-37)")
+		return "", fmt.Errorf("image description model profile is missing or incomplete (MID-20261202-36)")
 	}
-	pc, err := decisionmodel.ProviderConfig(ref, def)
-	if err != nil {
-		return "", err
+	// Image descriptions are ordinary multimodal chat, not decision questions.
+	pc := llm.ProviderConfig{
+		ID:          llm.ProviderOpenAICompatible,
+		BaseURL:     strings.TrimSpace(def.BaseURL),
+		APIKey:      strings.TrimSpace(def.APIKey),
+		ProfileName: ref,
 	}
 	client, err := llm.NewClient(pc, logger)
 	if err != nil {
