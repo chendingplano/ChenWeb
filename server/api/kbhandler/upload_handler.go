@@ -29,6 +29,7 @@ var allowedUploadParsers = map[string]struct{}{
 
 var allowedUploadTypes = map[string]struct{}{
 	"pdf":      {},
+	"image":    {},
 	"zip":      {},
 	"doc":      {},
 	"docx":     {},
@@ -232,6 +233,15 @@ func UploadInputs(c echo.Context) error {
 		}
 		savedPaths = append(savedPaths, destPath)
 
+		description := ""
+		if docType == "image" {
+			description, err = describeUploadedImage(ctx, destPath, userID, logger)
+			if err != nil {
+				rollback()
+				logger.Error("image description failed", "err", err)
+				return c.JSON(http.StatusBadGateway, errorResponse{Status: false, ErrorMsg: fmt.Sprintf("image description failed: %v (MID-20261202-42)", err)})
+			}
+		}
 		recordID, err := insertUploadedInputRecord(
 			tx,
 			inputTable,
@@ -253,6 +263,10 @@ func UploadInputs(c echo.Context) error {
 				MD5:                  &fileMD5,
 			},
 		)
+		if err == nil && description != "" {
+			metadata, _ := json.Marshal(map[string]string{"image_description": description})
+			_, err = tx.ExecContext(ctx, fmt.Sprintf("UPDATE %s SET doc_metadata = COALESCE(doc_metadata, '{}'::jsonb) || $1::jsonb WHERE id = $2", inputTable), string(metadata), recordID)
+		}
 		if err == nil {
 			err = addStoreMemberships(ctx, tx, recordID, storeIDs, userID)
 		}

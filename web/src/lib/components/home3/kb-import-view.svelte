@@ -28,6 +28,7 @@
 	let { darkMode = true }: { darkMode: boolean } = $props();
 
 	const docTypeOptions = [
+		'image',
 		'all',
 		'pdf',
 		'zip',
@@ -235,6 +236,7 @@
 
 	const typeExtensions: Record<string, string[]> = {
 		pdf: ['.pdf'],
+		image: ['.png', '.jpg', '.jpeg', '.gif', '.webp'],
 		doc: ['.doc', '.docx'],
 		excel: ['.xls', '.xlsx'],
 		ppt: ['.ppt', '.pptx'],
