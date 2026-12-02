@@ -147,10 +147,14 @@ func (h *Handler) updateRoot(c echo.Context) error {
 	if root.ForNewUsers && !req.ForNewUsers {
 		return h.refuse(c, caller, "update-root", badRequest("root_new_users_needed", "One user root must stay the one for new users; mark another root instead", "MID-20261130-48"))
 	}
+	oldFolder := root.Folder
 	root.Name, root.Folder = req.Name, req.Folder
 	root.ForNewUsers = (root.Kind == "user" || root.Kind == "workspace") && req.ForNewUsers
 	if uerr := h.Service.Store.UpdateRoot(ctx, root); uerr != nil {
-		return h.refuse(c, caller, "update-root", fail(500, "internal", "The file root could not be saved", "MID-20261130-53"))
+		return h.refuse(c, caller, "update-root", fail(500, "internal", "The file root could not be saved", "MID-20261130-54"))
+	}
+	if oldFolder != root.Folder {
+		h.Service.stopWalls(oldFolder)
 	}
 	h.Logger.Info("file root change", "user", caller.UserID, "action", "update", "root", id, "name", root.Name, "folder", root.Folder,
 		"for_new_users", root.ForNewUsers)
@@ -158,7 +162,7 @@ func (h *Handler) updateRoot(c echo.Context) error {
 }
 
 func (h *Handler) deleteRoot(c echo.Context) error {
-	caller, done, ok := h.adminSession(c, "MID-20261130-61")
+	caller, done, ok := h.adminSession(c, "MID-20261130-65")
 	if !ok {
 		return nil
 	}
@@ -169,13 +173,17 @@ func (h *Handler) deleteRoot(c echo.Context) error {
 	}
 	ctx := c.Request().Context()
 	if root, found, _ := h.Service.Store.GetRoot(ctx, id); found && root.Kind == "host" {
-		return h.refuse(c, caller, "delete-root", badRequest("root_from_config", "A host workspace's root comes from the computer's configuration", "MID-20261130-72"))
+		return h.refuse(c, caller, "delete-root", badRequest("root_from_config", "A host workspace's root comes from the computer's configuration", "MID-20261130-76"))
 	}
 	if n, _ := h.Service.Store.CountRootUsers(ctx, id); n > 0 {
-		return h.refuse(c, caller, "delete-root", fail(http.StatusConflict, "root_in_use", "Users keep files in this root; it cannot be removed", "MID-20261130-75"))
+		return h.refuse(c, caller, "delete-root", fail(http.StatusConflict, "root_in_use", "Users keep files in this root; it cannot be removed", "MID-20261130-79"))
 	}
+	root, _, _ := h.Service.Store.GetRoot(ctx, id)
 	if err := h.Service.Store.DeleteRoot(ctx, id); err != nil {
-		return h.refuse(c, caller, "delete-root", fail(500, "internal", "The file root could not be removed", "MID-20261130-78"))
+		return h.refuse(c, caller, "delete-root", fail(500, "internal", "The file root could not be removed", "MID-20261130-83"))
+	}
+	if root.Folder != "" {
+		h.Service.stopWalls(root.Folder)
 	}
 	h.Logger.Info("file root change", "user", caller.UserID, "action", "delete", "root", id)
 	return c.JSON(http.StatusOK, map[string]bool{"ok": true})

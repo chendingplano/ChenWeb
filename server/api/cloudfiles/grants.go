@@ -121,6 +121,13 @@ func (s *Service) AddGrant(ctx context.Context, c Caller, loc Location, principa
 	if serr != nil {
 		return nil, fail(500, "internal", "The grant could not be saved", "MID-20261130-22")
 	}
+	for _, g := range t.Grants {
+		// A lowered grant takes effect in walled sessions at once.
+		if g.Path == t.Rel && g.PrincipalType == principalType && g.Principal == principal &&
+			(ParseLevel(level) < ParseLevel(g.AccessLevel) || (g.IncludeSubfolders && !includeSubfolders)) {
+			s.stopWalls(t.Disk)
+		}
+	}
 	views := s.grantViews(ctx, []Grant{saved}, func(Grant) bool { return false })
 	return &views[0], nil
 }
@@ -129,21 +136,22 @@ func (s *Service) AddGrant(ctx context.Context, c Caller, loc Location, principa
 func (s *Service) RemoveGrant(ctx context.Context, c Caller, id int64) (*Grant, *apiError) {
 	g, found, err := s.Store.GetGrant(ctx, id)
 	if err != nil {
-		return nil, fail(500, "internal", "The grant could not be read", "MID-20261130-32")
+		return nil, fail(500, "internal", "The grant could not be read", "MID-20261130-39")
 	}
 	if !found {
-		return nil, fail(http.StatusNotFound, "not_found", "This grant does not exist", "MID-20261130-35")
+		return nil, fail(http.StatusNotFound, "not_found", "This grant does not exist", "MID-20261130-42")
 	}
 	t, terr := s.ownTarget(ctx, c, Location{Space: "shared", RootID: g.RootID, Path: g.Path})
 	if terr != nil {
 		return nil, terr
 	}
 	if isLastOwner(t.Grants, g) {
-		return nil, fail(http.StatusConflict, "last_owner", "A shared root must keep at least one owner", "MID-20261130-42")
+		return nil, fail(http.StatusConflict, "last_owner", "A shared root must keep at least one owner", "MID-20261130-49")
 	}
 	if derr := s.Store.DeleteGrant(ctx, id); derr != nil {
-		return nil, fail(500, "internal", "The grant could not be removed", "MID-20261130-45")
+		return nil, fail(500, "internal", "The grant could not be removed", "MID-20261130-52")
 	}
+	s.stopWalls(t.Disk)
 	return &g, nil
 }
 
@@ -152,7 +160,7 @@ func (s *Service) RemoveGrant(ctx context.Context, c Caller, id int64) (*Grant, 
 func (s *Service) OwnsAny(ctx context.Context, c Caller) (bool, *apiError) {
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return false, fail(500, "internal", "Your grants could not be read", "MID-20261130-55")
+		return false, fail(500, "internal", "Your grants could not be read", "MID-20261130-63")
 	}
 	for _, g := range grants {
 		if c.holds(g) && g.AccessLevel == "own" {
@@ -169,7 +177,7 @@ func (s *Service) SharedTop(ctx context.Context, c Caller) ([]Entry, *apiError) 
 	}
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return nil, fail(500, "internal", "Your shared folders could not be read", "MID-20261130-72")
+		return nil, fail(500, "internal", "Your shared folders could not be read", "MID-20261130-80")
 	}
 	roots := map[int64]Root{}
 	names := map[int64]string{}
@@ -217,14 +225,22 @@ type DraftRef struct {
 
 // CheckPaths checks the paths of a message's docN lines. A path inside a file root must exist
 // and be visible to the caller; paths outside every file root are not judged here. It also names
-// the attached files the caller has a draft of, since the assistant reads the synced file.
-func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]PathProblem, []DraftRef, *apiError) {
+// the attached files the caller has a draft of, since the assistant reads the synced file. For a
+// walled session in a server workspace (workspaceID > 0), a path the caller may see that is not on
+// the session's folder list is returned as a warning: the assistant cannot reach it.
+func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, workspaceID int64) ([]PathProblem, []DraftRef, []PathProblem, *apiError) {
 	roots, err := s.Store.ListRoots(ctx)
 	if err != nil {
-		return nil, nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-24")
+		return nil, nil, nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-34")
+	}
+	var wall *Wall
+	if workspaceID > 0 && s.Settings().Walled {
+		if ws, ok, werr := s.Store.GetWorkspace(ctx, workspaceID); werr == nil && ok && ws.Kind == "server" {
+			wall, _ = s.SessionWall(ctx, c, workspaceID)
+		}
 	}
 	pl := s.placesOf(ctx, c)
-	problems, drafts := []PathProblem{}, []DraftRef{}
+	problems, drafts, warnings := []PathProblem{}, []DraftRef{}, []PathProblem{}
 	add := func(p string, e *apiError) {
 		problems = append(problems, PathProblem{Path: p, Code: e.Code, Message: e.Msg, Loc: e.Loc})
 	}
@@ -244,7 +260,7 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 			}
 			loc, _, ok := pl.locate(root, rel)
 			if !ok {
-				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-47"))
+				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-63"))
 				break
 			}
 			t, terr := s.resolve(ctx, c, loc)
@@ -252,11 +268,16 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 				terr = need(t, LevelView)
 			}
 			if terr == nil && !t.Exists {
-				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-55")
+				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-71")
 			}
 			if terr != nil {
 				add(p, terr)
-			} else if !t.IsDir {
+				break
+			}
+			if wall != nil && !wall.reachable(t.Disk) {
+				warnings = append(warnings, notReachable(p))
+			}
+			if !t.IsDir {
 				if _, found, derr := s.Store.GetDraft(ctx, c.UserID, t.Root.ID, t.RootPath); derr == nil && found {
 					drafts = append(drafts, DraftRef{Path: p, Location: t.Loc})
 				}
@@ -264,18 +285,18 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string) ([]P
 			break
 		}
 	}
-	return problems, drafts, nil
+	return problems, drafts, warnings, nil
 }
 
 // rootFolderProblem checks a folder for a new or changed file root: absolute, an existing
 // folder, not inside or around another root, and not around or inside the storage folder.
 func rootFolderProblem(folder string, others []Root, storeDir string) *apiError {
 	if !filepath.IsAbs(folder) {
-		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-74")
+		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-95")
 	}
 	info, err := os.Stat(folder)
 	if err != nil || !info.IsDir() {
-		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-78")
+		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-99")
 	}
 	overlaps := func(a, b string) bool {
 		a, b = filepath.Clean(a), filepath.Clean(b)
@@ -283,11 +304,11 @@ func rootFolderProblem(folder string, others []Root, storeDir string) *apiError 
 	}
 	for _, r := range others {
 		if overlaps(folder, r.Folder) {
-			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-86", "name", r.Name)
+			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-07", "name", r.Name)
 		}
 	}
 	if storeDir != "" && overlaps(folder, storeDir) {
-		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-90")
+		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-11")
 	}
 	return nil
 }

@@ -221,7 +221,9 @@ export const filesApi = {
 	createWorkspace: (name: string) => call<Workspace>('POST', `${BASE}/workspaces`, { name }),
 	renameWorkspace: (id: number, name: string) => call<Workspace>('PUT', `${BASE}/workspaces/${id}`, { name }),
 	deleteWorkspace: (id: number) => call<{ ok: boolean }>('DELETE', `${BASE}/workspaces/${id}`),
-	checkPaths: (paths: string[]) => call<{ problems: PathProblem[]; drafts: DraftRef[] }>('POST', `${BASE}/check-paths`, { paths }),
+	/** workspaceId names the Chat tab's workspace, so a walled session also gets warnings for paths its assistant cannot reach. */
+	checkPaths: (paths: string[], workspaceId?: number) =>
+		call<{ problems: PathProblem[]; drafts: DraftRef[]; warnings?: PathProblem[] }>('POST', `${BASE}/check-paths`, { paths, workspace_id: workspaceId }),
 	typstPreview: (loc: Loc, body: string) =>
 		fetchPdf(`${BASE}/typst-preview`, {
 			method: 'POST',

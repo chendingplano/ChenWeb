@@ -32,6 +32,7 @@ type fixture struct {
 	storeDir   string
 	clock      time.Time
 	hosts      []appconfig.HostWorkspace
+	walled     bool
 }
 
 var (
@@ -63,7 +64,9 @@ func newFixture(t *testing.T) *fixture {
 				ConvertTimeoutSeconds: 30, OfficeConverter: "soffice", DraftSeconds: 2, PreviewDir: preview},
 			Files: appconfig.CloudFilesConfigSection{StoreDir: f.storeDir, NameMaxChars: 80, PathMaxChars: 200, TrashDays: 30,
 				VersionWindowMinutes: 10, VersionDays: 30, VersionMax: 100},
-			Workspaces: appconfig.WorkspacesConfigSection{MaxPerUser: 3, MaxGB: 1, SessionPrompt: "session.md", GuideTemplate: "guide.md", Host: f.hosts},
+			Workspaces: appconfig.WorkspacesConfigSection{MaxPerUser: 3, MaxGB: 1, SessionPrompt: "session.md", WalledSessionPrompt: "walled.md",
+				GuideTemplate: "guide.md", Host: f.hosts},
+			Walled: f.walled,
 		}
 	}}
 	f.s.PromptDir = filepath.Join(base, "prompts")
@@ -528,7 +531,7 @@ func TestCheckPaths(t *testing.T) {
 	paths := []string{f.cloud(alice, "a.md"), f.cloud(alice, "missing.md"), f.shared("Docs/b.md"), "/Users/someone/Workspace/x.go", f.cloud(alice, "") + "/"}
 	_, err := f.s.SaveDraft(ctx, alice, cloudLoc("a.md"), "draft", "fp", "w", false)
 	ok(t, err)
-	problems, drafts, err := f.s.CheckPaths(ctx, alice, paths)
+	problems, drafts, _, err := f.s.CheckPaths(ctx, alice, paths, 0)
 	ok(t, err)
 	if len(drafts) != 1 || drafts[0].Location.Path != "a.md" {
 		t.Fatalf("drafts = %+v", drafts)
@@ -540,7 +543,7 @@ func TestCheckPaths(t *testing.T) {
 	if strings.Join(codes, ",") != "missing.md:not_found,b.md:not_found" {
 		t.Fatalf("alice's problems = %v", codes)
 	}
-	problems, _, _ = f.s.CheckPaths(ctx, bob, []string{f.cloud(alice, "a.md")})
+	problems, _, _, _ = f.s.CheckPaths(ctx, bob, []string{f.cloud(alice, "a.md")}, 0)
 	if len(problems) != 1 || problems[0].Code != "not_allowed" {
 		t.Fatalf("bob reading alice's file: %+v", problems)
 	}
@@ -856,7 +859,7 @@ func TestWorkspacesLifecycle(t *testing.T) {
 	wantCode(t, err, "name_bad_char")
 	_, err = f.s.List(ctx, bob, wloc)
 	wantCode(t, err, "not_found")
-	_, _, err = f.s.ResolveWorkspace(ctx, bob, main.ID)
+	_, err = f.s.ResolveWorkspace(ctx, bob, main.ID)
 	wantCode(t, err, "not_found")
 	// Deleting moves the workspace to the trash; restoring brings it back.
 	ok(t, f.s.DeleteWorkspace(ctx, alice, main.ID))
@@ -887,8 +890,12 @@ func TestResolveWorkspaceGuidanceAndLimit(t *testing.T) {
 	list, err := f.s.Workspaces(ctx, alice)
 	ok(t, err)
 	id := list.Workspaces[0].ID
-	cwd, guidance, err := f.s.ResolveWorkspace(ctx, alice, id)
+	folder, err := f.s.ResolveWorkspace(ctx, alice, id)
 	ok(t, err)
+	cwd, guidance := folder.Cwd, folder.Instructions
+	if !folder.Server || folder.Wall != nil {
+		t.Fatalf("an unwalled server workspace: %+v", folder)
+	}
 	if !strings.Contains(guidance, "WS="+cwd) || !strings.Contains(guidance, "CLOUD="+filepath.Join(f.userDir, "u-alice")) ||
 		!strings.Contains(guidance, "Docs: "+f.shared("Docs")+" (view only)") {
 		t.Fatalf("guidance = %q", guidance)
@@ -897,13 +904,13 @@ func TestResolveWorkspaceGuidanceAndLimit(t *testing.T) {
 	if err := f.store.SetWorkspaceSize(ctx, id, 2<<30); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err = f.s.ResolveWorkspace(ctx, alice, id)
+	_, err = f.s.ResolveWorkspace(ctx, alice, id)
 	wantCode(t, err, "workspace_too_large")
 	f.s.MeasureWorkspaces(ctx, loggerutil.CreateDefaultLogger("20261130-904"))
 	if ws, _, _ := f.store.GetWorkspace(ctx, id); ws.SizeBytes > 1<<20 {
 		t.Fatalf("measured size = %d", ws.SizeBytes)
 	}
-	_, _, err = f.s.ResolveWorkspace(ctx, alice, id)
+	_, err = f.s.ResolveWorkspace(ctx, alice, id)
 	ok(t, err)
 }
 

@@ -437,7 +437,14 @@ func RegisterRoutes(e *echo.Echo) error {
 		assistantPrices, spendingLogger)
 	harnessspending.RegisterRoutes(apiGroup.Group("/harness-accounts/spending"), apiGroup.Group("/system-admin/assistant-spending"),
 		&harnessspending.Handler{Service: spendingService, Users: auth.KratosListAllIdentities})
+	// Walled-off sessions (openspec walled-off-sessions): Linux only; the setting is ignored elsewhere.
+	if appconfig.WalledSessionsRequested() && !appconfig.WalledSessionsOn() {
+		filesLogger.Error("[walled_sessions] enabled is set, but walled sessions need a Linux server; sessions run unwalled and Chat stays for administrators",
+			"loc", "MID-20261202-43", "os", runtime.GOOS)
+	}
+	filesService.StopWalls = func(paths []string) { harnessFrontends.StopWalls(paths, filesLogger) }
 	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).
+		WithWalled(appconfig.WalledSessionsOn).
 		WithWorkspaces(cloudfiles.SessionResolver{Service: filesService, ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) }}).
 		WithAccounts(accountService).
 		WithSpending(spendingService)

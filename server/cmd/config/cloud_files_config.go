@@ -1,6 +1,9 @@
 package config
 
-import "strings"
+import (
+	"runtime"
+	"strings"
+)
 
 // ExplorerConfigSection holds the Chat Explorer's settings, from [explorer] in
 // config.toml / config.local.toml (openspec chat-file-explorer). Read it through
@@ -94,6 +97,9 @@ type WorkspacesConfigSection struct {
 	MaxGB      int `mapstructure:"max_gb"`
 	// SessionPrompt is the file in prompts/ sent to the assistants as SemOS's guidance.
 	SessionPrompt string `mapstructure:"session_prompt"`
+	// WalledSessionPrompt is the guidance for a walled session (openspec walled-off-sessions): it
+	// also names the shared items the assistant cannot reach.
+	WalledSessionPrompt string `mapstructure:"walled_session_prompt"`
 	// GuideTemplate is the file in prompts/ that each new workspace's CLAUDE.md starts as.
 	GuideTemplate string          `mapstructure:"guide_template"`
 	Host          []HostWorkspace `mapstructure:"host"`
@@ -108,9 +114,27 @@ func GetWorkspacesConfig() WorkspacesConfigSection {
 	if c.SessionPrompt == "" {
 		c.SessionPrompt = "prompt-semos-session-v1.md"
 	}
+	c.WalledSessionPrompt = strings.TrimSpace(c.WalledSessionPrompt)
+	if c.WalledSessionPrompt == "" {
+		c.WalledSessionPrompt = "prompt-semos-walled-session-v1.md"
+	}
 	c.GuideTemplate = strings.TrimSpace(c.GuideTemplate)
 	if c.GuideTemplate == "" {
 		c.GuideTemplate = "prompt-workspace-guide-v1.md"
 	}
 	return c
 }
+
+// WalledSessionsConfigSection holds [walled_sessions] (openspec walled-off-sessions): whether Chat
+// sessions in server workspaces run walled off in containers. The gateways must be started walled
+// too (SEMOS_WALLED=1). Linux only.
+type WalledSessionsConfigSection struct {
+	Enabled bool `mapstructure:"enabled"`
+}
+
+// WalledSessionsRequested reports whether [walled_sessions] enabled is set, on any system.
+func WalledSessionsRequested() bool { return AppConfig.WalledSessions.Enabled }
+
+// WalledSessionsOn reports whether walled sessions are on: enabled, and the server runs Linux.
+// On another system the setting is ignored; the server logs an error at start.
+func WalledSessionsOn() bool { return AppConfig.WalledSessions.Enabled && runtime.GOOS == "linux" }

@@ -24,6 +24,7 @@
 		toHarnessSkillSyntax,
 		listHarnessSessions,
 		streamHarnessTurn,
+		HarnessRequestError,
 		type HarnessDecision,
 		type HarnessSession
 	} from '$lib/services/harnessFrontendService';
@@ -755,14 +756,13 @@
 				}
 			);
 		} catch (error) {
-			addNotice(
-				id,
-				m.chatter_01_harness_unavailable({
+			addNotice(id, error instanceof HarnessRequestError && error.code === 'assistant_not_available'
+				? notAvailableText(error)
+				: m.chatter_01_harness_unavailable({
 					agent: selectedAgent,
 					detail: error instanceof Error ? error.message : String(error),
-					loc: 'MID-20261128-84'
-				})
-			);
+					loc: 'MID-20261128-64'
+				}));
 		} finally {
 			updateSession(id, (session) => ({ ...session, running: false }));
 			explorerReload += 1;
@@ -1025,7 +1025,7 @@
 		}
 
 		if (!activeSession) return;
-		if (!(await checkAttachments(input))) return;
+		if (!(await checkAttachments(input, activeSession.harness ? activeSession.workspaceId : undefined))) return;
 		if (activeSession.harness) {
 			draft = '';
 			await sendHarnessMessage(input);
@@ -1059,15 +1059,24 @@
 		}
 	}
 
+	// An assistant that is not walled off for this user (openspec walled-off-sessions), in the user's
+	// language; the server's message ID is kept.
+	function notAvailableText(error: HarnessRequestError): string {
+		const loc = error.loc ?? 'MID-20261202-65';
+		if (error.reason === 'workspace_needed') return m.chatter_01_walled_workspace_needed({ agent: selectedAgent, loc });
+		if (error.reason === 'host_workspace') return m.chatter_01_walled_host_workspace({ agent: selectedAgent, loc });
+		return m.chatter_01_walled_not_available({ agent: selectedAgent, loc });
+	}
+
 	// Checks the message's docN lines before sending: a missing file, or one the user may not see,
-	// stops the send. Attached files with unsynced drafts are offered a sync first, since the
-	// assistant reads the synced file.
-	async function checkAttachments(input: string): Promise<boolean> {
+	// stops the send. In a walled session a file the assistant cannot reach is warned about. Attached
+	// files with unsynced drafts are offered a sync first, since the assistant reads the synced file.
+	async function checkAttachments(input: string, workspaceId?: number): Promise<boolean> {
 		const paths = docLinePaths(input);
 		if (!paths.length) return true;
 		let result;
 		try {
-			result = await filesApi.checkPaths(paths);
+			result = await filesApi.checkPaths(paths, workspaceId);
 		} catch (error) {
 			commandNotice = fileErrorText(error);
 			return false;
@@ -1079,11 +1088,25 @@
 				.join(' ');
 			return false;
 		}
+		if (result.warnings?.length) {
+			const numbers = new Map(docLines(input).map((line) => [line.path, `doc${line.n}`]));
+			const lines = result.warnings.map((w) => numbers.get(w.path) ?? w.path).join(', ');
+			const reply = await chatAsk?.ask({
+				anchor: composer?.getBoundingClientRect(),
+				title: m.chatter_01_unreachable_title(),
+				message: m.chatter_01_unreachable_question({ lines, loc: result.warnings[0].loc }),
+				choices: [
+					{ value: 'cancel', label: m.fexp_cancel() },
+					{ value: 'send', label: m.chatter_01_send_anyway(), primary: true }
+				]
+			});
+			if (!reply || reply.choice !== 'send') return false;
+		}
 		if (!result.drafts.length) return true;
 		const answer = await chatAsk?.ask({
 			anchor: composer?.getBoundingClientRect(),
 			title: m.chatter_01_drafts_title(),
-			message: `${m.chatter_01_drafts_question({ files: result.drafts.map((d) => d.location.path).join(', ') })} (MID-20261130-07)`,
+			message: `${m.chatter_01_drafts_question({ files: result.drafts.map((d) => d.location.path).join(', ') })} (MID-20261130-09)`,
 			choices: [
 				{ value: 'cancel', label: m.fexp_cancel() },
 				{ value: 'send', label: m.chatter_01_send_anyway() },

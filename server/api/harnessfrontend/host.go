@@ -31,6 +31,7 @@ type Host struct {
 	secret      string
 	client      *http.Client
 	adminClient *http.Client
+	walled      *walledFlag
 }
 
 func NewHost(name, rawURL, secret string, client *http.Client) *Host {
@@ -40,7 +41,8 @@ func NewHost(name, rawURL, secret string, client *http.Client) *Host {
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil // Credentials must never reach an environment-configured HTTP proxy.
-	return &Host{name: name, baseURL: strings.TrimRight(strings.TrimSpace(rawURL), "/"), secret: secret, client: client, adminClient: &http.Client{Transport: transport}}
+	return &Host{name: name, baseURL: strings.TrimRight(strings.TrimSpace(rawURL), "/"), secret: secret, client: client, adminClient: &http.Client{Transport: transport},
+		walled: &walledFlag{}}
 }
 
 func (h *Host) Name() string { return h.name }
@@ -105,6 +107,9 @@ func (h *Host) do(ctx context.Context, method, path string, body any) (*http.Res
 		return nil, err
 	}
 	request.Header.Set("Authorization", "Bearer "+h.secret)
+	if wall := wallFrom(ctx); wall != "" {
+		request.Header.Set(WallHeader, wall)
+	}
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
@@ -130,7 +135,8 @@ func (h *Host) relay(ctx context.Context, method, path string, body any) (Respon
 	return Response{Status: response.StatusCode, Body: data}, nil
 }
 
-// Health reads the gateway's liveness reply, which names its workspace folder.
+// Health reads the gateway's liveness reply, which names its workspace folder and says whether it
+// runs sessions walled off.
 func (h *Host) Health(ctx context.Context) (Response, error) {
 	return h.relay(ctx, http.MethodGet, "/health", nil)
 }

@@ -216,12 +216,13 @@ func (s *Service) DeleteWorkspace(ctx context.Context, c Caller, id int64) *apiE
 	if merr := os.MkdirAll(dir, 0o755); merr == nil {
 		if merr = moveAll(disk, filepath.Join(dir, baseRel(ws.Path))); merr == nil {
 			if derr := s.Store.SetWorkspaceDeleted(ctx, id, true); derr == nil {
+				s.stopWalls(disk)
 				return nil
 			}
 		}
 	}
 	_ = s.Store.DeleteTrash(ctx, item.ID)
-	return fail(500, "internal", "The workspace could not be moved to the trash", "MID-20261130-24")
+	return fail(500, "internal", "The workspace could not be moved to the trash", "MID-20261130-25")
 }
 
 func (s *Service) restoreWorkspace(ctx context.Context, c Caller, view *TrashView, item TrashItem) (*TrashView, *apiError) {
@@ -234,47 +235,71 @@ func (s *Service) restoreWorkspace(ctx context.Context, c Caller, view *TrashVie
 	}
 	root, ok, rerr := s.Store.GetRoot(ctx, ws.RootID)
 	if rerr != nil || !ok {
-		return nil, fail(500, "internal", "The workspace's file root could not be read", "MID-20261130-37")
+		return nil, fail(500, "internal", "The workspace's file root could not be read", "MID-20261130-38")
 	}
 	disk := diskPath(root.Folder, ws.Path)
 	if exists, _, _ := statItem(disk); exists {
-		return nil, fail(http.StatusConflict, "restore_taken", "The workspace's folder is in use; it stays in the trash", "MID-20261130-41", "name", ws.Name)
+		return nil, fail(http.StatusConflict, "restore_taken", "The workspace's folder is in use; it stays in the trash", "MID-20261130-42", "name", ws.Name)
 	}
 	_ = os.MkdirAll(filepath.Dir(disk), 0o755)
 	dir := s.trashDir(item.RootID, item.ID)
 	if merr := moveAll(filepath.Join(dir, baseRel(ws.Path)), disk); merr != nil {
-		return nil, fail(500, "internal", "The workspace could not be restored", "MID-20261130-46")
+		return nil, fail(500, "internal", "The workspace could not be restored", "MID-20261130-47")
 	}
 	_ = os.RemoveAll(dir)
 	if derr := s.Store.SetWorkspaceDeleted(ctx, ws.ID, false); derr != nil {
-		return nil, fail(500, "internal", "The workspace was restored, but could not be marked so", "MID-20261130-50")
+		return nil, fail(500, "internal", "The workspace was restored, but could not be marked so", "MID-20261130-51")
 	}
 	_ = s.Store.DeleteTrash(ctx, item.ID)
 	return view, nil
 }
 
+// SessionFolder is what the harness relay needs for a session in a workspace: the folder it works
+// in, SemOS's guidance, whether it is a server workspace, and, when walled sessions are on and it
+// is one, its folder list (openspec walled-off-sessions).
+type SessionFolder struct {
+	Cwd          string
+	Instructions string
+	Server       bool
+	Wall         *Wall
+}
+
 // ResolveWorkspace returns the folder a session in a workspace works in and SemOS's guidance for
 // it. The workspace must be the caller's and under its size limit.
-func (s *Service) ResolveWorkspace(ctx context.Context, c Caller, id int64) (string, string, *apiError) {
+func (s *Service) ResolveWorkspace(ctx context.Context, c Caller, id int64) (*SessionFolder, *apiError) {
 	t, err := s.resolve(ctx, c, Location{Space: "workspace", RootID: id})
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	if !t.Exists || !t.IsDir {
-		return "", "", fail(http.StatusNotFound, "not_found", "The workspace's folder is missing", "MID-20261130-64")
+		return nil, fail(http.StatusNotFound, "not_found", "The workspace's folder is missing", "MID-20261130-75")
 	}
 	if v := s.view(*t.Workspace); v.OverLimit {
 		gb := strconv.Itoa(v.MaxGB)
-		return "", "", fail(http.StatusConflict, "workspace_too_large", "The workspace is larger than "+gb+" GB; make it smaller first", "MID-20261130-68", "max", gb)
+		return nil, fail(http.StatusConflict, "workspace_too_large", "The workspace is larger than "+gb+" GB; make it smaller first", "MID-20261130-79", "max", gb)
 	}
 	_ = s.Store.TouchWorkspace(ctx, id)
-	return t.Disk, s.guidance(ctx, c, t.Disk), nil
+	out := &SessionFolder{Cwd: t.Disk, Server: t.Workspace.Kind == "server"}
+	if out.Server && s.Settings().Walled {
+		wall, werr := s.SessionWall(ctx, c, id)
+		if werr != nil {
+			return nil, werr
+		}
+		out.Wall = wall
+	}
+	out.Instructions = s.guidance(ctx, c, t.Disk, out.Wall)
+	return out, nil
 }
 
-// guidance fills in the session prompt with the caller's folders. These are real server paths
-// until sessions are walled off (openspec step 2b).
-func (s *Service) guidance(ctx context.Context, c Caller, workspace string) string {
-	text, err := os.ReadFile(filepath.Join(s.PromptDir, s.Settings().Workspaces.SessionPrompt))
+// guidance fills in the session prompt with the caller's folders, at their real server paths. A
+// walled session's guidance lists only the shared folders on its folder list, and then the shared
+// items the assistant cannot reach.
+func (s *Service) guidance(ctx context.Context, c Caller, workspace string, wall *Wall) string {
+	prompt := s.Settings().Workspaces.SessionPrompt
+	if wall != nil {
+		prompt = s.Settings().Workspaces.WalledSessionPrompt
+	}
+	text, err := os.ReadFile(filepath.Join(s.PromptDir, prompt))
 	if err != nil {
 		return ""
 	}
@@ -282,8 +307,10 @@ func (s *Service) guidance(ctx context.Context, c Caller, workspace string) stri
 	if root, ok, cerr := s.Store.CloudRoot(ctx, c.UserID); cerr == nil && ok {
 		cloud = filepath.Join(root.Folder, c.UserID) + string(filepath.Separator)
 	}
-	shared := []string{}
-	if entries, serr := s.SharedTop(ctx, c); serr == nil {
+	shared, unreachable := []string{}, []string{"  (none)"}
+	if wall != nil {
+		shared, unreachable = sharedLines(wall), unreachableLines(wall)
+	} else if entries, serr := s.SharedTop(ctx, c); serr == nil {
 		for _, e := range entries {
 			root, ok, _ := s.Store.GetRoot(ctx, e.RootID)
 			if !ok {
@@ -299,7 +326,8 @@ func (s *Service) guidance(ctx context.Context, c Caller, workspace string) stri
 	if len(shared) == 0 {
 		shared = []string{"  (none)"}
 	}
-	return strings.NewReplacer("{{workspace}}", workspace, "{{cloud_files}}", cloud, "{{shared_files}}", strings.Join(shared, "\n")).Replace(string(text))
+	return strings.NewReplacer("{{workspace}}", workspace, "{{cloud_files}}", cloud, "{{shared_files}}", strings.Join(shared, "\n"),
+		"{{unreachable_files}}", strings.Join(unreachable, "\n")).Replace(string(text))
 }
 
 // SyncHostWorkspaces registers the configured host workspaces. An entry that is not an existing
@@ -309,7 +337,7 @@ func (s *Service) SyncHostWorkspaces(ctx context.Context, logger ApiTypes.JimoLo
 	hosts := s.Settings().Workspaces.Host
 	roots, err := s.Store.ListRoots(ctx)
 	if err != nil {
-		logger.Error("host workspaces not registered: file roots unreadable", "error", err, "loc", "MID-20261130-12")
+		logger.Error("host workspaces not registered: file roots unreadable", "error", err, "loc", "MID-20261130-40")
 		return
 	}
 	others := []Root{}
@@ -322,7 +350,7 @@ func (s *Service) SyncHostWorkspaces(ctx context.Context, logger ApiTypes.JimoLo
 	for _, h := range hosts {
 		path := filepath.Clean(strings.TrimSpace(h.Path))
 		if strings.TrimSpace(h.Name) == "" || strings.TrimSpace(h.Owner) == "" {
-			logger.Error("host workspace skipped: name and owner are required", "name", h.Name, "loc", "MID-20261130-25")
+			logger.Error("host workspace skipped: name and owner are required", "name", h.Name, "loc", "MID-20261130-53")
 			continue
 		}
 		if problem := rootFolderProblem(path, others, s.Settings().Files.StoreDir); problem != nil {
@@ -333,7 +361,7 @@ func (s *Service) SyncHostWorkspaces(ctx context.Context, logger ApiTypes.JimoLo
 		valid = append(valid, HostEntry{Name: strings.TrimSpace(h.Name), Path: path, Owner: strings.TrimSpace(h.Owner)})
 	}
 	if err := s.Store.SyncHostWorkspaces(ctx, valid); err != nil {
-		logger.Error("host workspaces not registered", "error", err, "loc", "MID-20261130-36")
+		logger.Error("host workspaces not registered", "error", err, "loc", "MID-20261130-64")
 	}
 }
 
@@ -341,7 +369,7 @@ func (s *Service) SyncHostWorkspaces(ctx context.Context, logger ApiTypes.JimoLo
 func (s *Service) MeasureWorkspaces(ctx context.Context, logger ApiTypes.JimoLogger) {
 	list, err := s.Store.ServerWorkspaces(ctx)
 	if err != nil {
-		logger.Error("workspace measuring failed", "error", err, "loc", "MID-20261130-44")
+		logger.Error("workspace measuring failed", "error", err, "loc", "MID-20261130-72")
 		return
 	}
 	for _, ws := range list {

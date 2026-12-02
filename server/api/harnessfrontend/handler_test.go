@@ -226,9 +226,9 @@ func TestEventsRejectsBadInputWithALoc(t *testing.T) {
 	e, calls := fakeGateway(t)
 	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
 	for path, loc := range map[string]string{
-		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-76)",
-		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-83)",
-		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-83)",
+		"/api/v1/harness-frontend/claude-code/sessions/not-a-uuid/events":               "(MID-20261128-62)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=x":  "(MID-20261128-69)",
+		"/api/v1/harness-frontend/claude-code/sessions/" + session + "/events?after=-2": "(MID-20261128-69)",
 	} {
 		rec := request(e, http.MethodGet, path, "")
 		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), loc) {
@@ -252,11 +252,11 @@ func (r *refusal) HTTPStatus() int { return r.status }
 
 type fakeWorkspaces struct{}
 
-func (fakeWorkspaces) ResolveWorkspace(ctx context.Context, user *ApiTypes.UserInfo, id int64) (string, string, error) {
+func (fakeWorkspaces) ResolveWorkspace(ctx context.Context, user *ApiTypes.UserInfo, id int64) (WorkspaceSession, error) {
 	if id == 7 && user.UserId == "admin-1" {
-		return "/files/workspaces/admin-1/ws-7", "SemOS guidance", nil
+		return WorkspaceSession{Cwd: "/files/workspaces/admin-1/ws-7", Instructions: "SemOS guidance", Server: true}, nil
 	}
-	return "", "", &refusal{Code: "not_found", Msg: "This workspace does not exist (MID-20261130-01)", status: http.StatusNotFound}
+	return WorkspaceSession{}, &refusal{Code: "not_found", Msg: "This workspace does not exist (MID-20261130-01)", status: http.StatusNotFound}
 }
 
 func TestWorkspaceFolderReachesTheGateway(t *testing.T) {

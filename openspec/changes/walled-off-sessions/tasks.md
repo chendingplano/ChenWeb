@@ -1,23 +1,23 @@
 ## 1. Spikes (on the Mac, no container needed unless stated)
 
-- [ ] 1.1 Claude Code: confirm `spawnClaudeCodeProcess` receives the SDK's full arguments and that `claude <args>` from an npm install of the SDK's bundled CLI version speaks the same stream protocol; record how to read that version from the installed SDK
-- [ ] 1.2 Codex: confirm which transport `codex app-server` uses for a custom `model_providers` entry (HTTP streaming vs websockets) and that a `base_url` with a path prefix (`/u/<id>`) works; same for the system account's OpenAI key
-- [ ] 1.3 DeepSeek Harness and Pi: find the setting that points a provider at another base URL with another key; if DeepSeek Harness has none, record that it refuses walled sessions (design Decision 7)
-- [ ] 1.4 Codex account homes: how the session-history links are made today (`gateways/codex/accounts.ts`), and how to point them at the user's own home on a walled gateway
+- [x] 1.1 Claude Code: confirm `spawnClaudeCodeProcess` receives the SDK's full arguments and that `claude <args>` from an npm install of the SDK's bundled CLI version speaks the same stream protocol; record how to read that version from the installed SDK
+- [x] 1.2 Codex: confirm which transport `codex app-server` uses for a custom `model_providers` entry (HTTP streaming vs websockets) and that a `base_url` with a path prefix (`/u/<id>`) works; same for the system account's OpenAI key
+- [x] 1.3 DeepSeek Harness and Pi: find the setting that points a provider at another base URL with another key; if DeepSeek Harness has none, record that it refuses walled sessions (design Decision 7)
+- [x] 1.4 Codex account homes: how the session-history links are made today (`gateways/codex/accounts.ts`), and how to point them at the user's own home on a walled gateway
 
 ## 2. Server: folder list and access changes (`server/api/cloudfiles`)
 
-- [ ] 2.1 `SessionWall(ctx, caller, workspaceID)`: workspace (rw), Cloud Files folder (rw), whole-folder and root grants at view (ro) / edit, own (rw), reduction of nested mounts, `unreachable` for narrow grants; unit tests for nesting, role grants, narrow grants, other workspaces, no Cloud Files root
-- [ ] 2.2 Guidance: in a walled session `{{shared_files}}` lists only mounted folders with their level, then the unreachable items; unwalled guidance unchanged; tests
-- [ ] 2.3 `CheckPaths`: a `not_reachable` warning for a readable path outside every mount when walled; tests
-- [ ] 2.4 Stop notifications: after a grant is deleted or lowered, a shared root or folder is deleted or renamed, or a workspace is deleted, call each walled gateway's `POST /v1/walls/stop` with the affected paths in the background (timeout, logged failure, never blocks); tests with a fake gateway
-- [ ] 2.5 `[walled_sessions] enabled` in `server/cmd/config` (default false; error log and off when not Linux); `config.toml` commented example
+- [x] 2.1 `SessionWall(ctx, caller, workspaceID)`: workspace (rw), Cloud Files folder (rw), whole-folder and root grants at view (ro) / edit, own (rw), reduction of nested mounts, `unreachable` for narrow grants; unit tests for nesting, role grants, narrow grants, other workspaces, no Cloud Files root
+- [x] 2.2 Guidance: in a walled session `{{shared_files}}` lists only mounted folders with their level, then the unreachable items; unwalled guidance unchanged; tests
+- [x] 2.3 `CheckPaths`: a `not_reachable` warning for a readable path outside every mount when walled; tests
+- [x] 2.4 Stop notifications: after a grant is deleted or lowered, a shared root or folder is deleted or renamed, or a workspace is deleted, call each walled gateway's `POST /v1/walls/stop` with the affected paths in the background (timeout, logged failure, never blocks); tests with a fake gateway
+- [x] 2.5 `[walled_sessions] enabled` in `server/cmd/config` (default false; error log and off when not Linux); `config.toml` commented example
 
 ## 3. Server: relay (`server/api/harnessfrontend`)
 
-- [ ] 3.1 Send `X-SemOS-Wall` (user, workspace, mounts, unreachable) on every turn and session call for a server workspace when enabled; not for host workspaces or the default folder; tests
-- [ ] 3.2 Read `walled` from each gateway's `/health` (cached, refreshed); gate: a user who is not an administrator passes only when enabled, the gateway is walled, and the call names their server workspace; message with message ID otherwise; tests for each refusal
-- [ ] 3.3 Web: the Chat page shows the gate's message and the send-time `not_reachable` warning (Send anyway / Cancel); English and Chinese messages; component IDs; `bun run check`
+- [x] 3.1 Send `X-SemOS-Wall` (user, workspace, mounts, unreachable) on every turn and session call for a server workspace when enabled; not for host workspaces or the default folder; tests
+- [x] 3.2 Read `walled` from each gateway's `/health` (cached, refreshed); gate: a user who is not an administrator passes only when enabled, the gateway is walled, and the call names their server workspace; message with message ID otherwise; tests for each refusal
+- [x] 3.3 Web: the Chat page shows the gate's message and the send-time `not_reachable` warning (Send anyway / Cancel); English and Chinese messages; component IDs; `bun run check`
 
 ## 4. Gateways: launcher and key proxy (`gateways/common`)
 

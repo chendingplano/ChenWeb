@@ -37,6 +37,7 @@ type Handler struct {
 	workspaces WorkspaceResolver
 	accounts   *harnessaccounts.Service
 	spending   SpendGuard
+	walledOn   func() bool
 }
 
 // WithAccounts makes every turn run on the account its user chose for the assistant, or refuses
@@ -57,21 +58,22 @@ func (h *Handler) turnAccount(c echo.Context, rc ApiTypes.RequestContext, assist
 		return account, true
 	}
 	status := http.StatusInternalServerError
-	body := map[string]string{"error": "the account for this turn could not be found (MID-20261201-60)"}
+	body := map[string]string{"error": "the account for this turn could not be found (MID-20261201-61)"}
 	var refusal *harnessaccounts.Refusal
 	if errors.As(err, &refusal) {
 		status, body = refusal.HTTPStatus(), map[string]string{"code": refusal.Code, "error": refusal.Message}
 	}
-	rc.GetLogger().Warn("harness turn refused: no usable account", "loc", "MID-20261201-65", "harness", assistant, "status", status, "error", err.Error())
+	rc.GetLogger().Warn("harness turn refused: no usable account", "loc", "MID-20261201-66", "harness", assistant, "status", status, "error", err.Error())
 	_ = c.JSON(status, body)
 	return nil, false
 }
 
-// WorkspaceResolver turns a workspace ID into the folder a session works in and SemOS's
-// guidance for it, after checking that the workspace is the user's (openspec chat-workspaces).
-// A refusal is an error that marshals to JSON and has an HTTPStatus method.
+// WorkspaceResolver turns a workspace ID into the folder a session works in, SemOS's guidance for
+// it and, for a walled session, its folder list, after checking that the workspace is the user's
+// (openspec chat-workspaces, walled-off-sessions). A refusal is an error that marshals to JSON and
+// has an HTTPStatus method.
 type WorkspaceResolver interface {
-	ResolveWorkspace(ctx context.Context, user *ApiTypes.UserInfo, workspaceID int64) (cwd, instructions string, err error)
+	ResolveWorkspace(ctx context.Context, user *ApiTypes.UserInfo, workspaceID int64) (WorkspaceSession, error)
 }
 
 // WithWorkspaces lets the browser name a workspace with workspace_id on every call.
@@ -80,13 +82,19 @@ func (h *Handler) WithWorkspaces(r WorkspaceResolver) *Handler {
 	return h
 }
 
-// workspaceFolder resolves a workspace ID; 0 keeps the gateway's default folder. On a refusal it
-// has written the response.
-func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, id int64) (string, string, bool) {
+// workspaceFolder resolves a workspace ID; 0 keeps the gateway's default folder. A user who is not
+// an administrator must name one of their server workspaces (openspec walled-off-sessions). On a
+// refusal it has written the response.
+func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, host *Host, id int64) (WorkspaceSession, bool) {
+	admin := isAdmin(rc.IsAuthenticated())
 	if id == 0 || h.workspaces == nil {
-		return "", "", true
+		if !admin {
+			gateRefusal(c, rc, host, "choose one of your workspaces under Work in", "workspace_needed", "MID-20261202-92")
+			return WorkspaceSession{}, false
+		}
+		return WorkspaceSession{}, true
 	}
-	cwd, instructions, err := h.workspaces.ResolveWorkspace(c.Request().Context(), rc.IsAuthenticated(), id)
+	session, err := h.workspaces.ResolveWorkspace(c.Request().Context(), rc.IsAuthenticated(), id)
 	if err != nil {
 		status := http.StatusBadRequest
 		if withStatus, ok := err.(interface{ HTTPStatus() int }); ok {
@@ -94,26 +102,47 @@ func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, id
 		}
 		rc.GetLogger().Warn("harness workspace refused", "workspace_id", id, "status", status, "error", err.Error())
 		_ = c.JSON(status, err)
-		return "", "", false
+		return WorkspaceSession{}, false
 	}
-	return cwd, instructions, true
+	if !admin && (!session.Server || session.Wall == nil) {
+		gateRefusal(c, rc, host, "a host workspace is for its administrator only", "host_workspace", "MID-20261202-08")
+		return WorkspaceSession{}, false
+	}
+	return session, true
 }
 
-// queryWorkspace resolves the workspace_id query parameter. On a refusal it has written the
-// response.
-func (h *Handler) queryWorkspace(c echo.Context, rc ApiTypes.RequestContext) (string, bool) {
+// inWorkspace is the context for the gateway calls of a session: it carries the folder list of a
+// walled session. On a failure it has written the response.
+func inWorkspace(c echo.Context, rc ApiTypes.RequestContext, ctx context.Context, session WorkspaceSession) (context.Context, bool) {
+	ctx, err := WithWall(ctx, session.Wall)
+	if err != nil {
+		rc.GetLogger().Error("walled session folder list not encoded", "loc", "MID-20261202-19", "error", err)
+		_ = c.JSON(http.StatusInternalServerError, map[string]string{"error": "the session's folder list could not be prepared (MID-20261202-20)"})
+		return nil, false
+	}
+	return ctx, true
+}
+
+// queryWorkspace resolves the workspace_id query parameter and returns the session's folder with
+// the context for its gateway calls. On a refusal it has written the response.
+func (h *Handler) queryWorkspace(c echo.Context, rc ApiTypes.RequestContext, host *Host) (string, context.Context, bool) {
 	raw := c.QueryParam("workspace_id")
-	if raw == "" {
-		return "", true
+	id := int64(0)
+	if raw != "" {
+		var err error
+		id, err = strconv.ParseInt(raw, 10, 64)
+		if err != nil || id <= 0 {
+			rc.GetLogger().Warn("harness request rejected", "loc", "MID-20261130-35", "reason", "workspace_id is not a number", "workspace_id", raw)
+			_ = c.JSON(http.StatusBadRequest, map[string]string{"error": "workspace_id must be a workspace number (MID-20261130-36)"})
+			return "", nil, false
+		}
 	}
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 {
-		rc.GetLogger().Warn("harness request rejected", "loc", "MID-20261130-79", "reason", "workspace_id is not a number", "workspace_id", raw)
-		_ = c.JSON(http.StatusBadRequest, map[string]string{"error": "workspace_id must be a workspace number (MID-20261130-80)"})
-		return "", false
+	session, ok := h.workspaceFolder(c, rc, host, id)
+	if !ok {
+		return "", nil, false
 	}
-	cwd, _, ok := h.workspaceFolder(c, rc, id)
-	return cwd, ok
+	ctx, ok := inWorkspace(c, rc, c.Request().Context(), session)
+	return session.Cwd, ctx, ok
 }
 
 func NewHandler(registry *Registry) *Handler { return &Handler{registry: registry} }
@@ -126,8 +155,9 @@ func (h *Handler) WithTurnEnd(fn func(harness, sessionID, model string)) *Handle
 	return h
 }
 
-// RegisterRoutes adds the front-end routes. They are admin-only: a harness
-// such as Claude Code has shell and file access as the server's OS user.
+// RegisterRoutes adds the front-end routes. They are admin-only, since a harness such as Claude
+// Code has shell and file access as the server's OS user, unless sessions are walled off (see
+// host).
 func RegisterRoutes(group *echo.Group, h *Handler) {
 	group.GET("", h.ListHarnesses)
 	group.GET("/:harness/models", h.Models)
@@ -151,6 +181,15 @@ func AdminOnly(c echo.Context, loc string) (ApiTypes.RequestContext, bool) {
 	return adminOnly(c, loc)
 }
 
+func isAdmin(user *ApiTypes.UserInfo) bool {
+	admin := user.Admin || user.IsOwner
+	for _, role := range user.Roles {
+		role = strings.ToLower(strings.TrimSpace(role))
+		admin = admin || role == "admin" || role == "root"
+	}
+	return admin
+}
+
 func adminOnly(c echo.Context, loc string) (ApiTypes.RequestContext, bool) {
 	rc := EchoFactory.NewFromEcho(c, loc)
 	user := rc.IsAuthenticated()
@@ -159,12 +198,7 @@ func adminOnly(c echo.Context, loc string) (ApiTypes.RequestContext, bool) {
 		rc.Close()
 		return rc, false
 	}
-	admin := user.Admin || user.IsOwner
-	for _, role := range user.Roles {
-		role = strings.ToLower(strings.TrimSpace(role))
-		admin = admin || role == "admin" || role == "root"
-	}
-	if !admin {
+	if !isAdmin(user) {
 		_ = c.JSON(http.StatusForbidden, map[string]string{"error": "admin access required"})
 		rc.Close()
 		return rc, false
@@ -172,9 +206,9 @@ func adminOnly(c echo.Context, loc string) (ApiTypes.RequestContext, bool) {
 	return rc, true
 }
 
-// host authorizes the caller and resolves the :harness parameter. On failure
-// it has already written the response.
-func (h *Handler) host(c echo.Context, loc string) (ApiTypes.RequestContext, *Host, bool) {
+// adminHost authorizes an administrator and resolves the :harness parameter. On failure it has
+// already written the response.
+func (h *Handler) adminHost(c echo.Context, loc string) (ApiTypes.RequestContext, *Host, bool) {
 	rc, ok := adminOnly(c, loc)
 	if !ok {
 		return nil, nil, false
@@ -188,13 +222,60 @@ func (h *Handler) host(c echo.Context, loc string) (ApiTypes.RequestContext, *Ho
 	return rc, host, true
 }
 
-func (h *Handler) ListHarnesses(c echo.Context) error {
-	rc, ok := adminOnly(c, "20261020-611")
-	if !ok {
-		return nil
+// host authorizes the caller and resolves the :harness parameter. An administrator may use every
+// route. Another user passes only when walled sessions are on in SemOS and the harness's gateway
+// runs walled (openspec walled-off-sessions); a route that works in a folder then also needs one of
+// the user's server workspaces (workspaceFolder). On failure it has already written the response.
+func (h *Handler) host(c echo.Context, loc string) (ApiTypes.RequestContext, *Host, bool) {
+	rc := EchoFactory.NewFromEcho(c, loc)
+	user := rc.IsAuthenticated()
+	if user == nil {
+		_ = c.JSON(http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		rc.Close()
+		return nil, nil, false
 	}
+	admin := isAdmin(user)
+	if !admin && !h.walledSessions() {
+		_ = c.JSON(http.StatusForbidden, map[string]string{"error": "admin access required"})
+		rc.Close()
+		return nil, nil, false
+	}
+	host, found := h.registry.Get(c.Param("harness"))
+	if !found {
+		_ = c.JSON(http.StatusNotFound, map[string]string{"error": "harness not configured"})
+		rc.Close()
+		return nil, nil, false
+	}
+	if !admin && !host.Walled(c.Request().Context()) {
+		gateRefusal(c, rc, host, "its sessions are not walled off on this server yet", "gateway_not_walled", "MID-20261202-50")
+		rc.Close()
+		return nil, nil, false
+	}
+	return rc, host, true
+}
+
+// ListHarnesses names the configured harnesses; a user who is not an administrator sees only those
+// whose sessions are walled off, and only when walled sessions are on.
+func (h *Handler) ListHarnesses(c echo.Context) error {
+	rc := EchoFactory.NewFromEcho(c, "20261020-611")
 	defer rc.Close()
-	return c.JSON(http.StatusOK, map[string]any{"harnesses": h.registry.Names()})
+	user := rc.IsAuthenticated()
+	if user == nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+	}
+	if isAdmin(user) {
+		return c.JSON(http.StatusOK, map[string]any{"harnesses": h.registry.Names()})
+	}
+	if !h.walledSessions() {
+		return c.JSON(http.StatusForbidden, map[string]string{"error": "admin access required"})
+	}
+	names := []string{}
+	for _, name := range h.registry.Names() {
+		if host, _ := h.registry.Get(name); host.Walled(c.Request().Context()) {
+			names = append(names, name)
+		}
+	}
+	return c.JSON(http.StatusOK, map[string]any{"harnesses": names})
 }
 
 func pageParams(c echo.Context, defaultLimit int) (int, int) {
@@ -230,8 +311,9 @@ func (h *Handler) Models(c echo.Context) error {
 	return h.passThrough(c, rc, host, "models", response, err)
 }
 
+// Skills lists the skills of the gateway's default folder; administrators only.
 func (h *Handler) Skills(c echo.Context) error {
-	rc, host, ok := h.host(c, "20261125-472")
+	rc, host, ok := h.adminHost(c, "20261125-472")
 	if !ok {
 		return nil
 	}
@@ -284,15 +366,15 @@ func (h *Handler) login(c echo.Context, path, loc string) error {
 	}
 	defer rc.Close()
 	if h.accounts == nil || !h.accounts.Has(host.Name()) {
-		return c.JSON(http.StatusNotFound, map[string]string{"error": "this assistant has no sign-in of its own (MID-20261201-87)"})
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "this assistant has no sign-in of its own (MID-20261201-69)"})
 	}
 	account, err := h.accounts.EnsureSignInKey(c.Request().Context(), rc.IsAuthenticated().UserId, host.Name())
 	if err != nil {
-		status, message := http.StatusInternalServerError, "the sign-in could not be prepared (MID-20261201-91)"
+		status, message := http.StatusInternalServerError, "the sign-in could not be prepared (MID-20261201-73)"
 		if errors.Is(err, harnessaccounts.ErrNoKey) {
-			status, message = http.StatusServiceUnavailable, err.Error()+" (MID-20261201-93)"
+			status, message = http.StatusServiceUnavailable, err.Error()+" (MID-20261201-75)"
 		}
-		rc.GetLogger().Error("assistant sign-in not prepared", "loc", "MID-20261201-95", "harness", host.Name(), "error", err.Error())
+		rc.GetLogger().Error("assistant sign-in not prepared", "loc", "MID-20261201-77", "harness", host.Name(), "error", err.Error())
 		return c.JSON(status, map[string]string{"error": message})
 	}
 	extra := map[string]any{}
@@ -301,7 +383,7 @@ func (h *Handler) login(c echo.Context, path, loc string) error {
 			Code string `json:"code"`
 		}
 		if err := json.NewDecoder(io.LimitReader(c.Request().Body, 8192)).Decode(&body); err != nil || strings.TrimSpace(body.Code) == "" {
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "send the code from the sign-in page as {\"code\": \"...\"} (MID-20261201-04)"})
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "send the code from the sign-in page as {\"code\": \"...\"} (MID-20261201-86)"})
 		}
 		extra["code"] = strings.TrimSpace(body.Code)
 	}
@@ -316,12 +398,12 @@ func (h *Handler) ListSessions(c echo.Context) error {
 		return nil
 	}
 	defer rc.Close()
-	cwd, ok := h.queryWorkspace(c, rc)
+	cwd, ctx, ok := h.queryWorkspace(c, rc, host)
 	if !ok {
 		return nil
 	}
 	limit, offset := pageParams(c, 50)
-	response, err := host.ListSessionsIn(c.Request().Context(), cwd, limit, offset)
+	response, err := host.ListSessionsIn(ctx, cwd, limit, offset)
 	return h.passThrough(c, rc, host, "list_sessions", response, err)
 }
 
@@ -335,12 +417,12 @@ func (h *Handler) SessionMessages(c echo.Context) error {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id"})
 	}
-	cwd, ok := h.queryWorkspace(c, rc)
+	cwd, ctx, ok := h.queryWorkspace(c, rc, host)
 	if !ok {
 		return nil
 	}
 	limit, offset := pageParams(c, 200)
-	response, err := host.SessionMessagesIn(c.Request().Context(), cwd, sessionID, limit, offset)
+	response, err := host.SessionMessagesIn(ctx, cwd, sessionID, limit, offset)
 	return h.passThrough(c, rc, host, "session_messages", response, err)
 }
 
@@ -354,12 +436,12 @@ func (h *Handler) Interrupt(c echo.Context) error {
 	if !sessionIDPattern.MatchString(sessionID) {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id"})
 	}
-	cwd, ok := h.queryWorkspace(c, rc)
+	cwd, ctx, ok := h.queryWorkspace(c, rc, host)
 	if !ok {
 		return nil
 	}
 	rc.GetLogger().Info("harness turn interrupt requested", "harness", host.Name(), "session_id", sessionID)
-	response, err := host.Interrupt(c.Request().Context(), cwd, sessionID)
+	response, err := host.Interrupt(ctx, cwd, sessionID)
 	return h.passThrough(c, rc, host, "interrupt", response, err)
 }
 
@@ -387,11 +469,11 @@ func (h *Handler) Decide(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid permission decision"})
 	}
 	rc.GetLogger().Info("harness permission decided", "harness", host.Name(), "session_id", sessionID, "request_id", requestID, "behavior", body.Behavior)
-	cwd, ok := h.queryWorkspace(c, rc)
+	cwd, ctx, ok := h.queryWorkspace(c, rc, host)
 	if !ok {
 		return nil
 	}
-	response, err := host.Decide(c.Request().Context(), cwd, sessionID, requestID, Decision{Behavior: body.Behavior, UpdatedInput: body.UpdatedInput, Message: body.Message})
+	response, err := host.Decide(ctx, cwd, sessionID, requestID, Decision{Behavior: body.Behavior, UpdatedInput: body.UpdatedInput, Message: body.Message})
 	return h.passThrough(c, rc, host, "decide", response, err)
 }
 
@@ -415,21 +497,21 @@ func (h *Handler) Turn(c echo.Context) error {
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 512*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
-		return rejectTurn(c, logger, "MID-20261128-18", "request body is not valid JSON or has an unknown field", "error", err)
+		return rejectTurn(c, logger, "MID-20261128-00", "request body is not valid JSON or has an unknown field", "error", err)
 	}
 	if strings.TrimSpace(body.Message) == "" || len(body.Message) > 100_000 {
-		return rejectTurn(c, logger, "MID-20261128-21", "message is empty or longer than 100000 characters", "message_length", len(body.Message))
+		return rejectTurn(c, logger, "MID-20261128-03", "message is empty or longer than 100000 characters", "message_length", len(body.Message))
 	}
 	if body.SessionID != "" && !sessionIDPattern.MatchString(body.SessionID) {
-		return rejectTurn(c, logger, "MID-20261128-24", "session_id is not a UUID", "session_id", body.SessionID)
+		return rejectTurn(c, logger, "MID-20261128-06", "session_id is not a UUID", "session_id", body.SessionID)
 	}
 	if body.PermissionMode != "" && !slices.Contains(permissionModes, body.PermissionMode) {
-		return rejectTurn(c, logger, "MID-20261128-27", "permission_mode is not an allowed mode", "permission_mode", body.PermissionMode)
+		return rejectTurn(c, logger, "MID-20261128-09", "permission_mode is not an allowed mode", "permission_mode", body.PermissionMode)
 	}
 	if body.Model != "" && !modelPattern.MatchString(body.Model) {
-		return rejectTurn(c, logger, "MID-20261128-30", "model contains characters that are not allowed", "model", body.Model)
+		return rejectTurn(c, logger, "MID-20261128-12", "model contains characters that are not allowed", "model", body.Model)
 	}
-	cwd, instructions, ok := h.workspaceFolder(c, rc, body.WorkspaceID)
+	session, ok := h.workspaceFolder(c, rc, host, body.WorkspaceID)
 	if !ok {
 		return nil
 	}
@@ -445,8 +527,12 @@ func (h *Handler) Turn(c echo.Context) error {
 	// not left running forever: the stream is cut after turnReadLimit.
 	ctx, cancelTurn := context.WithTimeout(context.WithoutCancel(c.Request().Context()), turnReadLimit)
 	defer cancelTurn()
+	ctx, ok = inWorkspace(c, rc, ctx, session)
+	if !ok {
+		return nil
+	}
 	stream, refused, err := host.Turn(ctx, TurnRequest{SessionID: body.SessionID, Message: body.Message, PermissionMode: body.PermissionMode,
-		Model: body.Model, Cwd: cwd, Instructions: instructions, Account: account})
+		Model: body.Model, Cwd: session.Cwd, Instructions: session.Instructions, Account: account})
 	if err != nil {
 		logger.Error("harness turn start failed", "harness", host.Name(), "session_id", body.SessionID, "error", err)
 		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable"})
@@ -472,26 +558,26 @@ func (h *Handler) Events(c echo.Context) error {
 	logger := rc.GetLogger()
 	sessionID := c.Param("sessionId")
 	if !sessionIDPattern.MatchString(sessionID) {
-		logger.Warn("harness events request rejected", "loc", "MID-20261128-75", "reason", "session id is not a UUID", "session_id", sessionID)
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id (MID-20261128-76)"})
+		logger.Warn("harness events request rejected", "loc", "MID-20261128-61", "reason", "session id is not a UUID", "session_id", sessionID)
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id (MID-20261128-62)"})
 	}
 	after := -1
 	if raw := c.QueryParam("after"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < -1 {
-			logger.Warn("harness events request rejected", "loc", "MID-20261128-82", "reason", "after is not an event number", "after", raw)
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "after must be an event number or -1 (MID-20261128-83)"})
+			logger.Warn("harness events request rejected", "loc", "MID-20261128-68", "reason", "after is not an event number", "after", raw)
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "after must be an event number or -1 (MID-20261128-69)"})
 		}
 		after = n
 	}
-	cwd, ok := h.queryWorkspace(c, rc)
+	cwd, ctx, ok := h.queryWorkspace(c, rc, host)
 	if !ok {
 		return nil
 	}
-	stream, refused, err := host.Events(c.Request().Context(), cwd, sessionID, after)
+	stream, refused, err := host.Events(ctx, cwd, sessionID, after)
 	if err != nil {
-		logger.Error("harness events start failed", "loc", "MID-20261128-93", "harness", host.Name(), "session_id", sessionID, "error", err)
-		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable (MID-20261128-94)"})
+		logger.Error("harness events start failed", "loc", "MID-20261128-79", "harness", host.Name(), "session_id", sessionID, "error", err)
+		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable (MID-20261128-80)"})
 	}
 	if stream == nil {
 		return c.JSONBlob(refused.Status, refused.Body)

@@ -297,6 +297,8 @@ type AppConfigDef struct {
 	CloudFiles CloudFilesConfigSection `mapstructure:"cloud_files"`
 	// Workspaces configures Chat workspaces and host workspaces ([workspaces]).
 	Workspaces WorkspacesConfigSection `mapstructure:"workspaces"`
+	// WalledSessions switches walled-off Chat sessions on ([walled_sessions]); Linux only.
+	WalledSessions WalledSessionsConfigSection `mapstructure:"walled_sessions"`
 }
 
 type DeploymentConfigSection struct {

@@ -75,11 +75,15 @@ A session container SHALL reach the internet and its gateway's key proxy, and SH
 - **THEN** the file on the server is owned by the server's account, and the Explorer can rename and delete it
 
 ### Requirement: Chat opens to other users only when walled
-The harness routes SHALL accept a user who is not an administrator only when walled sessions are on in SemOS, the harness's gateway reports that it runs walled, and the call names a server workspace of that user. Calls for host workspaces or without a workspace SHALL stay administrator-only.
+The harness routes SHALL accept a user who is not an administrator only when walled sessions are on in SemOS and the harness's gateway reports that it runs walled. A call that works in a folder (turns, session lists and history, events, interrupts, approvals) SHALL also name a server workspace of that user that has a folder list; such calls for host workspaces or without a workspace SHALL stay administrator-only. Calls that work in no folder (the list of assistants, models, the usage meter, the user's own sign-in) need no workspace. The skills of the gateway's default folder stay administrator-only.
 
 #### Scenario: Gateway not walled
 - **WHEN** walled sessions are on in SemOS but the Codex gateway was started without walled mode
 - **THEN** a user who is not an administrator is refused on Codex, with a message saying the assistant is not yet available to them
+
+#### Scenario: No workspace named
+- **WHEN** on a walled server a user who is not an administrator sends a turn without choosing a workspace
+- **THEN** the turn is refused with a message asking them to choose one of their workspaces
 
 #### Scenario: Ordinary user on a walled server
 - **WHEN** a user who is not an administrator starts a Claude Code session in their workspace on a walled server

@@ -154,11 +154,17 @@ export type HarnessDecision = {
 	message?: string;
 };
 
-/** A failed request, with its HTTP status (401 and 403 mean no access). */
+/**
+ * A failed request, with its HTTP status (401 and 403 mean no access). code, reason and loc are the
+ * server's refusal code, its reason code and its message ID, when it sent them.
+ */
 export class HarnessRequestError extends Error {
 	constructor(
 		message: string,
-		readonly status: number
+		readonly status: number,
+		readonly code?: string,
+		readonly reason?: string,
+		readonly loc?: string
 	) {
 		super(message);
 	}
@@ -167,13 +173,14 @@ export class HarnessRequestError extends Error {
 async function json<T>(res: Response): Promise<T> {
 	if (!res.ok) {
 		let message = `Request failed (${res.status})`;
+		let body: { error?: string; code?: string; reason?: string; loc?: string } = {};
 		try {
-			const body = (await res.json()) as { error?: string };
+			body = (await res.json()) as typeof body;
 			if (body.error) message = body.error;
 		} catch {
 			// Keep the status message when the body is not JSON.
 		}
-		throw new HarnessRequestError(message, res.status);
+		throw new HarnessRequestError(message, res.status, body.code, body.reason, body.loc);
 	}
 	return (await res.json()) as T;
 }

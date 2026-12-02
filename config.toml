@@ -165,11 +165,17 @@ default_language = ["zh-cn"]
 # max_per_user = 5
 # max_gb = 10
 # session_prompt = "prompt-semos-session-v1.md"
+# walled_session_prompt = "prompt-semos-walled-session-v1.md"   # sessions walled off in containers
 # guide_template = "prompt-workspace-guide-v1.md"
 # [[workspaces.host]]              # a SemOS developer's own computer only
 # name = "SemOS"
 # path = "/path/to/the/SemOS/code"
 # owner = "<SemOS user ID>"
+#
+# [walled_sessions]                # openspec walled-off-sessions; Linux servers only
+# enabled = false                  # true: sessions in server workspaces run in containers and
+#                                  # users who are not administrators may use Chat there. Start
+#                                  # the gateways with SEMOS_WALLED=1 too. Ignored on a Mac.
 
 # Doc-processor peak-hour control (spec doc-processor-peak-controls). At most
 # one entry. default_mode applies to tasks without their own mode (an
