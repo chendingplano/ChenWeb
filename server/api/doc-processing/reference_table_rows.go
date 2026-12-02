@@ -50,12 +50,19 @@ func applyReferenceTableRows(lines []Line, mentions []RefMention, logger ApiType
 		// Without header markup the grid labels the first reference as h0.
 		// A unique exact identifier can recover that row without renumbering
 		// the table or changing an ambiguous citation (ChenWeb#59).
+		// When multiple rows repeat the same identifier (e.g. a continuation
+		// comparison table), pipe-separated evidence can still identify a
+		// single row including h0 (ChenWeb#88).
 		if len(m.SourceLineSpans) == 1 {
 			line, end, ok := parseMetricLineSpan(m.SourceLineSpans[0])
 			if ok && line == end {
 				if grid, ok := idx.grid(line); ok {
 					if row, ok := listedReferenceHeaderRow(grid, m.CitedRaw); ok {
 						refs = []TableRowRef{{Line: line, Rows: []string{row.ID}, RowHash: map[string]string{row.ID: row.Hash}}}
+					} else if len(refs) == 0 {
+						if row, ok := matchReferenceRowByEvidence(grid, m.CitedRaw, m.Evidence); ok {
+							refs = []TableRowRef{{Line: line, Rows: []string{row.ID}, RowHash: map[string]string{row.ID: row.Hash}}}
+						}
 					}
 				}
 			}
@@ -77,7 +84,7 @@ func applyReferenceTableRows(lines []Line, mentions []RefMention, logger ApiType
 		if res.Context != "" {
 			m.Evidence = res.Context
 		} else if logger != nil {
-			logger.Warn("reference table rows: no row match (ChenWeb#59)", "record_id", recordID,
+			logger.Warn("reference table rows: no row match (ChenWeb#59) (ChenWeb#88)", "record_id", recordID,
 				"cited_raw", m.CitedRaw, "source_line_spans", m.SourceLineSpans)
 		}
 	}
@@ -98,4 +105,54 @@ func listedReferenceHeaderRow(grid *TableGrid, cited string) (TableRow, bool) {
 	}
 	header := grid.Headers[0]
 	return header, matches(header) && !slices.ContainsFunc(grid.Rows, matches)
+}
+
+func matchReferenceRowByEvidence(grid *TableGrid, cited, evidence string) (TableRow, bool) {
+	id := normalizeTableMatchText(cited)
+	if id == "" || strings.TrimSpace(evidence) == "" {
+		return TableRow{}, false
+	}
+	var segments []string
+	for _, raw := range strings.Split(evidence, "|") {
+		seg := normalizeTableMatchText(raw)
+		if len([]rune(seg)) >= 2 && !slices.Contains(segments, seg) {
+			segments = append(segments, seg)
+		}
+	}
+	if len(segments) < 2 {
+		return TableRow{}, false
+	}
+	candidates := make([]TableRow, 0, len(grid.Headers)+len(grid.Rows))
+	if len(grid.Headers) == 1 {
+		candidates = append(candidates, grid.Headers[0])
+	}
+	candidates = append(candidates, grid.Rows...)
+
+	var best []TableRow
+	bestScore := 0
+	for _, row := range candidates {
+		rowText := normalizeTableMatchText(strings.Join(row.Cells, ""))
+		if !strings.Contains(rowText, id) {
+			continue
+		}
+		score := 0
+		for _, seg := range segments {
+			if strings.Contains(rowText, seg) {
+				score++
+			}
+		}
+		if score < 2 {
+			continue
+		}
+		switch {
+		case score > bestScore:
+			best, bestScore = []TableRow{row}, score
+		case score == bestScore:
+			best = append(best, row)
+		}
+	}
+	if len(best) != 1 {
+		return TableRow{}, false
+	}
+	return best[0], true
 }

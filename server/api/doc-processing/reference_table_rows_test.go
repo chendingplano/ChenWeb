@@ -147,3 +147,42 @@ func TestReferenceHeaderIdentifierDoesNotRequireListedForm(t *testing.T) {
 		t.Fatalf("%+v", mentions)
 	}
 }
+
+func TestReferenceContinuationTableMatchesHeaderAndDataRowByPipeEvidence(t *testing.T) {
+	html := `<table>` +
+		`<tr><td>1.1</td><td>Opening check</td><td></td><td>2.1</td><td>STD-1/B2 has differing requirements (cf. STD-2).</td></tr>` +
+		`<tr><td>1.2</td><td>Middle check</td><td></td><td>2.2</td><td>STD-1/B2 has differing requirements.</td></tr>` +
+		`<tr><td>1.3</td><td>Third check</td><td></td><td>2.3</td><td>STD-1/B2 has differing requirements.</td></tr>` +
+		`<tr><td>1.4</td><td>Fourth check</td><td></td><td>2.4</td><td>STD-1/B2 has differing requirements.</td></tr>` +
+		`<tr><td>1.5</td><td>Fifth check</td><td></td><td>2.5</td><td>STD-1/B2 has differing requirements.</td></tr>` +
+		`<tr><td>1.6</td><td>Sixth check</td><td></td><td>2.6</td><td>STD-1/B2 has differing requirements.</td></tr>` +
+		`<tr><td>1.7</td><td>Final check</td><td></td><td>2.7</td><td>STD-1/B2 has differing requirements.</td></tr>` +
+		`</table>`
+	mentions := []RefMention{
+		{
+			CitedRaw:        "STD-1/B2",
+			RefForm:         "in_text",
+			Evidence:        "1.1 | Opening check |  | 2.1 | STD-1/B2 has differing requirements (cf. STD-2).",
+			SourceLineSpans: []string{"50"},
+		},
+		{
+			CitedRaw:        "STD-2",
+			RefForm:         "in_text",
+			Evidence:        "1.1 | Opening check |  | 2.1 | STD-1/B2 has differing requirements (cf. STD-2).",
+			SourceLineSpans: []string{"50"},
+		},
+		{
+			CitedRaw:        "STD-1/B2",
+			RefForm:         "in_text",
+			Evidence:        "1.7 | Final check |  | 2.7 | STD-1/B2 has differing requirements.",
+			SourceLineSpans: []string{"50"},
+		},
+	}
+	applyReferenceTableRows([]Line{{LineNo: 50, LineType: "table", Content: html}}, mentions, nil, 1)
+	wantRows := []string{"h0", "h0", "r6"}
+	for i, want := range wantRows {
+		if len(mentions[i].SourceTableRows) != 1 || len(mentions[i].SourceTableRows[0].Rows) != 1 || mentions[i].SourceTableRows[0].Rows[0] != want {
+			t.Fatalf("mention[%d] got %+v, want row %s", i, mentions[i].SourceTableRows, want)
+		}
+	}
+}
