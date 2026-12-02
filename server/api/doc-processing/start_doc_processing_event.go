@@ -23,6 +23,7 @@ type StartDocProcessingEvent struct {
 	// separate from FailedProcOnly, which defaults on whenever a processor list
 	// is present.
 	RunScope       string
+	StartReason    string
 	AllowRemoteDoc bool
 }
 
@@ -83,6 +84,7 @@ func ParseStartDocProcessingEvent(payload []byte) (StartDocProcessingEvent, erro
 		DocProcessors:  parseOperations(firstPresentValue(raw, "doc-processors", "doc_processors", "operation")),
 		FailedProcOnly: failedProcOnly,
 		RunScope:       runScope,
+		StartReason:    strings.TrimSpace(asString(raw["start_reason"])),
 		AllowRemoteDoc: allowRemote,
 	}, nil
 }

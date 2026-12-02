@@ -359,6 +359,7 @@ func (p *ExtractDocMetadataProcessor) logLLMCall(
 	}
 	cacheHit, cacheMiss := extractorCacheTokens(p.Client)
 	rec := DocProcLogRecord{
+		RecordID:              contextRecordIDPtr(ctx),
 		DocProcName:           p.Name(),
 		ModelNames:            modelNames,
 		PromptName:            promptName,
@@ -415,6 +416,7 @@ func (p *ExtractDocMetadataProcessor) logDocMetaSummary(
 	}
 
 	rec := DocProcLogRecord{
+		RecordID:      contextRecordIDPtr(ctx),
 		DocProcName:   p.Name(),
 		ModelNames:    modelNames,
 		PromptName:    p.PromptRef,

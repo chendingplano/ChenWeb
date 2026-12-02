@@ -33,6 +33,7 @@ type LineFileGeneratedEvent struct {
 	// RunScopeForce changes handleEvent: it clears the selected processors'
 	// rows before they run.
 	RunScope         string
+	StartReason      string
 	PipelineOverride string
 	// ProcessorGateOverrides carries run-scoped processor-gate overrides
 	// (processor name -> effect: "require"|"enable"|"skip"|"defer"), parsed
@@ -86,6 +87,7 @@ func ParseLineFileGeneratedEvent(payload []byte) (LineFileGeneratedEvent, error)
 
 	return LineFileGeneratedEvent{
 		RunScope:               runScope,
+		StartReason:            strings.TrimSpace(asString(raw["start_reason"])),
 		RecordID:               rid,
 		UserID:                 strings.TrimSpace(asString(raw["user_id"])),
 		Filename:               firstNonEmptyTrimmed(asString(raw["filename"]), asString(raw["line_file_filename"])),

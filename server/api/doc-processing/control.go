@@ -350,7 +350,15 @@ func (s *ControlService) HandleStartDocProcessingEvent(ctx context.Context, payl
 			}
 			continue
 		}
-		eventPayload, err := buildLineFileGeneratedPayload(rec.ID, cmd.Filename, ops, cmd.UserID, cmd.AllowRemoteDoc, cmd.RunScope)
+		startReason := strings.TrimSpace(cmd.StartReason)
+		if startReason == "" {
+			if cmd.RunScope != "" {
+				startReason = "manual_run"
+			} else {
+				startReason = "manual"
+			}
+		}
+		eventPayload, err := buildLineFileGeneratedPayload(rec.ID, cmd.Filename, ops, cmd.UserID, cmd.AllowRemoteDoc, cmd.RunScope, startReason)
 		if err == nil {
 			eventPayload, err = llmrun.Inherit(payload, eventPayload)
 		}
@@ -424,7 +432,7 @@ func (s *ControlService) resolveStartDocProcessingRecords(ctx context.Context, c
 	return records, nil
 }
 
-func buildLineFileGeneratedPayload(recordID int64, filename string, operations []string, userID string, allowRemoteDoc bool, runScope string) ([]byte, error) {
+func buildLineFileGeneratedPayload(recordID int64, filename string, operations []string, userID string, allowRemoteDoc bool, runScope string, startReason string) ([]byte, error) {
 	body := map[string]any{"record_id": strconv.FormatInt(recordID, 10)}
 	if strings.TrimSpace(filename) != "" {
 		body["filename"] = strings.TrimSpace(filename)
@@ -434,6 +442,9 @@ func buildLineFileGeneratedPayload(recordID int64, filename string, operations [
 	}
 	if runScope != "" {
 		body["run_scope"] = runScope
+	}
+	if strings.TrimSpace(startReason) != "" {
+		body["start_reason"] = strings.TrimSpace(startReason)
 	}
 	if strings.TrimSpace(userID) != "" {
 		body["user_id"] = strings.TrimSpace(userID)
@@ -1240,6 +1251,7 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 	requestFailed := false
 	requestStopped := false
 	var firstErr error
+	s.logPipelineStart(ctx, evt)
 	s.persistPipelineStatusWithPlan(ctx, evt.RecordID, "running", "", nil, planFacts, plan.Steps(), plan.PipelineSelection(), plan.PipelineBinding(), plan.PipelineSpec(), plan.ExcludedByPolicy())
 	defer func() {
 		status := "success"
@@ -1786,6 +1798,52 @@ type pipelineProcSummaryJSON struct {
 	Operation  string `json:"operation"`
 	ProcStatus string `json:"proc_status"`
 	MSUsed     int64  `json:"ms_used"`
+}
+
+type pipelineStartInfoJSON struct {
+	StartReason string   `json:"start_reason"`
+	RunScope    string   `json:"run_scope,omitempty"`
+	Operations  []string `json:"operations,omitempty"`
+}
+
+func (s *ControlService) resolveStartReason(evt LineFileGeneratedEvent) string {
+	if reason := strings.TrimSpace(evt.StartReason); reason != "" {
+		return reason
+	}
+	if evt.RunScope != "" {
+		return "manual_run"
+	}
+	if mode, err := s.docProcessorMode(); err == nil && mode == DocProcessorModeDev {
+		return "manual"
+	}
+	return "automatic"
+}
+
+func (s *ControlService) logPipelineStart(ctx context.Context, evt LineFileGeneratedEvent) {
+	info := pipelineStartInfoJSON{
+		StartReason: s.resolveStartReason(evt),
+		RunScope:    evt.RunScope,
+		Operations:  evt.Operations,
+	}
+	extraInfoBytes, err := json.Marshal(info)
+	if err != nil {
+		if s.Logger != nil {
+			s.Logger.Warn("logPipelineStart: failed marshalling extra_info (MID-20261202-31)", "record_id", evt.RecordID, "error", err)
+		}
+		return
+	}
+	extraInfoStr := string(extraInfoBytes)
+	activityName := "pipeline start"
+	logger := DocProcLogger{}
+	if err := logger.LogPipelineStart(ctx, DocProcLogRecord{
+		CallReason:    "pipeline start",
+		DocProcName:   "pipeline",
+		RecordID:      int64Ptr(evt.RecordID),
+		ActivityName:  &activityName,
+		ExtraInfoJSON: &extraInfoStr,
+	}, "MID-20261202-44"); err != nil && s.Logger != nil {
+		s.Logger.Warn("failed to write pipeline start log (MID-20261202-45)", "record_id", evt.RecordID, "error", err)
+	}
 }
 
 func (s *ControlService) logPipelineFinish(ctx context.Context, recordID int64, msUsed int64, results []procResult) {

@@ -614,3 +614,65 @@ func TestSQLStoreListDocProcLogs_OrdersByAllowedField(t *testing.T) {
 		t.Fatalf("unmet expectations: %v", err)
 	}
 }
+
+func TestLogPipelineStartAndResolveReason(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New failed: %v", err)
+	}
+	defer db.Close()
+
+	runID := int64(42)
+	recID := int64(101)
+	activityName := "pipeline start"
+	extraInfo := `{"start_reason":"run_all_unfinished","run_scope":"unfinished"}`
+	ctx := withRunID(context.Background(), runID)
+
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO kb.doc_proc_logs (")).
+		WithArgs(
+			"pipeline start",
+			"pipeline",
+			"{}",
+			nil,
+			recID,
+			nil,
+			EntryTypePipelineStart,
+			nil,
+			nil,
+			activityName,
+			nil,
+			nil,
+			extraInfo,
+			nil,
+			sqlmock.AnyArg(),
+			nil,
+			nil,
+			runID,
+		).
+		WillReturnResult(sqlmock.NewResult(1, 1))
+
+	logger := DocProcLogger{DB: db}
+	if err := logger.LogPipelineStart(ctx, DocProcLogRecord{
+		CallReason:    "pipeline start",
+		DocProcName:   "pipeline",
+		RecordID:      &recID,
+		ActivityName:  &activityName,
+		ExtraInfoJSON: &extraInfo,
+	}, "MID-20261202-00"); err != nil {
+		t.Fatalf("LogPipelineStart failed: %v", err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet expectations: %v", err)
+	}
+
+	svc := &ControlService{}
+	if got := svc.resolveStartReason(LineFileGeneratedEvent{RecordID: 1}); got != "automatic" {
+		t.Fatalf("resolveStartReason(empty) = %q, want automatic", got)
+	}
+	if got := svc.resolveStartReason(LineFileGeneratedEvent{RecordID: 1, StartReason: "run_all_failed"}); got != "run_all_failed" {
+		t.Fatalf("resolveStartReason(explicit) = %q, want run_all_failed", got)
+	}
+	if got := svc.resolveStartReason(LineFileGeneratedEvent{RecordID: 1, RunScope: RunScopeUnfinished}); got != "manual_run" {
+		t.Fatalf("resolveStartReason(run_scope) = %q, want manual_run", got)
+	}
+}

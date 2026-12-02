@@ -14,6 +14,7 @@ import (
 var idCounterAllowlist = map[string]string{
 	"project_migrations/20261024000015_add_search_run_id.sql":                          "historical: search run IDs, replaced by llm_run_id; applied migrations are never edited",
 	"project_migrations/20260801000023_add_unique_version_to_kb_pipeline_policies.sql": "comment describing per-policy version numbers, not an ID",
+	"project_migrations/20261202000001_doc_process_runs_id_from_shared_sequence.sql":   "down migration restores the BIGSERIAL default of kb.doc_process_runs.id; the up step removes it so run IDs come from shared.id_mgr",
 	"server/api/calendarhandler/store.go":                                              "display_seqno is a per-calendar sort position, not an ID",
 	"server/api/workspacelists/activities.go":                                          "reserves the inserted row's own BIGSERIAL primary key",
 	"server/api/workspacelists/announcements.go":                                       "reserves the inserted row's own BIGSERIAL primary key",

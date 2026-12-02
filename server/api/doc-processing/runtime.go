@@ -250,6 +250,12 @@ func NewProductionRuntime(args ...any) (*ProductionRuntime, error) {
 			return nil, err
 		}
 	}
+	// Run IDs come from shared.id_mgr; register the sequence above the existing run IDs.
+	if ApiTypes.ProjectDBHandle != nil && ApiTypes.SharedDBHandle != nil {
+		if err := ProvisionDocProcessRunSequence(context.Background(), ApiTypes.ProjectDBHandle, ApiTypes.SharedDBHandle); err != nil {
+			return nil, err
+		}
+	}
 	control := &ControlService{LeaseDB: ApiTypes.ProjectDBHandle, Logger: logger, InputStore: components.inputStore, EventStore: SQLStore{DB: ApiTypes.ProjectDBHandle}, RunStore: SQLStore{DB: ApiTypes.ProjectDBHandle}, PlanStore: SQLStore{DB: ApiTypes.ProjectDBHandle}, FacetStore: SQLStore{DB: ApiTypes.ProjectDBHandle}, Facets: SQLStore{DB: ApiTypes.ProjectDBHandle}, StopStore: StopRequestSQLStore{DB: ApiTypes.ProjectDBHandle}, RoutingClearances: RoutingClearanceStore{DB: ApiTypes.ProjectDBHandle}, RoutingAlarms: RoutingAlarmSQLWriter{DB: ApiTypes.ProjectDBHandle}, PolicyAudit: policyaudit.SQLStore{DB: ApiTypes.ProjectDBHandle}, Now: time.Now, MaxDocProcessPipelines: MaxDocProcessPipelinesFromEnv(), BlockingProcessor: components.blocking, Processors: filterProcessors(components.processors, required), DefaultProcessors: defaults}
 	control.newRunProcessors = func() ([]Processor, Processor, error) {
 		run, err := newComponents()

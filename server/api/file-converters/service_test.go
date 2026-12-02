@@ -1844,7 +1844,7 @@ func TestConversionForwardsUnfinishedScope(t *testing.T) {
 	publisher := &fakePublisher{}
 	svc := NewService(&fakeStore{}, nil)
 	svc.Publisher = publisher
-	if err := svc.emitLineFileGeneratedEvent(context.Background(), 856, "/tmp/example.txt", "test-user", []string{"extract_metrics"}, "unfinished"); err != nil {
+	if err := svc.emitLineFileGeneratedEvent(context.Background(), 856, "/tmp/example.txt", "test-user", []string{"extract_metrics"}, "unfinished", "manual_run"); err != nil {
 		t.Fatal(err)
 	}
 	var event map[string]any
@@ -1853,5 +1853,25 @@ func TestConversionForwardsUnfinishedScope(t *testing.T) {
 	}
 	if event["run_scope"] != "unfinished" {
 		t.Fatalf("event = %#v", event)
+	}
+	if event["start_reason"] != "manual_run" {
+		t.Fatalf("start_reason = %#v, want manual_run", event["start_reason"])
+	}
+}
+
+func TestConversionDefaultsStartReasonToAutomatic(t *testing.T) {
+	t.Setenv("DOC_PROCESSOR_MODE", "auto")
+	publisher := &fakePublisher{}
+	svc := NewService(&fakeStore{}, nil)
+	svc.Publisher = publisher
+	if err := svc.emitLineFileGeneratedEvent(context.Background(), 857, "/tmp/example.txt", "test-user", nil, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	var event map[string]any
+	if err := json.Unmarshal(publisher.payload, &event); err != nil {
+		t.Fatal(err)
+	}
+	if event["start_reason"] != "automatic" {
+		t.Fatalf("start_reason = %#v, want automatic", event["start_reason"])
 	}
 }

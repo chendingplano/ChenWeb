@@ -527,3 +527,42 @@ func TestPipelineProcessorsMatchExecuted(t *testing.T) {
 		})
 	}
 }
+
+func TestListDocProcLogs_AllowsPageSizeUpToThousandAndSortsByRecordID(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New failed: %v", err)
+	}
+	defer db.Close()
+
+	oldDB := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = db
+	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
+
+	mock.ExpectQuery(regexp.QuoteMeta("SELECT COUNT(*) FROM kb.doc_proc_logs")).
+		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(int64(0)))
+
+	listQuery := `SELECT id, COALESCE\(call_reason,''\), doc_proc_name,.*run_id\s+FROM kb\.doc_proc_logs\s+ORDER BY record_id ASC\s+LIMIT \$1 OFFSET \$2`
+	mock.ExpectQuery(listQuery).
+		WithArgs(1000, 0).
+		WillReturnRows(sqlmock.NewRows([]string{
+			"id", "call_reason", "doc_proc_name", "model_names", "prompt_name", "record_id", "proc_progress", "entry_type",
+			"pass", "llm_call_id", "activity_name", "artifact", "errors", "extra_info", "ms_used", "log_loc", "create_time",
+			"prompt_cache_hit_tokens", "prompt_cache_miss_tokens", "run_id",
+		}))
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/kb/doc-proc-logs?page_size=5000&order_by=record_id&order_dir=asc", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	if err := ListDocProcLogs(c); err != nil {
+		t.Fatalf("ListDocProcLogs returned error: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet db expectations: %v", err)
+	}
+}

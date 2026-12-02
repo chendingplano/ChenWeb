@@ -9,21 +9,22 @@
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import ArrowUpDownIcon from '@lucide/svelte/icons/arrow-up-down';
 	import EyeIcon from '@lucide/svelte/icons/eye';
+	import XIcon from '@lucide/svelte/icons/x';
 
 	let { darkMode = true }: { darkMode: boolean } = $props();
 
 	// --- Design tokens ---
-	let pageBg        = $derived(darkMode ? '#171B26' : '#F2F4F7');
-	let cardBg        = $derived(darkMode ? '#1F2333' : '#FFFFFF');
-	let surface2      = $derived(darkMode ? '#252A3A' : '#ECEEF2');
-	let borderColor   = $derived(darkMode ? '#2D3348' : '#E4E6EB');
-	let accent        = $derived(darkMode ? '#818CF8' : '#6366F1');
-	let textPrimary   = $derived(darkMode ? '#E2E8F0' : '#111827');
+	let pageBg = $derived(darkMode ? '#171B26' : '#F2F4F7');
+	let cardBg = $derived(darkMode ? '#1F2333' : '#FFFFFF');
+	let surface2 = $derived(darkMode ? '#252A3A' : '#ECEEF2');
+	let borderColor = $derived(darkMode ? '#2D3348' : '#E4E6EB');
+	let accent = $derived(darkMode ? '#818CF8' : '#6366F1');
+	let textPrimary = $derived(darkMode ? '#E2E8F0' : '#111827');
 	let textSecondary = $derived(darkMode ? '#94A3B8' : '#6B7280');
-	let textMuted     = $derived(darkMode ? '#64748B' : '#9CA3AF');
-	let success       = $derived(darkMode ? '#34D399' : '#059669');
-	let danger        = $derived(darkMode ? '#F87171' : '#DC2626');
-	let warning       = $derived(darkMode ? '#FBBF24' : '#D97706');
+	let textMuted = $derived(darkMode ? '#64748B' : '#9CA3AF');
+	let success = $derived(darkMode ? '#34D399' : '#059669');
+	let danger = $derived(darkMode ? '#F87171' : '#DC2626');
+	let warning = $derived(darkMode ? '#FBBF24' : '#D97706');
 
 	// --- Types ---
 	type LogRow = {
@@ -33,6 +34,7 @@
 		model_names: string[];
 		prompt_name: string;
 		run_id?: number;
+		record_id?: number;
 		entry_type: string;
 		proc_progress?: string;
 		pass?: number;
@@ -46,28 +48,29 @@
 	};
 
 	// --- State ---
-	let logs         = $state<LogRow[]>([]);
-	let total        = $state(0);
-	let page         = $state(1);
-	let pageSize     = $state(50);
-	let loading      = $state(false);
-	let error        = $state('');
-	let orderBy      = $state('create_time');
-	let orderDir     = $state<'asc' | 'desc'>('desc');
+	let logs = $state<LogRow[]>([]);
+	let total = $state(0);
+	let page = $state(1);
+	let pageSize = $state(50);
+	let loading = $state(false);
+	let error = $state('');
+	let orderBy = $state('create_time');
+	let orderDir = $state<'asc' | 'desc'>('desc');
 
 	// Filters
 	let filterEntryType = $state('');
 	let filterDocProcName = $state('');
 	let filterActivityName = $state('');
 	let filterRunID = $state('');
+	let filterRecordID = $state('');
 	let filterCreateStart = $state('');
 	let filterCreateEnd = $state('');
 
 	// Retention
-	let retentionDays       = $state(30);
-	let retentionLoading    = $state(false);
-	let retentionError      = $state('');
-	let retentionSuccess    = $state('');
+	let retentionDays = $state(30);
+	let retentionLoading = $state(false);
+	let retentionError = $state('');
+	let retentionSuccess = $state('');
 
 	// Selected row for detail dialog
 	let detailDialogOpen = $state(false);
@@ -90,6 +93,7 @@
 		{ field: 'pass', label: m.doc_proc_logs_pass_2() },
 		{ field: 'ms_used', label: m.doc_proc_logs_duration_2() },
 		{ field: 'run_id', label: m.doc_proc_logs_run_id() },
+		{ field: 'record_id', label: m.doc_proc_logs_record_id() },
 		{ field: 'create_time', label: m.doc_proc_logs_create_time_2() },
 		{ field: 'errors', label: m.doc_proc_logs_errors() }
 	];
@@ -114,7 +118,10 @@
 		return null;
 	}
 
-	function buildOptions(values: string[], allLabel: string): Array<{ value: string; label: string }> {
+	function buildOptions(
+		values: string[],
+		allLabel: string
+	): Array<{ value: string; label: string }> {
 		return [{ value: '', label: allLabel }, ...values.map((value) => ({ value, label: value }))];
 	}
 
@@ -147,10 +154,14 @@
 				order_by: orderBy,
 				order_dir: orderDir
 			});
-			if (filterEntryType)   params.set('entry_type',    filterEntryType);
+			if (filterEntryType) params.set('entry_type', filterEntryType);
 			if (filterDocProcName) params.set('doc_proc_name', filterDocProcName.trim());
 			if (filterActivityName) params.set('activity_name', filterActivityName);
-			if (filterRunID.trim()) params.set('run_id', filterRunID.trim());
+			// Number inputs bind as number | null, so convert to text before trimming.
+			const runID = String(filterRunID ?? '').trim();
+			const recordID = String(filterRecordID ?? '').trim();
+			if (runID) params.set('run_id', runID);
+			if (recordID) params.set('record_id', recordID);
 			if (filterCreateStart) params.set('create_start_time', toRFC3339(filterCreateStart));
 			if (filterCreateEnd) params.set('create_end_time', toRFC3339(filterCreateEnd));
 
@@ -161,11 +172,11 @@
 			if (!res.ok || !data.status) {
 				throw new Error(data.error_msg ?? m.doc_proc_logs_failed_to_load_logs());
 			}
-			logs  = data.results ?? [];
-			total = data.total  ?? 0;
+			logs = data.results ?? [];
+			total = data.total ?? 0;
 		} catch (err) {
 			error = err instanceof Error ? err.message : String(err);
-			logs  = [];
+			logs = [];
 			total = 0;
 		} finally {
 			loading = false;
@@ -175,6 +186,17 @@
 	function applyFilters() {
 		page = 1;
 		load();
+	}
+
+	function clearFilters() {
+		filterEntryType = '';
+		filterDocProcName = '';
+		filterActivityName = '';
+		filterRunID = '';
+		filterRecordID = '';
+		filterCreateStart = '';
+		filterCreateEnd = '';
+		applyFilters();
 	}
 
 	function setOrder(field: string) {
@@ -188,18 +210,30 @@
 		load();
 	}
 
+	function changePageSize(value: number) {
+		pageSize = value;
+		page = 1;
+		load();
+	}
+
 	function prevPage() {
-		if (page > 1) { page--; load(); }
+		if (page > 1) {
+			page--;
+			load();
+		}
 	}
 
 	function nextPage() {
 		const totalPages = Math.ceil(total / pageSize);
-		if (page < totalPages) { page++; load(); }
+		if (page < totalPages) {
+			page++;
+			load();
+		}
 	}
 
 	async function applyRetention() {
 		retentionLoading = true;
-		retentionError   = '';
+		retentionError = '';
 		retentionSuccess = '';
 		try {
 			const res = await fetch(`/api/v1/kb/doc-proc-logs/old?days=${retentionDays}`, {
@@ -286,13 +320,14 @@
 	let detailExtraInfoEntries = $derived(parseObjectEntries(detailRow?.extra_info));
 </script>
 
-<div class="p-6 space-y-4 h-full flex flex-col overflow-hidden" style="background:{pageBg};">
-
+<div class="flex h-full flex-col space-y-4 overflow-hidden p-6" style="background:{pageBg};">
 	<!-- Header card -->
-	<div class="rounded-xl p-5 flex-shrink-0" style="background:{cardBg}; border:1px solid {borderColor};">
+	<div class="shrink-0 rounded-xl p-5" style="background:{cardBg}; border:1px solid {borderColor};">
 		<div class="flex flex-wrap items-start justify-between gap-3">
 			<div>
-				<h2 style="font-size:18px; font-weight:600; color:{textPrimary};">{m.doc_proc_logs_doc_processor_logs()}</h2>
+				<h2 style="font-size:18px; font-weight:600; color:{textPrimary};">
+					{m.doc_proc_logs_doc_processor_logs()}
+				</h2>
 				<p style="font-size:13px; color:{textSecondary}; margin-top:2px;">
 					{m.doc_proc_logs_llm_call_traces_and_processor()}
 				</p>
@@ -300,10 +335,10 @@
 			<button
 				onclick={load}
 				disabled={loading}
-				class="inline-flex items-center gap-2 rounded-lg px-3 py-2 cursor-pointer"
+				class="inline-flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2"
 				style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
 			>
-				<RefreshCwIcon class="w-4 h-4 {loading ? 'animate-spin' : ''}" />
+				<RefreshCwIcon class="h-4 w-4 {loading ? 'animate-spin' : ''}" />
 				{m.doc_proc_logs_refresh()}
 			</button>
 		</div>
@@ -311,7 +346,11 @@
 		<!-- Filters row -->
 		<div class="mt-4 flex flex-wrap items-end gap-3">
 			<div>
-				<label for="doc-proc-log-entry-type" style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;">{m.doc_proc_logs_entry_type()}</label>
+				<label
+					for="doc-proc-log-entry-type"
+					style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;"
+					>{m.doc_proc_logs_entry_type()}</label
+				>
 				<select
 					id="doc-proc-log-entry-type"
 					bind:value={filterEntryType}
@@ -324,7 +363,11 @@
 				</select>
 			</div>
 			<div>
-				<label for="doc-proc-log-processor-name" style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;">{m.doc_proc_logs_processor()}</label>
+				<label
+					for="doc-proc-log-processor-name"
+					style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;"
+					>{m.doc_proc_logs_processor()}</label
+				>
 				<select
 					id="doc-proc-log-processor-name"
 					bind:value={filterDocProcName}
@@ -337,7 +380,11 @@
 				</select>
 			</div>
 			<div>
-				<label for="doc-proc-log-activity-name" style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;">{m.doc_proc_logs_activity()}</label>
+				<label
+					for="doc-proc-log-activity-name"
+					style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;"
+					>{m.doc_proc_logs_activity()}</label
+				>
 				<select
 					id="doc-proc-log-activity-name"
 					bind:value={filterActivityName}
@@ -350,7 +397,11 @@
 				</select>
 			</div>
 			<div>
-				<label for="doc-proc-log-run-id" style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;">{m.doc_proc_logs_run_id()}</label>
+				<label
+					for="doc-proc-log-run-id"
+					style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;"
+					>{m.doc_proc_logs_run_id()}</label
+				>
 				<input
 					id="doc-proc-log-run-id"
 					type="number"
@@ -362,7 +413,27 @@
 				/>
 			</div>
 			<div>
-				<label for="doc-proc-log-create-start" style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;">{m.doc_proc_logs_start_time_from()}</label>
+				<label
+					for="doc-proc-log-record-id"
+					style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;"
+					>{m.doc_proc_logs_record_id()}</label
+				>
+				<input
+					id="doc-proc-log-record-id"
+					type="number"
+					min="1"
+					bind:value={filterRecordID}
+					placeholder={m.doc_proc_logs_record_id_placeholder()}
+					class="rounded-lg px-3 py-2 text-sm"
+					style="background:{surface2}; border:1px solid {borderColor}; color:{textPrimary}; width:140px;"
+				/>
+			</div>
+			<div>
+				<label
+					for="doc-proc-log-create-start"
+					style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;"
+					>{m.doc_proc_logs_start_time_from()}</label
+				>
 				<input
 					id="doc-proc-log-create-start"
 					type="datetime-local"
@@ -372,7 +443,11 @@
 				/>
 			</div>
 			<div>
-				<label for="doc-proc-log-create-end" style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;">{m.doc_proc_logs_start_time_to()}</label>
+				<label
+					for="doc-proc-log-create-end"
+					style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;"
+					>{m.doc_proc_logs_start_time_to()}</label
+				>
 				<input
 					id="doc-proc-log-create-end"
 					type="datetime-local"
@@ -383,38 +458,66 @@
 			</div>
 			<button
 				onclick={applyFilters}
-				class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm cursor-pointer"
+				class="inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-sm"
 				style="background:{accent}; color:#fff; border:none;"
 			>
-				<SearchIcon class="w-4 h-4" />
+				<SearchIcon class="h-4 w-4" />
 				{m.doc_proc_logs_search()}
+			</button>
+			<button
+				onclick={clearFilters}
+				disabled={loading}
+				class="inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-sm disabled:opacity-40"
+				style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
+			>
+				<XIcon class="h-4 w-4" />
+				{m.doc_proc_logs_clear()}
 			</button>
 		</div>
 	</div>
 
 	<!-- Error banner -->
 	{#if error}
-		<div class="rounded-xl p-4 flex items-start gap-2 flex-shrink-0"
-			style="background:{danger}20; border:1px solid {danger}70; color:{danger};">
-			<CircleAlertIcon class="w-4 h-4 mt-0.5 flex-shrink-0" />
+		<div
+			class="flex shrink-0 items-start gap-2 rounded-xl p-4"
+			style="background:{danger}20; border:1px solid {danger}70; color:{danger};"
+		>
+			<CircleAlertIcon class="mt-0.5 h-4 w-4 shrink-0" />
 			<span style="font-size:13px;">{error}</span>
 		</div>
 	{/if}
 
 	<!-- Log table -->
-	<div class="rounded-xl overflow-hidden flex flex-col flex-1 min-h-0" style="background:{cardBg}; border:1px solid {borderColor};">
+	<div
+		class="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl"
+		style="background:{cardBg}; border:1px solid {borderColor};"
+	>
 		<!-- Table meta -->
-		<div class="px-5 py-3 flex items-center justify-between flex-shrink-0"
-			style="border-bottom:1px solid {borderColor};">
+		<div
+			class="flex shrink-0 items-center justify-between px-5 py-3"
+			style="border-bottom:1px solid {borderColor};"
+		>
 			<span style="font-size:13px; color:{textMuted};">
 				{m.doc_proc_logs_entries({ total })}
-				{#if total > 0} {m.doc_proc_logs_page_of({ page, totalPages })}{/if}
+				{#if total > 0}
+					{m.doc_proc_logs_page_of({ page, totalPages })}{/if}
 			</span>
 			<div class="flex items-center gap-2">
+				<label class="flex items-center gap-2" style="color:{textSecondary}; font-size:12px;">
+					{m.doc_proc_logs_rows_per_page()}
+					<select
+						value={pageSize}
+						onchange={(event) => changePageSize(Number(event.currentTarget.value))}
+						disabled={loading}
+						style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor}; border-radius:4px; padding:4px;"
+					>
+						{#each [20, 50, 100, 200, 500, 1000] as size}<option value={size}>{size}</option>{/each}
+					</select>
+				</label>
 				<button
 					onclick={prevPage}
 					disabled={page <= 1 || loading}
-					class="rounded px-3 py-1 text-sm cursor-pointer disabled:opacity-40"
+					class="cursor-pointer rounded px-3 py-1 text-sm disabled:opacity-40"
 					style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
 				>
 					{m.doc_proc_logs_prev()}
@@ -422,7 +525,7 @@
 				<button
 					onclick={nextPage}
 					disabled={page >= totalPages || loading}
-					class="rounded px-3 py-1 text-sm cursor-pointer disabled:opacity-40"
+					class="cursor-pointer rounded px-3 py-1 text-sm disabled:opacity-40"
 					style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
 				>
 					{m.doc_proc_logs_next()}
@@ -431,19 +534,26 @@
 		</div>
 
 		{#if loading}
-			<div class="px-5 py-8 text-center" style="color:{textMuted}; font-size:14px;">{m.doc_proc_logs_loading()}</div>
+			<div class="px-5 py-8 text-center" style="color:{textMuted}; font-size:14px;">
+				{m.doc_proc_logs_loading()}
+			</div>
 		{:else if logs.length === 0}
-			<div class="px-5 py-8 text-center" style="color:{textMuted}; font-size:14px;">{m.doc_proc_logs_no_log_entries_found()}</div>
+			<div class="px-5 py-8 text-center" style="color:{textMuted}; font-size:14px;">
+				{m.doc_proc_logs_no_log_entries_found()}
+			</div>
 		{:else}
-			<div class="flex-1 min-h-0 overflow-auto">
-				<table class="w-full text-sm border-collapse">
+			<div class="min-h-0 flex-1 overflow-auto">
+				<table class="w-full border-collapse text-sm">
 					<thead>
 						<tr style="border-bottom:1px solid {borderColor}; background:{surface2};">
 							{#each sortableColumns as column}
-								<th class="text-left px-4 py-3 sticky top-0 z-10" style="white-space:nowrap; background:{surface2};">
+								<th
+									class="sticky top-0 z-10 px-4 py-3 text-left"
+									style="white-space:nowrap; background:{surface2};"
+								>
 									<button
 										onclick={() => setOrder(column.field)}
-										class="inline-flex items-center gap-1.5 rounded px-1.5 py-1 text-xs cursor-pointer"
+										class="inline-flex cursor-pointer items-center gap-1.5 rounded px-1.5 py-1 text-xs"
 										style="
 											color:{orderBy === column.field ? textPrimary : textMuted};
 											background:{orderBy === column.field ? accent + '18' : 'transparent'};
@@ -455,16 +565,20 @@
 									>
 										<span>{column.label}</span>
 										{#if orderBy === column.field && orderDir === 'asc'}
-											<ArrowUpIcon class="w-3.5 h-3.5" />
+											<ArrowUpIcon class="h-3.5 w-3.5" />
 										{:else if orderBy === column.field && orderDir === 'desc'}
-											<ArrowDownIcon class="w-3.5 h-3.5" />
+											<ArrowDownIcon class="h-3.5 w-3.5" />
 										{:else}
-											<ArrowUpDownIcon class="w-3.5 h-3.5" />
+											<ArrowUpDownIcon class="h-3.5 w-3.5" />
 										{/if}
 									</button>
 								</th>
 							{/each}
-							<th class="text-left px-4 py-3 sticky top-0 z-10" style="color:{textMuted}; font-weight:500; white-space:nowrap; background:{surface2};">{m.doc_proc_logs_actions()}</th>
+							<th
+								class="sticky top-0 z-10 px-4 py-3 text-left"
+								style="color:{textMuted}; font-weight:500; white-space:nowrap; background:{surface2};"
+								>{m.doc_proc_logs_actions()}</th
+							>
 						</tr>
 					</thead>
 					<tbody>
@@ -479,7 +593,9 @@
 								<td class="px-4 py-3">
 									<span
 										class="inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium"
-										style="background:{entryTypeBadge(row.entry_type)}22; color:{entryTypeBadge(row.entry_type)};"
+										style="background:{entryTypeBadge(row.entry_type)}22; color:{entryTypeBadge(
+											row.entry_type
+										)};"
 									>
 										{entryTypeLabel(row.entry_type)}
 									</span>
@@ -490,8 +606,11 @@
 								<td class="px-4 py-3" style="color:{textSecondary};">
 									{row.activity_name ?? '—'}
 								</td>
-								<td class="px-4 py-3" style="color:{textSecondary}; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
-									title={row.model_names.join(', ')}>
+								<td
+									class="px-4 py-3"
+									style="color:{textSecondary}; max-width:180px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
+									title={row.model_names.join(', ')}
+								>
 									{row.model_names.length > 0 ? row.model_names.join(', ') : '—'}
 								</td>
 								<td class="px-4 py-3" style="color:{textMuted};">
@@ -500,16 +619,30 @@
 								<td class="px-4 py-3" style="color:{textSecondary}; white-space:nowrap;">
 									{formatDuration(row.ms_used)}
 								</td>
-								<td class="px-4 py-3" style="color:{textSecondary}; white-space:nowrap; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;">
+								<td
+									class="px-4 py-3"
+									style="color:{textSecondary}; white-space:nowrap; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;"
+								>
 									{row.run_id != null ? row.run_id : '—'}
 								</td>
-								<td class="px-4 py-3" style="color:{textMuted}; white-space:nowrap; font-size:12px;">
+								<td
+									class="px-4 py-3"
+									style="color:{textSecondary}; white-space:nowrap; font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;"
+								>
+									{row.record_id != null ? row.record_id : '—'}
+								</td>
+								<td
+									class="px-4 py-3"
+									style="color:{textMuted}; white-space:nowrap; font-size:12px;"
+								>
 									{formatTime(row.create_time)}
 								</td>
 								<td class="px-4 py-3">
 									{#if hasErrors(row)}
-										<span style="color:{danger}; font-size:12px; max-width:200px; display:inline-block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
-											title={row.errors}>
+										<span
+											style="color:{danger}; font-size:12px; max-width:200px; display:inline-block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;"
+											title={row.errors}
+										>
 											{row.errors}
 										</span>
 									{:else}
@@ -519,12 +652,12 @@
 								<td class="px-4 py-3">
 									<button
 										onclick={() => showDetails(row)}
-										class="inline-flex items-center gap-1.5 rounded px-2.5 py-1.5 text-xs cursor-pointer"
+										class="inline-flex cursor-pointer items-center gap-1.5 rounded px-2.5 py-1.5 text-xs"
 										style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
 										aria-expanded={detailDialogOpen && detailRow?.id === row.id}
 										aria-label={m.doc_proc_logs_show_details_for_log({ id: row.id })}
 									>
-										<EyeIcon class="w-3.5 h-3.5" />
+										<EyeIcon class="h-3.5 w-3.5" />
 										{m.doc_proc_logs_details()}
 									</button>
 								</td>
@@ -537,15 +670,20 @@
 	</div>
 
 	<!-- Retention configuration card -->
-	<div class="rounded-xl p-5 flex-shrink-0" style="background:{cardBg}; border:1px solid {borderColor};">
-		<h3 style="font-size:15px; font-weight:600; color:{textPrimary}; margin-bottom:4px;">{m.doc_proc_logs_retention_policy()}</h3>
+	<div class="shrink-0 rounded-xl p-5" style="background:{cardBg}; border:1px solid {borderColor};">
+		<h3 style="font-size:15px; font-weight:600; color:{textPrimary}; margin-bottom:4px;">
+			{m.doc_proc_logs_retention_policy()}
+		</h3>
 		<p style="font-size:13px; color:{textSecondary}; margin-bottom:16px;">
 			{m.doc_proc_logs_remove_log_entries_older_than()}
 		</p>
 
 		<div class="flex flex-wrap items-end gap-3">
 			<div>
-				<label for="doc-proc-log-retention-days" style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;">
+				<label
+					for="doc-proc-log-retention-days"
+					style="font-size:12px; color:{textMuted}; display:block; margin-bottom:4px;"
+				>
 					{m.doc_proc_logs_retain_logs_for_days()}
 				</label>
 				<input
@@ -553,31 +691,35 @@
 					type="number"
 					min="1"
 					bind:value={retentionDays}
-					class="rounded-lg px-3 py-2 text-sm w-28"
+					class="w-28 rounded-lg px-3 py-2 text-sm"
 					style="background:{surface2}; border:1px solid {borderColor}; color:{textPrimary};"
 				/>
 			</div>
 			<button
 				onclick={applyRetention}
 				disabled={retentionLoading || retentionDays < 1}
-				class="inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm cursor-pointer disabled:opacity-40"
+				class="inline-flex cursor-pointer items-center gap-2 rounded-lg px-4 py-2 text-sm disabled:opacity-40"
 				style="background:{danger}; color:#fff; border:none;"
 			>
-				<TrashIcon class="w-4 h-4" />
+				<TrashIcon class="h-4 w-4" />
 				{retentionLoading ? m.doc_proc_logs_deleting() : m.doc_proc_logs_apply_retention()}
 			</button>
 		</div>
 
 		{#if retentionSuccess}
-			<div class="mt-3 rounded-lg px-4 py-2 text-sm"
-				style="background:{success}15; border:1px solid {success}50; color:{success};">
+			<div
+				class="mt-3 rounded-lg px-4 py-2 text-sm"
+				style="background:{success}15; border:1px solid {success}50; color:{success};"
+			>
 				{retentionSuccess}
 			</div>
 		{/if}
 		{#if retentionError}
-			<div class="mt-3 rounded-lg px-4 py-2 text-sm flex items-center gap-2"
-				style="background:{danger}15; border:1px solid {danger}50; color:{danger};">
-				<CircleAlertIcon class="w-4 h-4 flex-shrink-0" />
+			<div
+				class="mt-3 flex items-center gap-2 rounded-lg px-4 py-2 text-sm"
+				style="background:{danger}15; border:1px solid {danger}50; color:{danger};"
+			>
+				<CircleAlertIcon class="h-4 w-4 shrink-0" />
 				{retentionError}
 			</div>
 		{/if}
@@ -587,8 +729,12 @@
 {#if detailDialogOpen && detailRow}
 	<div
 		class="doc-proc-view-dialog-overlay"
-		onclick={(e) => { if (e.target === e.currentTarget) closeDetails(); }}
-		onkeydown={(e) => { if (e.key === 'Escape') closeDetails(); }}
+		onclick={(e) => {
+			if (e.target === e.currentTarget) closeDetails();
+		}}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') closeDetails();
+		}}
 		role="button"
 		tabindex="0"
 	>
@@ -605,7 +751,9 @@
 				<h3 class="doc-proc-view-dialog-title">
 					{m.doc_proc_logs_log_entry({ id: detailRow.id })}
 				</h3>
-				<button class="doc-proc-view-close-btn" onclick={closeDetails}>{m.doc_proc_logs_close()}</button>
+				<button class="doc-proc-view-close-btn" onclick={closeDetails}
+					>{m.doc_proc_logs_close()}</button
+				>
 			</div>
 			<div class="doc-proc-view-dialog-body">
 				<div class="doc-proc-view-section">
@@ -633,7 +781,9 @@
 						</div>
 						<div class="doc-proc-view-row">
 							<span class="doc-proc-view-key">{m.doc_proc_logs_model_names()}</span>
-							<span class="doc-proc-view-val">{detailRow.model_names.length ? detailRow.model_names.join(', ') : '—'}</span>
+							<span class="doc-proc-view-val"
+								>{detailRow.model_names.length ? detailRow.model_names.join(', ') : '—'}</span
+							>
 						</div>
 						<div class="doc-proc-view-row">
 							<span class="doc-proc-view-key">{m.doc_proc_logs_pass()}</span>
@@ -649,7 +799,15 @@
 						</div>
 						<div class="doc-proc-view-row">
 							<span class="doc-proc-view-key">{m.doc_proc_logs_run_id_2()}</span>
-							<span class="doc-proc-view-val doc-proc-view-val-mono">{detailRow.run_id != null ? detailRow.run_id : '—'}</span>
+							<span class="doc-proc-view-val doc-proc-view-val-mono"
+								>{detailRow.run_id != null ? detailRow.run_id : '—'}</span
+							>
+						</div>
+						<div class="doc-proc-view-row">
+							<span class="doc-proc-view-key">{m.doc_proc_logs_record_id_2()}</span>
+							<span class="doc-proc-view-val doc-proc-view-val-mono"
+								>{detailRow.record_id != null ? detailRow.record_id : '—'}</span
+							>
 						</div>
 						<div class="doc-proc-view-row">
 							<span class="doc-proc-view-key">{m.doc_proc_logs_proc_progress()}</span>
@@ -657,7 +815,9 @@
 						</div>
 						<div class="doc-proc-view-row">
 							<span class="doc-proc-view-key">{m.doc_proc_logs_llm_call_id()}</span>
-							<span class="doc-proc-view-val doc-proc-view-val-mono">{detailRow.llm_call_id || '—'}</span>
+							<span class="doc-proc-view-val doc-proc-view-val-mono"
+								>{detailRow.llm_call_id || '—'}</span
+							>
 						</div>
 					</div>
 				</div>

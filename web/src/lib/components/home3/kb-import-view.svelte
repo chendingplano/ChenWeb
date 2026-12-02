@@ -908,6 +908,7 @@
 								record_ids: ids,
 								'failed-proc-only': true,
 								force: true,
+								start_reason: 'kb_import',
 								...(remote ? { allow_remote_doc: true } : {})
 							});
 							queued += ids.length;
@@ -925,6 +926,7 @@
 						await publishEvent('kb.pdf.start-doc-processing', {
 							record_id: String(input.id),
 							force: true,
+							start_reason: 'kb_import',
 							...(input.doc_origin === 'remote' ? { allow_remote_doc: true } : {})
 						});
 						processingQueued++;
@@ -933,7 +935,8 @@
 							record_id: String(input.id),
 							type: 'pdf',
 							status: 'success',
-							force: true
+							force: true,
+							start_reason: 'kb_import'
 						});
 						conversionQueued++;
 					}
@@ -973,7 +976,7 @@
 	) {
 		const chosen = selectableProcessorIds.filter((p) => procs[p]);
 		if (!allowRemote && reParse) {
-			await publishEvent('kb.pdf.staged', { record_id: String(record.id), type: record.type ?? 'pdf', status: 'success', force: true, convert: reConvert, operation: chosen });
+			await publishEvent('kb.pdf.staged', { record_id: String(record.id), type: record.type ?? 'pdf', status: 'success', force: true, convert: reConvert, operation: chosen, start_reason: 'kb_import' });
 			return;
 		}
 		if (!allowRemote && reConvert) {
@@ -981,14 +984,15 @@
 				record_id: String(record.id),
 				type: 'pdf',
 				status: 'success',
-				force: true
+				force: true,
+				start_reason: 'kb_import'
 			};
 			if (record.user_id?.trim()) payload.user_id = record.user_id.trim();
 			payload.operation = chosen;
 			await publishEvent('kb.pdf.parsed', payload);
 			return;
 		}
-		const payload: Record<string, unknown> = { record_id: String(record.id), force: true };
+		const payload: Record<string, unknown> = { record_id: String(record.id), force: true, start_reason: 'kb_import' };
 		payload.operation = chosen;
 		if (allowRemote) payload.allow_remote_doc = true;
 		await publishEvent('kb.pdf.start-doc-processing', payload);

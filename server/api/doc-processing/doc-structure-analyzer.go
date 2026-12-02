@@ -243,11 +243,11 @@ func (p *StructureAnalyzerProcessor) HandleEvent(ctx context.Context, payload []
 			"num_blocks", len(blocks),
 		)
 	}
-	p.logSummary(ctx, start, p.Now(), numPages, len(lines), len(output.Labels), len(output.CoverPages), nil)
+	p.logSummary(ctx, evt.RecordID, start, p.Now(), numPages, len(lines), len(output.Labels), len(output.CoverPages), nil)
 	return nil
 }
 
-func (p *StructureAnalyzerProcessor) logSummary(ctx context.Context, start, end time.Time, numPages, numLines, numLabeledLines, numCoverPages int, procErr error) {
+func (p *StructureAnalyzerProcessor) logSummary(ctx context.Context, recordID int64, start, end time.Time, numPages, numLines, numLabeledLines, numCoverPages int, procErr error) {
 	if p.ProcLogger.DB == nil {
 		return
 	}
@@ -264,6 +264,7 @@ func (p *StructureAnalyzerProcessor) logSummary(ctx context.Context, start, end 
 		errStr = &s
 	}
 	if err := p.ProcLogger.LogSummary(ctx, "structure_analyzer", DocProcLogRecord{
+		RecordID:      int64Ptr(recordID),
 		DocProcName:   p.Name(),
 		ModelNames:    []string{},
 		PromptName:    "",

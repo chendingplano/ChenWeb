@@ -611,7 +611,8 @@
 		reParse: boolean,
 		reConvert: boolean,
 		allowRemote: boolean,
-		scope: RunMode | null
+		scope: RunMode | null,
+		startReason: string
 	) {
 		// Non-Force runs send the record's own configured processors. The server
 		// then keeps only the steps whose status matches the run scope.
@@ -627,6 +628,7 @@
 				force: true,
 				convert: reConvert,
 				operation: chosen,
+				start_reason: startReason,
 				...(!parseFileChecked && scope && scope !== 'force' ? { run_scope: scope } : {})
 			});
 			return;
@@ -636,7 +638,8 @@
 				record_id: String(record.id),
 				type: 'pdf',
 				status: 'success',
-				force: true
+				force: true,
+				start_reason: startReason
 			};
 			payload.operation = chosen;
 			if (!convertChecked && scope && scope !== 'force') payload.run_scope = scope;
@@ -652,6 +655,7 @@
 		);
 		await publishEvent('kb.pdf.start-doc-processing', {
 			...payload,
+			start_reason: startReason,
 			...(scope ? { run_scope: scope } : {}),
 			...(allowRemote ? { allow_remote_doc: true } : {})
 		});
@@ -757,7 +761,7 @@
 			showConfirm = false;
 			if (eligible.length === 0) return;
 			const results = await Promise.allSettled(
-				eligible.map((record) => doLaunch(record, activeSelection, parseFileChecked || (!fullRerun && manualUnfinishedPreStage(record, runMode) === 'parsing'), convertChecked || (!fullRerun && manualUnfinishedPreStage(record, runMode) !== null), record.doc_origin === 'remote', runMode))
+				eligible.map((record) => doLaunch(record, activeSelection, parseFileChecked || (!fullRerun && manualUnfinishedPreStage(record, runMode) === 'parsing'), convertChecked || (!fullRerun && manualUnfinishedPreStage(record, runMode) !== null), record.doc_origin === 'remote', runMode, 'manual_run'))
 			);
 			const failures = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
 			if (failures.length === 0) {
@@ -875,7 +879,15 @@
 			if (eligible.length === 0) return;
 			const results = await Promise.allSettled(
 				eligible.map((rec) =>
-					doLaunch(rec, configuredSelection, false, false, rec.doc_origin === 'remote', mode)
+					doLaunch(
+						rec,
+						configuredSelection,
+						false,
+						false,
+						rec.doc_origin === 'remote',
+						mode,
+						mode === 'failed' ? 'run_all_failed' : 'run_all_unfinished'
+					)
 				)
 			);
 			const failures = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
@@ -911,7 +923,7 @@
 		try {
 			const remote = target.doc_origin === 'remote';
 			if (remote && await remoteConfirmation.ask(anchor, 1, 1) !== 'include') return;
-			await doLaunch(target, restartProcessors, restartParseFile, restartConvert, remote, null);
+			await doLaunch(target, restartProcessors, restartParseFile, restartConvert, remote, null, 'manual_restart');
 			showRestartDialog = false;
 			restartTarget = null;
 			launchToast = { kind: 'success', msg: m.doc_processor_dashboard_restart_triggered() };

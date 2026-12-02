@@ -8,22 +8,30 @@ import (
 	"github.com/DATA-DOG/go-sqlmock"
 )
 
-func TestCreateDocProcessRun_InsertsAndReturnsID(t *testing.T) {
+// stubRunIDAllocator replaces the shared ID manager with a fixed value for one test.
+func stubRunIDAllocator(t *testing.T, id int64) {
+	t.Helper()
+	old := docProcessRunIDAllocator
+	docProcessRunIDAllocator = func(context.Context) (int64, error) { return id, nil }
+	t.Cleanup(func() { docProcessRunIDAllocator = old })
+}
+
+func TestCreateDocProcessRun_InsertsAllocatedID(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
 		t.Fatalf("sqlmock.New failed: %v", err)
 	}
 	defer db.Close()
+	stubRunIDAllocator(t, 5)
 
 	insertQuery := regexp.QuoteMeta(`
-INSERT INTO kb.doc_process_runs (record_id, event_id, mode, run_number, processors, parameters, llm_run_id)
-VALUES ($1, $2, $3, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM kb.doc_process_runs WHERE record_id = $1), $4::jsonb, $5::jsonb, $6)
-RETURNING id`)
+INSERT INTO kb.doc_process_runs (id, record_id, event_id, mode, run_number, processors, parameters, llm_run_id)
+VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM kb.doc_process_runs WHERE record_id = $2), $5::jsonb, $6::jsonb, $7)`)
 
 	eventID := "evt-abc123"
-	mock.ExpectQuery(insertQuery).
-		WithArgs(int64(4821), &eventID, "auto", `["extract_metrics","generate_topics"]`, `{"force":true,"force_clear":false}`, int64(901)).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(5)))
+	mock.ExpectExec(insertQuery).
+		WithArgs(int64(5), int64(4821), &eventID, "auto", `["extract_metrics","generate_topics"]`, `{"force":true,"force_clear":false}`, int64(901)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	store := SQLStore{DB: db}
 	runID, err := store.CreateDocProcessRun(context.Background(), DocProcessRunRecord{
@@ -52,15 +60,15 @@ func TestCreateDocProcessRun_NullEventIDAndEmptyParametersDefaultToEmptyObject(t
 		t.Fatalf("sqlmock.New failed: %v", err)
 	}
 	defer db.Close()
+	stubRunIDAllocator(t, 1)
 
 	insertQuery := regexp.QuoteMeta(`
-INSERT INTO kb.doc_process_runs (record_id, event_id, mode, run_number, processors, parameters, llm_run_id)
-VALUES ($1, $2, $3, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM kb.doc_process_runs WHERE record_id = $1), $4::jsonb, $5::jsonb, $6)
-RETURNING id`)
+INSERT INTO kb.doc_process_runs (id, record_id, event_id, mode, run_number, processors, parameters, llm_run_id)
+VALUES ($1, $2, $3, $4, (SELECT COALESCE(MAX(run_number), 0) + 1 FROM kb.doc_process_runs WHERE record_id = $2), $5::jsonb, $6::jsonb, $7)`)
 
-	mock.ExpectQuery(insertQuery).
-		WithArgs(int64(11), nil, "dev", `[]`, `{}`, int64(0)).
-		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
+	mock.ExpectExec(insertQuery).
+		WithArgs(int64(1), int64(11), nil, "dev", `[]`, `{}`, int64(0)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	store := SQLStore{DB: db}
 	runID, err := store.CreateDocProcessRun(context.Background(), DocProcessRunRecord{
@@ -146,5 +154,34 @@ WHERE id = $1`)
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet expectations: %v", err)
+	}
+}
+
+func TestProvisionDocProcessRunSequence_StartsAboveExistingRunIDs(t *testing.T) {
+	projectDB, projectMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New failed: %v", err)
+	}
+	defer projectDB.Close()
+	sharedDB, sharedMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New failed: %v", err)
+	}
+	defer sharedDB.Close()
+
+	projectMock.ExpectQuery(regexp.QuoteMeta(`SELECT MAX(id) FROM kb.doc_process_runs`)).
+		WillReturnRows(sqlmock.NewRows([]string{"max"}).AddRow(int64(294)))
+	sharedMock.ExpectExec(regexp.QuoteMeta(`ON CONFLICT (id_name) DO NOTHING`)).
+		WithArgs(DocProcessRunSequence, int64(295)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+
+	if err := ProvisionDocProcessRunSequence(context.Background(), projectDB, sharedDB); err != nil {
+		t.Fatalf("ProvisionDocProcessRunSequence: %v", err)
+	}
+	if err := projectMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("project db expectations: %v", err)
+	}
+	if err := sharedMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("shared db expectations: %v", err)
 	}
 }

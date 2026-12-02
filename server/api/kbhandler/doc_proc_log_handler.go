@@ -111,6 +111,10 @@ func pipelineProcessorsMatchExecuted(spec docprocessing.ProductionPipelineSpec, 
 	return &match
 }
 
+// docProcLogMaxPageSize is higher than the shared maxPageSize so the log
+// page can show up to 1000 rows per page.
+const docProcLogMaxPageSize = 1000
+
 // ListDocProcLogs handles GET /api/v1/kb/doc-proc-logs.
 //
 // Query params:
@@ -119,7 +123,8 @@ func pipelineProcessorsMatchExecuted(spec docprocessing.ProductionPipelineSpec, 
 //	doc_proc_name - filter by processor name
 //	llm_call_id   - filter by LLM call ID
 //	page          - 1-based page number (default 1)
-//	page_size     - rows per page (default 50, max 500)
+//	record_id     - filter by record ID (kb.doc_proc_logs.record_id)
+//	page_size     - rows per page (default 50, max 1000)
 //	order_by      - allowed sortable field (default create_time)
 //	order_dir     - asc or desc (default desc)
 func ListDocProcLogs(c echo.Context) error {
@@ -129,8 +134,8 @@ func ListDocProcLogs(c echo.Context) error {
 
 	page := parsePositiveInt(c.QueryParam("page"), 1)
 	pageSize := parsePositiveInt(c.QueryParam("page_size"), defaultPageSize)
-	if pageSize > maxPageSize {
-		pageSize = maxPageSize
+	if pageSize > docProcLogMaxPageSize {
+		pageSize = docProcLogMaxPageSize
 	}
 
 	f := docprocessing.DocProcLogFilter{

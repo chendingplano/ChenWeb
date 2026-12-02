@@ -15,6 +15,7 @@ import (
 	"github.com/lib/pq"
 )
 
+const EntryTypePipelineStart = "pipeline start"
 const EntryTypePipelineFinish = "pipeline finish"
 const EntryTypeError = "error"
 const EntryTypeWarning = "warning"
@@ -320,6 +321,12 @@ func (l DocProcLogger) LogExtractInventoryItems(ctx context.Context, rec DocProc
 	return insertDocProcLog(ctx, resolveDocProcLogDB(l.DB), rec, loc)
 }
 
+func (l DocProcLogger) LogPipelineStart(ctx context.Context, rec DocProcLogRecord, loc string) error {
+	rec.EntryType = EntryTypePipelineStart
+	rec.LogLoc = callerLoc(2)
+	return insertDocProcLog(ctx, resolveDocProcLogDB(l.DB), rec, loc)
+}
+
 func (l DocProcLogger) LogPipelineFinish(ctx context.Context, rec DocProcLogRecord, loc string) error {
 	rec.EntryType = EntryTypePipelineFinish
 	rec.LogLoc = callerLoc(2)
@@ -336,7 +343,8 @@ func (l DocProcLogger) LogReconcileObject(ctx context.Context, rec DocProcLogRec
 
 func allowedDocProcLogEntryType(entryType string) bool {
 	switch entryType {
-	case EntryTypePipelineFinish,
+	case EntryTypePipelineStart,
+		EntryTypePipelineFinish,
 		EntryTypeError,
 		EntryTypeWarning,
 		EntryTypeDocProcSummary,
@@ -512,8 +520,8 @@ func (s SQLStore) ListDocProcLogs(ctx context.Context, f DocProcLogFilter) ([]Do
 	if pageSize <= 0 {
 		pageSize = 50
 	}
-	if pageSize > 500 {
-		pageSize = 500
+	if pageSize > 1000 {
+		pageSize = 1000
 	}
 	page := f.Page
 	if page < 1 {
@@ -695,6 +703,8 @@ func docProcLogOrderBy(orderBy string) string {
 		return "ms_used"
 	case "run_id":
 		return "run_id"
+	case "record_id":
+		return "record_id"
 	case "errors":
 		return "errors"
 	default:
@@ -769,6 +779,15 @@ func resolveDocProcLogDB(db *sql.DB) *sql.DB {
 
 func int64Ptr(v int64) *int64 {
 	return &v
+}
+
+// contextRecordIDPtr returns the record ID that the processor's HandleEvent put on ctx, or nil
+// when none was set. Log entries of record-level work use it so their record_id is never empty.
+func contextRecordIDPtr(ctx context.Context) *int64 {
+	if id := llmRecordIDFromContext(ctx); id > 0 {
+		return &id
+	}
+	return nil
 }
 
 // nullableString converts an empty string to nil so the DB stores NULL.

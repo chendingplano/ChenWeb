@@ -2377,6 +2377,7 @@ func (p *ProductsProcessor) logLLMCall(
 	}
 	cacheHit, cacheMiss := extractorCacheTokens(extractor)
 	rec := DocProcLogRecord{
+		RecordID:              contextRecordIDPtr(ctx),
 		DocProcName:           p.Name(),
 		ModelNames:            modelNames,
 		PromptName:            promptName,
@@ -2427,6 +2428,7 @@ func (p *ProductsProcessor) logProductsSummary(ctx context.Context, start, end t
 	})
 	extraStr := string(extraInfo)
 	if err := p.ProcLogger.LogSummary(ctx, EntryTypeExtractProducts, DocProcLogRecord{
+		RecordID:      contextRecordIDPtr(ctx),
 		DocProcName:   p.Name(),
 		ModelNames:    modelNames,
 		PromptName:    promptName,

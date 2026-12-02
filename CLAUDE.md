@@ -137,6 +137,9 @@ Every page must work in English and Chinese. Decision and rationale: ADR
   come from `shared/go/api/idmanager`; `llmrun.Provision` shows how an application provisions
   its sequence. `server/api/llmrun/id_allocation_guard_test.go` fails on a new
   `CREATE SEQUENCE`, `nextval(` or `MAX(x)+1` unless the file is allowlisted with a reason.
+* Exception: `kb.doc_process_runs.id` is the run ID itself and comes from the shared sequence
+  `doc_process_run` in `shared.id_mgr` (see the amendment in
+  [ADR 2026071201](../KnowledgeStore/doc-repo/adrs/202607/2026071201-adr-doc-process-runs.md#run-id-shared-sequence)).
 
 # 5. Release items
 Every bug fix, improvement or feature that will ship is recorded as a release item on the

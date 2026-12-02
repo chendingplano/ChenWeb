@@ -32,6 +32,7 @@ var ErrMissingUserID = errors.New("kb.inputs.user_id is unset")
 
 type ConvertRequest struct {
 	RunScope       string `json:"run_scope,omitempty"`
+	StartReason    string `json:"start_reason,omitempty"`
 	RecordID       int64  `json:"record_id"`
 	UserID         string `json:"user_id,omitempty"`
 	ResultFilename string `json:"result_filename"`
@@ -70,8 +71,9 @@ type Publisher interface {
 }
 
 type LineFileGeneratedEvent struct {
-	RunScope string `json:"run_scope,omitempty"`
-	RecordID int64  `json:"record_id"`
+	RunScope    string `json:"run_scope,omitempty"`
+	StartReason string `json:"start_reason,omitempty"`
+	RecordID    int64  `json:"record_id"`
 	// UserID attributes this automatic run's LLM usage for billing -- see
 	// emitLineFileGeneratedEvent, which derives it from the requester's ID
 	// stored in kb.inputs.user_id and refuses to publish when that's unset.
@@ -117,6 +119,7 @@ func ParseRequest(payload []byte) (ConvertRequest, error) {
 	// JSON string (manual UI trigger) are accepted.
 	var raw struct {
 		RunScope       string          `json:"run_scope,omitempty"`
+		StartReason    string          `json:"start_reason,omitempty"`
 		RecordID       json.RawMessage `json:"record_id"`
 		UserID         string          `json:"user_id"`
 		ResultFilename string          `json:"result_filename"`
@@ -142,6 +145,7 @@ func ParseRequest(payload []byte) (ConvertRequest, error) {
 		Type:           raw.Type,
 		Status:         raw.Status,
 		RunScope:       raw.RunScope,
+		StartReason:    strings.TrimSpace(raw.StartReason),
 		Force:          raw.Force,
 		Operations:     raw.Operations,
 	}, nil
@@ -287,7 +291,7 @@ func (s *Service) HandleRequest(ctx context.Context, req ConvertRequest) error {
 		if userID == "" {
 			userID = rec.UserID
 		}
-		if emitErr := s.emitLineFileGeneratedEvent(ctx, req.RecordID, lineFilePath, userID, operations, req.RunScope); emitErr != nil {
+		if emitErr := s.emitLineFileGeneratedEvent(ctx, req.RecordID, lineFilePath, userID, operations, req.RunScope, req.StartReason); emitErr != nil {
 			procErr = errors.Join(procErr, emitErr)
 		}
 	}
@@ -589,7 +593,7 @@ func preferredOpenDataJSONName(path string) string {
 }
 */
 
-func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64, lineFilePath string, userID string, operations []string, runScope string) error {
+func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64, lineFilePath string, userID string, operations []string, runScope string, startReason string) error {
 	if s.Publisher == nil {
 		return nil
 	}
@@ -618,8 +622,14 @@ func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64
 		subject = DefaultLineFileGeneratedSubject
 	}
 
+	resolvedStartReason := strings.TrimSpace(startReason)
+	if resolvedStartReason == "" {
+		resolvedStartReason = "automatic"
+	}
+
 	ev := LineFileGeneratedEvent{
 		RunScope:         runScope,
+		StartReason:      resolvedStartReason,
 		RecordID:         recordID,
 		UserID:           userID,
 		Type:             "pdf",

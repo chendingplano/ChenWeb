@@ -806,5 +806,6 @@ def test_manual_parse_preserves_unfinished_scope():
             published.append(json.loads(data))
     bus = pdf_parser_module.JetStreamBus()
     bus._js = FakeJS()
-    asyncio.run(bus.publish_parsed({'record_id': 856, 'status': 'success'}, {'operation': ['extract_metrics'], 'convert': True, 'run_scope': 'unfinished'}))
+    asyncio.run(bus.publish_parsed({'record_id': 856, 'status': 'success'}, {'operation': ['extract_metrics'], 'convert': True, 'run_scope': 'unfinished', 'start_reason': 'manual_run'}))
     assert published[0]['run_scope'] == 'unfinished'
+    assert published[0]['start_reason'] == 'manual_run'

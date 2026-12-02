@@ -970,6 +970,8 @@ class JetStreamBus:
             if result.get("status") == "success" and stage_request.get("operation"):
                 payload = {"record_id": result.get("record_id"), "operation": stage_request["operation"],
                            "force": True, "user_id": stage_request.get("user_id", "")}
+                if stage_request.get("start_reason"):
+                    payload["start_reason"] = stage_request["start_reason"]
                 await self._js.publish("kb.pdf.start-doc-processing", json.dumps(payload).encode("utf-8"))
             return
         payload = {
@@ -986,6 +988,8 @@ class JetStreamBus:
             payload["user_id"] = stage_request["user_id"]
         if stage_request.get("run_scope"):
             payload["run_scope"] = stage_request["run_scope"]
+        if stage_request.get("start_reason"):
+            payload["start_reason"] = stage_request["start_reason"]
         await self._js.publish(_parsed_subject(), json.dumps(payload).encode("utf-8"))
 
 
