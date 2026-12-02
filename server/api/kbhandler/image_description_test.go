@@ -26,7 +26,7 @@ func TestDescribeUploadedImageUsesVisionChat(t *testing.T) {
 			t.Error("missing messages")
 		} else {
 			parts, _ := messages[0].(map[string]any)["content"].([]any)
-			if len(parts) != 2 || parts[1].(map[string]any)["type"] != "image_url" {
+			if len(parts) != 2 || parts[0].(map[string]any)["text"] != "Custom image description instructions." || parts[1].(map[string]any)["type"] != "image_url" {
 				t.Errorf("missing image: %v", parts)
 			}
 		}
@@ -48,7 +48,8 @@ func TestDescribeUploadedImageUsesVisionChat(t *testing.T) {
 	t.Setenv("IMAGE_DESCRIPTION_MODEL_NAME", "vision-fixture")
 	t.Setenv("MODEL_DEF_FILE", write("models.toml", fmt.Sprintf("[vision-fixture]\nmodel_type='llm'\nmodel_name='fixture-vision'\napi_key='test-only'\nbase_url='%s'\ntimeout_sec=5\n", server.URL)))
 	t.Setenv("PROMPT_DIR", dir)
-	write("prompt-image-description-v1.md", "Describe this image in English and Chinese.")
+	t.Setenv("IMAGE_DESCRIPTION_PROMPT", " prompt-custom-image-v2.md ")
+	write("prompt-custom-image-v2.md", "Custom image description instructions.")
 	image := write("sample.png", "\x89PNG\r\n\x1a\nimage")
 	logger := loggerutil.CreateDefaultLogger("20261202-594")
 	defer logger.Close()

@@ -46,7 +46,11 @@ func describeUploadedImage(ctx context.Context, path, userID string, logger ApiT
 	if err != nil {
 		return "", err
 	}
-	prompt, promptRef, _, err := docprocessing.LoadPromptByRef("prompt-image-description-v1.md")
+	promptRef := strings.TrimSpace(os.Getenv("IMAGE_DESCRIPTION_PROMPT"))
+	if promptRef == "" {
+		promptRef = "prompt-image-description-v1.md"
+	}
+	prompt, promptRef, _, err := docprocessing.LoadPromptByRef(promptRef)
 	if err != nil {
 		return "", err
 	}
