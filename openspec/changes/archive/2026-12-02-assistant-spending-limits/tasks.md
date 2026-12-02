@@ -29,5 +29,5 @@
 ## 6. Verify and document
 
 - [x] 6.1 Go, gateway and web tests green; message IDs renumbered after edits
-- [ ] 6.2 Live check on the Mac: define a Codex and a Claude Code model price on Price Management, run a Claude Code and a Codex turn on the system account, see the records and the prices applied, set a low limit, see the stop message and the time, raise it as an administrator
-- [ ] 6.3 Chat Explorer devdoc (accounts section: limits; limitations: remove the spending-limit item), the hand-off, a release item, and sync the specs to `openspec/specs` when archiving
+- [ ] 6.2 Live check on the Mac: define a Codex and a Claude Code model price on Price Management, run a Claude Code and a Codex turn on the system account, see the records and the prices applied, set a low limit, see the stop message and the time, raise it as an administrator — **deferred**: archived 2026-12-02 at the owner's request before this check; the owner will run it later
+- [x] 6.3 Chat Explorer devdoc (accounts section: limits; limitations: remove the spending-limit item), the hand-off, a release item, and sync the specs to `openspec/specs` when archiving
