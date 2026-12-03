@@ -157,7 +157,7 @@ export interface ContainerSpec { name: string; user: string; workspace: number; 
 export function runArgs(settings: WalledSettings, spec: ContainerSpec): string[] {
   const args = ["run", "-d", "--init", "--name", spec.name,
     "--label", `semos.user=${spec.user}`, "--label", `semos.workspace=${spec.workspace}`, "--label", `semos.harness=${spec.harness}`, "--label", `semos.wall=${spec.hash}`,
-    "--user", `${spec.uid}:${spec.gid}`, "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,nosuid,nodev,size=1g",
+    "--user", `${spec.uid}:${spec.gid}`, "--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only", "--tmpfs", "/tmp:rw,exec,nosuid,nodev,size=1g", // exec: Docker's tmpfs is noexec by default, which breaks dsh's native addon, go run/test, compiled helpers
     "--network", settings.network];
   if (settings.runtime === "podman") args.push("--userns=keep-id");
   if (settings.memory) args.push("--memory", settings.memory);
