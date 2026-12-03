@@ -120,3 +120,12 @@ in this environment. `server/cmd/doc-service` is the real staging service.
       accurate description of `doc-service`'s real zip child extraction
       (wrongly described as nonexistent in the first pass, since that
       investigation was against the wrong file)
+
+## 8. Keep browser uploads hidden until their rows are committed
+
+- [x] 8.1 Stage browser uploads in an ignored subdirectory so `doc-service`
+      cannot move an image while the upload handler is describing it
+- [x] 8.2 Store the final staging path in `kb.inputs` and publish each file
+      only after the upload transaction commits
+- [x] 8.3 Add a regression test that verifies the pending file is invisible
+      at the final path until publication, then appears at the final path

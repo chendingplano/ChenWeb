@@ -27,12 +27,15 @@ recording both mistakes so the second one isn't repeated a third time:
 The real architecture (`server/cmd/doc-service/main.go`):
 
 - `kbhandler.UploadInputs` (`server/api/kbhandler/upload_handler.go`) writes
-  the uploaded file into a staging directory (env var `STAGING_DIR`, now
-  `UPLOAD_FILE_STAGING_DIR`) and, in the same DB transaction, inserts a
-  `kb.inputs` row via `insertUploadedInputRecord` with
-  `user_id`/`ks_store_id`/`type`/`processing_mode`/etc. and `file_name` set
-  to the staged path, `backup_filename` left empty. It does not copy the
-  file to backup/home itself.
+  the uploaded file into an ignored `.uploading` subdirectory of
+  `UPLOAD_FILE_STAGING_DIR`. The staging watcher skips subdirectories while
+  the handler checks for duplicates,
+  creates the `kb.inputs` row via `insertUploadedInputRecord`, and, for images,
+  finishes description and artifact creation. The row stores the final staging
+  path with `backup_filename` left empty. After the transaction commits, the
+  handler publishes the file into the watched directory; the watcher can then
+  complete the existing row. If the transaction fails, the handler removes
+  the temporary file. The handler does not copy the file to backup/home itself.
 - Independently, `doc-service` watches the staging directory via `fsnotify`
   (debounced, plus a periodic fallback rescan). For each file found, it
   copies it to `DATA_BACKUP_DIR` and a record-sharded path under

@@ -13,6 +13,29 @@ regardless of how long the file remains there.
   directory, does not remove it from staging, and does not create or update
   any `kb.inputs` record for it
 
+### Requirement: Browser uploads stay hidden until their record is committed
+The authenticated browser upload handler SHALL keep every uploaded file in
+an ignored subdirectory of `UPLOAD_FILE_STAGING_DIR` while it checks for
+duplicates, creates the input record, and finishes any image description and
+artifact work. It SHALL set
+the record's staging path to the final filename, commit the transaction, and
+only then publish the file under that final filename for the staging watcher.
+If the transaction fails, it SHALL remove the staged file so the watcher
+cannot create an unattributed record for a failed upload.
+
+#### Scenario: Image upload takes longer than the watcher debounce
+- **WHEN** the upload handler is still describing an image while the staging
+  watcher scans `UPLOAD_FILE_STAGING_DIR`
+- **THEN** the watcher skips the upload's staging subdirectory, the handler
+  completes image artifacts and commits the owned input row, and only then
+  the final filename becomes visible for the watcher to complete that row
+
+#### Scenario: Upload fails before its transaction commits
+- **WHEN** duplicate checking, image description, artifact creation, or store
+  membership fails during an upload
+- **THEN** the transaction rolls back, the staged file is removed, and
+  the staging watcher does not create another input row for it
+
 ### Requirement: Pending Files access is admin-only
 The endpoints that list pending files and ingest selected pending files
 SHALL verify the authenticated caller has the admin role before performing

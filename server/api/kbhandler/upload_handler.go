@@ -192,6 +192,7 @@ func UploadInputs(c echo.Context) error {
 	}
 
 	savedPaths := make([]string, 0, len(files))
+	filesToPublish := make([]stagedUploadFile, 0, len(files))
 	artifactDirs := []string{}
 	recordIDs := make([]int64, 0, len(files))
 	joinedIDs := make([]int64, 0)
@@ -274,7 +275,7 @@ func UploadInputs(c echo.Context) error {
 				ProcessingMode:       processingMode,
 				ParserName:           parserName,
 				StagingName:          stageName,
-				StagingAbsPath:       destPath,
+				StagingAbsPath:       filepath.Join(stagingDir, stageName),
 				MD5:                  &fileMD5,
 			},
 		)
@@ -309,9 +310,9 @@ func UploadInputs(c echo.Context) error {
 					metadata, _ := json.Marshal(map[string]string{"image_description": description, "image_description_zh_cn": chinese})
 					_, err = tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET
                         doc_metadata = COALESCE(doc_metadata, '{}'::jsonb) || $1::jsonb,
-                        result_filename = $2, file_name = $3, parser_name = 'image',
+                        result_filename = $2, parser_name = 'image',
                         status = '[{"operation":"parsed","proc_status":"success"},{"operation":"converted","proc_status":"success"}]'::jsonb
-                        WHERE id = $4`, inputTable), string(metadata), artifacts.JSON, artifacts.Source, recordID)
+                        WHERE id = $3`, inputTable), string(metadata), artifacts.JSON, recordID)
 					logger.Info("image artifacts generated", "record_id", recordID, "directory", dir)
 				}
 			}
@@ -321,13 +322,19 @@ func UploadInputs(c echo.Context) error {
 		}
 		if err != nil {
 			rollback()
-			logger.Error("insert uploaded kb input failed", "filename", fileHeader.Filename, "err", err)
+			logger.Error("insert uploaded kb input failed (MID-20261203-25)", "filename", fileHeader.Filename, "err", err, "loc", "MID-20261203-25")
 			return c.JSON(http.StatusInternalServerError, errorResponse{
 				Status:   false,
-				ErrorMsg: "failed to create kb input record (CWB_KB_U_023)",
+				ErrorMsg: "failed to create kb input record (CWB_KB_U_023) (ChenWeb#94) (MID-20261203-28)",
 			})
 		}
 		recordIDs = append(recordIDs, recordID)
+		if !isDupImage {
+			filesToPublish = append(filesToPublish, stagedUploadFile{
+				pendingPath: destPath,
+				finalPath:   filepath.Join(stagingDir, stageName),
+			})
+		}
 	}
 
 	if err := tx.Commit(); err != nil {
@@ -338,6 +345,15 @@ func UploadInputs(c echo.Context) error {
 			ErrorMsg: "failed to finalize upload (CWB_KB_U_024)",
 		})
 	}
+	for _, file := range filesToPublish {
+		if err := publishStagedUpload(file); err != nil {
+			logger.Error("publish uploaded file failed (MID-20261203-50)", "filename", filepath.Base(file.finalPath), "err", err, "loc", "MID-20261203-50")
+			return c.JSON(http.StatusInternalServerError, errorResponse{
+				Status:   false,
+				ErrorMsg: "failed to publish uploaded file (CWB_KB_U_030) (ChenWeb#94) (MID-20261203-53)",
+			})
+		}
+	}
 
 	return c.JSON(http.StatusOK, uploadInputsResponse{
 		Status:    true,
@@ -345,6 +361,22 @@ func UploadInputs(c echo.Context) error {
 		IDs:       recordIDs,
 		JoinedIDs: joinedIDs,
 	})
+}
+
+type stagedUploadFile struct {
+	pendingPath string
+	finalPath   string
+}
+
+func publishStagedUpload(file stagedUploadFile) error {
+	if err := os.Link(file.pendingPath, file.finalPath); err != nil {
+		return err
+	}
+	if err := os.Remove(file.pendingPath); err != nil {
+		_ = os.Remove(file.finalPath)
+		return err
+	}
+	return nil
 }
 
 type uploadedInputInsert struct {
@@ -513,29 +545,47 @@ func stageUploadFile(stagingDir string, fileHeader *multipart.FileHeader) (destP
 		return "", "", "", fmt.Errorf("invalid filename")
 	}
 
-	destPath, err = uniqueStagePath(stagingDir, baseName)
-	if err != nil {
-		return "", "", "", err
+	var finalPath string
+	var dst *os.File
+	for {
+		finalPath, err = uniqueStagePath(stagingDir, baseName)
+		if err != nil {
+			return "", "", "", err
+		}
+		destPath = filepath.Join(stagingDir, ".uploading", filepath.Base(finalPath))
+		if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
+			return "", "", "", err
+		}
+		dst, err = os.OpenFile(destPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if os.IsExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", "", "", err
+		}
+		break
 	}
 
 	src, err := fileHeader.Open()
 	if err != nil {
+		_ = dst.Close()
+		_ = os.Remove(destPath)
 		return "", "", "", err
 	}
 	defer src.Close()
-
-	dst, err := os.Create(destPath)
-	if err != nil {
-		return "", "", "", err
-	}
-	defer dst.Close()
+	defer func() {
+		_ = dst.Close()
+		if err != nil {
+			_ = os.Remove(destPath)
+		}
+	}()
 
 	h := md5.New()
 	if _, err := io.Copy(io.MultiWriter(dst, h), src); err != nil {
 		return "", "", "", err
 	}
 
-	return destPath, filepath.Base(destPath), hex.EncodeToString(h.Sum(nil)), nil
+	return destPath, filepath.Base(finalPath), hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func uniqueStagePath(dir, fileName string) (string, error) {
@@ -551,22 +601,38 @@ func uniqueStagePath(dir, fileName string) (string, error) {
 	}
 
 	candidate := filepath.Join(dir, base)
-	if _, err := os.Stat(candidate); err != nil {
-		if os.IsNotExist(err) {
-			return candidate, nil
-		}
+	available, err := stagePathAvailable(candidate)
+	if err != nil {
 		return "", err
+	}
+	if available {
+		return candidate, nil
 	}
 
 	for i := 1; ; i++ {
 		candidate = filepath.Join(dir, fmt.Sprintf("%s_%d%s", stem, i, ext))
-		if _, err := os.Stat(candidate); err != nil {
-			if os.IsNotExist(err) {
-				return candidate, nil
-			}
+		available, err = stagePathAvailable(candidate)
+		if err != nil {
 			return "", err
 		}
+		if available {
+			return candidate, nil
+		}
 	}
+}
+
+func stagePathAvailable(path string) (bool, error) {
+	for _, candidate := range []string{
+		path,
+		filepath.Join(filepath.Dir(path), ".uploading", filepath.Base(path)),
+	} {
+		if _, err := os.Stat(candidate); err == nil {
+			return false, nil
+		} else if !os.IsNotExist(err) {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 func normalizeOptionalString(value string) *string {

@@ -2,11 +2,15 @@ package kbhandler
 
 import (
 	"bytes"
+	"crypto/md5"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -186,6 +190,143 @@ RETURNING id`)
 
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet db expectations: %v", err)
+	}
+}
+
+func TestStageUploadFileStaysOutOfWatcherUntilPublished(t *testing.T) {
+	stagingDir := t.TempDir()
+	body, contentType := buildUploadMultipartBody(t, nil, map[string]string{
+		"sample.pdf": "hello world",
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/kb/inputs/upload", body)
+	req.Header.Set(echo.HeaderContentType, contentType)
+	if err := req.ParseMultipartForm(1 << 20); err != nil {
+		t.Fatalf("ParseMultipartForm: %v", err)
+	}
+
+	stagedPath, stageName, _, err := stageUploadFile(stagingDir, req.MultipartForm.File["files"][0])
+	if err != nil {
+		t.Fatalf("stageUploadFile: %v", err)
+	}
+	if filepath.Dir(stagedPath) == stagingDir {
+		t.Fatalf("staged path %q must stay outside the watched directory until publish", stagedPath)
+	}
+	if stageName != "sample.pdf" {
+		t.Fatalf("stage name = %q, want final filename sample.pdf", stageName)
+	}
+	if filepath.Base(stagedPath) != stageName {
+		t.Fatalf("staged basename = %q, want original filename %q", filepath.Base(stagedPath), stageName)
+	}
+	if _, err := os.Stat(filepath.Join(stagingDir, stageName)); !os.IsNotExist(err) {
+		t.Fatalf("final staged path must not exist before publish, stat err = %v", err)
+	}
+	if err := publishStagedUpload(stagedUploadFile{
+		pendingPath: stagedPath,
+		finalPath:   filepath.Join(stagingDir, stageName),
+	}); err != nil {
+		t.Fatalf("publishStagedUpload: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(stagingDir, stageName)); err != nil {
+		t.Fatalf("expected final staged file after publish: %v", err)
+	}
+	if _, err := os.Stat(stagedPath); !os.IsNotExist(err) {
+		t.Fatalf("hidden file should be gone after publish, stat err = %v", err)
+	}
+}
+
+func TestUploadInputsImageKeepsStagingPathUntilWatcherIngests(t *testing.T) {
+	stubStoreUser(t, "user-alpha", "k_engineer")
+	stagingDir := t.TempDir()
+	artifactDir := t.TempDir()
+	configDir := t.TempDir()
+	t.Setenv("UPLOAD_FILE_STAGING_DIR", stagingDir)
+	t.Setenv("ARTIFACT_DIR", artifactDir)
+	t.Setenv("IMAGE_DESCRIPTION_MODEL_NAME", "vision-fixture")
+	t.Setenv("IMAGE_DESCRIPTION_REASONING", "off")
+	t.Setenv("PROMPT_DIR", configDir)
+	t.Setenv("IMAGE_DESCRIPTION_PROMPT", "prompt-test-v1.md")
+	if err := os.WriteFile(filepath.Join(configDir, "prompt-test-v1.md"), []byte("Describe in {language}."), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	vision := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{
+			map[string]any{"message": map[string]any{"content": "A room."}, "finish_reason": "stop"},
+		}})
+	}))
+	defer vision.Close()
+	modelFile := fmt.Sprintf("[vision-fixture]\nmodel_type='llm'\nmodel_name='fixture-vision'\napi_key='test-only'\nbase_url='%s'\ntimeout_sec=5\n", vision.URL)
+	modelPath := filepath.Join(configDir, "models.toml")
+	if err := os.WriteFile(modelPath, []byte(modelFile), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MODEL_DEF_FILE", modelPath)
+
+	projectDB, projectMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New project DB: %v", err)
+	}
+	defer projectDB.Close()
+	oldProjectDB := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = projectDB
+	defer func() { ApiTypes.ProjectDBHandle = oldProjectDB }()
+
+	sharedDB, sharedMock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New shared DB: %v", err)
+	}
+	defer sharedDB.Close()
+	oldSharedDB := ApiTypes.SharedDBHandle
+	ApiTypes.SharedDBHandle = sharedDB
+	defer func() { ApiTypes.SharedDBHandle = oldSharedDB }()
+
+	imageBytes := []byte("\x89PNG\r\n\x1a\nimage")
+	imageMD5 := md5.Sum(imageBytes)
+	md5Hex := hex.EncodeToString(imageMD5[:])
+	expectResolveInputTablePlural(projectMock)
+	expectStoreAccess(projectMock, storeAccessRows().AddRow(int64(7), "Standards", "active", "", []byte(`["k_engineer"]`)))
+	projectMock.ExpectBegin()
+	projectMock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).
+		WithArgs(md5Hex).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	projectMock.ExpectQuery(`INSERT INTO kb\.inputs`).
+		WithArgs("user-alpha", int64(7), nil, "auto", "image", nil, nil, nil, nil, nil, nil,
+			"opendata", "photo.png", filepath.Join(stagingDir, "photo.png"), md5Hex).
+		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(81)))
+	sharedMock.ExpectBegin()
+	sharedMock.ExpectQuery("SELECT next_id, start_id").WithArgs("llm_run_id").
+		WillReturnRows(sqlmock.NewRows([]string{"next_id", "start_id", "max_id", "allocate_size", "allow_reuse"}).AddRow(900, 1, 9999, 100, false))
+	sharedMock.ExpectExec("UPDATE shared.id_mgr").
+		WithArgs(int64(1000), sqlmock.AnyArg(), "llm_run_id").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	sharedMock.ExpectCommit()
+	projectMock.ExpectExec(`UPDATE kb\.inputs SET\s+doc_metadata = COALESCE\(doc_metadata, '\{\}'::jsonb\) \|\| \$1::jsonb,\s+result_filename = \$2, parser_name = 'image',\s+status =`).
+		WithArgs(sqlmock.AnyArg(), filepath.Join(artifactDir, "0", "81", "photo_image.json"), int64(81)).
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	projectMock.ExpectExec(`INSERT INTO kb\.knowledge_store_inputs`).
+		WithArgs(sqlmock.AnyArg(), int64(81), "user-alpha").
+		WillReturnResult(sqlmock.NewResult(0, 1))
+	projectMock.ExpectCommit()
+
+	body, contentType := buildUploadMultipartBody(t, map[string]string{
+		"type": "image", "parser_name": "opendata", "knowledge_store_ids": "7",
+	}, map[string]string{"photo.png": string(imageBytes)})
+	c, rec := newUploadInputsContext(t, body, contentType)
+	if err := UploadInputs(c); err != nil {
+		t.Fatalf("UploadInputs returned error: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d, body=%s", rec.Code, rec.Body.String())
+	}
+	if _, err := os.Stat(filepath.Join(stagingDir, "photo.png")); err != nil {
+		t.Fatalf("expected published source file: %v", err)
+	}
+	if err := projectMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("project DB expectations: %v", err)
+	}
+	if err := sharedMock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("shared DB expectations: %v", err)
 	}
 }
 
