@@ -255,14 +255,21 @@ export class Walls {
       const mounts = this.#mounts(box);
       const hash = wallHash(this.settings.image, mounts);
       if (box.container && box.container.hash !== hash) await this.#stop(box);
+      if (box.container && !(await this.#alive(box.container.name))) {
+        // Removed behind our back (a runtime restart, a manual removal): forget it and start a new one.
+        this.#log(`walled container ${box.container.name} is gone; starting a new one (MID-20261203-60)`);
+        clearTimeout(box.container.idle);
+        this.#proxy.revoke(box.container.token);
+        box.container = undefined;
+      }
       if (!box.container) {
         const name = `semos-${this.harness}-ws${box.workspace}`;
         await this.#run(["rm", "-f", name]);
         const started = await this.#run(runArgs(this.settings, { name, user: box.user, workspace: box.workspace, harness: this.harness, hash, mounts, uid: this.#uid, gid: this.#gid }));
-        if (started.code !== 0) throw new WallError(`the session container could not start: ${started.stderr.trim().slice(0, 300)} (MID-20261202-62)`);
+        if (started.code !== 0) throw new WallError(`the session container could not start: ${started.stderr.trim().slice(0, 300)} (MID-20261202-69)`);
         const token = this.#proxy.issue(name, box.user);
         box.container = { name, hash, token, procs: new Set(), mounts };
-        this.#log(`walled container ${name} started for user ${box.user} with ${reduceMounts(mounts).length} folders (MID-20261202-65)`);
+        this.#log(`walled container ${name} started for user ${box.user} with ${reduceMounts(mounts).length} folders (MID-20261202-72)`);
         this.#armIdle(box);
       }
       for (const upstream of options.upstreams ?? []) this.#proxy.allow(box.container.token, upstream);
@@ -306,7 +313,7 @@ export class Walls {
     clearTimeout(container.idle);
     container.idle = setTimeout(() => {
       if (box.container !== container || container.procs.size > 0) return;
-      this.#log(`walled container ${container.name} stopped after ${Math.round(this.settings.idleMs / 60_000)} idle minutes (MID-20261202-09)`);
+      this.#log(`walled container ${container.name} stopped after ${Math.round(this.settings.idleMs / 60_000)} idle minutes (MID-20261202-16)`);
       void this.#locked(box, () => box.container === container ? this.#stop(box) : Promise.resolve());
     }, this.settings.idleMs);
   }
@@ -317,7 +324,25 @@ export class Walls {
     box.container = undefined;
     clearTimeout(container.idle);
     this.#proxy.revoke(container.token);
-    await this.#run(["rm", "-f", container.name]);
+    await this.#remove(container.name);
+  }
+
+  /** Whether the runtime says the container is running. */
+  async #alive(name: string): Promise<boolean> {
+    const state = await this.#run(["inspect", "-f", "{{.State.Running}}", name]).catch(() => undefined);
+    return state?.code === 0 && state.stdout.trim() === "true";
+  }
+
+  /**
+   * Removes a container. On some hosts the runtime takes about ten seconds to act on rm -f, and
+   * the processes inside run until then, so they are killed first (a quick exec) and the removal follows.
+   */
+  async #remove(name: string): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), 5000); });
+    await Promise.race([this.#run(["exec", name, "sh", "-c", "kill -9 -1"]).catch(() => undefined), limit]);
+    clearTimeout(timer);
+    await this.#run(["rm", "-f", name]);
   }
 
   /** Stops every container holding one of these folders, or a folder inside or around one. Returns how many stopped. */
@@ -328,7 +353,7 @@ export class Walls {
       const container = box.container;
       if (!container || !container.mounts.some((m) => clean.some((p) => within(m.path, p) || within(p, m.path)))) continue;
       await this.#locked(box, () => box.container === container ? this.#stop(box) : Promise.resolve());
-      this.#log(`walled container ${container.name} stopped: access to one of its folders was removed (MID-20261202-31)`);
+      this.#log(`walled container ${container.name} stopped: access to one of its folders was removed (MID-20261202-56)`);
       stopped++;
     }
     return stopped;
@@ -345,10 +370,10 @@ export class Walls {
  */
 export async function startChecks(settings: WalledSettings, program: string[], run: Runner = runtimeRunner(settings.runtime)): Promise<void> {
   if ((await run(["network", "inspect", settings.network])).code !== 0) {
-    throw new WallError(`the container network ${settings.network} is missing; create it as the runbook says (MID-20261202-48)`);
+    throw new WallError(`the container network ${settings.network} is missing; create it as the runbook says (MID-20261202-73)`);
   }
   const version = await run(["run", "--rm", "--network", "none", settings.image, ...program]);
-  if (version.code !== 0) throw new WallError(`the session image ${settings.image} cannot run ${program.join(" ")}: ${version.stderr.trim().slice(0, 200)} (MID-20261202-51)`);
+  if (version.code !== 0) throw new WallError(`the session image ${settings.image} cannot run ${program.join(" ")}: ${version.stderr.trim().slice(0, 200)} (MID-20261202-76)`);
   const proxyHost = settings.proxyAddr.slice(0, settings.proxyAddr.lastIndexOf(":"));
   const closed = [`${proxyHost}:5432`, `${proxyHost}:22`, ...settings.reachClosed];
   const targets = [settings.proxyAddr, settings.reachOpen, ...closed];
@@ -356,24 +381,24 @@ export async function startChecks(settings: WalledSettings, program: string[], r
     const at = t.lastIndexOf(":");
     return `if timeout 4 bash -c 'exec 3<>/dev/tcp/${t.slice(0, at)}/${t.slice(at + 1)}' 2>/dev/null; then echo "open ${t}"; else echo "closed ${t}"; fi`;
   }).join("; ");
-  if (targets.some((t) => !/^[A-Za-z0-9.-]+:\d{1,5}$/.test(t))) throw new WallError("a reach-check address is not host:port (MID-20261202-59)");
+  if (targets.some((t) => !/^[A-Za-z0-9.-]+:\d{1,5}$/.test(t))) throw new WallError("a reach-check address is not host:port (MID-20261202-84)");
   const reach = await run(["run", "--rm", "--network", settings.network, "--cap-drop=ALL", "--security-opt=no-new-privileges", settings.image, "bash", "-c", script]);
   const open = new Set(reach.stdout.split("\n").filter((l) => l.startsWith("open ")).map((l) => l.slice(5).trim()));
-  if (!open.has(settings.proxyAddr)) throw new WallError(`a container cannot reach the key proxy at ${settings.proxyAddr} (MID-20261202-62)`);
-  if (!open.has(settings.reachOpen)) throw new WallError(`a container cannot reach ${settings.reachOpen}; sessions need the internet (MID-20261202-63)`);
+  if (!open.has(settings.proxyAddr)) throw new WallError(`a container cannot reach the key proxy at ${settings.proxyAddr} (MID-20261202-87)`);
+  if (!open.has(settings.reachOpen)) throw new WallError(`a container cannot reach ${settings.reachOpen}; sessions need the internet (MID-20261202-88)`);
   const leaks = closed.filter((t) => open.has(t));
-  if (leaks.length) throw new WallError(`a container can reach ${leaks.join(", ")}, which must be closed; fix the firewall as the runbook says (MID-20261202-65)`);
+  if (leaks.length) throw new WallError(`a container can reach ${leaks.join(", ")}, which must be closed; fix the firewall as the runbook says (MID-20261202-90)`);
 }
 
 /** Answers the routes every walled gateway shares: POST /v1/walls/stop. Undefined for other requests. */
 export async function wallRoutes(request: Request, walls: Walls): Promise<Response | undefined> {
   const path = new URL(request.url).pathname;
   if (path !== "/v1/walls/stop") return undefined;
-  if (request.method !== "POST") return Response.json({ error: "use POST (MID-20261202-72)" }, { status: 405 });
+  if (request.method !== "POST") return Response.json({ error: "use POST (MID-20261202-97)" }, { status: 405 });
   let paths: unknown;
   try { paths = ((await request.json()) as { paths?: unknown }).paths; } catch { /* reported below */ }
   if (!Array.isArray(paths) || paths.length === 0 || paths.length > 1000 || paths.some((p) => typeof p !== "string" || !isAbsolute(p))) {
-    return Response.json({ error: "send the folders as {\"paths\": [\"/absolute/path\"]} (MID-20261202-76)" }, { status: 400 });
+    return Response.json({ error: "send the folders as {\"paths\": [\"/absolute/path\"]} (MID-20261202-01)" }, { status: 400 });
   }
   return Response.json({ stopped: await walls.stopContaining(paths as string[]) });
 }

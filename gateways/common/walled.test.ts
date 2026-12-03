@@ -15,7 +15,8 @@ const header = (wall: unknown) => Buffer.from(JSON.stringify(wall)).toString("ba
 /** A fake runtime that records each command and answers from a script. */
 function fakeRuntime(answer: (args: string[]) => { code?: number; stdout?: string; stderr?: string } = () => ({})): { run: Runner; calls: string[][] } {
   const calls: string[][] = [];
-  return { calls, run: async (args) => { calls.push(args); const a = answer(args); return { code: a.code ?? 0, stdout: a.stdout ?? "", stderr: a.stderr ?? "" }; } };
+  // An unscripted `inspect` says the container is running, as a healthy runtime would.
+  return { calls, run: async (args) => { calls.push(args); let a = answer(args); if (args[0] === "inspect" && Object.keys(a).length === 0) a = { stdout: "true\n" }; return { code: a.code ?? 0, stdout: a.stdout ?? "", stderr: a.stderr ?? "" }; } };
 }
 
 function folders() {
@@ -163,6 +164,38 @@ describe("containers", () => {
     child.kill();
     await walls.ensure(f.ws);
     expect(await walls.stopContaining([join(f.root, "shared")])).toBe(1);
+  });
+
+  test("a stopped container's processes are killed from inside first, then it is removed", async () => {
+    const f = folders();
+    const rt = fakeRuntime();
+    const walls = new Walls({ settings: { ...base(), workspaceRoots: [f.workspaces] }, harness: "codex", proxy: new KeyProxy({ log: () => {} }), run: rt.run, uid: 1, gid: 1, log: () => {} });
+    await walls.update(f.ws, wallOf(f, [{ path: f.projects, rw: false }]), join(f.root, "homes", "u-1"));
+    await walls.ensure(f.ws);
+    expect(await walls.stopContaining([f.pumps])).toBe(1);
+    const stop = rt.calls.filter((c) => c.includes("semos-codex-ws7") && (c[0] === "exec" || (c[0] === "rm" && c[1] === "-f")));
+    // The ensure's own cleanup of a same-named leftover comes first; the stop is the last two commands.
+    expect(stop.slice(-2)).toEqual([["exec", "semos-codex-ws7", "sh", "-c", "kill -9 -1"], ["rm", "-f", "semos-codex-ws7"]]);
+  });
+
+  test("a container removed behind the gateway's back is started again", async () => {
+    const f = folders();
+    let alive = true;
+    const rt = fakeRuntime((args) => args[0] === "inspect" ? { stdout: alive ? "true\n" : "", code: alive ? 0 : 1 } : {});
+    const proxy = new KeyProxy({ log: () => {} });
+    const lines: string[] = [];
+    const walls = new Walls({ settings: { ...base(), workspaceRoots: [f.workspaces] }, harness: "deepseek-harness", proxy, run: rt.run, uid: 1, gid: 1, log: (l) => lines.push(l) });
+    await walls.update(f.ws, wallOf(f), join(f.root, "homes", "u-1"));
+    const first = await walls.ensure(f.ws);
+    expect((await walls.ensure(f.ws)).token).toBe(first.token);
+    expect(rt.calls.filter((c) => c[0] === "run").length).toBe(1);
+    alive = false; // someone removed it, or the runtime restarted
+    const second = await walls.ensure(f.ws);
+    alive = true;
+    expect(second.token).not.toBe(first.token);
+    expect(rt.calls.filter((c) => c[0] === "run").length).toBe(2);
+    expect(lines.some((l) => l.includes("is gone; starting a new one"))).toBe(true);
+    expect(proxy.size).toBe(1); // the old token was revoked
   });
 
   test("leftovers are removed at start", async () => {
