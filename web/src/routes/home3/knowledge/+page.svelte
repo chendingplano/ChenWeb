@@ -389,7 +389,10 @@
 				}))
 				.filter((item) => !item.children || item.children.length > 0);
 		}
-		return resolve(menuItems);
+		const resolved = resolve(menuItems);
+		return page.url.searchParams.get('menu') === 'knowledge-system'
+			? resolved.filter((item) => item.id === 'kb-doc-wiki')
+			: resolved;
 	});
 
 	let menuCollapsed = $state(false);
@@ -524,6 +527,9 @@
 				activeSection =
 					initialSection === 'kb-ontology-mesh-folder' ? 'kb-ontology-mesh' : initialSection;
 				if (initialSection === 'kb-markdown-files') documentWikiOpen = true;
+				if (initialSection === 'kb-llm-wiki' && page.url.searchParams.get('menu') === 'knowledge-system') {
+					documentWikiOpen = true;
+				}
 				if (initialSection.startsWith('kb-ontology-mesh')) {
 					ontologyOpen = true;
 					meshFolderOpen = true;
@@ -582,7 +588,7 @@
 	);
 
 	function selectSection(id: KbSectionId) {
-		if (id === 'kb-llm-wiki') {
+		if (id === 'kb-llm-wiki' && page.url.searchParams.get('menu') !== 'knowledge-system') {
 			// LLM Wiki is the standalone Deep Wiki entrance, not an inline section.
 			goto('/deep-wiki');
 			return;
@@ -1041,7 +1047,7 @@
 				{/if}
 			{:else if activeSection === 'kb-import'}
 				<!-- The visited Import view remains mounted above. -->
-			{:else if activeSection === 'kb-llm-wiki-v3'}
+			{:else if activeSection === 'kb-llm-wiki' || activeSection === 'kb-llm-wiki-v3'}
 				<LlmWikiV3View {darkMode} />
 			{:else if activeSection === 'kb-input-details'}
 				<InputsMgmtView {darkMode} />

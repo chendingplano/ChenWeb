@@ -69,6 +69,7 @@
 		onFiltersChange = () => {},
 		onHighlightColorChange = () => {},
 		extraControls,
+		cardSubtitle,
 		listParams,
 		listPausedMessage = ''
 	}: {
@@ -95,6 +96,7 @@
 		onHighlightColorChange?: (color: string) => void;
 		// Host-specific filters rendered in the search block, below the record id field.
 		extraControls?: Snippet;
+		cardSubtitle?: Snippet<[KbInputRecord]>;
 		// Host-specific list filters merged into every list request; a change reloads page 1.
 		listParams?: Partial<ListKbInputsParams>;
 		listPausedMessage?: string;
@@ -113,6 +115,7 @@
 	let dangerLine = $derived(darkMode ? 'rgba(248, 113, 113, 0.25)' : 'rgba(185, 28, 28, 0.22)');
 	let dangerBg = $derived(darkMode ? 'rgba(127, 29, 29, 0.18)' : 'rgba(254, 226, 226, 0.75)');
 	let dangerText = $derived(darkMode ? '#fecaca' : '#991b1b');
+	let pagerBg = $derived(darkMode ? '#202a3d' : '#f5f1e8');
 
 	let searchOpen = $state(false);
 	let resultListEl: HTMLDivElement | null = null;
@@ -475,7 +478,7 @@
 
 <div
 	class="browser-shell"
-	style={`--rb-panel: var(--panel-bg, ${panelBg}); --rb-panel-alt: var(--panel-bg-alt, ${panelAlt}); --rb-line: var(--ink-line, ${border}); --rb-line-soft: var(--ink-line-soft, ${borderSoft}); --rb-text: var(--text-primary, ${textMain}); --rb-muted: var(--text-secondary, ${textMuted}); --rb-accent: var(--brass, ${accent}); --rb-danger-line:${dangerLine}; --rb-danger-bg:${dangerBg}; --rb-danger-text:${dangerText}; --highlight:${highlightColor}; width:${fitPanel ? '100%' : `${listWidth}px`};`}
+	style={`--rb-panel: var(--panel-bg, ${panelBg}); --rb-panel-alt: var(--panel-bg-alt, ${panelAlt}); --rb-line: var(--ink-line, ${border}); --rb-line-soft: var(--ink-line-soft, ${borderSoft}); --rb-text: var(--text-primary, ${textMain}); --rb-muted: var(--text-secondary, ${textMuted}); --rb-accent: var(--brass, ${accent}); --rb-danger-line:${dangerLine}; --rb-danger-bg:${dangerBg}; --rb-danger-text:${dangerText}; --rb-pager-bg:${pagerBg}; --highlight:${highlightColor}; width:${fitPanel ? '100%' : `${listWidth}px`};`}
 >
 	<KbInputSearchDialog
 		bind:open={searchOpen}
@@ -576,6 +579,40 @@
 			</div>
 		</div>
 
+		{#if listTotal > effectivePageSize && !pinnedMode}
+			<div class="list-pager">
+				<button class="pager-btn" onclick={prevPage} disabled={listPage <= 1 || loading || recordIdInput.trim() !== ''}
+					>{m.kb_input_record_browser_prev()}</button
+				>
+				<div class="pager-meta">
+					<span>{m.kb_input_record_browser_page({ listPage, listTotalPages })}</span>
+					<span>{m.kb_input_record_browser_on_page({ resultsCount: results.length })}</span>
+					<div class="pager-jump">
+						<label for={`kb-browser-jump-${instanceKey}`}>{m.kb_input_record_browser_go()}</label>
+						<input
+							id={`kb-browser-jump-${instanceKey}`}
+							type="number"
+							min="1"
+							max={listTotalPages}
+							bind:value={listJumpInput}
+							disabled={recordIdInput.trim() !== ''}
+							onkeydown={(event) => {
+								if (event.key === 'Enter') {
+									void jumpToPage();
+								}
+							}}
+						/>
+						<button class="pager-btn pager-go" onclick={jumpToPage} disabled={loading || recordIdInput.trim() !== ''}>
+							{m.kb_input_record_browser_jump()}
+						</button>
+					</div>
+				</div>
+				<button class="pager-btn" onclick={nextPage} disabled={listPage >= listTotalPages || loading || recordIdInput.trim() !== ''}
+					>{m.kb_input_record_browser_next()}</button
+				>
+			</div>
+		{/if}
+
 		<div class="result-list" bind:this={resultListEl}>
 			{#if listPausedMessage}
 				<div class="empty-state">{listPausedMessage}</div>
@@ -598,7 +635,7 @@
 						<div class="record-head">
 							<div>
 								<div class="record-title">{display.title}</div>
-								<div class="record-subtitle">{display.subtitle || '—'}</div>
+								<div class="record-subtitle">{#if cardSubtitle}{@render cardSubtitle(record)}{:else}{display.subtitle || '—'}{/if}</div>
 							</div>
 							<div class="record-status">{display.status || '—'}</div>
 						</div>
@@ -641,40 +678,6 @@
 				{/each}
 			{/if}
 		</div>
-
-		{#if listTotal > effectivePageSize && !pinnedMode}
-			<div class="list-pager">
-				<button class="pager-btn" onclick={prevPage} disabled={listPage <= 1 || loading || recordIdInput.trim() !== ''}
-					>{m.kb_input_record_browser_prev()}</button
-				>
-				<div class="pager-meta">
-					<span>{m.kb_input_record_browser_page({ listPage, listTotalPages })}</span>
-					<span>{m.kb_input_record_browser_on_page({ resultsCount: results.length })}</span>
-					<div class="pager-jump">
-						<label for={`kb-browser-jump-${instanceKey}`}>{m.kb_input_record_browser_go()}</label>
-						<input
-							id={`kb-browser-jump-${instanceKey}`}
-							type="number"
-							min="1"
-							max={listTotalPages}
-							bind:value={listJumpInput}
-							disabled={recordIdInput.trim() !== ''}
-							onkeydown={(event) => {
-								if (event.key === 'Enter') {
-									void jumpToPage();
-								}
-							}}
-						/>
-						<button class="pager-btn pager-go" onclick={jumpToPage} disabled={loading || recordIdInput.trim() !== ''}>
-							{m.kb_input_record_browser_jump()}
-						</button>
-					</div>
-				</div>
-				<button class="pager-btn" onclick={nextPage} disabled={listPage >= listTotalPages || loading || recordIdInput.trim() !== ''}
-					>{m.kb_input_record_browser_next()}</button
-				>
-			</div>
-		{/if}
 	</div>
 
 	{#if !fitPanel}
@@ -919,7 +922,9 @@
 	.record-browser-card.selected .card-conf,
 	.record-browser-card.selected .card-name,
 	.record-browser-card.selected .card-desc,
-	.record-browser-card.selected .card-foot { color: #fff; }
+	.record-browser-card.selected .card-foot { color: #fff !important; }
+	.record-card.selected,
+	.record-card.selected * { color: #fff !important; }
 	.card-body { padding: 0.95rem 1rem 1rem; }
 	.card-row-top, .record-head {
 		display: flex;
@@ -935,7 +940,7 @@
 		color: var(--rb-muted);
 	}
 	.card-id { display: block; margin-top: 0.25rem; opacity: 0.7; }
-	.card-name, .record-title { margin-top: 0.65rem; font-weight: 700; color: var(--rb-text); }
+	.card-name, .record-title { margin-top: 0.65rem; font-weight: 700; color: var(--rb-text); }.record-head > div:first-child { min-width: 0; flex: 1; }.record-title, .record-subtitle { white-space: normal; overflow-wrap: anywhere; }
 	.record-subtitle, .card-desc, .record-meta, .record-card p, .card-foot { color: var(--rb-muted); }
 	.card-desc { margin-top: 0.4rem; font-size: 0.84rem; }
 	.card-foot { margin-top: 0.75rem; }
@@ -959,7 +964,8 @@
 		gap: 10px;
 		padding: 10px 16px 14px;
 		border-top: 1px solid var(--rb-line-soft);
-		background: var(--rb-panel);
+		border-bottom: 1px solid var(--rb-line-soft);
+		background: var(--rb-pager-bg);
 	}
 	.pager-btn {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

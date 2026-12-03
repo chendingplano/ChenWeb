@@ -928,3 +928,16 @@ func TestContentTypeForImageFiles(t *testing.T) {
 		})
 	}
 }
+
+func TestOfficePreviewExtensions(t *testing.T) {
+	for _, name := range []string{"document.docx", "sheet.XLSX", "slides.ppt", "old.doc"} {
+		if !isOfficePreviewFile(name) {
+			t.Errorf("expected %s to support Office preview", name)
+		}
+	}
+	for _, name := range []string{"document.pdf", "image.png", "script.sh"} {
+		if isOfficePreviewFile(name) {
+			t.Errorf("did not expect %s to support Office preview", name)
+		}
+	}
+}

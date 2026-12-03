@@ -1399,11 +1399,30 @@ func GetInputFile(c echo.Context) error {
 		})
 	}
 
+	if c.QueryParam("preview") == "pdf" && isOfficePreviewFile(path) {
+		pdf, err := ensureDocxPDF(c.Request().Context(), path)
+		if err != nil {
+			logger.Error("convert Office input preview failed", "loc", "MID-20261203-06", "input_id", id, "err", err)
+			return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "Could not preview the Office file (MID-20261203-06)"})
+		}
+		c.Response().Header().Set("Content-Type", "application/pdf")
+		c.Response().Header().Set("X-Content-Type-Options", "nosniff")
+		return c.File(pdf)
+	}
+
 	contentType := contentTypeFor(docType.String, path)
 	c.Response().Header().Set("Content-Type", contentType)
 	c.Response().Header().Set("Content-Disposition", fmt.Sprintf(`inline; filename="%s"`, filepath.Base(path)))
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	return c.File(path)
+}
+
+func isOfficePreviewFile(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".odt", ".ods", ".odp":
+		return true
+	}
+	return false
 }
 
 func contentTypeFor(docType, path string) string {

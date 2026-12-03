@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
 	import { browser } from '$app/environment';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, untrack } from 'svelte';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import { appAuthStore } from '@chendingplano/shared';
 	import {
@@ -30,7 +30,7 @@
 		writeChunkPanelSettings
 	} from './chunk-mgmt-settings.js';
 
-	let { darkMode = true }: { darkMode: boolean } = $props();
+	let { darkMode = true, embedded = false, record = null, onSelectChunk }: { darkMode?: boolean; embedded?: boolean; record?: KbInputRecord | null; onSelectChunk?: (seqno: number) => void } = $props();
 
 	let pageBg = $derived(darkMode ? '#0E1116' : '#F5F1E8');
 	let panelBg = $derived(darkMode ? '#161A22' : '#FBF8F0');
@@ -275,6 +275,7 @@
 
 	async function selectChunk(chunk: KbTopicChunkRecord) {
 		selectedSeqNo = chunk.seqno;
+		onSelectChunk?.(chunk.seqno);
 		focusedLine = null;
 		tableLine = null;
 		highlightSelectionVersion += 1;
@@ -472,13 +473,20 @@
 	});
 
 	$effect(() => {
+		if (!embedded) return;
+		const id = record?.id;
+		if (id != null) untrack(() => { void loadChunksForRecord(id); });
+		else { loadSequence++; currentInput = null; chunks = []; lines = []; selectedSeqNo = null; loading = false; }
+	});
+
+	$effect(() => {
 		if (!browser || !chunkListSettingsHydrated) return;
 		writeChunkPanelSettings(localStorage, getChunkSettingsUserId(), { ...chunkPanelSettings, pdfZoom });
 	});
 </script>
 
 <div
-	class="chunk-mgmt select-text"
+	class="chunk-mgmt select-text" class:embedded
 	style="
 		--page-bg:{pageBg};
 		--panel-bg:{panelBg};
@@ -512,17 +520,17 @@
 		--chunk-selected-bg:{recordHighlightColor};
 	"
 >
-	<header class="header">
+	{#if !embedded}<header class="header">
 			<div class="header-left">
 				<div class="eyebrow">{m.chunk_mgmt_knowledge_system_vol_iv()}</div>
 				<h1 class="display">{m.chunk_mgmt_chunks()}</h1>
 				<div class="subtitle">{m.chunk_mgmt_review_fixed_size_chunks_and()}</div>
 			</div>
 
-	</header>
+	</header>{/if}
 
-	<div class="body" style={`grid-template-columns:auto ${chunkListWidth}px 14px ${linesCollapsed ? '42px' : 'minmax(260px, 340px)'} minmax(300px, 1fr);`}>
-		<KbInputRecordBrowser
+	<div class="body" style={`grid-template-columns:${embedded ? '' : 'auto '}${chunkListWidth}px 14px ${linesCollapsed ? '42px' : 'minmax(260px, 340px)'} minmax(300px, 1fr);`}>
+		{#if !embedded}<KbInputRecordBrowser
 			{darkMode}
 			instanceKey="chunks-record-browser"
 			title={m.chunk_mgmt_kb_inputs()}
@@ -536,7 +544,7 @@
 			onError={(error) => {
 				errorMsg = error.message;
 			}}
-		/>
+		/>{/if}
 
 		<aside class="chunk-sidebar">
 			<div class="left-meta">
@@ -806,6 +814,7 @@
 		color: var(--text-primary);
 		font-family: var(--font-sans);
 	}
+	.chunk-mgmt.embedded { grid-template-rows: minmax(0, 1fr); min-width: 0; }
 	.header {
 		display: flex;
 		justify-content: space-between;

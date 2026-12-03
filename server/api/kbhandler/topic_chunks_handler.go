@@ -119,7 +119,12 @@ func ListChunks(c echo.Context) error {
 	chunkRootPath := topicRootPathFor(chunkDir, inputID)
 	chunkEntries, err := readChunkEntries(chunkRootPath, inputID)
 	if err != nil {
-		logger.Error("read chunk file failed", "path", chunkRootPath, "err", err)
+		if os.IsNotExist(err) {
+			logger.Info("chunk file not found for input with no chunks (MID-20261203-23)",
+				"loc", "MID-20261203-23", "path", chunkRootPath, "err", err)
+		} else {
+			logger.Error("read chunk file failed", "path", chunkRootPath, "err", err)
+		}
 		return c.JSON(http.StatusNotFound, errorResponse{
 			Status:   false,
 			ErrorMsg: fmt.Sprintf("chunks file not found for input %d (CWB_KB_C_024)", inputID),

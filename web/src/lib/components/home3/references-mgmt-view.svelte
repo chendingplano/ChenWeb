@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { browser } from '$app/environment';
+	import { untrack } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import KbInputRecordBrowser from './kb-input-record-browser.svelte';
 	import PdfViewWindow from './pdf-view-window.svelte';
@@ -13,7 +14,7 @@
 	// 'testbed' is the Reference Benchmark: read-only gold references (testbed.ref_mentions)
 	// written by the extract-references-benchmark skill, one record-list entry per run,
 	// plus each run's dropped candidates. Gold rows have no holding resolution.
-	let { darkMode = true, source = 'kb', onReferenceDetailsChange }: { darkMode?: boolean; source?: KbMetricSource; onReferenceDetailsChange?: (details: KbReferenceDetails | null) => void } = $props();
+	let { darkMode = true, source = 'kb', onReferenceDetailsChange, embedded = false, inputRecord = null, onSelectReference }: { darkMode?: boolean; source?: KbMetricSource; onReferenceDetailsChange?: (details: KbReferenceDetails | null) => void; embedded?: boolean; inputRecord?: KbInputRecord | null; onSelectReference?: (id: number | null) => void } = $props();
 	const gold = new GoldRunFilter('references', { allowAllVersions: true });
 	$effect(() => {
 		if (source === 'testbed') void gold.load();
@@ -74,7 +75,16 @@
 		widthsHydrated = true;
 	});
 
+	$effect(() => {
+		if (!embedded) return;
+		const next = inputRecord;
+		if (next) untrack(() => { void selectRecord(next); });
+		else untrack(() => clearRecord());
+	});
+	$effect(() => { onSelectReference?.(selected?.id ?? null); });
+
 	let workspaceStyle = $derived(
+		embedded ? `grid-template-columns:${referenceListWidth}px 14px minmax(320px,1fr) 14px ${referenceDetailsWidth}px` :
 			source === 'testbed'
 			? `grid-template-columns:${recordListWidth}px 14px ${referenceListWidth}px 14px minmax(320px,1fr)`
 			: `grid-template-columns:${recordListWidth}px 14px ${referenceListWidth}px 14px minmax(320px,1fr) 14px ${referenceDetailsWidth}px`
@@ -319,12 +329,12 @@
 </script>
 
 <div class="references-page select-text" style={`--ref-bg:${palette.bg};--ref-panel:${palette.panel};--ref-alt:${palette.panelAlt};--ref-card:${filterControlBg};--ref-line:${palette.line};--ref-text:${palette.text};--ref-secondary:${palette.secondary};--ref-muted:${palette.muted};--ref-accent:${palette.accent};--ref-line-soft:${palette.lineSoft};--ref-crimson:${palette.crimson};--ref-crimson-faint:${palette.crimsonFaint};--ref-teal:${palette.teal}`}>
-	<header class="heading">
+	{#if !embedded}<header class="heading">
 		<div><div class="eyebrow">{m.references_mgmt_knowledge_system_vol_iii()}</div><h1>{source === 'testbed' ? m.references_mgmt_benchmark_title() : m.references_mgmt_title()}</h1><p>{source === 'testbed' ? m.references_mgmt_benchmark_subtitle() : m.references_mgmt_subtitle()}</p></div>
 		<div class="stats"><small>{m.references_mgmt_record()}</small><strong>{record?.id ?? '—'}</strong><small>{m.references_mgmt_references()}</small><strong>{String(mentions.length).padStart(3, '0')}</strong>{#if source === 'testbed'}<small>{m.references_mgmt_dropped()}</small><strong>{String(dropped.length).padStart(3, '0')}</strong>{/if}</div>
-	</header>
+	</header>{/if}
 	<div class="workspace" style={workspaceStyle}>
-		<aside class="records">
+		{#if !embedded}<aside class="records">
 			<KbInputRecordBrowser {darkMode} fitPanel instanceKey={source === 'testbed' ? 'gold-references-record-browser' : 'references-record-browser'} title={m.references_mgmt_kb_inputs()} subtitle={m.references_mgmt_search_and_select()} emptyTitle={m.references_mgmt_no_records()} emptySubtitle={m.references_mgmt_use_search_to_browse()} autoSelectFirstRecord={false} selectedRecordId={record?.id ?? null} selectedRecordKey={record ? kbInputRecordKey(record) : null} listPausedMessage={source === 'testbed' ? gold.pausedMessage : ''} listParams={source === 'testbed' ? gold.listParams : undefined} mapRecord={mapRecord} onSelect={selectRecord} onError={(e) => (error = e.message)}>
 				{#snippet extraControls()}
 					{#if source === 'testbed'}<GoldRunFilters filter={gold} onChange={clearRecord} />{/if}
@@ -334,6 +344,7 @@
 		<button type="button" class="resize-handle" class:active={resizing === 'records'} aria-label={m.references_mgmt_resize_records_panel()} onpointerdown={(event) => startResize(event, 'records')} onkeydown={(event) => resizeWithKeyboard(event, 'records')}>
 			<span class="resize-grip" aria-hidden="true"></span>
 		</button>
+		{/if}
 		<section class="mention-column" aria-label={m.references_mgmt_references()}>
 			<div class="column-head"><strong>{referenceView === 'dropped' ? m.references_mgmt_view_dropped() : m.references_mgmt_references()}</strong><span>{visibleCount} {m.references_mgmt_found()}</span></div>
 			<details class="reference-filters">

@@ -28,10 +28,16 @@
  import KbInputRecordBrowser from '$lib/components/home3/kb-input-record-browser.svelte';
  import DocumentMetadataPanel from '$lib/components/home3/document-metadata-panel.svelte';
  import LineFileViewer from '$lib/components/home3/line-file-viewer.svelte';
+ import MarkdownFilesView from '$lib/components/home3/markdown-files-view.svelte';
+ import ChunkViewer from '$lib/components/home3/chunk-mgmt-view.svelte';
+ import MetricViewer from '$lib/components/home3/metric-mgmt-view.svelte';
+ import ReferencesViewer from '$lib/components/home3/references-mgmt-view.svelte';
+ import ProvisionsViewer from '$lib/components/home3/provision-mgmt-view.svelte';
  import PdfViewWindow from '$lib/components/home3/pdf-view-window.svelte';
  import ImageViewer from '$lib/components/shared-ui/image-viewer/image-viewer.svelte';
  import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
- import { artifactLabel, normalizeArtifacts, documentFileKind, type Artifact } from '$lib/components/home3/doc-viewer-data';
+ import { artifactLabel, normalizeArtifacts, documentFileKind, lineHighlightRect, type Artifact } from '$lib/components/home3/doc-viewer-data';
+ import type { PdfPageViewport } from '$lib/components/home3/shared-pdf-viewer.svelte';
  import { updateKbInput, type DocStructureLine, type KbInputRecord, type ListKbInputsParams } from '$lib/services/kbService';
  import { buildDocStructureLineViews } from '$lib/components/home3/doc-structure-line-keys.js';
  import { DOC_STRUCTURE_FILTER_OPTIONS } from '$lib/components/home3/doc-structure-filters.js';
@@ -81,6 +87,8 @@
  let visibleNodes = $derived(showNonEmpty ? nodes.filter((node) => (collections[node.id]?.length ?? 0) > 0) : nodes);
  let failed = $state<string[]>([]);
  let selectedIndex = $state(0);
+ let docPage = $state(1);
+ let highlightVersion = $state(0);
  let markdown = $state('');
  let loading = $state(false);
  let recordWidth = $state(300);
@@ -128,9 +136,8 @@
   selected = updated.record;
  }
  async function selectDocument(record: KbInputRecord) {
-  active = 'metadata';
   const version = ++requestVersion;
-  selected = record; selectedIndex = 0; collections = {}; failed = []; markdown = ''; loading = true;
+  selected = record; selectedIndex = 0; docPage = 1; collections = {}; failed = []; markdown = ''; loading = true;
   const entries = await Promise.all(nodes.map(async (node) => {
    if (node.id === 'metadata') return [node.id, [record as unknown as Artifact], false] as const;
    if (node.id === 'markdown') {
@@ -159,6 +166,20 @@
  }
  onMount(() => { void loadUserOptions(); });
  function selectNode(id: string) { active = id; selectedIndex = 0; }
+ function selectLine(item: { line: DocStructureLine }) {
+  selectedIndex = items.indexOf(item.line as unknown as Artifact);
+  if (item.line.page_number > 0) docPage = item.line.page_number;
+  highlightVersion++;
+ }
+ function renderLineHighlight(page: number, viewport: PdfPageViewport, overlay: HTMLDivElement) {
+  const line = active === 'structure' ? structureLines[selectedIndex]?.line ?? null : null;
+  const rect = lineHighlightRect(line, page, viewport);
+  if (!rect) return;
+  const mark = document.createElement('div');
+  mark.className = 'pdf-highlight';
+  Object.assign(mark.style, { position: 'absolute', background: 'rgba(250, 253, 125, 0.3)', outline: '1px solid rgba(250, 253, 125, 0.85)', borderRadius: '2px', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
+  overlay.appendChild(mark);
+ }
  function startResize(event: PointerEvent, target: 'record' | 'panes', index?: number) { event.preventDefault(); resizeState = { pointerId: event.pointerId, startX: event.clientX, widths: target === 'record' ? [recordWidth] : [...paneWidths], target, index }; }
  function moveResize(event: PointerEvent) {
   if (!resizeState || resizeState.pointerId !== event.pointerId) return;
@@ -213,7 +234,18 @@
     {/each}
    </div>
   </section>
-  <div class="panels" style="--artifact-width:{paneWidths[0]}%;--viewer-width:{paneWidths[1]}%;--details-width:{paneWidths[2]}%">
+  <div class="panels" class:markdown-panels={['markdown', 'chunks', 'metrics', 'references', 'provisions'].includes(active)} class:reference-panels={active === 'references'} style="--artifact-width:{paneWidths[0]}%;--viewer-width:{paneWidths[1]}%;--details-width:{paneWidths[2]}%">
+   {#if active === 'markdown'}
+    <div class="markdown-file-view"><MarkdownFilesView embedded record={selected} darkMode={theme.isDark} /></div>
+   {:else if active === 'chunks'}
+    <div class="markdown-file-view"><ChunkViewer embedded record={selected} darkMode={theme.isDark} onSelectChunk={(seqno) => { const index = items.findIndex((item) => Number(item.seqno) === seqno); selectedIndex = index < 0 ? 0 : index; }} /></div>
+   {:else if active === 'metrics'}
+    <div class="markdown-file-view"><MetricViewer embedded record={selected} darkMode={theme.isDark} onSelectMetric={(id) => { const index = items.findIndex((item) => Number(item.id) === id); selectedIndex = index < 0 ? 0 : index; }} /></div>
+   {:else if active === 'references'}
+    <div class="markdown-file-view"><ReferencesViewer embedded inputRecord={selected} darkMode={theme.isDark} onSelectReference={(id) => { const index = items.findIndex((item) => Number(item.id) === id); selectedIndex = index < 0 ? 0 : index; }} /></div>
+   {:else if active === 'provisions'}
+    <div class="markdown-file-view"><ProvisionsViewer embedded record={selected} darkMode={theme.isDark} onSelectProvision={(id) => { const index = items.findIndex((item) => Number(item.id) === id); selectedIndex = index < 0 ? 0 : index; }} /></div>
+   {:else}
    <section class="panel" class:line-panel={active === 'structure'}>
     {#if active === 'metadata'}
      {#if loading}<p>{m.doc_viewer_loading()}</p>{:else if selected}
@@ -227,7 +259,7 @@
        searchBaseCount={items.length}
        selectedLineKey={structureLines[selectedIndex]?.lineKey ?? null}
        filterOptions={DOC_STRUCTURE_FILTER_OPTIONS}
-       onSelect={(item) => { selectedIndex = items.indexOf(item.line as unknown as Artifact); }}
+       onSelect={selectLine}
        emptyTitle={m.doc_viewer_empty()}
        emptyText={m.doc_viewer_empty()}
        darkMode={theme.isDark}
@@ -245,16 +277,20 @@
     {#if selected && artifact}
      {#if active === 'markdown' || isMarkdown}<div class="markdown"><MarkdownViewer source={markdown} allowHtmlTables math /></div>
      {:else if isImage}<ImageViewer src={fileUrl} alt={selected.title || selected.file_name || ''} orientationSrc={`/api/v1/kb/inputs/${selected.id}/orientation`} />
-     {:else if isPdf || isOffice}<PdfViewWindow inputId={selected.id} fileUrl={previewUrl} showSidebar={false} darkMode={theme.isDark} />
+     {:else if isPdf || isOffice}<PdfViewWindow inputId={selected.id} fileUrl={previewUrl} bind:page={docPage} highlightVersion={`${active}:${selectedIndex}:${highlightVersion}`} renderHighlights={renderLineHighlight} showSidebar={false} darkMode={theme.isDark} />
      {:else}<p>{m.doc_viewer_unsupported()}</p><a href={fileUrl} target="_blank" rel="noopener noreferrer">{m.doc_viewer_open_file()}</a>{/if}
     {:else}<p>{m.doc_viewer_select_artifact()}</p>{/if}
    </section>
+   {/if}
+   {#if active !== 'references'}
    <button class="pane-splitter" type="button" role="separator" aria-orientation="vertical" aria-label={m.doc_viewer_resize_details()} onpointerdown={(event) => startResize(event, 'panes', 1)} onkeydown={(event) => resizeKey(event, 'panes', 1)}></button>
    <section class="panel details"><h2>{m.doc_viewer_details()}</h2>{#if artifact}<dl>{#each Object.entries(artifact) as [key, value]}<div><dt>{key}</dt><dd>{typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value ?? '—')}</dd></div>{/each}</dl>{:else}<p>{m.doc_viewer_select_artifact()}</p>{/if}</section>
+   {/if}
   </div>
  </main>
 </div>
 <style>
+ .panels.markdown-panels{grid-template-columns:minmax(470px,1fr) 6px minmax(200px,var(--details-width))}.panels.reference-panels{grid-template-columns:minmax(0,1fr)}.markdown-file-view{min-width:0;min-height:0;overflow:hidden;border:1px solid #343840;border-radius:8px}@media(max-width:1000px){.panels.markdown-panels{grid-template-columns:1fr}.markdown-file-view{height:600px}}
  .card-file-type{display:inline-flex;align-items:center;gap:5px;margin-top:4px;text-decoration:underline;text-underline-offset:3px}.type-name{font-size:.8em}.masthead .node-filter{width:auto;min-height:0;margin:16px auto 0;padding:8px 14px;border-color:#deddd5;border-radius:6px;background:transparent;color:#68717d;font-size:13px}.masthead .node-filter:hover{border-color:#80b9bd}.atlas-nodes.filtered{display:flex;flex-wrap:wrap;justify-content:center}.atlas-nodes.filtered .masthead{flex:0 0 100%;width:100%;box-sizing:border-box}.atlas-nodes.filtered>button{flex:0 0 190px}
  .document-workspace{display:flex;min-height:calc(100vh - 90px);background:#faf9f5;color:#242631}.documents{flex:none;border-right:1px solid #e2ded3;height:calc(100vh - 90px);position:sticky;top:0;z-index:1;overflow:auto}.record-splitter{width:8px;flex:none;padding:0;border:0;background:linear-gradient(90deg,transparent 3px,#d6d3ca 3px,#d6d3ca 4px,transparent 4px);cursor:col-resize;touch-action:none}.record-splitter:hover,.record-splitter:focus-visible,.pane-splitter:hover,.pane-splitter:focus-visible{background:#16859855;outline:none}.content{min-width:0;flex:1;padding:30px 36px}.masthead{text-align:center;margin-bottom:24px}.masthead p{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:#87909d}.masthead h1{font:42px Georgia,serif;margin:6px}.masthead span{color:#68717d}.file-type-link{display:inline-flex;align-items:center;gap:8px;margin-top:4px;padding:5px 9px;border:1px solid #e1ded5;border-radius:6px;background:transparent;color:#68717d;cursor:pointer}.file-type-link:hover,.file-type-link:focus-visible{border-color:#168598;color:#168598;outline:none}.atlas{max-width:100%;margin:0 auto 32px;padding:3px 3px 10px;container-type:inline-size}.atlas-nodes{display:grid;grid-template-columns:repeat(7,190px);grid-auto-rows:minmax(82px,auto);gap:10px;justify-content:center}.atlas-nodes .masthead{grid-column:2 / 7;grid-row:2 / 4;align-self:center;margin:0;padding:30px 24px;overflow-wrap:anywhere}.atlas-nodes button{width:190px}@container (max-width: 1389px){.atlas-nodes{grid-template-columns:repeat(5,190px)}.atlas-nodes .masthead{grid-column:2 / 5;grid-row:2 / 4}}@container (max-width: 989px){.atlas-nodes{grid-template-columns:repeat(auto-fit,190px);justify-content:center}.atlas-nodes .masthead{grid-column:1 / -1;grid-row:auto;padding:8px 0 20px}}.atlas-nodes button{min-height:82px;text-align:left;border:1px solid #deddd5;border-radius:10px;background:white;padding:12px;color:#343a48;display:flex;align-items:center;gap:10px;cursor:pointer}.node-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:9px;background:#e7f3f3;color:#168598}.node-label{flex:1;min-width:0;line-height:1.25}.atlas-nodes button strong{align-self:flex-start;color:#168598;font-variant-numeric:tabular-nums}.atlas-nodes button:hover{border-color:#80b9bd}.atlas-nodes button:focus-visible{outline:2px solid #168598;outline-offset:2px}.atlas-nodes button.non-empty{background:#244b55;border-color:#287b89;color:#e1f5f6}.atlas-nodes button.non-empty .node-icon{background:#d9f0f2;color:#087b8b}.atlas-nodes button.non-empty strong{color:#63d4dc}.atlas-nodes button.selected{background:#244b9a;border-color:#6e9cff;color:#fff;box-shadow:0 0 0 2px #6e9cff55}.atlas-nodes button.selected .node-icon{background:#dce8ff;color:#2855a8}.atlas-nodes button.selected strong{color:#b9d0ff}.panels{display:grid;grid-template-columns:minmax(170px,var(--artifact-width)) 6px minmax(300px,var(--viewer-width)) 6px minmax(200px,var(--details-width));gap:6px;height:70vh;min-height:500px}.pane-splitter{width:6px;padding:0;border:0;background:linear-gradient(90deg,transparent 2px,#d6d3ca 2px,#d6d3ca 3px,transparent 3px);cursor:col-resize;touch-action:none}.panel{min-width:0;min-height:0;overflow:auto;background:white;border:1px solid #e1ded5;border-radius:8px;scrollbar-width:thin;scrollbar-color:#d6d3ca transparent}.panel::-webkit-scrollbar{width:10px}.panel::-webkit-scrollbar-thumb{background:#d6d3ca;border-radius:999px}.panel::-webkit-scrollbar-track{background:transparent}.panel.line-panel{display:flex;flex-direction:column;overflow:hidden}.panel h2{font-size:15px;font-weight:700;padding:15px;margin:0;border-bottom:1px solid #e1ded5}.panel p,.panel>a{display:block;padding:15px;color:#6b7280}.artifact-list ol{list-style:none;padding:8px;margin:0}.artifact-list button{width:100%;text-align:left;padding:12px;border:0;background:transparent;border-radius:5px;cursor:pointer;overflow-wrap:anywhere}.artifact-list button.chosen{background:#e1f1f2;color:#116c7b}.viewer{display:flex;flex-direction:column}.viewer h2{flex:none}.viewer :global(.pdf-view-window),.viewer :global(.viewer){flex:1;min-height:0}.markdown{overflow:auto;padding:20px}.details dl{padding:0 15px}.details dl div{padding:10px 0;border-bottom:1px solid #eee}.details dt{font-size:11px;color:#78818d;text-transform:uppercase}.details dd{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}:global(.dark) .document-workspace{background:#101216;color:#f3f4f6}:global(.dark) .documents{border-color:#30343b}:global(.dark) .atlas-nodes button,:global(.dark) .panel{background:#1a1d23;color:#e5e7eb;border-color:#343840}:global(.dark) .atlas-nodes button{color:#e5e7eb}:global(.dark) .atlas-nodes button.non-empty{background:#244b55;border-color:#287b89;color:#e1f5f6}:global(.dark) .atlas-nodes button.selected{background:#244b9a;border-color:#6e9cff;color:#fff}:global(.dark) .panel h2,:global(.dark) .details dl div{border-color:#343840}:global(.dark) .panel p,:global(.dark) .panel>a{color:#a1a8b3}:global(.dark) .artifact-list button.chosen{background:#25464a;color:#d9f3f4}:global(.dark) .panel{scrollbar-color:#343840 transparent}:global(.dark) .panel::-webkit-scrollbar-thumb{background:#343840}:global(.dark) .details dt{color:#a1a8b3}:global(.dark) .masthead span,:global(.dark) .file-type-link{color:#a1a8b3}:global(.dark) .file-type-link{border-color:#343840}:global(.dark) .file-type-link:hover,:global(.dark) .file-type-link:focus-visible{color:#d9f3f4;border-color:#168598}:global(.dark) .record-splitter,:global(.dark) .pane-splitter{filter:brightness(1.8)}@media(max-width:1000px){.document-workspace{display:block}.documents{position:relative;width:auto!important;height:350px}.record-splitter{display:none}.panels{grid-template-columns:1fr;height:auto}.pane-splitter{display:none}.panel{min-height:250px}.viewer{height:600px}}
 </style>

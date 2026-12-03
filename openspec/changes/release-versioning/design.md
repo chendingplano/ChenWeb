@@ -111,7 +111,8 @@ cannot. Items added while a build runs stay pending for the next one. Binding at
 4. `archive`, then `upload` sends the archive and the sidecar
    `chenweb-deploy-<build>.release.json` (a copy of `release.json`) to the relay.
 5. New `release-commit` step: `release-tool commit --version V` sets `released`, the release
-   date, and `kb.release_current`, and prints `::release::V`. For page builds, `deploy-runner`
+   date, and `kb.release_current`, adds a translated workspace announcement, and prints
+   `::release::V`. For page builds, `deploy-runner`
    reads that marker and stores it in `kb.deployment_builds.release_version` (the row's
    build number is only filled when the run finishes, so the tool cannot find it).
 6. A shell `trap` on any failure runs `release-tool abort --version V`: deletes the

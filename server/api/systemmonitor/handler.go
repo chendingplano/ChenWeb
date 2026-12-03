@@ -1,6 +1,8 @@
 package systemmonitor
 
 import (
+	"context"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -131,7 +133,9 @@ func List(c echo.Context) error {
 		if s.id == "doc-processor" || s.id == "pdf-parser" {
 			var paused bool
 			if err := ApiTypes.ProjectDBHandle.QueryRowContext(c.Request().Context(), `SELECT paused FROM kb.paused_work_services WHERE service=$1`, s.id).Scan(&paused); err != nil {
-				rc.GetLogger().Error("processing pause status failed", "service", s.id, "error", err)
+				if !errors.Is(err, context.Canceled) {
+					rc.GetLogger().Error("processing pause status failed (MID-20261203-37)", "loc", "MID-20261203-37", "service", s.id, "error", err)
+				}
 			} else {
 				row["processing_paused"] = paused
 			}

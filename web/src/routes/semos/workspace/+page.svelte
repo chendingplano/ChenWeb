@@ -382,14 +382,9 @@
 </div>
 
 <!-- ═════════════════════════════════════════════════
-     APPS — the page's one drenched moment: paper
-     inverts to ink and the apps read as the volume's
-     index. No cards, no icon coins: bronze numerals,
-     hairline-ruled cells, an arrow that answers hover.
-     Kin to the About manifesto, set as a two-column
-     index rather than manifesto rows.
+     APPS — a two-column collection of direct app cards.
      ═════════════════════════════════════════════════ -->
-<section class="relative bg-[#17181c] dark:bg-[#0b0d10]">
+<section class="relative bg-[#f7f6f2] dark:bg-[#0b0d10]">
 	<div class="mx-auto max-w-7xl px-6 py-16 md:py-24">
 		<div use:reveal class="reveal flex items-baseline justify-between gap-6">
 			<div class="flex items-center gap-3">
@@ -403,26 +398,26 @@
 			</span>
 		</div>
 
-		<div use:reveal class="reveal mt-10 grid border-t border-white/12 sm:grid-cols-2">
+		<div use:reveal class="reveal mt-10 grid gap-4 sm:grid-cols-2 lg:gap-5">
 			{#each visibleApps as app, i (app.key)}
 				<a
 					href={app.href}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="group relative grid grid-cols-[3.25rem_1fr_auto] items-baseline gap-y-2.5 border-b border-white/12 px-2 py-8 transition-colors duration-200 hover:bg-white/[0.04] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#b08d57]/60 sm:px-8 sm:py-10 sm:odd:border-r"
+					class="group relative grid min-h-44 grid-cols-[3.25rem_1fr_auto] items-baseline gap-y-2.5 rounded-sm border border-[#17181c]/10 bg-white/70 px-5 py-6 transition duration-200 hover:-translate-y-0.5 hover:border-[#b08d57]/45 hover:bg-white dark:border-white/10 dark:bg-white/[0.025] dark:hover:bg-white/[0.055] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#b08d57]/60 sm:px-7 sm:py-7"
 				>
 					<span
 						class="text-lg font-bold tabular-nums text-[#b08d57]/50 transition-colors duration-200 group-hover:text-[#b08d57]"
 					>
 						{String(i + 1).padStart(2, '0')}
 					</span>
-					<h3 class="text-xl font-bold leading-snug tracking-tight text-[#f5f3ef]">
+					<h3 class="text-xl font-bold leading-snug tracking-tight text-[#17181c] dark:text-[#f5f3ef]">
 						{app.name}
 					</h3>
 					<ArrowUpRight
 						class="h-5 w-5 shrink-0 self-center text-[#b08d57] opacity-0 transition-all duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 group-hover:opacity-100"
 					/>
-					<p class="col-start-2 max-w-[46ch] text-sm leading-[1.8] text-[#a5a29b]">
+					<p class="col-start-2 max-w-[46ch] text-sm leading-[1.8] text-[#6f6c66] dark:text-[#a5a29b]">
 						{app.description}
 					</p>
 				</a>

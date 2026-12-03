@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { provisionTableReferences } from './provision-table-references';
 	import { m as i18n } from '$lib/paraglide/messages.js';
-	import { tick, type Snippet } from 'svelte';
+	import { tick, untrack, type Snippet } from 'svelte';
 	import { browser } from '$app/environment';
 	import {
 		listKbProvisions,
@@ -51,13 +51,19 @@
 		onFocusModeChange,
 		onProvisionDetailsChange,
 		onProvisionDetailsClose,
-		source = 'kb'
+		source = 'kb',
+		embedded = false,
+		record = null,
+		onSelectProvision
 	}: {
 		darkMode: boolean;
 		onFocusModeChange?: (focused: boolean) => void;
 		onProvisionDetailsChange?: (details: Snippet | null) => void;
 		onProvisionDetailsClose?: () => void;
 		source?: KbMetricSource;
+		embedded?: boolean;
+		record?: KbInputRecord | null;
+		onSelectProvision?: (id: number | null) => void;
 	} = $props();
 	const gold = new GoldRunFilter('provisions', { allowAllVersions: true });
 	$effect(() => {
@@ -1079,6 +1085,15 @@
 			}));
 	});
 
+	$effect(() => {
+		if (!embedded) return;
+		const next = record;
+		if (next) untrack(() => handleUserRecordSelect(next));
+		else untrack(() => clearGoldRecord());
+	});
+	$effect(() => { onSelectProvision?.(selectedMetricId); });
+	let recordLoadVersion = 0;
+
 	function handleUserRecordSelect(record: KbInputRecord) {
 		const key = kbInputRecordKey(record);
 		if (selectedRecordKey === key) return;
@@ -1089,6 +1104,8 @@
 	}
 
 	function clearGoldRecord() {
+		recordLoadVersion++;
+		loading = false; rawLoading = false; rawLines = [];
 		selectedRecordKey = null;
 		currentInput = null;
 		metrics = [];
@@ -1169,6 +1186,7 @@
 	}
 
 	async function loadMetricsForRecord(id: number, goldRun?: GoldRun) {
+		const version = ++recordLoadVersion;
 		keywordFilter = '';
 		confidenceFilter = '';
 		provisionNameFilter = '';
@@ -1200,6 +1218,7 @@
 				getKbInput(id).catch(() => null),
 				getRawLines(id).catch(() => null)
 			]);
+			if (version !== recordLoadVersion) return;
 			goldRows = metricRes.results ?? [];
 			droppedRows = (metricRes.dropped ?? []).map((d) => droppedAsProvision(d, id));
 			metrics = provisionView === 'dropped' ? droppedRows : goldRows;
@@ -1207,10 +1226,9 @@
 			rawLines = rawRes?.lines ?? [];
 			rawError = rawRes ? '' : i18n.provision_mgmt_failed_to_load_raw_lines();
 		} catch (err) {
-			errorMsg = err instanceof Error ? err.message : i18n.provision_mgmt_failed_to_retrieve_metrics();
+			if (version === recordLoadVersion) errorMsg = err instanceof Error ? err.message : i18n.provision_mgmt_failed_to_retrieve_metrics();
 		} finally {
-			rawLoading = false;
-			loading = false;
+			if (version === recordLoadVersion) { rawLoading = false; loading = false; }
 		}
 	}
 
@@ -1575,7 +1593,7 @@
 		--font-sans:{fontSans};
 	"
 >
-	<header class="header">
+	{#if !embedded}<header class="header">
 		<div class="header-left">
 			<div class="eyebrow">{i18n.provision_mgmt_knowledge_system_vol_iii()}</div>
 			{#if source === 'testbed'}
@@ -1600,16 +1618,16 @@
 				>
 			{/if}
 		</div>
-	</header>
+	</header>{/if}
 
 	<div
 		class="body"
-		style={recordBrowserFolded
+		style={embedded ? `grid-template-columns: ${provListWidth}px minmax(0, 1fr)` : recordBrowserFolded
 			? 'grid-template-columns: minmax(0, 1fr)'
 			: `grid-template-columns: auto ${provListWidth}px minmax(0, 1fr)`}
 	>
-		{#if !recordBrowserFolded}
-			<div class={inputRecordsFolded ? 'record-browser-rail' : 'record-browser-slot'}>
+		{#if !recordBrowserFolded || embedded}
+			{#if !embedded}<div class={inputRecordsFolded ? 'record-browser-rail' : 'record-browser-slot'}>
 					<button
 						type="button"
 						class="record-fold-toggle"
@@ -1648,6 +1666,7 @@
 				</div>
 			</div>
 
+			{/if}
 			<aside class="metric-sidebar">
 				<div class="left-meta">
 					<div class="left-meta-title">{i18n.provision_mgmt_provisions()}</div>

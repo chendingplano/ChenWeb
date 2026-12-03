@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { m as i18n } from '$lib/paraglide/messages.js';
 	import { knowledgeStoreState } from '$lib/components/home3/knowledge-store-state.svelte';
-	import { onDestroy, tick, type Snippet } from 'svelte';
+	import { onDestroy, tick, untrack, type Snippet } from 'svelte';
 	import { browser } from '$app/environment';
 	import {
 		listKbMetrics,
@@ -62,7 +62,10 @@
 		onFocusModeChange,
 		onMetricDetailsChange,
 		source = 'kb',
-		headerVisible = $bindable(true)
+		headerVisible = $bindable(true),
+		embedded = false,
+		record = null,
+		onSelectMetric
 	}: {
 		darkMode: boolean;
 		onFocusModeChange?: (focused: boolean) => void;
@@ -72,6 +75,9 @@
 		// kb.metrics-only Global Metric Search are hidden.
 		source?: KbMetricSource;
 		headerVisible?: boolean;
+		embedded?: boolean;
+		record?: KbInputRecord | null;
+		onSelectMetric?: (id: number | null) => void;
 	} = $props();
 	let metricView = $state<'gold' | 'dropped'>('gold');
 	let showAllMetricInfoBoxes = $state(false);
@@ -191,6 +197,7 @@
 	let addMetricBusy = $derived(addMetricBusyAction !== null);
 
 	$effect(() => {
+		onSelectMetric?.(selectedMetricId);
 		if (selectedMetricId == null) onMetricDetailsChange?.(null);
 	});
 
@@ -301,7 +308,15 @@
 		}
 	});
 
+	$effect(() => {
+		if (!embedded) return;
+		const next = record;
+		if (next) untrack(() => handleUserRecordSelect(next));
+		else untrack(() => clearBenchmarkRecord());
+	});
+
 	let bodyGridStyle = $derived.by(() => {
+		if (embedded) return `grid-template-columns: ${metricsSidebarWidth ?? METRICS_SIDEBAR_WIDTH_DEFAULT}px minmax(0, 1fr)`;
 		if (recordBrowserFolded) {
 			return `grid-template-columns: 42px ${metricsSidebarWidth ?? METRICS_SIDEBAR_WIDTH_DEFAULT}px minmax(0, 1fr)`;
 		}
@@ -1275,7 +1290,7 @@
 		--font-sans:{fontSans};
 	"
 >
-	<header id="metrics-header" class="header" class:benchmark-header={source === 'testbed'} hidden={!headerVisible}>
+	<header id="metrics-header" class="header" class:benchmark-header={source === 'testbed'} hidden={!headerVisible || embedded}>
 		<div class="header-left">
 			{#if source !== 'testbed'}<div class="eyebrow">{i18n.metric_mgmt_knowledge_system_vol_iii()}</div>{/if}
 			<h1 class="display">
@@ -1304,6 +1319,7 @@
 	</header>
 
 	<div class="body" style={bodyGridStyle}>
+		{#if !embedded}
 		{#if !recordBrowserFolded}
 			<div class="record-browser-slot">
 				<button
@@ -1353,6 +1369,8 @@
 				</button>
 				<span>{i18n.metric_mgmt_record_2()}</span>
 			</div>
+		{/if}
+
 		{/if}
 
 		<aside class="metric-sidebar">

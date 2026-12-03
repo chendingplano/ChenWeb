@@ -171,6 +171,10 @@ func TestCommitSetsCurrent(t *testing.T) {
 		WillReturnRows(sqlmock.NewRows([]string{"build_number"}).AddRow("20261119063000"))
 	mock.ExpectExec(`INSERT INTO kb.release_current`).WithArgs(ProjectChenWeb, 1, 2, 6, "20261119063000").
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectQuery(`SELECT nextval\(pg_get_serial_sequence\('kb\.site_announcements', 'id'\)\)`).
+		WillReturnRows(sqlmock.NewRows([]string{"nextval"}).AddRow(100))
+	mock.ExpectExec(`INSERT INTO kb\.site_announcements`).
+		WithArgs(int64(100), "en", sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(100, 1))
 	mock.ExpectCommit()
 	if err := Commit(context.Background(), db, ProjectChenWeb, Version{1, 2, 6}); err != nil {
 		t.Fatal(err)

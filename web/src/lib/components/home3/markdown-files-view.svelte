@@ -10,7 +10,7 @@
 	import { splitMarkdownPages } from './markdown-page-sync';
 	import type { KbInputRecord } from '$lib/services/kbService';
 
-	let { darkMode = true }: { darkMode?: boolean } = $props();
+	let { darkMode = true, embedded = false, record = null }: { darkMode?: boolean; embedded?: boolean; record?: KbInputRecord | null } = $props();
 	let selected = $state<KbInputRecord | null>(null);
 	let source = $state('');
 	let pages = $state<Array<{page: number; text: string}>>([]);
@@ -21,7 +21,25 @@
 	let unavailable = $state(false);
 	let linked = $state(true);
 	let progress = $state<number | null>(0);
-	let markdownPane: HTMLDivElement;
+	let markdownPane = $state<HTMLDivElement | undefined>();
+	let markdownPanel = $state<HTMLElement | undefined>();
+	let pdfPanel = $state<HTMLElement | undefined>();
+	let panelWidth = $state<number | null>(null);
+	let resizeStart: { x: number; width: number; max: number } | null = null;
+	function resizePanel(width: number, max: number) { panelWidth = Math.max(260, Math.min(max, width)); }
+	function startPanelResize(event: PointerEvent) {
+		if (!markdownPanel || !pdfPanel) return;
+		resizeStart = { x: event.clientX, width: markdownPanel.offsetWidth, max: markdownPanel.offsetWidth + pdfPanel.offsetWidth - 220 };
+		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+	}
+	function movePanelResize(event: PointerEvent) {
+		if (resizeStart) resizePanel(resizeStart.width + event.clientX - resizeStart.x, resizeStart.max);
+	}
+	function keyPanelResize(event: KeyboardEvent) {
+		if (!markdownPanel || !pdfPanel || (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+		event.preventDefault();
+		resizePanel(markdownPanel.offsetWidth + (event.key === 'ArrowRight' ? 12 : -12), markdownPanel.offsetWidth + pdfPanel.offsetWidth - 220);
+	}
 	let expectedMarkdownScroll: number | null = null;
 	let request: AbortController | undefined;
 	let page = $state(1);
@@ -46,6 +64,13 @@
 		locale;
 		const record = untrack(() => selected);
 		if (record) untrack(() => { void selectRecord(record); });
+	});
+
+	$effect(() => {
+		if (!embedded) return;
+		const next = record;
+		if (next) untrack(() => { void selectRecord(next); });
+		else { request?.abort(); selected = null; source = ''; pages = []; busy = false; }
 	});
 
 	function clearOfficePreview() {
@@ -103,7 +128,8 @@
 			window.location.origin
 		).href;
 		try {
-			const response = await fetch(`/api/v1/kb/inputs/${record.id}/markdown?lang=${getLocale()}`, {
+			const originalMarkdown = (record.type || '').toLowerCase() === 'markdown' || /\.md$/i.test(record.file_name || '');
+			const response = await fetch(originalMarkdown ? `/api/v1/kb/inputs/${record.id}/file` : `/api/v1/kb/inputs/${record.id}/markdown?lang=${getLocale()}`, {
 				signal: controller.signal
 			});
 			if (response.status === 404) {
@@ -290,12 +316,12 @@
 </script>
 
 <div class="markdown-files select-text" class:dark={darkMode} data-cid="p-1">
-	<header>
+	{#if !embedded}<header>
 		<h1>{m.markdown_files_title()}</h1>
 		<p>{m.markdown_files_description()}</p>
-	</header>
+	</header>{/if}
 	<div class="workspace" data-cid="p-2">
-		<KbInputRecordBrowser
+		{#if !embedded}<KbInputRecordBrowser
 			{darkMode}
 			instanceKey="markdown-files-record-browser"
 			title={m.doc_structure_kb_inputs()}
@@ -304,8 +330,8 @@
 			emptySubtitle={m.doc_structure_use_search_or_retrieve_to()}
 			selectedRecordId={selected?.id ?? null}
 			onSelect={selectRecord}
-		/>
-		<section class="markdown-panel" data-cid="p-3">
+		/>{/if}
+		<section class="markdown-panel" data-cid="p-3" bind:this={markdownPanel} style:width={panelWidth === null ? undefined : `${panelWidth}px`}>
 			<div class="toolbar">
 				<strong>{m.markdown_files_title()}</strong>
 				<div class="toolbar-actions">
@@ -427,10 +453,11 @@
 				</div>
 			{/if}
 		</section>
-		<section class="pdf-panel" data-cid="p-5" aria-label={m.markdown_files_source_pdf()}>
+		<button class="panel-divider" type="button" role="separator" aria-orientation="vertical" aria-label={m.pdf_view_window_resize_panel()} onpointerdown={startPanelResize} onpointermove={movePanelResize} onpointerup={() => resizeStart = null} onpointercancel={() => resizeStart = null} onkeydown={keyPanelResize}><span aria-hidden="true"></span></button>
+		<section class="pdf-panel" bind:this={pdfPanel} data-cid="p-5" aria-label={m.markdown_files_source_pdf()}>
 			{#if selected && selected.type?.trim().toLowerCase() === 'image'}
 				<ImageViewer src={`/api/v1/kb/inputs/${selected.id}/file`} orientationSrc={`/api/v1/kb/inputs/${selected.id}/orientation`} alt={selected.title || selected.name || selected.file_name || ''} />
-			{:else if selected}
+			{:else if selected && selected.type?.trim().toLowerCase() !== 'markdown' && !/\.md$/i.test(selected.file_name || '')}
 				<PdfViewWindow
 					inputId={selected.id}
 					fileUrl={`/api/v1/kb/inputs/${selected.id}/file`}
@@ -504,13 +531,16 @@
 	.markdown-panel {
 		width: 36%;
 		min-width: 260px;
-		resize: horizontal;
+		flex: none;
 		overflow: hidden;
 		display: flex;
 		flex-direction: column;
 		border-right: 1px solid var(--line);
 		background: var(--panel);
 	}
+	.panel-divider { flex: none; width: 8px; padding: 0; border: 0; border-radius: 0; background: var(--line); cursor: col-resize; touch-action: none; display: grid; place-items: center; }
+	.panel-divider span { width: 4px; height: 48px; border-radius: 999px; background: var(--ink); opacity: .45; }
+	.panel-divider:hover span, .panel-divider:focus-visible span { opacity: 1; }
 	.toolbar {
 		display: flex;
 		flex-wrap: wrap;
@@ -615,7 +645,12 @@
 		overflow: auto;
 		padding: 20px;
 		overscroll-behavior: contain;
+		scrollbar-width: thin;
+		scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
 	}
+	.markdown-scroll::-webkit-scrollbar { width: 6px; }
+	.markdown-scroll::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 999px; }
+	.markdown-scroll::-webkit-scrollbar-track { background: transparent; }
 	.page-end {
 		text-align: center;
 		font-size: 0.8rem;
@@ -644,6 +679,7 @@
 			flex-wrap: wrap;
 			overflow: auto;
 		}
+		.panel-divider { display: none; }
 		.markdown-panel,
 		.pdf-panel {
 			flex: 1 1 45%;

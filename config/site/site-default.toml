@@ -120,9 +120,9 @@ icon = "message-circle"
 
 [[workspace.apps]]
 key = "search"
-name = "Search Your Knowledge Base"
+name = "Search Knowledge Base"
 description = "Hybrid keyword + semantic search."
-href = "/home3/knowledge?section=kb-doc-wiki"
+href = "/home3/knowledge?section=kb-llm-wiki&menu=knowledge-system"
 icon = "search"
 
 [[workspace.apps]]
@@ -159,6 +159,13 @@ name = "CDM Editor"
 description = "Author documents as meaning, rendered by Typst templates."
 href = "/home3/cdm"
 icon = "pen-line"
+
+[[workspace.apps]]
+key = "doc_viewer"
+name = "Document Viewer"
+description = "Explore a document and its artifacts."
+href = "/semos/doc-viewer"
+icon = "file-search"
 
 # ── Main-page section copy (tenant-independent, ADR 2026071102) ──────────
 

@@ -2360,7 +2360,7 @@
 		display: flex;
 		justify-content: space-between;
 		align-items: center;
-		gap: 12px;
+		gap: 8px;
 		padding: 10px 14px;
 		border-bottom: 1px solid var(--ink-line-soft);
 		color: var(--text-secondary);
@@ -2569,8 +2569,8 @@
 	}
 	.line-list-head {
 		display: grid;
-		grid-template-columns: 56px minmax(0, 1fr) minmax(110px, 132px);
-		gap: 12px;
+		grid-template-columns: var(--line-number-width, 56px) minmax(0, 1fr) var(--line-type-width, 132px);
+		gap: 8px;
 		padding: 0 10px 6px;
 		font-size: 10px;
 		letter-spacing: 0.12em;
@@ -2579,7 +2579,7 @@
 	}
 	.line-card {
 		display: grid;
-		grid-template-columns: 56px minmax(0, 1fr) minmax(110px, 132px) auto;
+		grid-template-columns: var(--line-number-width, 56px) minmax(0, 1fr) var(--line-type-width, 132px) auto;
 		align-items: center;
 		gap: 8px;
 		border: 1px solid var(--ink-line-soft);
@@ -2848,6 +2848,8 @@
 		font-size: 11px;
 		color: var(--text-secondary);
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 	.line-number-cell.line-new {
 		color: var(--brass);

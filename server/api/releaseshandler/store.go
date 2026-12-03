@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 )
 
 // ProjectChenWeb is the only project with release versions for now.
@@ -453,7 +455,34 @@ func Commit(ctx context.Context, db *sql.DB, project string, v Version) error {
 	if err := setCurrent(ctx, tx, project, v, build); err != nil {
 		return err
 	}
+	if project == ProjectChenWeb {
+		if err := createReleaseAnnouncement(ctx, tx, v); err != nil {
+			return err
+		}
+	}
 	return tx.Commit()
+}
+
+func createReleaseAnnouncement(ctx context.Context, tx *sql.Tx, v Version) error {
+	var groupID int64
+	if err := tx.QueryRowContext(ctx,
+		`SELECT nextval(pg_get_serial_sequence('kb.site_announcements', 'id'))`,
+	).Scan(&groupID); err != nil {
+		return err
+	}
+
+	for _, lang := range appconfig.GetLanguages() {
+		text := fmt.Sprintf("ChenWeb release %s is now available. (MID-20261203-75)", v)
+		if lang == "zh-cn" {
+			text = fmt.Sprintf("ChenWeb %s 版本现已发布。(MID-20261203-77)", v)
+		}
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO kb.site_announcements (group_id, lang, occurred_at, importance, announcement_text, created_by, updated_by)
+			VALUES ($1, $2, NOW(), 'normal', $3, 'release-tool', 'release-tool')`, groupID, lang, text); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Abort removes a building release and returns its items to pending. It does nothing

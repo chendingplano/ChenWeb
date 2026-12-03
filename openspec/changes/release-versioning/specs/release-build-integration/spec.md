@@ -14,6 +14,11 @@ for builds started from the Deployment page and for `shell_server_build_rcp.sh` 
 - **WHEN** a developer runs `shell_server_build_rcp.sh` from a terminal and it succeeds
 - **THEN** a new revision is created exactly as for a page build, and no `kb.deployment_builds` row is written
 
+#### Scenario: Successful build announcement
+- **WHEN** the build commits release `01.02.06`
+- **THEN** the workspace announcements list gets one normal-priority entry for `01.02.06` in every configured language
+- **AND** the entry is created in the same transaction as recording the release
+
 ### Requirement: The build takes all pending items when it starts
 At the start of a build the system SHALL reserve the next revision with status `building`
 and bind every pending item to it in one transaction. A build SHALL be allowed with no
