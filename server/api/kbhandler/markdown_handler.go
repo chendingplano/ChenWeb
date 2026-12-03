@@ -251,13 +251,13 @@ func ensureInputDocx(ctx context.Context, markdownPath, stem string) (string, er
 
 	// Convert Markdown -> HTML5 first so raw HTML tables (e.g. MinerU colspan/rowspan tables)
 	// are parsed as structured tables instead of being flattened by pandoc's markdown reader.
-	htmlCmd := exec.CommandContext(cmdCtx, pandocBin, markdownPath, "--from=gfm+tex_math_dollars", "--to=html5", "-o", tmpHTML)
+	htmlCmd := exec.CommandContext(cmdCtx, pandocBin, markdownPath, "--from="+pandocMarkdownReader(cmdCtx, pandocBin), "--to=html5", "-o", tmpHTML)
 	htmlCmd.Dir = dir
 	if out, err := htmlCmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("pandoc markdown->html failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 
-	docxCmd := exec.CommandContext(cmdCtx, pandocBin, tmpHTML, "--from=html", "--to=docx", "--resource-path="+dir, "-o", tmpPath)
+	docxCmd := exec.CommandContext(cmdCtx, pandocBin, tmpHTML, "--from=html", "--to=docx", "-o", tmpPath)
 	docxCmd.Dir = dir
 	if out, err := docxCmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("pandoc html->docx failed: %w: %s", err, strings.TrimSpace(string(out)))
@@ -363,8 +363,8 @@ func GetInputMarkdownOfficePreview(c echo.Context) error {
 	stem = strings.TrimSuffix(filepath.Base(markdownPath), ".md")
 	docxPath, err := ensureInputDocx(c.Request().Context(), markdownPath, stem)
 	if err != nil {
-		logger.Error("convert markdown to docx failed", "loc", "MID-20261202-57", "input_id", id, "err", err)
-		return fail(http.StatusInternalServerError, "failed to convert Markdown to Office Doc (MID-20261202-58)")
+		logger.Error("convert markdown to docx failed (ChenWeb#96)", "loc", "MID-20261202-66", "input_id", id, "err", err)
+		return fail(http.StatusInternalServerError, "failed to convert Markdown to Office Doc (ChenWeb#96) (MID-20261202-67)")
 	}
 	pdfPath, err := ensureDocxPDF(c.Request().Context(), docxPath)
 	if err != nil {
@@ -373,8 +373,8 @@ func GetInputMarkdownOfficePreview(c echo.Context) error {
 	}
 	f, err := os.Open(pdfPath)
 	if err != nil {
-		logger.Error("open docx preview pdf failed", "loc", "MID-20261202-67", "input_id", id, "err", err)
-		return fail(http.StatusInternalServerError, "failed to open Office Doc preview (MID-20261202-68)")
+		logger.Error("open docx preview pdf failed", "loc", "MID-20261202-76", "input_id", id, "err", err)
+		return fail(http.StatusInternalServerError, "failed to open Office Doc preview (MID-20261202-77)")
 	}
 	defer f.Close()
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
@@ -408,8 +408,8 @@ func DownloadInputMarkdown(c echo.Context) error {
 	case "docx", "office":
 		docxPath, err := ensureInputDocx(c.Request().Context(), markdownPath, stem)
 		if err != nil {
-			logger.Error("convert markdown to docx for download failed", "loc", "MID-20261202-01", "input_id", id, "err", err)
-			return fail(http.StatusInternalServerError, "failed to convert Markdown to Office Doc (MID-20261202-02)")
+			logger.Error("convert markdown to docx for download failed (ChenWeb#96)", "loc", "MID-20261202-11", "input_id", id, "err", err)
+			return fail(http.StatusInternalServerError, "failed to convert Markdown to Office Doc (ChenWeb#96) (MID-20261202-12)")
 		}
 		targetPath = docxPath
 		filename = stem + ".docx"
@@ -419,12 +419,31 @@ func DownloadInputMarkdown(c echo.Context) error {
 	}
 	f, err := os.Open(targetPath)
 	if err != nil {
-		logger.Error("open download file failed", "loc", "MID-20261202-12", "input_id", id, "err", err)
-		return fail(http.StatusNotFound, "requested file is not available (MID-20261202-13)")
+		logger.Error("open download file failed", "loc", "MID-20261202-22", "input_id", id, "err", err)
+		return fail(http.StatusNotFound, "requested file is not available (MID-20261202-23)")
 	}
 	defer f.Close()
 	c.Response().Header().Set("X-Content-Type-Options", "nosniff")
 	c.Response().Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename*=UTF-8''%s", url.PathEscape(filename)))
 	logger.Info("download markdown artifact", "loc", "MID-20261202-18", "input_id", id, "format", format)
 	return c.Stream(http.StatusOK, contentType, f)
+}
+
+// pandocMarkdownReader chooses a Markdown reader supported by the installed Pandoc version.
+// Older distribution packages use markdown_github and do not accept newer GFM options.
+func pandocMarkdownReader(ctx context.Context, pandocBin string) string {
+	output, err := exec.CommandContext(ctx, pandocBin, "--list-input-formats").Output()
+	if err == nil {
+		formats := make(map[string]struct{})
+		for _, format := range strings.Fields(string(output)) {
+			formats[format] = struct{}{}
+		}
+		if _, ok := formats["gfm"]; ok {
+			return "gfm+tex_math_dollars"
+		}
+		if _, ok := formats["markdown_github"]; ok {
+			return "markdown_github+tex_math_dollars"
+		}
+	}
+	return "gfm+tex_math_dollars"
 }
