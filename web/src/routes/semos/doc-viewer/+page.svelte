@@ -230,7 +230,7 @@
        onSelect={(item) => { selectedIndex = items.indexOf(item.line as unknown as Artifact); }}
        emptyTitle={m.doc_viewer_empty()}
        emptyText={m.doc_viewer_empty()}
-       {darkMode}
+       darkMode={theme.isDark}
       />
      {/if}
     {:else}
