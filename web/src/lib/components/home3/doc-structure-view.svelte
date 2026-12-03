@@ -19,6 +19,7 @@
 		type KbInputRecord
 	} from '$lib/services/kbService';
 	import KbInputRecordBrowser from '$lib/components/home3/kb-input-record-browser.svelte';
+	import LineFileViewer from '$lib/components/home3/line-file-viewer.svelte';
 	import {
 		DOC_STRUCTURE_DEFAULT_SETTINGS,
 		DOC_STRUCTURE_RECORD_THEME_BACKGROUND,
@@ -1615,26 +1616,33 @@
 				</div>
 			</div>
 
-			<div class="line-list" bind:this={lineListEl}>
-				{#if errorMsg}
-					<div class="error">{errorMsg}</div>
-				{:else if !loading && filteredLines.length === 0}
-					<div class="empty">
-						<div class="empty-title">{msg.doc_structure_no_lines_loaded()}</div>
-						<div class="empty-sub">
-							{msg.doc_structure_select_a_record_to_load()}
-							{#if lineFilter !== 'all'}
-								{msg.doc_structure_no_found_in_current_result({ lineFilter: getDocStructureFilterLabel(lineFilter).toLowerCase() })}
-							{/if}
-						</div>
-					</div>
-				{:else}
-					<div class="line-list-head" aria-hidden="true">
-						<span>{msg.doc_structure_line()}</span>
-						<span>{msg.doc_structure_line_type()}</span>
-						<span>{msg.doc_structure_content()}</span>
-					</div>
-					{#each filteredLineViews as { line, lineKey: viewLineKey, uiKey } (uiKey)}
+			<LineFileViewer
+				lines={filteredLineViews}
+				totalCount={lines.length}
+				searchBaseCount={filterDocStructureLines(lines, lineFilter).length}
+				selectedLineKey={selectedLineKey}
+				lineFilter={lineFilter}
+				lineSearch={lineSearch}
+				onFilterChange={(value) => (lineFilter = value as DocStructureFilterValue)}
+				onSearchChange={(value) => (lineSearch = value)}
+				onSelect={(item) => void selectLine(item.line)}
+				loading={loading}
+				errorText={errorMsg}
+				emptyTitle={msg.doc_structure_no_lines_loaded()}
+				emptyText={lineFilter === 'all' ? msg.doc_structure_select_a_record_to_load() : msg.doc_structure_no_found_in_current_result({ lineFilter: getDocStructureFilterLabel(lineFilter).toLowerCase() })}
+				summaryText={msg.doc_structure_shown_total({ filteredLinesCount: filteredLines.length, linesCount: lines.length, lineFilter: getDocStructureFilterLabel(lineFilter) })}
+				searchTips={msg.doc_structure_search_tips_plain_text_case()}
+				searchCountText={msg.doc_structure_of({ filteredLinesCount: filteredLines.length, linesCount: filterDocStructureLines(lines, lineFilter).length })}
+				filterOptions={DOC_STRUCTURE_FILTER_OPTIONS}
+				onSettings={openLineListSettings}
+				bind:listElement={lineListEl}
+				{darkMode}
+				showToolbar={false}
+				showSearch={false}
+			>
+				{#snippet row(item)}
+					{@const line = item.line}
+					{@const viewLineKey = item.lineKey}
 						{#if editingLineKey === viewLineKey}
 							<div
 								class="line-card line-card-editing"
@@ -1766,7 +1774,6 @@
 								<span class="line-number-cell" class:line-new={line.line_number < 0}>
 									{line.line_number < 0 ? 'new' : `L${line.line_number}`}
 								</span>
-								<span class="line-type-cell">{displayLineType(line)}</span>
 								<span class="line-content-cell">
 									{#if lineSearch.trim()}
 										{@html highlightContent(line.content || '')}
@@ -1774,6 +1781,7 @@
 										{line.content || '—'}
 									{/if}
 								</span>
+								<span class="line-type-cell">{displayLineType(line)}</span>
 								<div class="line-actions">
 									<button
 										type="button"
@@ -1796,9 +1804,8 @@
 								</div>
 							</div>
 						{/if}
-					{/each}
-				{/if}
-			</div>
+				{/snippet}
+			</LineFileViewer>
 			{/if}
 			<button
 				type="button"
@@ -2562,7 +2569,7 @@
 	}
 	.line-list-head {
 		display: grid;
-		grid-template-columns: 56px minmax(110px, 132px) minmax(0, 1fr);
+		grid-template-columns: 56px minmax(0, 1fr) minmax(110px, 132px);
 		gap: 12px;
 		padding: 0 10px 6px;
 		font-size: 10px;
@@ -2572,7 +2579,7 @@
 	}
 	.line-card {
 		display: grid;
-		grid-template-columns: 56px minmax(110px, 132px) minmax(0, 1fr) auto;
+		grid-template-columns: 56px minmax(0, 1fr) minmax(110px, 132px) auto;
 		align-items: center;
 		gap: 8px;
 		border: 1px solid var(--ink-line-soft);
