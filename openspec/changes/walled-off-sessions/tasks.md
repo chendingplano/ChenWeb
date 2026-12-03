@@ -48,10 +48,10 @@
 ## 8. Verify on the Linux test server (only after the owner says it is ready)
 
 - [x] 8.1 Server setup written as a runbook section: runtime (Docker or rootless Podman), the `semos-sessions` network, firewall rules (`DOCKER-USER` and `INPUT` for the bridge), gateways as a non-root account, the image build
-- [ ] 8.2 Live check: a turn, an approval, resume after idle stop, and session listing for each of the four harnesses in a server workspace; `ls /` inside shows only the expected folders; files written are owned by the server account
-- [ ] 8.3 Live check: Postgres port and a local-network address unreachable from a container; proxy and a public site reachable; no API key visible to the model (ask it to print the environment and its settings); a copied token refused after the container stops
-- [ ] 8.4 Live check: removing a grant stops the container at once; a nested view/edit pair behaves as specified; a narrow grant is absent and the send-time warning appears
-- [ ] 8.5 Live check: a user who is not an administrator can use Chat in their workspace; refused when the gateway runs without walled mode
+- [x] 8.2 Live check (2026-12-03, through ChenWeb as an ordinary user, real API keys): DeepSeek Harness, Codex and Pi each ran a real turn in a server workspace (Codex's three tool approvals went through the relay), the file written belongs to the server account, only the user's folders are inside, the gateway's stop (the idle timer's code) and a resume of the same session worked, and the session was listed. **Claude Code was not run live**: it has no system key with credit (the Mac has none either); its walled start, container, mounts and key proxy path were checked with a fake key.
+- [x] 8.3 Live check (2026-12-03, Docker 24 on Ubuntu 26.04, fake canary keys; the model was not asked to print its environment, the container and its processes were inspected instead): Postgres port and a local-network address unreachable from a container; proxy and a public site reachable; no API key visible to the model (ask it to print the environment and its settings); a copied token refused after the container stops
+- [x] 8.4 Live check (2026-12-03, through ChenWeb; the container removal takes about 11 s on that Docker, so the launcher now kills the processes inside first, which ends the session in about 1 s, and the relay's stop call timeout was raised from 10 s to 60 s): removing a grant stops the container at once; a nested view/edit pair behaves as specified; a narrow grant is absent and the send-time warning appears
+- [x] 8.5 Live check (2026-12-03, through ChenWeb with an administrator and an ordinary user in a dev Kratos): a user who is not an administrator can use Chat in their workspace; refused when the gateway runs without walled mode
 
 ## 9. Documents and catalogue
 
