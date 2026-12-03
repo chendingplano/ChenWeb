@@ -8,13 +8,11 @@
 		type KbInputRecord,
 		type RawLine
 	} from '$lib/services/kbService';
-	import EditableMetadataSection from '$lib/components/home3/editable-metadata-section.svelte';
+	import DocumentMetadataPanel from '$lib/components/home3/document-metadata-panel.svelte';
 	import KbInputRecordBrowser from '$lib/components/home3/kb-input-record-browser.svelte';
 	import PdfViewWindow from '$lib/components/home3/pdf-view-window.svelte';
 	import { KB_INPUT_RECORD_BROWSER_DEFAULT_PAGE_SIZE } from './kb-input-record-browser-settings.js';
 	import {
-		buildKbInputDocMetadataRows,
-		buildKbInputRecordMetadataRows,
 		buildKbInputUpdatePayloadForMetadataEdit,
 		getKbInputDocMetadataValue,
 		buildUserSelectOptions
@@ -320,10 +318,6 @@
 		if (Number.isNaN(d.getTime())) return null;
 		return d.toISOString();
 	}
-
-	let recordMetaRows = $derived.by(() => buildKbInputRecordMetadataRows(currentInput, userOptions));
-
-	let docMetadataRows = $derived.by(() => buildKbInputDocMetadataRows(currentInput));
 
 	function userDisplayName(user: ManagedUser): string {
 		const fullName = [user.first_name, user.last_name]
@@ -921,23 +915,14 @@
 								sidebarWidthSettingLabel={m.inputs_mgmt_document_panel_width()}
 							>
 								{#snippet sidebar()}
-									<EditableMetadataSection
-										title={m.inputs_mgmt_record_fields()}
-										rows={recordMetaRows}
-										emptyText={m.inputs_mgmt_no_record_loaded()}
+									<DocumentMetadataPanel
+										record={currentInput}
+										darkMode={darkMode}
+										userOptions={userOptions}
 										canEdit={true}
 										onSave={saveInputMetadataRow}
-									/>
-									{#if userLoadError}
-										<div style="font-size:11px; color:var(--crimson);">{userLoadError}</div>
-									{/if}
-
-									<EditableMetadataSection
-										title={m.inputs_mgmt_doc_metadata()}
-										rows={docMetadataRows}
-										emptyText={m.inputs_mgmt_no_doc_metadata_available()}
-										canEdit={true}
-										onSave={saveInputMetadataRow}
+										errorText={userLoadError}
+										showTitle={false}
 									/>
 								{/snippet}
 							</PdfViewWindow>
