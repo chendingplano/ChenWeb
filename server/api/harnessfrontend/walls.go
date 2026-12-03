@@ -86,7 +86,7 @@ func (h *Host) Walled(ctx context.Context) bool {
 func (r *Registry) StopWalls(paths []string, logger ApiTypes.JimoLogger) {
 	for _, host := range r.hosts {
 		go func(host *Host) {
-			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			defer cancel()
 			if !host.Walled(ctx) {
 				return
