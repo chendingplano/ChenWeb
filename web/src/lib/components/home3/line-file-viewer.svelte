@@ -33,7 +33,8 @@
 		listElement = $bindable<HTMLDivElement | null>(null),
 		darkMode = true,
 		showToolbar = true,
-		showSearch = true
+		showSearch = true,
+		initialRenderCount = 100
 	}: {
 		lines: LineItem[];
 		totalCount?: number;
@@ -59,6 +60,7 @@
 		darkMode?: boolean;
 		showToolbar?: boolean;
 		showSearch?: boolean;
+		initialRenderCount?: number;
 	} = $props();
 
 	let localFilter = $state('all');
@@ -76,6 +78,9 @@
 		});
 	});
 	let shownCount = $derived(visibleLines.length);
+	let renderLimit = $state(initialRenderCount);
+	let renderedLines = $derived(visibleLines.slice(0, Math.max(renderLimit, selectedIndex + 1)));
+	let selectedIndex = $derived(selectedKey ? visibleLines.findIndex((item) => item.lineKey === selectedKey) : -1);
 	let selectedKey = $derived(selectedLineKey ?? localSelectedLineKey);
 	let colors = $derived(darkMode
 		? { panel: '#161A22', panelAlt: '#1C212C', line: '#2A3140', lineSoft: '#1F2530', text: '#EDE7D3', secondary: '#B5AE94', muted: '#7C7560', brass: '#D4A24C', brassFaint: 'rgba(212,162,76,0.12)' }
@@ -89,6 +94,21 @@
 	function updateSearch(value: string) {
 		if (onSearchChange) onSearchChange(value);
 		else localSearch = value;
+	}
+
+	$effect(() => {
+		lines;
+		activeFilter;
+		activeSearch;
+		renderLimit = initialRenderCount;
+		if (listElement) listElement.scrollTop = 0;
+	});
+
+	function handleListScroll() {
+		if (!listElement || renderLimit >= visibleLines.length) return;
+		if (listElement.scrollTop + listElement.clientHeight >= listElement.scrollHeight - 240) {
+			renderLimit = Math.min(visibleLines.length, renderLimit + initialRenderCount);
+		}
 	}
 
 	function selectItem(item: LineItem) {
@@ -146,7 +166,7 @@
 		</div>
 	</div>
 	{/if}
-	<div class="line-list" bind:this={listElement}>
+	<div class="line-list" bind:this={listElement} onscroll={handleListScroll}>
 		{#if errorText}
 			<div class="line-viewer-error">{errorText}</div>
 		{:else if !loading && visibleLines.length === 0}
@@ -155,7 +175,7 @@
 			<div class="line-list-head" aria-hidden="true">
 				<span>{m.doc_structure_line()}</span><span>{m.doc_structure_content()}</span><span>{m.doc_structure_line_type()}</span>
 			</div>
-			{#each visibleLines as item (item.uiKey ?? item.lineKey)}
+			{#each renderedLines as item (item.uiKey ?? item.lineKey)}
 				{#if row}
 					{@render row(item)}
 				{:else}
