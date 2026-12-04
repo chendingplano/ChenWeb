@@ -1,7 +1,9 @@
 package useradminhandler
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -160,6 +162,57 @@ func containsRole(roles []string, target string) bool {
 	return false
 }
 
+func normalizeRoleKey(key string) string {
+	return strings.ReplaceAll(strings.ToLower(strings.TrimSpace(key)), " ", "_")
+}
+
+func isValidRoleStatus(status string) bool {
+	return status == "active" || status == "reserved" || status == "disabled"
+}
+
+func ensureRolesSeeded(db *sql.DB) error {
+	var count int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM kb.roles`).Scan(&count); err != nil {
+		return err
+	}
+	if count > 0 {
+		return nil
+	}
+	for _, role := range getRoleCatalog() {
+		if _, err := db.Exec(
+			`INSERT INTO kb.roles (key, label, description, status) VALUES ($1, $2, $3, $4) ON CONFLICT (key) DO NOTHING`,
+			role.Key, role.Label, role.Description, role.Status,
+		); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func listRolesFromDB(db *sql.DB) ([]roleCatalogEntry, error) {
+	if err := ensureRolesSeeded(db); err != nil {
+		return nil, err
+	}
+	rows, err := db.Query(`SELECT key, label, description, status FROM kb.roles ORDER BY created_at DESC, key ASC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	roles := make([]roleCatalogEntry, 0)
+	for rows.Next() {
+		var r roleCatalogEntry
+		if err := rows.Scan(&r.Key, &r.Label, &r.Description, &r.Status); err != nil {
+			return nil, err
+		}
+		roles = append(roles, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return roles, nil
+}
+
 func ListRoles(c echo.Context) error {
 	_, rc, err := requireAuthenticatedUser(c, "CWB_USR_001R")
 	if err != nil {
@@ -167,10 +220,246 @@ func ListRoles(c echo.Context) error {
 		return err
 	}
 	defer rc.Close()
+	logger := rc.GetLogger()
+
+	if ApiTypes.SharedDBHandle == nil {
+		return c.JSON(http.StatusOK, map[string]interface{}{
+			"status": "ok",
+			"roles":  getRoleCatalog(),
+		})
+	}
+
+	roles, err := listRolesFromDB(ApiTypes.SharedDBHandle)
+	if err != nil {
+		logger.Error("failed to list roles from database", "error", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Failed to retrieve roles (CWB_USR_002R)",
+			"loc":   "CWB_USR_002R",
+		})
+	}
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"status": "ok",
-		"roles":  getRoleCatalog(),
+		"roles":  roles,
+	})
+}
+
+func CreateRole(c echo.Context) error {
+	currentUser, rc, err := requireAuthenticatedUser(c, "CWB_USR_003R")
+	if err != nil {
+		defer rc.Close()
+		return err
+	}
+	defer rc.Close()
+	logger := rc.GetLogger()
+
+	if !canManageAllUsers(currentUser) {
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error": "Administrator privileges are required to manage roles (CWB_USR_004R)",
+			"loc":   "CWB_USR_004R",
+		})
+	}
+
+	var req roleCatalogEntry
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": "Invalid request payload (CWB_USR_005R)",
+			"loc":   "CWB_USR_005R",
+		})
+	}
+
+	req.Key = normalizeRoleKey(req.Key)
+	req.Label = strings.TrimSpace(req.Label)
+	req.Description = strings.TrimSpace(req.Description)
+	if req.Status == "" {
+		req.Status = "active"
+	}
+	if req.Key == "" || req.Label == "" || !isValidRoleStatus(req.Status) {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": "Role key, label, and valid status are required (CWB_USR_006R)",
+			"loc":   "CWB_USR_006R",
+		})
+	}
+
+	if ApiTypes.SharedDBHandle == nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Database handle is not initialized (CWB_USR_007R)",
+			"loc":   "CWB_USR_007R",
+		})
+	}
+
+	if err := ensureRolesSeeded(ApiTypes.SharedDBHandle); err != nil {
+		logger.Error("failed to seed roles", "error", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Failed to initialize roles (CWB_USR_008R)",
+			"loc":   "CWB_USR_008R",
+		})
+	}
+
+	var exists bool
+	if err := ApiTypes.SharedDBHandle.QueryRow(`SELECT EXISTS(SELECT 1 FROM kb.roles WHERE key = $1)`, req.Key).Scan(&exists); err != nil {
+		logger.Error("failed to check role existence", "key", req.Key, "error", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Failed to create role (CWB_USR_009R)",
+			"loc":   "CWB_USR_009R",
+		})
+	}
+	if exists {
+		return c.JSON(http.StatusConflict, map[string]string{
+			"error": "Role already exists (CWB_USR_010R)",
+			"loc":   "CWB_USR_010R",
+		})
+	}
+
+	if _, err := ApiTypes.SharedDBHandle.Exec(
+		`INSERT INTO kb.roles (key, label, description, status) VALUES ($1, $2, $3, $4)`,
+		req.Key, req.Label, req.Description, req.Status,
+	); err != nil {
+		logger.Error("failed to insert role", "key", req.Key, "error", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Failed to create role (CWB_USR_011R)",
+			"loc":   "CWB_USR_011R",
+		})
+	}
+
+	return c.JSON(http.StatusCreated, map[string]interface{}{
+		"status": "ok",
+		"role":   req,
+	})
+}
+
+func UpdateRole(c echo.Context) error {
+	currentUser, rc, err := requireAuthenticatedUser(c, "CWB_USR_012R")
+	if err != nil {
+		defer rc.Close()
+		return err
+	}
+	defer rc.Close()
+	logger := rc.GetLogger()
+
+	if !canManageAllUsers(currentUser) {
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error": "Administrator privileges are required to manage roles (CWB_USR_013R)",
+			"loc":   "CWB_USR_013R",
+		})
+	}
+
+	targetKey := normalizeRoleKey(c.Param("key"))
+	if targetKey == "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": "Role key is required (CWB_USR_014R)",
+			"loc":   "CWB_USR_014R",
+		})
+	}
+
+	var req roleCatalogEntry
+	if err := c.Bind(&req); err != nil {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": "Invalid request payload (CWB_USR_015R)",
+			"loc":   "CWB_USR_015R",
+		})
+	}
+
+	req.Key = normalizeRoleKey(req.Key)
+	if req.Key == "" {
+		req.Key = targetKey
+	}
+	req.Label = strings.TrimSpace(req.Label)
+	req.Description = strings.TrimSpace(req.Description)
+	if req.Status == "" {
+		req.Status = "active"
+	}
+	if req.Label == "" || !isValidRoleStatus(req.Status) {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": "Role label and valid status are required (CWB_USR_016R)",
+			"loc":   "CWB_USR_016R",
+		})
+	}
+
+	if ApiTypes.SharedDBHandle == nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Database handle is not initialized (CWB_USR_017R)",
+			"loc":   "CWB_USR_017R",
+		})
+	}
+
+	res, err := ApiTypes.SharedDBHandle.Exec(
+		`UPDATE kb.roles SET key = $1, label = $2, description = $3, status = $4, updated_at = NOW() WHERE key = $5`,
+		req.Key, req.Label, req.Description, req.Status, targetKey,
+	)
+	if err != nil {
+		logger.Error("failed to update role", "target_key", targetKey, "new_key", req.Key, "error", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Failed to update role (CWB_USR_018R)",
+			"loc":   "CWB_USR_018R",
+		})
+	}
+	affected, err := res.RowsAffected()
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		logger.Error("failed to check updated rows", "target_key", targetKey, "error", err)
+	}
+	if affected == 0 {
+		return c.JSON(http.StatusNotFound, map[string]string{
+			"error": "Role not found (CWB_USR_019R)",
+			"loc":   "CWB_USR_019R",
+		})
+	}
+
+	return c.JSON(http.StatusOK, map[string]interface{}{
+		"status": "ok",
+		"role":   req,
+	})
+}
+
+func DeleteRole(c echo.Context) error {
+	currentUser, rc, err := requireAuthenticatedUser(c, "CWB_USR_020R")
+	if err != nil {
+		defer rc.Close()
+		return err
+	}
+	defer rc.Close()
+	logger := rc.GetLogger()
+
+	if !canManageAllUsers(currentUser) {
+		return c.JSON(http.StatusForbidden, map[string]string{
+			"error": "Administrator privileges are required to manage roles (CWB_USR_021R)",
+			"loc":   "CWB_USR_021R",
+		})
+	}
+
+	targetKey := normalizeRoleKey(c.Param("key"))
+	if targetKey == "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{
+			"error": "Role key is required (CWB_USR_022R)",
+			"loc":   "CWB_USR_022R",
+		})
+	}
+
+	if ApiTypes.SharedDBHandle == nil {
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Database handle is not initialized (CWB_USR_023R)",
+			"loc":   "CWB_USR_023R",
+		})
+	}
+
+	res, err := ApiTypes.SharedDBHandle.Exec(`DELETE FROM kb.roles WHERE key = $1`, targetKey)
+	if err != nil {
+		logger.Error("failed to delete role", "key", targetKey, "error", err)
+		return c.JSON(http.StatusInternalServerError, map[string]string{
+			"error": "Failed to delete role (CWB_USR_024R)",
+			"loc":   "CWB_USR_024R",
+		})
+	}
+	affected, _ := res.RowsAffected()
+	if affected == 0 {
+		return c.JSON(http.StatusNotFound, map[string]string{
+			"error": "Role not found (CWB_USR_025R)",
+			"loc":   "CWB_USR_025R",
+		})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{
+		"status": "ok",
 	})
 }
 

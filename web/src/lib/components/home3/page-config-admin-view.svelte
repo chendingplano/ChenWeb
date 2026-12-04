@@ -129,7 +129,15 @@
 	let formEntryDesc = $state('');
 	let formLabels = $state<Record<string, string>>({});
 	let formDescriptions = $state<Record<string, string>>({});
-	let formAccessRoles = $state('');
+	let formAccessRoles = $state<string[]>([]);
+	const availableFormRoles = $derived(roleOptions.filter((r) => !formAccessRoles.includes(r.key)));
+	function addFormRole(key: string) {
+		if (!key || formAccessRoles.includes(key)) return;
+		formAccessRoles = [...formAccessRoles, key];
+	}
+	function removeFormRole(key: string) {
+		formAccessRoles = formAccessRoles.filter((r) => r !== key);
+	}
 	let formAccessible = $state(true);
 	let formEnabled = $state(true);
 	let saving = $state(false);
@@ -322,7 +330,7 @@
 		formEntryDesc = '';
 		formLabels = {};
 		formDescriptions = {};
-		formAccessRoles = '';
+		formAccessRoles = [];
 		formAccessible = true;
 		formEnabled = true;
 		formError = null;
@@ -339,7 +347,7 @@
 			formLabels[lang] = entry.content?.[lang]?.label ?? '';
 			formDescriptions[lang] = entry.content?.[lang]?.description ?? '';
 		}
-		formAccessRoles = (entry.access_role ?? []).join(', ');
+		formAccessRoles = [...(entry.access_role ?? [])];
 		formAccessible = entry.accessible;
 		formEnabled = entry.enabled;
 		formError = null;
@@ -369,15 +377,11 @@
 				if (description) c.description = description;
 				content[lang] = c;
 			}
-			const accessRole = formAccessRoles
-				.split(',')
-				.map((r) => r.trim())
-				.filter(Boolean);
 			await upsertEntry(selectedPageKey, {
 				entry_key: entryKey,
 				entry_desc: formEntryDesc.trim(),
 				content,
-				access_role: accessRole,
+				access_role: formAccessRoles,
 				accessible: formAccessible,
 				enabled: formEnabled
 			});
@@ -716,10 +720,41 @@
 					</label>
 				{/each}
 
-				<label class="wide">
-					<span>{m.page_config_admin_access_role_comma_separated_role()}</span>
-					<input bind:value={formAccessRoles} placeholder={m.page_config_admin_admin_dev_guest()} />
-				</label>
+				<div class="wide form-roles-field">
+					<span class="field-label">{m.page_config_admin_access_role()}</span>
+					<div class="form-roles-box">
+						{#each formAccessRoles as roleKey (roleKey)}
+							<span class="role-chip">
+								{roleLabel(roleKey)}
+								<button
+									type="button"
+									class="chip-remove"
+									onclick={() => removeFormRole(roleKey)}
+									aria-label={roleLabel(roleKey)}
+								>
+									×
+								</button>
+							</span>
+						{/each}
+						<select
+							class="role-select"
+							value=""
+							disabled={availableFormRoles.length === 0}
+							onchange={(e) => {
+								const v = e.currentTarget.value;
+								if (v) {
+									addFormRole(v);
+									e.currentTarget.value = '';
+								}
+							}}
+						>
+							<option value="" disabled>+ {m.page_config_admin_access_role()}</option>
+							{#each availableFormRoles as r (r.key)}
+								<option value={r.key}>{r.label}</option>
+							{/each}
+						</select>
+					</div>
+				</div>
 				<label class="check"><input type="checkbox" bind:checked={formEnabled} /> {m.page_config_admin_enabled()}</label>
 				<label class="check"
 					><input type="checkbox" bind:checked={formAccessible} /> {m.page_config_admin_accessible()}</label
@@ -743,6 +778,58 @@
 		min-height: 100%;
 		font-size: 0.9rem;
 		color: var(--heading);
+	}
+	.form-roles-field {
+		display: flex;
+		flex-direction: column;
+		gap: 0.35rem;
+	}
+	.field-label {
+		font-size: 0.8rem;
+		font-weight: 500;
+		color: var(--sub);
+	}
+	.form-roles-box {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.4rem;
+		padding: 0.4rem 0.55rem;
+		border: 1px solid var(--border, #d1d5db);
+		border-radius: 6px;
+		background: var(--surface, #fff);
+		min-height: 2.3rem;
+	}
+	.role-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+		padding: 0.15rem 0.5rem;
+		border-radius: 9999px;
+		background: var(--chip-bg, #eef2ff);
+		color: var(--heading);
+		font-size: 0.8rem;
+	}
+	.chip-remove {
+		border: none;
+		background: transparent;
+		cursor: pointer;
+		padding: 0 0.15rem;
+		font-size: 0.95rem;
+		line-height: 1;
+		color: var(--sub);
+	}
+	.chip-remove:hover {
+		color: var(--heading);
+	}
+	.role-select {
+		border: none;
+		background: transparent;
+		font-size: 0.85rem;
+		color: var(--heading);
+		outline: none;
+		cursor: pointer;
+		padding: 0.15rem 0.25rem;
 	}
 	h1 {
 		font-size: 1.35rem;

@@ -1,20 +1,21 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
-	type RoleRow = {
-		key: string;
-		label: string;
-		description: string;
-		status: 'active' | 'reserved' | 'disabled';
-	};
+	import {
+		listManagedRoles,
+		createManagedRole,
+		updateManagedRole,
+		deleteManagedRole,
+		type ManagedRole
+	} from '$lib/services/userManagementService';
+
+	type RoleRow = ManagedRole;
 
 	let { darkMode = true }: { darkMode?: boolean } = $props();
 
-	let roles = $state<RoleRow[]>([
-		{ key: 'admin', label: m.role_management_administrator(), description: m.role_management_full_administrative_access(), status: 'active' },
-		{ key: 'dev', label: m.role_management_developer(), description: m.role_management_engineering_and_development_workflows(), status: 'active' },
-		{ key: 'k_engineer', label: m.role_management_knowledge_engineer(), description: m.role_management_knowledge_system_and_taxonomy_operations(), status: 'active' },
-		{ key: 'root', label: m.role_management_root(), description: 'Reserved role; not active yet.', status: 'reserved' }
-	]);
+	let roles = $state<RoleRow[]>([]);
+	let loading = $state(true);
+	let saving = $state(false);
 
 	let showCreate = $state(false);
 	let editingKey = $state<string | null>(null);
@@ -44,7 +45,17 @@
 		return null;
 	}
 
-	function submitCreate() {
+	onMount(async () => {
+		try {
+			roles = await listManagedRoles();
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to load roles';
+		} finally {
+			loading = false;
+		}
+	});
+
+	async function submitCreate() {
 		const normalizedKey = normalizeKey(createDraft.key);
 		error = validateDraft(normalizedKey, createDraft.label);
 		if (error) return;
@@ -52,18 +63,23 @@
 			error = m.role_management_role_already_exists({ normalizedKey });
 			return;
 		}
-		roles = [
-			{
+		saving = true;
+		try {
+			const created = await createManagedRole({
 				key: normalizedKey,
 				label: createDraft.label.trim(),
 				description: createDraft.description.trim(),
 				status: createDraft.status
-			},
-			...roles
-		];
-		createDraft = { key: '', label: '', description: '', status: 'active' };
-		showCreate = false;
-		error = null;
+			});
+			roles = [created, ...roles];
+			createDraft = { key: '', label: '', description: '', status: 'active' };
+			showCreate = false;
+			error = null;
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to create role';
+		} finally {
+			saving = false;
+		}
 	}
 
 	function startEdit(role: RoleRow) {
@@ -77,7 +93,7 @@
 		error = null;
 	}
 
-	function saveEdit(key: string) {
+	async function saveEdit(key: string) {
 		const normalizedKey = normalizeKey(editDraft.key);
 		error = validateDraft(normalizedKey, editDraft.label);
 		if (error) return;
@@ -85,23 +101,36 @@
 			error = m.role_management_role_already_exists({ normalizedKey });
 			return;
 		}
-		roles = roles.map((role) =>
-			role.key === key
-				? {
-						key: normalizedKey,
-						label: editDraft.label.trim(),
-						description: editDraft.description.trim(),
-						status: editDraft.status
-					}
-				: role
-		);
-		editingKey = null;
-		error = null;
+		saving = true;
+		try {
+			const updated = await updateManagedRole(key, {
+				key: normalizedKey,
+				label: editDraft.label.trim(),
+				description: editDraft.description.trim(),
+				status: editDraft.status
+			});
+			roles = roles.map((role) => (role.key === key ? updated : role));
+			editingKey = null;
+			error = null;
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to update role';
+		} finally {
+			saving = false;
+		}
 	}
 
-	function removeRole(role: RoleRow) {
+	async function removeRole(role: RoleRow) {
 		if (!confirm(m.role_management_delete_role({ key: role.key }))) return;
-		roles = roles.filter((row) => row.key !== role.key);
+		saving = true;
+		try {
+			await deleteManagedRole(role.key);
+			roles = roles.filter((row) => row.key !== role.key);
+			error = null;
+		} catch (e) {
+			error = e instanceof Error ? e.message : 'Failed to delete role';
+		} finally {
+			saving = false;
+		}
 	}
 
 	const pageBg = $derived(darkMode ? '#0F1320' : '#F7F8FA');

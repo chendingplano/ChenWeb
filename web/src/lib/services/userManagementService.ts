@@ -87,6 +87,33 @@ export async function listManagedRoles(): Promise<ManagedRole[]> {
 	return response.roles ?? [];
 }
 
+export async function createManagedRole(input: ManagedRole): Promise<ManagedRole> {
+	const response = await req<{ status: string; role: ManagedRole }>('/api/v1/system-admin/roles', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(input)
+	});
+	return response.role;
+}
+
+export async function updateManagedRole(key: string, input: ManagedRole): Promise<ManagedRole> {
+	const response = await req<{ status: string; role: ManagedRole }>(
+		`/api/v1/system-admin/roles/${encodeURIComponent(key)}`,
+		{
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(input)
+		}
+	);
+	return response.role;
+}
+
+export async function deleteManagedRole(key: string): Promise<void> {
+	await req<{ status: string }>(`/api/v1/system-admin/roles/${encodeURIComponent(key)}`, {
+		method: 'DELETE'
+	});
+}
+
 export async function updateManagedUser(id: string, input: UpdateManagedUserInput): Promise<ManagedUser> {
 	const response = await req<ManagedUserResponse>(
 		`/api/v1/system-admin/users/${encodeURIComponent(id)}`,
