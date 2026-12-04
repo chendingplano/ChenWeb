@@ -36,6 +36,24 @@ func TestTableMetricHeaderValueWithSeparateUnit(t *testing.T) {
 	}
 }
 
+func TestTableMetricHeaderCombinedNameValue(t *testing.T) {
+	for _, tc := range []struct{ html, name, value, want string }{
+		{`<table><tr><td>部件数 3 组件 2~4</td></tr></table>`, "部件数", "3", "h0:c1"},
+		{`<table><tr><td>部件数 3 组件 2~4</td></tr></table>`, "组件数", "2~4", "h0:c1"},
+		{`<table><tr><td>部件数 30</td></tr></table>`, "部件数", "3", ""},
+		{`<table><tr><td>部件数 3</td><td>部件数 3</td></tr></table>`, "部件数", "3", ""},
+	} {
+		grid, err := ParseTableGrid(tc.html)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cells, _ := tableMetricHeaderQuantity(grid.Headers[0], map[string]any{"metric_name": tc.name, "metric_value": tc.value})
+		if strings.Join(cells, ",") != tc.want {
+			t.Fatalf("%+v: cells=%v", tc, cells)
+		}
+	}
+}
+
 // record416Lines mirrors record 416 lines 113–117: prose, caption, image, table, heading.
 func record416Lines() []Line {
 	return []Line{

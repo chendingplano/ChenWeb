@@ -829,6 +829,34 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 			parts = append(parts, "["+id+"] "+row.Cells[i])
 		}
 	}
+	// A header cell can contain several adjacent name/value pairs. Match the
+	// name immediately followed by the complete number, in one cell only
+	// (ChenWeb#103). A trailing count suffix may be implicit in the source.
+	if len(cells) == 0 && regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:~[0-9]+(?:\.[0-9]+)?)?$`).MatchString(value) {
+		name := normalizeTableMatchText(asString(metric["metric_name"]))
+		if utf8.RuneCountInString(name) >= 2 {
+			namePattern := regexp.QuoteMeta(name)
+			if strings.HasSuffix(name, "数") && utf8.RuneCountInString(name) >= 3 {
+				namePattern = regexp.QuoteMeta(strings.TrimSuffix(name, "数")) + "数?"
+			}
+			pattern := regexp.MustCompile(namePattern + `[:：=]?` + regexp.QuoteMeta(value) + `(?:$|[^\pN.])`)
+			var candidates []int
+			for i, cell := range row.Cells {
+				if i < len(row.Spans) && row.Spans[i] == 0 {
+					continue
+				}
+				if pattern.MatchString(normalizeTableMatchText(cell)) {
+					candidates = append(candidates, i)
+				}
+			}
+			if len(candidates) == 1 {
+				i := candidates[0]
+				id := fmt.Sprintf("%s:c%d", row.ID, i+1)
+				cells = append(cells, id)
+				parts = append(parts, "["+id+"] "+row.Cells[i])
+			}
+		}
+	}
 	if len(cells) > 0 && len(row.Cells) > 0 && strings.TrimSpace(row.Cells[0]) != "" && !slices.Contains(cells, row.ID+":c1") {
 		parts = append([]string{"[" + row.ID + "] " + truncateRunesEllipsis(row.Cells[0], tableContextMaxCellRunes)}, parts...)
 	}
@@ -1041,7 +1069,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),
