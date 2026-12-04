@@ -93,7 +93,7 @@ func (s complianceSQLStore) ArtifactRows(ctx context.Context, recordID int64) ([
 			concat_ws('|', m.metric_name, m.metric_value, m.metric_unit, m.condition)
 		FROM kb.metrics m
 		LEFT JOIN kb.search_artifacts sa ON sa.artifact_type = 'metric' AND sa.source_row_id = m.id AND sa.input_record_id = m.input_record_id
-		WHERE m.input_record_id = $1
+		WHERE m.input_record_id = $1 AND m.ref_mention_id IS NULL
 		UNION ALL
 		SELECT 'provision', p.id, COALESCE(sa.artifact_id, ''), COALESCE(NULLIF(sa.primary_label, ''), p.prov_name, ''),
 			COALESCE(NULLIF(sa.search_document, ''), p.search_document, p.provision, ''),
@@ -127,7 +127,7 @@ func (s complianceSQLStore) MetricCandidates(ctx context.Context, artifactIDs []
 		FROM kb.search_artifacts sa
 		JOIN kb.metrics m ON m.id = sa.source_row_id AND m.input_record_id = sa.input_record_id
 		LEFT JOIN kb.inputs i ON i.id = m.input_record_id
-		WHERE sa.artifact_type = 'metric' AND sa.artifact_id = ANY($1)`, pq.Array(artifactIDs))
+		WHERE sa.artifact_type = 'metric' AND sa.artifact_id = ANY($1) AND m.ref_mention_id IS NULL`, pq.Array(artifactIDs))
 	if err != nil {
 		return nil, fmt.Errorf("compliance: load %d metric candidates: %w", len(artifactIDs), err)
 	}
