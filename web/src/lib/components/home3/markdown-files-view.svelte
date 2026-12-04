@@ -453,7 +453,9 @@
 				</div>
 			{/if}
 		</section>
-		<button class="panel-divider" type="button" role="separator" aria-orientation="vertical" aria-label={m.pdf_view_window_resize_panel()} onpointerdown={startPanelResize} onpointermove={movePanelResize} onpointerup={() => resizeStart = null} onpointercancel={() => resizeStart = null} onkeydown={keyPanelResize}><span aria-hidden="true"></span></button>
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex (The separator is keyboard focusable for resizing.) -->
+		<!-- svelte-ignore a11y_no_noninteractive_element_interactions (The separator handles pointer and keyboard resizing.) -->
+		<div class="panel-divider" role="separator" tabindex="0" aria-orientation="vertical" aria-label={m.pdf_view_window_resize_panel()} onpointerdown={startPanelResize} onpointermove={movePanelResize} onpointerup={() => resizeStart = null} onpointercancel={() => resizeStart = null} onkeydown={keyPanelResize}><span aria-hidden="true"></span></div>
 		<section class="pdf-panel" bind:this={pdfPanel} data-cid="p-5" aria-label={m.markdown_files_source_pdf()}>
 			{#if selected && selected.type?.trim().toLowerCase() === 'image'}
 				<ImageViewer src={`/api/v1/kb/inputs/${selected.id}/file`} orientationSrc={`/api/v1/kb/inputs/${selected.id}/orientation`} alt={selected.title || selected.name || selected.file_name || ''} />

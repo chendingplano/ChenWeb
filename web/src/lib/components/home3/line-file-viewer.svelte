@@ -78,7 +78,7 @@
 		});
 	});
 	let shownCount = $derived(visibleLines.length);
-	let renderLimit = $state(initialRenderCount);
+	let renderLimit = $state(100);
 	let renderedLines = $derived(visibleLines.slice(0, Math.max(renderLimit, selectedIndex + 1)));
 	let selectedIndex = $derived(selectedKey ? visibleLines.findIndex((item) => item.lineKey === selectedKey) : -1);
 	let selectedKey = $derived(selectedLineKey ?? localSelectedLineKey);

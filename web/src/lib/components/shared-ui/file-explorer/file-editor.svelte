@@ -3,7 +3,6 @@
 	// a private draft on the server; Sync Changes, closing the file or closing the tab writes it.
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { EditorView } from '@codemirror/view';
-	import { MergeView } from '@codemirror/merge';
 	import { basicSetup } from 'codemirror';
 	import { EditorState } from '@codemirror/state';
 	import { oneDark } from '@codemirror/theme-one-dark';
@@ -59,7 +58,7 @@
 	let saveTimer: ReturnType<typeof setTimeout> | undefined;
 	let ask = $state<ExplorerAsk | undefined>();
 	let compareHost = $state<HTMLDivElement | undefined>();
-	let merge: MergeView | undefined;
+	let merge: import('@codemirror/merge').MergeView | undefined;
 	let comparing = $state(false);
 	let mdSource = $state('');
 	let mdTimer: ReturnType<typeof setTimeout> | undefined;
@@ -307,12 +306,17 @@
 	$effect(() => {
 		if (!comparing || !compareHost || !conflict) return;
 		const extensions = [basicSetup, ...(darkMode ? [oneDark] : [])];
-		merge = new MergeView({
-			parent: compareHost,
-			a: { doc: body, extensions },
-			b: { doc: conflict.current.replace(/\r\n/g, '\n'), extensions: [...extensions, EditorState.readOnly.of(true)] }
+		let cancelled = false;
+		void import('@codemirror/merge').then(({ MergeView }) => {
+			if (cancelled) return;
+			merge = new MergeView({
+				parent: compareHost,
+				a: { doc: body, extensions },
+				b: { doc: conflict.current.replace(/\r\n/g, '\n'), extensions: [...extensions, EditorState.readOnly.of(true)] }
+			});
 		});
 		return () => {
+			cancelled = true;
 			merge?.destroy();
 			merge = undefined;
 		};
