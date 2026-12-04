@@ -6,6 +6,24 @@ import (
 	"testing"
 )
 
+func TestReferenceInSingleRowTableNote(t *testing.T) {
+	lines := []Line{{LineNo: 390, LineType: "table", Content: `<table><tr><td>Notes: See STD 16297 and STD 14554 for limits.</td></tr></table>`}}
+	mentions := []RefMention{
+		{CitedRaw: "STD 16297", SourceLineSpans: []string{"390"}},
+		{CitedRaw: "STD 14554", SourceLineSpans: []string{"390"}},
+		{CitedRaw: "STD 1629", SourceLineSpans: []string{"390"}},
+	}
+	applyReferenceTableRows(lines, mentions, nil, 1)
+	for i := 0; i < 2; i++ {
+		if len(mentions[i].SourceTableRows) != 1 || !reflect.DeepEqual(mentions[i].SourceTableRows[0].Rows, []string{"h0"}) {
+			t.Fatalf("mention %d has wrong provenance: %+v", i, mentions[i])
+		}
+	}
+	if len(mentions[2].SourceTableRows) != 0 {
+		t.Fatalf("prefix must not match: %+v", mentions[2])
+	}
+}
+
 func TestReferenceTableRowsDistinctOccurrences(t *testing.T) {
 	for _, form := range []string{"listed", "in_text"} {
 		t.Run(form, func(t *testing.T) {

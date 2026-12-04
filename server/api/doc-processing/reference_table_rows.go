@@ -2,10 +2,12 @@ package docprocessing
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
+	"golang.org/x/text/unicode/norm"
 )
 
 // refTableRowLocation identifies occurrences within a table independently of row hashes.
@@ -59,7 +61,21 @@ func applyReferenceTableRows(lines []Line, mentions []RefMention, logger ApiType
 				if grid, ok := idx.grid(line); ok {
 					if row, ok := listedReferenceHeaderRow(grid, m.CitedRaw); ok {
 						refs = []TableRowRef{{Line: line, Rows: []string{row.ID}, RowHash: map[string]string{row.ID: row.Hash}}}
-					} else if len(refs) == 0 {
+					} else if len(refs) == 0 && len(grid.Headers) == 1 && len(grid.Rows) == 0 {
+						// A one-row note can contain references within prose (ChenWeb#98).
+						parts := strings.Fields(strings.ToLower(norm.NFKC.String(m.CitedRaw)))
+						if len(parts) > 0 {
+							for i := range parts {
+								parts[i] = regexp.QuoteMeta(parts[i])
+							}
+							pattern := `(?:^|[^a-z0-9])` + strings.Join(parts, `[[:space:]]*`) + `(?:$|[^a-z0-9/\-])`
+							if regexp.MustCompile(pattern).MatchString(strings.ToLower(norm.NFKC.String(strings.Join(grid.Headers[0].Cells, " ")))) {
+								row := grid.Headers[0]
+								refs = []TableRowRef{{Line: line, Rows: []string{row.ID}, RowHash: map[string]string{row.ID: row.Hash}}}
+							}
+						}
+					}
+					if len(refs) == 0 {
 						if row, ok := matchReferenceRowByEvidence(grid, m.CitedRaw, m.Evidence); ok {
 							refs = []TableRowRef{{Line: line, Rows: []string{row.ID}, RowHash: map[string]string{row.ID: row.Hash}}}
 						}
@@ -84,7 +100,7 @@ func applyReferenceTableRows(lines []Line, mentions []RefMention, logger ApiType
 		if res.Context != "" {
 			m.Evidence = res.Context
 		} else if logger != nil {
-			logger.Warn("reference table rows: no row match (ChenWeb#59) (ChenWeb#88)", "record_id", recordID,
+			logger.Warn("reference table rows: no row match (ChenWeb#59) (ChenWeb#88) (ChenWeb#98)", "record_id", recordID,
 				"cited_raw", m.CitedRaw, "source_line_spans", m.SourceLineSpans)
 		}
 	}
