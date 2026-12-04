@@ -54,6 +54,20 @@ func TestTableMetricHeaderCombinedNameValue(t *testing.T) {
 	}
 }
 
+func TestSingleRowTableKeepsAmbiguousValueAtRowLevel(t *testing.T) {
+	lines := []Line{{LineNo: 10, LineType: "table", Content: `<table><tr><td>range A</td><td>≤10</td><td>≤10</td></tr></table>`}}
+	idx := newTableLineIndex(lines)
+	metric := map[string]any{"metric_name": "screen result", "metric_value": "10", "metric_unit": "%", "source_line_spans": []string{"10"}, "source_table_rows": []TableRowRef{{Line: 10, Rows: []string{"h0"}}}}
+	r := buildTableMetricContext(idx, metric)
+	if len(r.Refs) != 1 || strings.Join(r.Refs[0].Rows, ",") != "h0" || len(r.Refs[0].Cells) != 0 || r.Context == "" {
+		t.Fatalf("expected row only: %+v", r)
+	}
+	metric["metric_value"] = "1"
+	if r := buildTableMetricContext(idx, metric); r.Context != "" {
+		t.Fatalf("numeric prefix matched: %+v", r)
+	}
+}
+
 // record416Lines mirrors record 416 lines 113–117: prose, caption, image, table, heading.
 func record416Lines() []Line {
 	return []Line{

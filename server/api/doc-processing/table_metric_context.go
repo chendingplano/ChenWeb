@@ -401,6 +401,27 @@ func buildTableMetricContext(idx *tableLineIndex, metric map[string]any) tableMe
 					}
 					continue
 				}
+				// A one-row continuation can repeat a value in multiple columns.
+				// Preserve its row, without guessing a column (ChenWeb#104).
+				value := normalizeTableMatchText(asString(metric["metric_value"]))
+				if len(g.Headers) == 1 && len(g.Rows) == 0 && regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?$`).MatchString(value) {
+					found := false
+					for _, cell := range row.Cells {
+						found = found || strings.TrimLeft(normalizeTableMatchText(cell), "≤≥<>") == value
+					}
+					if found {
+						res.Refs = append(res.Refs, TableRowRef{Line: n, Rows: ids, RowHash: map[string]string{row.ID: row.Hash}})
+						block := "[" + row.ID + "] " + truncateRunesEllipsis(strings.Join(row.Cells, " | "), tableContextMaxCellRunes)
+						if caption := idx.caption(n); caption != "" {
+							block = caption + "\n" + block
+						}
+						blocks = append(blocks, block)
+						if outcomeRank[tableRowsFromLLM] > outcomeRank[res.Outcome] {
+							res.Outcome = tableRowsFromLLM
+						}
+						continue
+					}
+				}
 			}
 		}
 		rows, outcome := selectTableRows(g, cited[n], evidence)
@@ -1069,7 +1090,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),
