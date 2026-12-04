@@ -860,7 +860,7 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 			if strings.HasSuffix(name, "数") && utf8.RuneCountInString(name) >= 3 {
 				namePattern = regexp.QuoteMeta(strings.TrimSuffix(name, "数")) + "数?"
 			}
-			pattern := regexp.MustCompile(namePattern + `[:：=]?` + regexp.QuoteMeta(value) + `(?:$|[^\pN.])`)
+			pattern := regexp.MustCompile(namePattern + `[:：=≤≥<>]?` + regexp.QuoteMeta(value) + `(?:$|[^\pN.])`) // ChenWeb#106
 			var candidates []int
 			for i, cell := range row.Cells {
 				if i < len(row.Spans) && row.Spans[i] == 0 {
@@ -1109,7 +1109,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),

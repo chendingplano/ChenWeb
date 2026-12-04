@@ -40,6 +40,7 @@ func TestTableMetricHeaderCombinedNameValue(t *testing.T) {
 	for _, tc := range []struct{ html, name, value, want string }{
 		{`<table><tr><td>部件数 3 组件 2~4</td></tr></table>`, "部件数", "3", "h0:c1"},
 		{`<table><tr><td>部件数 3 组件 2~4</td></tr></table>`, "组件数", "2~4", "h0:c1"},
+		{`<table><tr><td>杂质含量 $\leqslant 0.2$</td></tr></table>`, "杂质含量", "0.2", "h0:c1"},
 		{`<table><tr><td>部件数 30</td></tr></table>`, "部件数", "3", ""},
 		{`<table><tr><td>部件数 3</td><td>部件数 3</td></tr></table>`, "部件数", "3", ""},
 	} {
