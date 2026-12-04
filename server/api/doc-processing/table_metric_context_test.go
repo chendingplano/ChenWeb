@@ -17,6 +17,25 @@ func TestTableMetricHeaderEscapedPercent(t *testing.T) {
 	}
 }
 
+func TestTableMetricHeaderValueWithSeparateUnit(t *testing.T) {
+	for _, tc := range []struct{ name, unit, first, second, want string }{
+		{"Wastewater", "m3/item", "≤3.2", "≤3.6", "h0:c3"},
+		{"Wrong name", "m3/item", "≤3.2", "≤3.6", ""},
+		{"Wastewater", "kg/item", "≤3.2", "≤3.6", ""},
+		{"Wastewater", "m3/item", "≤3.2", "≤3.2", ""},
+	} {
+		html := `<table><tr><td>Wastewater</td><td>m3/item</td><td>` + tc.first + `</td><td>` + tc.second + `</td></tr></table>`
+		grid, err := ParseTableGrid(html)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cells, _ := tableMetricHeaderQuantity(grid.Headers[0], map[string]any{"metric_name": tc.name, "metric_value": "3.2", "metric_unit": tc.unit})
+		if strings.Join(cells, ",") != tc.want {
+			t.Fatalf("%+v: cells=%v", tc, cells)
+		}
+	}
+}
+
 // record416Lines mirrors record 416 lines 113–117: prose, caption, image, table, heading.
 func record416Lines() []Line {
 	return []Line{

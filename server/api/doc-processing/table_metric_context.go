@@ -805,6 +805,30 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 		cells = append(cells, id)
 		parts = append(parts, "["+id+"] "+cell)
 	}
+	// Some continuation tables put the metric, unit and thresholds in
+	// separate cells of an inferred header row (ChenWeb#102).
+	if len(cells) == 0 && unit != "" {
+		name := normalizeTableMatchText(asString(metric["metric_name"]))
+		nameFound, unitFound := false, false
+		var candidates []int
+		for i, cell := range row.Cells {
+			if i < len(row.Spans) && row.Spans[i] == 0 {
+				continue
+			}
+			text := normalizeTableMatchText(cell)
+			nameFound = nameFound || (utf8.RuneCountInString(name) >= 2 && strings.Contains(text, name))
+			unitFound = unitFound || text == unit
+			if strings.TrimLeft(text, "≤≥<>") == value {
+				candidates = append(candidates, i)
+			}
+		}
+		if nameFound && unitFound && len(candidates) == 1 {
+			i := candidates[0]
+			id := fmt.Sprintf("%s:c%d", row.ID, i+1)
+			cells = append(cells, id)
+			parts = append(parts, "["+id+"] "+row.Cells[i])
+		}
+	}
 	if len(cells) > 0 && len(row.Cells) > 0 && strings.TrimSpace(row.Cells[0]) != "" && !slices.Contains(cells, row.ID+":c1") {
 		parts = append([]string{"[" + row.ID + "] " + truncateRunesEllipsis(row.Cells[0], tableContextMaxCellRunes)}, parts...)
 	}
@@ -1017,7 +1041,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),
