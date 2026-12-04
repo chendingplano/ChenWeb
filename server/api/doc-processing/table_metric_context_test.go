@@ -36,6 +36,23 @@ func TestTableMetricHeaderValueWithSeparateUnit(t *testing.T) {
 	}
 }
 
+func TestTableMetricHeaderSplitLabelAndAttachedUnit(t *testing.T) {
+	grid, err := ParseTableGrid(`<table><tr><td>durability/grade</td><td>fade</td><td>≥4</td></tr></table>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, unit, want string }{
+		{"durabilityfade", "grade", "h0:c3"},
+		{"durabilitystain", "grade", ""},
+		{"durabilityfade", "percent", ""},
+	} {
+		cells, _ := tableMetricHeaderQuantity(grid.Headers[0], map[string]any{"metric_name": tc.name, "metric_value": "4", "metric_unit": tc.unit})
+		if strings.Join(cells, ",") != tc.want {
+			t.Fatalf("%+v: cells=%v", tc, cells)
+		}
+	}
+}
+
 func TestTableMetricHeaderCombinedNameValue(t *testing.T) {
 	for _, tc := range []struct{ html, name, value, want string }{
 		{`<table><tr><td>部件数 3 组件 2~4</td></tr></table>`, "部件数", "3", "h0:c1"},

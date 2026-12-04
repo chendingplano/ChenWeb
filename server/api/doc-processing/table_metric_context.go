@@ -831,6 +831,7 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 	if len(cells) == 0 && unit != "" {
 		name := normalizeTableMatchText(asString(metric["metric_name"]))
 		nameFound, unitFound := false, false
+		var labels strings.Builder
 		var candidates []int
 		for i, cell := range row.Cells {
 			if i < len(row.Spans) && row.Spans[i] == 0 {
@@ -839,10 +840,16 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 			text := normalizeTableMatchText(cell)
 			nameFound = nameFound || (utf8.RuneCountInString(name) >= 2 && strings.Contains(text, name))
 			unitFound = unitFound || text == unit
+			if strings.HasSuffix(text, "/"+unit) {
+				unitFound = true
+				text = strings.TrimSuffix(text, "/"+unit)
+			}
+			labels.WriteString(text)
 			if strings.TrimLeft(text, "≤≥<>") == value {
 				candidates = append(candidates, i)
 			}
 		}
+		nameFound = nameFound || (utf8.RuneCountInString(name) >= 2 && strings.Contains(labels.String(), name)) // ChenWeb#107
 		if nameFound && unitFound && len(candidates) == 1 {
 			i := candidates[0]
 			id := fmt.Sprintf("%s:c%d", row.ID, i+1)
@@ -1109,7 +1116,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),
