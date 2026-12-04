@@ -96,7 +96,8 @@ func productMergedV2Schema() map[string]any {
 		"n": text, "c": schemaString(), "t": text, "r": schemaString(),
 		"d": text, "s": spans, "o": provisionV2Enum(productV2Obligations), "x": schemaString(),
 		"cnd": schemaStringArray(), "exc": schemaStringArray(), "p": params, "rp": related, "a": schemaString(),
-		"q": map[string]any{"type": "number", "minimum": 0, "maximum": 1}, "cr": schemaString(),
+		"rp_note": map[string]any{"const": ""}, // Empty extra note carries no data (ChenWeb#99).
+		"q":       map[string]any{"type": "number", "minimum": 0, "maximum": 1}, "cr": schemaString(),
 	}, []string{"n", "t", "d", "s", "o", "q"}, false)
 	return map[string]any{
 		"type": "object", "required": []string{"v", "p"}, "additionalProperties": false,

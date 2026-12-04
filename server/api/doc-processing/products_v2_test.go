@@ -38,6 +38,26 @@ var productV2Lines = productSourceLines{
 	151: "第二行",
 }
 
+func TestProductSchemaAcceptsOnlyEmptyRelatedProductNote(t *testing.T) {
+	schema, err := compiledProductMergedV2Schema()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		note  string
+		valid bool
+	}{{`""`, true}, {`"important"`, false}, {`null`, false}} {
+		var payload map[string]any
+		wire := `{"v":2,"p":[{"n":"device","t":"eq","r":"use","d":"Use device","s":[10],"o":"m","q":1,"rp_note":` + tc.note + `}]}`
+		if err := json.Unmarshal([]byte(wire), &payload); err != nil {
+			t.Fatal(err)
+		}
+		if err := schema.Validate(payload); (err == nil) != tc.valid {
+			t.Fatalf("note %s: %v", tc.note, err)
+		}
+	}
+}
+
 func decodeProductV2Test(t *testing.T, wire string, lines productSourceLines) []map[string]any {
 	t.Helper()
 	var raw map[string]any
