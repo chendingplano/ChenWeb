@@ -401,6 +401,34 @@ func buildTableMetricContext(idx *tableLineIndex, metric map[string]any) tableMe
 					}
 					continue
 				}
+				// A period table can express one inspection per month as 月
+				// in a cell, with the inspected item in the same row (ChenWeb#108).
+				name := normalizeTableMatchText(asString(metric["metric_name"]))
+				caption := idx.caption(n)
+				if strings.HasSuffix(name, "检查周期") && strings.Contains(caption, "周期") && asString(metric["metric_value"]) == "1" && normalizeTableMatchText(asString(metric["metric_unit"])) == "次/月" {
+					item := strings.TrimSuffix(name, "检查周期")
+					foundItem := false
+					var months []int
+					for i, cell := range row.Cells {
+						if i < len(row.Spans) && row.Spans[i] == 0 {
+							continue
+						}
+						text := normalizeTableMatchText(cell)
+						foundItem = foundItem || (item != "" && text == item)
+						if text == "月" {
+							months = append(months, i)
+						}
+					}
+					if foundItem && len(months) == 1 {
+						id := fmt.Sprintf("%s:c%d", row.ID, months[0]+1)
+						res.Refs = append(res.Refs, TableRowRef{Line: n, Rows: ids, Cells: []string{id}, RowHash: map[string]string{row.ID: row.Hash}})
+						blocks = append(blocks, caption+"\n["+row.ID+"] "+strings.Join(row.Cells, " | "))
+						if outcomeRank[tableRowsFromLLM] > outcomeRank[res.Outcome] {
+							res.Outcome = tableRowsFromLLM
+						}
+						continue
+					}
+				}
 				// A one-row continuation can repeat a value in multiple columns.
 				// Preserve its row, without guessing a column (ChenWeb#104).
 				value := normalizeTableMatchText(asString(metric["metric_value"]))
@@ -1116,7 +1144,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107) (ChenWeb#108)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),

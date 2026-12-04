@@ -103,6 +103,19 @@ func TestHeaderNumericPairWithFootnoteMarker(t *testing.T) {
 	}
 }
 
+func TestCitedMonthlyInspectionPeriod(t *testing.T) {
+	lines := []Line{{LineNo: 9, LineType: "table-caption", Content: "维护检查周期"}, {LineNo: 10, LineType: "table", Content: `<table><tr><td>装置功能</td><td>月</td></tr><tr><td>其他功能</td><td>月</td></tr></table>`}}
+	metric := map[string]any{"metric_name": "装置功能检查周期", "metric_value": "1", "metric_unit": "次/月", "source_line_spans": []string{"10"}, "source_table_rows": []TableRowRef{{Line: 10, Rows: []string{"h0"}}}}
+	r := buildTableMetricContext(newTableLineIndex(lines), metric)
+	if len(r.Refs) != 1 || strings.Join(r.Refs[0].Cells, ",") != "h0:c2" {
+		t.Fatalf("monthly period: %+v", r)
+	}
+	lines[0].Content = "维护记录"
+	if r := buildTableMetricContext(newTableLineIndex(lines), metric); len(r.Refs) > 0 && strings.Join(r.Refs[0].Cells, ",") == "h0:c2" {
+		t.Fatalf("caption does not establish period: %+v", r)
+	}
+}
+
 // record416Lines mirrors record 416 lines 113–117: prose, caption, image, table, heading.
 func record416Lines() []Line {
 	return []Line{
