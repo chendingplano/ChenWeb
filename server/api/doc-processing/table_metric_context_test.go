@@ -68,6 +68,23 @@ func TestSingleRowTableKeepsAmbiguousValueAtRowLevel(t *testing.T) {
 	}
 }
 
+func TestHeaderNumericPairWithFootnoteMarker(t *testing.T) {
+	for _, tc := range []struct{ html, value, want string }{
+		{`<table><tr><td> $1.2/2.4^a$ </td><td> $4.8/9.6^a$ </td></tr></table>`, "1.2/2.4", "h0:c1"},
+		{`<table><tr><td> $1.2/2.4^a$ </td><td> $1.2/2.4^b$ </td></tr></table>`, "1.2/2.4", ""},
+		{`<table><tr><td> $1.2/2.40^a$ </td></tr></table>`, "1.2/2.4", ""},
+	} {
+		grid, err := ParseTableGrid(tc.html)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cells, _ := tableMetricHeaderQuantity(grid.Headers[0], map[string]any{"metric_value": tc.value, "metric_unit": "kg/t"})
+		if strings.Join(cells, ",") != tc.want {
+			t.Fatalf("%+v: cells=%v", tc, cells)
+		}
+	}
+}
+
 // record416Lines mirrors record 416 lines 113–117: prose, caption, image, table, heading.
 func record416Lines() []Line {
 	return []Line{

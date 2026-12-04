@@ -878,6 +878,25 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 			}
 		}
 	}
+	// A paired value can carry a superscript footnote letter (ChenWeb#105).
+	if len(cells) == 0 && regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?/[0-9]+(?:\.[0-9]+)?$`).MatchString(value) {
+		pattern := regexp.MustCompile(`^\$?` + regexp.QuoteMeta(value) + `\^(?:[a-z]|\{[a-z]\})\$?$`)
+		var candidates []int
+		for i, cell := range row.Cells {
+			if i < len(row.Spans) && row.Spans[i] == 0 {
+				continue
+			}
+			if pattern.MatchString(strings.Join(strings.Fields(strings.ToLower(norm.NFKC.String(cell))), "")) {
+				candidates = append(candidates, i)
+			}
+		}
+		if len(candidates) == 1 {
+			i := candidates[0]
+			id := fmt.Sprintf("%s:c%d", row.ID, i+1)
+			cells = append(cells, id)
+			parts = append(parts, "["+id+"] "+row.Cells[i])
+		}
+	}
 	if len(cells) > 0 && len(row.Cells) > 0 && strings.TrimSpace(row.Cells[0]) != "" && !slices.Contains(cells, row.ID+":c1") {
 		parts = append([]string{"[" + row.ID + "] " + truncateRunesEllipsis(row.Cells[0], tableContextMaxCellRunes)}, parts...)
 	}
@@ -1090,7 +1109,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),
