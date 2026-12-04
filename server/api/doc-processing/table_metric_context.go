@@ -940,6 +940,7 @@ var latexTableMatchReplacer = strings.NewReplacer(
 	`\ge`, "≥",
 	`\times`, "×",
 	`\pm`, "±",
+	`\%`, "%", // Escaped percent is the same unit (ChenWeb#101).
 	`\sigma`, "σ",
 	`\delta`, "δ",
 	`\alpha`, "α",
@@ -1016,7 +1017,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101)",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),

@@ -8,6 +8,15 @@ import (
 	"unicode/utf8"
 )
 
+func TestTableMetricHeaderEscapedPercent(t *testing.T) {
+	lines := []Line{{LineNo: 10, LineType: "table", Content: `<table><tr><td>Pressure drift</td><td> $\leqslant \pm 2\%$ </td></tr><tr><td>Other</td><td>3</td></tr></table>`}}
+	m := map[string]any{"metric_name": "Pressure drift", "metric_value": "±2", "metric_unit": "%", "source_line_spans": []string{"10"}, "source_table_rows": []TableRowRef{{Line: 10, Rows: []string{"h0"}}}}
+	r := buildTableMetricContext(newTableLineIndex(lines), m)
+	if len(r.Refs) != 1 || strings.Join(r.Refs[0].Cells, ",") != "h0:c2" || !strings.Contains(r.Context, `\%`) {
+		t.Fatalf("escaped percent not matched with original evidence: %+v", r)
+	}
+}
+
 // record416Lines mirrors record 416 lines 113–117: prose, caption, image, table, heading.
 func record416Lines() []Line {
 	return []Line{
