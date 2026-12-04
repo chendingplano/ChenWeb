@@ -620,6 +620,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/system-admin/deployment/status", deployment.Status)
 	apiGroup.GET("/system-admin/deployment/builds/:id", deployment.GetBuild)
 	apiGroup.POST("/system-admin/deployment/builds", deployment.StartBuild)
+	apiGroup.POST("/system-admin/deployment/builds/:id/abort", deployment.AbortBuild)
 	apiGroup.GET("/system-admin/deployment/archives", deployment.Archives)
 	apiGroup.GET("/system-admin/deployment/deployments/:id", deployment.GetDeployment)
 	apiGroup.POST("/system-admin/deployment/deployments", deployment.StartDeployment)

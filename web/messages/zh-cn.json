@@ -9253,6 +9253,8 @@
 	"dep_description_label": "说明（可选）",
 	"dep_description_placeholder": "本次构建包含哪些内容？",
 	"dep_build_button": "构建部署包",
+	"dep_abort_build": "停止并中止构建 (MID-20261203-67)",
+	"dep_aborting": "正在中止… (MID-20261203-65)",
 	"dep_deploy_button": "部署",
 	"dep_starting": "正在启动…",
 	"dep_checking_relay": "正在检查中转服务器…",

@@ -17,6 +17,7 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import {
 		DeploymentError,
+		abortBuild,
 		getDeploymentStatus,
 		getRun,
 		listArchives,
@@ -70,6 +71,7 @@
 	let processes = $state<DeploymentProcess[]>([]);
 	let description = $state('');
 	let starting = $state(false);
+	let aborting = $state(false);
 	let checkingRelay = $state(false);
 	let actionProblem = $state<Problem | null>(null);
 	let loadProblem = $state<Problem | null>(null);
@@ -215,6 +217,20 @@
 			actionProblem = problemOf(err);
 		} finally {
 			starting = false;
+		}
+		await refresh();
+	}
+
+	async function stopBuild() {
+		if (!active || active.kind !== 'build') return;
+		aborting = true;
+		actionProblem = null;
+		try {
+			await abortBuild(active.id);
+		} catch (err) {
+			actionProblem = problemOf(err);
+		} finally {
+			aborting = false;
 		}
 		await refresh();
 	}
@@ -542,6 +558,16 @@
 							{#if starting}<LoaderCircleIcon size={15} class="dep-spin" />{:else}<HammerIcon size={15} />{/if}
 							{starting ? m.dep_starting() : m.dep_build_button()}
 						</button>
+						{#if active?.kind === 'build'}
+							<button data-cid="p-24" type="button" class="ghost abort-build" onclick={stopBuild} disabled={aborting}>
+								{#if aborting}<LoaderCircleIcon size={15} class="dep-spin" />{:else}<XIcon size={15} />{/if}
+								{#if aborting}
+									{m.dep_aborting()}
+								{:else}
+									{m.dep_abort_build()}
+								{/if}
+							</button>
+						{/if}
 					</div>
 				{:else}
 					<button data-cid="p-10" type="button" class="primary" onclick={openDeploy} disabled={busy || checkingRelay}>
@@ -789,6 +815,7 @@
 	.primary{border:1px solid var(--dep-accent);background:var(--dep-accent);color:var(--dep-bg)}
 	.ghost{border:1px solid var(--dep-border);background:var(--dep-card);color:var(--dep-text)}
 	.ghost.small{padding:5px 10px;font-size:11.5px}
+	.abort-build{color:var(--dep-danger)}
 	.icon-button{display:grid;place-items:center;padding:4px;border:0;border-radius:6px;background:transparent;color:var(--dep-muted)}
 	.card{margin-bottom:18px;border:1px solid var(--dep-border);border-radius:14px;background:var(--dep-card);overflow:hidden}
 	.card-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid var(--dep-border)}

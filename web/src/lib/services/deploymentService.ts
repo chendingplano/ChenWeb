@@ -126,6 +126,8 @@ export async function getRun(kind: RunKind, id: number): Promise<DeploymentRun> 
 export const startBuild = (description: string) =>
 	request<{ id: number; build_number: string }>('/builds', jsonPost({ description }));
 
+export const abortBuild = (id: number) => request<{ status: true }>(`/builds/${id}/abort`, { method: 'POST' });
+
 export const listArchives = () => request<ArchiveList>('/archives');
 
 export const startDeployment = (archiveName: string) =>

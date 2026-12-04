@@ -157,6 +157,40 @@ func getRun(c echo.Context, kind, loc string) error {
 // GetBuild handles GET .../deployment/builds/:id.
 func GetBuild(c echo.Context) error { return getRun(c, KindBuild, "20261116-742") }
 
+// AbortBuild stops the build runner and every process it started.
+func AbortBuild(c echo.Context) error {
+	rc, user, err := requireAdmin(c, "20261203-801")
+	defer rc.Close()
+	if err != nil {
+		return err
+	}
+	logger := rc.GetLogger()
+	if role() != RoleBuild {
+		return fail(c, http.StatusBadRequest, codeWrongRole, "build abort is available only where [deployment] role = \"build\" (MID-20261203-69)")
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return fail(c, http.StatusBadRequest, codeNotFound, "invalid build id (MID-20261203-73)")
+	}
+	run, err := GetRun(c.Request().Context(), ApiTypes.ProjectDBHandle, KindBuild, id)
+	if err != nil {
+		logger.Error("deployment: get build to abort failed", "build_id", id, "error", err)
+		return fail(c, http.StatusInternalServerError, codeInternal, "could not read build status (MID-20261203-78)")
+	}
+	if run == nil {
+		return fail(c, http.StatusNotFound, codeNotFound, "build not found (MID-20261203-81)")
+	}
+	if run.Status != StatusRunning || run.RunnerPID <= 0 || (run.RunnerHost != "" && run.RunnerHost != hostname()) {
+		return fail(c, http.StatusConflict, codeActiveRun, "build is no longer running (MID-20261203-84)")
+	}
+	if err := syscall.Kill(-run.RunnerPID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+		logger.Error("deployment: abort build failed", "build_id", id, "pid", run.RunnerPID, "user", requester(user), "error", err)
+		return fail(c, http.StatusInternalServerError, codeInternal, "could not stop the build (MID-20261203-88)")
+	}
+	logger.Info("deployment: build abort requested", "build_id", id, "pid", run.RunnerPID, "user", requester(user))
+	return c.JSON(http.StatusAccepted, map[string]any{"status": true})
+}
+
 // GetDeployment handles GET .../deployment/deployments/:id.
 func GetDeployment(c echo.Context) error { return getRun(c, KindDeploy, "20261116-743") }
 

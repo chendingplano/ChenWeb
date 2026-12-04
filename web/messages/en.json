@@ -9253,6 +9253,8 @@
 	"dep_description_label": "Description (optional)",
 	"dep_description_placeholder": "What does this build contain?",
 	"dep_build_button": "Build Deployment",
+	"dep_abort_build": "Stop and abort build (MID-20261203-67)",
+	"dep_aborting": "Aborting… (MID-20261203-65)",
 	"dep_deploy_button": "Deploy",
 	"dep_starting": "Starting…",
 	"dep_checking_relay": "Checking the relay…",

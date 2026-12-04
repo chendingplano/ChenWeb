@@ -84,3 +84,20 @@ The step markers it prints SHALL be its only addition to the output.
 #### Scenario: Manual build
 - **WHEN** a developer runs `shell_server_build_rcp.sh` from a terminal
 - **THEN** it builds and uploads the archive as before, prints `::step::` lines between the usual output, and writes no deployment rows
+
+### Requirement: Binary diagnostics stop the build
+Every binary build that emits a compiler warning or error SHALL fail the build run before
+the build can stage, archive, or upload the deployment package.
+
+#### Scenario: Binary emits a warning
+- **WHEN** a binary build emits a compiler warning
+- **THEN** the build run fails and no deployment archive is uploaded
+
+### Requirement: A running build can be aborted
+While a build is running, the Deployment page SHALL offer a control to stop and abort it.
+Aborting SHALL terminate the build runner and its child processes; the run SHALL be recorded
+as failed and SHALL NOT continue to archive or upload.
+
+#### Scenario: Abort a running build
+- **WHEN** an admin stops a running build
+- **THEN** the build runner and child processes stop, and no archive is uploaded

@@ -231,9 +231,19 @@ for pair in $SELECTED; do
       ldflags="$ldflags -X github.com/chendingplano/deepdoc/server/buildinfo.EmbeddedMetadataBase64=$BUILD_METADATA_B64"
       ;;
   esac
+  build_log="$(mktemp)"
+  build_status=0
   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
     go build -trimpath -buildvcs=false -ldflags "$ldflags" \
-    -o "$OUT/$name-linux" "$pkg"
+    -o "$OUT/$name-linux" "$pkg" >"$build_log" 2>&1 || build_status=$?
+  cat "$build_log"
+  if grep -Eiq '(^|[^[:alpha:]])(warning|error):' "$build_log"; then
+    echo "ERROR: $name binary build emitted a warning or error; aborting deployment build" >&2
+    rm -f "$build_log"
+    exit 1
+  fi
+  rm -f "$build_log"
+  [ "$build_status" -eq 0 ] || exit "$build_status"
   case "$name" in
     server|doc-processor|parser-result-converter|doc-service)
       log_build_activity "$name"
