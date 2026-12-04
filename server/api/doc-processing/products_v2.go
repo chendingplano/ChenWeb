@@ -43,6 +43,7 @@ var productV2RelatedRelationships = map[string]string{
 var productV2ComparisonKey = regexp.MustCompile(`^[<>≤≥]=?-?[0-9]+(?:\.[0-9]+)?$`)
 
 var productV2Span = regexp.MustCompile(`^([1-9][0-9]*)(?:-([1-9][0-9]*)|#([hr][0-9]+))?$`)
+var productV2NumberedFirstRow = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*$`)
 
 // productSourceLines maps each line number a compact merged call sent to the
 // model to its content exactly as sent (llmLineContent: a table line is rendered
@@ -347,7 +348,7 @@ func resolveProductV2Spans(items []any, lines productSourceLines) ([]string, str
 				return nil, "", fmt.Errorf("span %q cites a row that line %d does not have; line %d has no table rows, cite it as %d", span, start, start, start)
 			}
 			if !found {
-				return nil, "", fmt.Errorf("span %q cites a row that line %d does not have; use the exact label of the row supporting the claim. Labels in the input: %s (ChenWeb#51) (ChenWeb#86)", span, start, strings.Join(labels, ", "))
+				return nil, "", fmt.Errorf("span %q cites a row that line %d does not have; use the exact label of the row supporting the claim. Labels in the input: %s (ChenWeb#51) (ChenWeb#86) (ChenWeb#109)", span, start, strings.Join(labels, ", "))
 			}
 			if rows[start] == nil {
 				rows[start] = map[string]bool{}
@@ -470,14 +471,18 @@ func productV2RowID(label string) bool {
 }
 
 // repairProductV2RowID repairs unambiguous nonexistent row citations (ChenWeb#86):
-//  1. r0 -> h0 when the table has h0 (data rows are 1-based, so r0 never exists).
+//  1. r0 -> h0 only when the first row starts with a data-row number (ChenWeb#109).
 //  2. r<N> -> the unique data row carrying serial number <N> in a repeated index
 //     column of a side-by-side numbered table (e.g. "No. | Step | No. | Step").
 func repairProductV2RowID(rowID string, lineRows []productV2LineRow) (string, bool) {
 	if rowID == "r0" {
 		for _, row := range lineRows {
 			if row.id == "h0" {
-				return "h0", true
+				cells := splitTrimmedCells(row.text)
+				if len(cells) > 0 && productV2NumberedFirstRow.MatchString(cells[0]) {
+					return "h0", true
+				}
+				return "", false
 			}
 		}
 		return "", false
