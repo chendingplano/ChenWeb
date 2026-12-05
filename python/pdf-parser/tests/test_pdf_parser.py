@@ -157,7 +157,9 @@ class TestJetStreamErrorHandling:
         assert should_drop_stage_event(ValueError("missing/invalid record_id"))
 
     def test_drop_missing_db_record_event(self):
-        assert should_drop_stage_event(ValueError("kb.inputs record not found id=25"))
+        err = ValueError("kb.inputs record not found id=25")
+        assert not should_drop_stage_event(err, attempts=0)
+        assert should_drop_stage_event(err, attempts=3)
 
     def test_retry_other_errors(self):
         assert not should_drop_stage_event(RuntimeError("postgres temporarily unavailable"))

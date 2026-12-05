@@ -440,20 +440,20 @@ def get_backend(name: str, cache: dict[str, ParserBackend]) -> ParserBackend:
     return backend
 
 
-def should_drop_stage_event(exc: Exception) -> bool:
+def should_drop_stage_event(exc: Exception, attempts: int = 0) -> bool:
     """Return True when a stage event should be acked instead of retried.
 
-    These are permanent payload/data issues rather than transient runtime
-    failures, so JetStream redelivery only creates log spam.
+    Missing/invalid record_id is a permanent payload error and is dropped
+    immediately. A missing kb.inputs row may be a brief commit race between
+    the publisher and pdf-parser, so it is retried up to STAGE_EVENT_MAX_RESENDS
+    times before being dropped.
     """
     message = str(exc).lower()
-    return any(
-        marker in message
-        for marker in (
-            "missing/invalid record_id",
-            "kb.inputs record not found",
-        )
-    )
+    if "missing/invalid record_id" in message:
+        return True
+    if "kb.inputs record not found" in message:
+        return attempts >= STAGE_EVENT_MAX_RESENDS
+    return False
 
 
 # A stage event that keeps failing is resent this many times, this many
@@ -1239,7 +1239,7 @@ async def run_jetstream() -> None:
                             )
                 except Exception as exc:
                     log.error("(MID_2026040713) jetstream stage event handling failed payload=%s error=%s", payload, exc)
-                    if should_drop_stage_event(exc):
+                    if should_drop_stage_event(exc, stage_failures.get(seq, 0)):
                         await msg.ack()
                     elif stage_failures.get(seq, 0) < STAGE_EVENT_MAX_RESENDS:
                         stage_failures[seq] = stage_failures.get(seq, 0) + 1
