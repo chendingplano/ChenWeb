@@ -358,23 +358,14 @@ Rules for every `s` array:
 - Never quote a bare integer: `["143"]` is invalid, `[143]` is correct.
 - Cite the rows that mention the product, not the whole table line.
 - Spans may be mixed: `[143,"150-151","116#r3"]`.
+- One input line can hold several numbered paragraphs ("3.1 … 3.2 …"). It is
+  still one line: cite its own line number for every paragraph in it. Never
+  invent the next number for a later paragraph, and never cite a line past the
+  last one in the input.
 - Never omit `s`, use null or an empty array, or cite a line or row that is not
   in the input. A response with invalid evidence is rejected.
 
 ## Output Format v2
-
-Before returning each row, check these three fields independently:
-
-- `t` says what the product is and must be one of the product type codes below.
-  It never contains a relation such as `perf`.
-- `r` says how the document relates to the product and must be one of the
-  relation codes in Product Relation Types. It never contains the obligation
-  codes `p` or `r`.
-- `o` says whether the statement is mandatory, recommended, permitted or
-  otherwise; only this field uses the obligation codes below.
-
-For example, a recommended performance limit for a device can use `t: "eq"`,
-`r: "perf"`, `o: "r"`. Do not copy `perf` into `t` or `r` into `r`.
 
 Top level: `{"v":2,"p":[...]}`. `v` is always the integer `2`; `p` is the row
 array, `[]` when there are no products.
@@ -413,10 +404,24 @@ attribute names, quotes, translations, or unlisted keys.
   `compat` compatible with; `alt` replacement or alternative; `vs` compared
   with; `oth` other.
 
+### Keep The Three Code Fields Apart
+
+`t`, `r` and `o` are three keys with three separate code lists. A code from
+one list never goes in another key, and every row carries all three.
+
+- `t` takes only a product-type code (`sp`, `pc`, `cmp`, `mat`, `sw`, `sys`,
+  `eq`, `con`, `pkg`, `oth`). `perf`, `des`, `req`, `test` and the other
+  relation codes describe the document's demand, so they go in `r`, never in
+  `t`. A device with a performance requirement is `"t":"eq","r":"perf"`.
+- `r` takes only a relation code. `r` and `p` are also obligation codes
+  (should, may); those go in `o`. A "should" duty on a product is
+  `"o":"r"` with a relation code in `r`, for example `"r":"req"`, never
+  `"r":"r"`.
+
 Example (line numbers must come from the actual input):
 
 ```json
-{"v":2,"p":[{"n":"垃圾桶","t":"eq","r":"maint","d":"文件要求定期清洗垃圾桶。","s":[143],"o":"m","x":"垃圾桶应每周清洗一次","p":[{"n":"清洗频次","v":"1","u":"次/周"}],"a":"物业服务企业","q":0.95,"cr":"正文明确规定"},{"n":"易拉罐","t":"pkg","r":"sc","d":"易拉罐属于可回收物。","s":["116#r3"],"o":"d","q":0.9}]}
+{"v":2,"p":[{"n":"垃圾桶","t":"eq","r":"maint","d":"文件要求定期清洗垃圾桶。","s":[143],"o":"m","x":"垃圾桶应每周清洗一次","p":[{"n":"清洗频次","v":"1","u":"次/周"}],"a":"物业服务企业","q":0.95,"cr":"正文明确规定"},{"n":"易拉罐","t":"pkg","r":"sc","d":"易拉罐属于可回收物。","s":["116#r3"],"o":"d","q":0.9},{"n":"制动器","t":"eq","r":"perf","d":"文件建议制动器具有防回弹功能。","s":[144],"o":"r","x":"制动器宜具有防回弹功能","q":0.9,"cr":"正文明确建议"}]}
 ```
 
 ### Confidence Guidelines
@@ -436,5 +441,7 @@ Check your rows once more:
 - No row names a place, facility, works, pit, tank, room or site; no row
   rests only on a citation line or only on overlap lines.
 - No two rows have the same product and the same relation code.
+- Every row has `t` (a product type), `r` (a relation code) and `o` (an
+  obligation code), each from its own list.
 
 Return JSON only.

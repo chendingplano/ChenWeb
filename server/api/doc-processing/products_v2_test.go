@@ -387,6 +387,7 @@ func TestProductsV2DoesNotMutateCapturedResponse(t *testing.T) {
 func TestProductsMergedPromptUsesV2(t *testing.T) {
 	for ref, want := range map[string]bool{
 		"prompt-extract-products-merged-v2.md":              true,
+		"prompt-extract-products-merged-v3.md":              true,
 		"prompt-extract-products-merged-v4.md":              true,
 		"/srv/prompts/prompt-extract-products-merged-v2.md": true,
 		"prompt-extract-products-merged-v1.md":              false,
@@ -394,6 +395,26 @@ func TestProductsMergedPromptUsesV2(t *testing.T) {
 	} {
 		if got := productMergedPromptUsesV2(ref); got != want {
 			t.Errorf("productMergedPromptUsesV2(%q)=%v, want %v", ref, got, want)
+		}
+	}
+}
+
+// v4 exists to stop the model putting a relation code in t, an obligation code
+// in r, or an invented line number in s (ChenWeb#48, #65, #51). Keep those rules.
+func TestProductsMergedPromptV4StatesCodeFieldRules(t *testing.T) {
+	raw, err := os.ReadFile("../../../prompts/prompt-extract-products-merged-v4.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	for _, want := range []string{
+		"Keep The Three Code Fields Apart",
+		`"t":"eq","r":"perf"`,
+		"`\"r\":\"r\"`.",
+		"never cite a line past the\n  last one in the input",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("prompt v4 lost rule %q", want)
 		}
 	}
 }
