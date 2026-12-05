@@ -1047,3 +1047,32 @@ func TestProductMissingLineCorrectionListsSuppliedNeighbours(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 }
+
+func TestProductMissingRangeEndCorrectionListsSuppliedNeighbours(t *testing.T) {
+	_, _, err := resolveProductV2Spans([]any{"150-151"}, productSourceLines{148: "first", 149: "heading", 150: "last"})
+	if err == nil || !strings.Contains(err.Error(), "line 151") || !strings.Contains(err.Error(), "nearby supplied lines: [149 150]") {
+		t.Fatalf("%v", err)
+	}
+}
+
+func TestProductMissingRangeEndRetriesSameModel(t *testing.T) {
+	bad := `{"v":2,"p":[{"n":"device","t":"eq","r":"test","d":"Inspect device","s":[148,"150-151"],"o":"m","q":1}]}`
+	good := strings.Replace(bad, `"150-151"`, `150`, 1)
+	var requests []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requests = append(requests, string(body))
+		content := good
+		if len(requests) == 1 {
+			content = bad
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": content}}}})
+	}))
+	defer srv.Close()
+	client := &llmclients.OpenAIJSONClient{BaseURL: srv.URL, APIKey: "test", HTTPClient: srv.Client()}
+	p := NewProductsProcessor(nil, nil, client, loggerutil.CreateDefaultLogger("20261204-151"))
+	result, err := p.extractProductPayload(context.Background(), client, "extract products merged", "input", "prompt", "prompt-extract-products-merged-v3.md", "primary-model", productSourceLines{148: "device", 149: "heading", 150: "device test"})
+	if err != nil || len(requests) != 2 || !strings.Contains(requests[1], "nearby supplied lines: [149 150]") || len(result["products"].([]any)) != 1 {
+		t.Fatalf("retry failed: requests=%d result=%v err=%v", len(requests), result, err)
+	}
+}

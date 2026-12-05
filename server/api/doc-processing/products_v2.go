@@ -294,7 +294,13 @@ func resolveProductV2Spans(items []any, lines productSourceLines) ([]string, str
 				return nil, "", fmt.Errorf("span %q is reversed", span)
 			}
 			if _, ok := lines[end]; !ok {
-				return nil, "", fmt.Errorf("span %q cites line %d, which was not in the input", span, end)
+				available := make([]int, 0, len(lines))
+				for number := range lines {
+					available = append(available, number)
+				}
+				sort.Ints(available)
+				at := sort.SearchInts(available, end)
+				return nil, "", fmt.Errorf("span %q cites line %d, which was not in the input. Cite supplied text lines or table-row labels only; nearby supplied lines: %v (ChenWeb#51) (MID-20261204-03)", span, end, available[max(0, at-2):min(len(available), at+2)])
 			}
 			// Both ends exist in this call's input, so the walk is bounded by it;
 			// lines it skips (images) were never sent.
