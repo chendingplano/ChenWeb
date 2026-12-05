@@ -72,6 +72,10 @@ func TestProductsQualityLive(t *testing.T) {
 		client = loggedProductResponses(request.Responses)
 	}
 	p := NewProductsProcessor(nil, nil, client, nil)
+	if model := os.Getenv("TRIAGE_MODEL"); model != "" {
+		p.MergedModelName = model
+		p.MergedModelCfg.ModelName = model
+	}
 	if !p.MergedPass {
 		t.Fatal("this evaluation covers the merged pass; set EXTRACT_PRODUCTS_MERGED_PASS=true")
 	}
