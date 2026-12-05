@@ -402,6 +402,52 @@ func TestSimplePreflightRecoversAfterOverlapTableCitationRetries(t *testing.T) {
 	}
 }
 
+func TestSimplePreflightDropsOverlapValuesOnlyForAccountedNonQuantitativeNote(t *testing.T) {
+	for _, tc := range []struct {
+		name, note                   string
+		includeSetAside, wantSuccess bool
+	}{
+		{"accounted note", "注1:破折号表示不适用。", true, true},
+		{"unaccounted note", "注1:破折号表示不适用。", false, false},
+		{"numeric note", "注1:限值为5。", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			work := newMetricSimpleWork([]MarkedLine{
+				simpleLine("o", 10, "table", `<table><tr><th>item</th><th>value</th></tr><tr><td>other</td><td>9</td></tr></table>`),
+				simpleLine("n", 20, "table", `<table><tr><th>item</th><th>value</th></tr><tr><td>owned</td><td>3</td></tr><tr><td colspan="2">`+tc.note+`</td></tr></table>`),
+			})
+			var unit metricSimpleUnit
+			for _, u := range work.units {
+				if u.rowID == "r2" {
+					unit = u
+				}
+			}
+			selection := metricSimpleSelection{work: work, units: []metricSimpleUnit{unit}}
+			setAside := []any{}
+			if tc.includeSetAside {
+				setAside = append(setAside, map[string]any{"n": "note", "l": []any{"20"}, "t": []any{"20#r2"}, "r": "term_definition"})
+			}
+			payload := map[string]any{"lang": "zh", "m": []any{map[string]any{"n": "other", "v": "9", "l": []any{"20"}, "t": []any{"10#r1"}}}, "x": setAside}
+			idx := newSimpleChunkLines(selection.sourceLines(selection.lines()))
+			if err := selection.checkCitations(payload, idx); (err == nil) != tc.wantSuccess {
+				t.Fatalf("structured check error=%v", err)
+			}
+			if len(payload["m"].([]any)) != 1 {
+				t.Fatal("structured check mutated the response")
+			}
+			ext := &simpleMetricsExtractor{respond: func(_ int, _ llmclients.JSONExtractionInput) (map[string]any, error) { return payload, nil }}
+			p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
+			res, err := p.callSimpleChunkSelection(context.Background(), 1, Chunk{SeqNo: 1, Lines: work.source}, selection.lines(), "", 1, "", &selection)
+			if (err == nil) != tc.wantSuccess {
+				t.Fatalf("result=%+v error=%v", res, err)
+			}
+			if tc.wantSuccess && (len(res.rows) != 0 || len(res.dropped) != 1) {
+				t.Fatalf("result=%+v", res)
+			}
+		})
+	}
+}
+
 // Record 383, chunk 229 (ChenWeb#29): in a split table segment the model cited only a
 // header row for an item (a set-aside then; set-asides are now owned by the table's first
 // segment, see TestSimplePreflightSetAsideAboutTableHeaderHasOneOwner, so a metric is used here). The row-citation check ran after the structured call

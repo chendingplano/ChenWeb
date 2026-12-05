@@ -278,6 +278,14 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 		check = func(payload map[string]any) error { return selection.checkCitations(payload, idx) }
 	}
 	payload, err := p.extractMetricSimplePayload(ctx, input, check)
+	if err == nil && selection != nil {
+		before, _ := payload["m"].([]any)
+		payload = selection.dropMisownedOverlapForAccountedNotes(payload, idx)
+		after, _ := payload["m"].([]any)
+		if discarded := len(before) - len(after); discarded > 0 {
+			p.Logger.Info("discarded overlap metrics from accounted non-quantitative notes (ChenWeb#92) (MID-20261204-86)", "record_id", recordID, "chunk", chunk.SeqNo, "discarded", discarded)
+		}
+	}
 	p.logExtractMetricsChunk(ctx, recordID, fmt.Sprintf("%d_s_c%d%s", recordID, chunk.SeqNo, callSuffix),
 		chunk.SeqNo, total, []string{p.RelationModelName}, p.RelationPromptRef, payload, err, start, p.Now(), "")
 	if err != nil {

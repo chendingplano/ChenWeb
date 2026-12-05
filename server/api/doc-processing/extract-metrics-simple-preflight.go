@@ -20,6 +20,7 @@ const (
 )
 
 var metricSimpleNumbers = regexp.MustCompile(`[+-]?\d+(?:[.,]\d+)?`)
+var metricSimpleNoteMarker = regexp.MustCompile(`注\s*[0-9]+\s*[:：]`)
 var errMetricSimpleRowCitation = errors.New("split table output requires valid value-row citations in t (ChenWeb#68)")
 
 type metricSimpleOverlapCitation struct{ line int }
@@ -233,6 +234,7 @@ func (s metricSimpleSelection) sourceLines(request []MarkedLine) []MarkedLine {
 // rejects. It is the contract's CheckParsed, so a citation slip is retried on the
 // primary with this text instead of failing the segment (ChenWeb#29).
 func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simpleChunkLines) error {
+	payload = s.dropMisownedOverlapForAccountedNotes(payload, idx)
 	var errs []error
 	for _, key := range []string{"m", "x"} {
 		items, _ := payload[key].([]any)
@@ -256,6 +258,90 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// dropMisownedOverlapForAccountedNotes discards overlap-only metrics only when
+// the selected work consists entirely of non-quantitative table notes and the
+// response explicitly accounts for each note as a definition (ChenWeb#92).
+// It returns a copy: CheckParsed must not mutate the provider response.
+func (s metricSimpleSelection) dropMisownedOverlapForAccountedNotes(payload map[string]any, idx simpleChunkLines) map[string]any {
+	if s.work == nil || len(s.units) == 0 {
+		return payload
+	}
+	setAside, _ := payload["x"].([]any)
+	notes := 0
+	for _, unit := range s.units {
+		line := s.work.source[unit.position].Line
+		if unit.rowID == "" {
+			if line.LineType != "table-caption" && line.LineType != "table-image" {
+				return payload
+			}
+			continue
+		}
+		grid := s.work.tables[unit.position]
+		if grid == nil {
+			return payload
+		}
+		row, ok := grid.Row(unit.rowID)
+		if !ok {
+			return payload
+		}
+		text, full := row.FullWidthText()
+		if !full || !strings.HasPrefix(strings.TrimSpace(text), "注") || !metricSimpleNoteMarker.MatchString(text) {
+			return payload
+		}
+		withoutMarkers := metricSimpleNoteMarker.ReplaceAllString(text, "")
+		if strings.ContainsAny(withoutMarkers, "0123456789零〇一二三四五六七八九十百千万两abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ=<>≤≥%±×÷/") {
+			return payload
+		}
+		covered := false
+		for _, item := range setAside {
+			raw, ok := item.(map[string]any)
+			if !ok || asString(raw["r"]) != "term_definition" {
+				continue
+			}
+			spans := normalizeSourceLineSpans(raw["l"])
+			if !slices.Contains(idx.lineNumbers(spans), line.LineNo) {
+				continue
+			}
+			refs := simpleMetricRowRefs(raw)
+			for _, ref := range refs {
+				if ref.Line == line.LineNo && slices.Contains(ref.Rows, unit.rowID) {
+					covered = true
+				}
+			}
+		}
+		if !covered {
+			return payload
+		}
+		notes++
+	}
+	if notes == 0 {
+		return payload
+	}
+	items, ok := payload["m"].([]any)
+	if !ok {
+		return payload
+	}
+	kept := make([]any, 0, len(items))
+	for _, item := range items {
+		raw, ok := item.(map[string]any)
+		if ok {
+			spans := normalizeSourceLineSpans(raw["l"])
+			_, err := s.accepts(maps.Clone(raw), spans)
+			var overlap *metricSimpleOverlapCitation
+			if idx.hasNormalLine(spans) && errors.As(err, &overlap) {
+				continue
+			}
+		}
+		kept = append(kept, item)
+	}
+	if len(kept) == len(items) {
+		return payload
+	}
+	result := maps.Clone(payload)
+	result["m"] = kept
+	return result
 }
 
 // For a split table, require explicit row citations before full-source inference.
