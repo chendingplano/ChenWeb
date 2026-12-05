@@ -1729,6 +1729,9 @@ var artifactWebIndexFilenames = map[string]struct{}{
 func removeArtifactWebTreeRecord(treeRootDir string, recordID int64) (artifactWebCleanupStats, error) {
 	prefix := strconv.FormatInt(recordID, 10) + "_"
 	stats := artifactWebCleanupStats{}
+	if _, err := os.Stat(treeRootDir); os.IsNotExist(err) {
+		return stats, nil
+	}
 	err := filepath.WalkDir(treeRootDir, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
 			return err

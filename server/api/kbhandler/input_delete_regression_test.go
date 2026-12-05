@@ -117,6 +117,18 @@ func TestCleanupInputArtifactWebRecordsDeletedFilenames(t *testing.T) {
 	}
 }
 
+func TestCleanupInputArtifactWebMissingDir(t *testing.T) {
+	missingDir := filepath.Join(t.TempDir(), "ArtifactWeb")
+	t.Setenv("ARTIFACT_WEB_DIR", missingDir)
+	stats, failures := cleanupInputArtifactWeb(5)
+	if len(failures) != 0 {
+		t.Fatalf("expected no failures for missing ArtifactWeb dir, got: %v", failures)
+	}
+	if stats.FilesScanned != 0 || stats.FilesChanged != 0 || stats.LinesRemoved != 0 {
+		t.Fatalf("expected empty stats for missing ArtifactWeb dir, got: %+v", stats)
+	}
+}
+
 func expectInputDeletePendingAudit(mock sqlmock.Sqlmock, recordID int64) *sqlmock.ExpectedQuery {
 	mock.ExpectQuery("SELECT current_setting\\('track_counts'\\)").
 		WillReturnRows(sqlmock.NewRows([]string{"track_counts", "deleted_tables"}).AddRow(true, `[{"table":"kb.inputs","rows":1},{"table":"kb.doc_facets","rows":1},{"table":"kb.reference_artifact_links","rows":2}]`))
