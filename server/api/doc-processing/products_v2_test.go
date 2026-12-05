@@ -387,6 +387,7 @@ func TestProductsV2DoesNotMutateCapturedResponse(t *testing.T) {
 func TestProductsMergedPromptUsesV2(t *testing.T) {
 	for ref, want := range map[string]bool{
 		"prompt-extract-products-merged-v2.md":              true,
+		"prompt-extract-products-merged-v4.md":              true,
 		"/srv/prompts/prompt-extract-products-merged-v2.md": true,
 		"prompt-extract-products-merged-v1.md":              false,
 		"":                                                  false,

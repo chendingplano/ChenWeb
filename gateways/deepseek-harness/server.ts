@@ -40,7 +40,10 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
 
     if (request.method === "GET" && path === "/v1/models") {
       if (!models || models.expires < Date.now()) {
-        try { models = { list: await listModels(), expires: Date.now() + MODELS_TTL_MS }; } catch { return json(502, { error: "DeepSeek Harness did not list its models" }); }
+        try { models = { list: await listModels(), expires: Date.now() + MODELS_TTL_MS }; } catch (error) {
+          console.error("DeepSeek Harness did not list its models:", error, "(MID-20261205-44)");
+          return json(502, { error: "DeepSeek Harness did not list its models" });
+        }
       }
       return json(200, { models: models.list });
     }
@@ -48,7 +51,10 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     if (request.method === "GET" && path === "/v1/sessions") {
       try {
         return json(200, { sessions: await harness.listSessions(intParam(url, "limit", 50, 200), intParam(url, "offset", 0, 100_000)) });
-      } catch { return json(502, { error: "DeepSeek Harness did not list its sessions" }); }
+      } catch (error) {
+        console.error("DeepSeek Harness did not list its sessions:", error, "(MID-20261205-55)");
+        return json(502, { error: "DeepSeek Harness did not list its sessions" });
+      }
     }
 
     const messages = path.match(/^\/v1\/sessions\/([^/]+)\/messages$/);

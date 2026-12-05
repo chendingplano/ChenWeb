@@ -99,7 +99,11 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       const provided = providerModels(options.providers);
       let unavailable = false;
       if (!models || models.expires < Date.now()) {
-        try { models = { list: await listModels(), expires: Date.now() + MODELS_TTL_MS }; } catch { unavailable = true; if (!provided.length) return json(502, { error: "Codex did not list its models" }); }
+        try { models = { list: await listModels(), expires: Date.now() + MODELS_TTL_MS }; } catch (error) {
+          unavailable = true;
+          console.error("Codex did not list its models:", error, "(MID-20261205-04)");
+          if (!provided.length) return json(502, { error: "Codex did not list its models" });
+        }
       }
       return json(200, { models: [...(unavailable ? [] : models?.list ?? []), ...provided], ...(options.providers ? { openai: unavailable ? "unavailable" : "ok" } : {}) });
     }
@@ -107,7 +111,10 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     if (request.method === "GET" && path === "/v1/sessions") {
       try {
         return json(200, { sessions: await harness.listSessions(intParam(url, "limit", 50, 200), intParam(url, "offset", 0, 100_000)) });
-      } catch { return json(502, { error: "Codex did not list its sessions" }); }
+      } catch (error) {
+        console.error("Codex did not list its sessions:", error, "(MID-20261205-15)");
+        return json(502, { error: "Codex did not list its sessions" });
+      }
     }
 
     const messages = path.match(/^\/v1\/sessions\/([^/]+)\/messages$/);

@@ -65,7 +65,7 @@ func productSourceLinesFromChunk(lines []MarkedLine) productSourceLines {
 // compact v2 response. v3 keeps the v2 wire format and changes only the rules.
 func productMergedPromptUsesV2(ref string) bool {
 	switch filepath.Base(ref) {
-	case "prompt-extract-products-merged-v2.md", "prompt-extract-products-merged-v3.md":
+	case "prompt-extract-products-merged-v2.md", "prompt-extract-products-merged-v3.md", "prompt-extract-products-merged-v4.md":
 		return true
 	}
 	return false
