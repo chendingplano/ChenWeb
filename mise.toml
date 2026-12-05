@@ -98,7 +98,15 @@ run = '''
 '''
 
 [tasks.docker-start]
-run = "colima start"
+run = '''
+if [ "$(uname -s)" = "Darwin" ]; then
+  colima start
+elif systemctl is-active --quiet docker; then
+  docker info >/dev/null
+else
+  sudo -n systemctl start docker && docker info >/dev/null
+fi
+'''
 
 [tasks.docker-stop]
 run = "colima stop"
