@@ -58,4 +58,4 @@
 - [x] 9.1 Chat Explorer devdoc: *What the assistants can read* (real paths, narrow grants, key proxy, one container per workspace and harness), build order, limitations (role removal waits for the next request; homes not measured); the hand-off; release item
 - [x] 9.2 Update the Cloud File Service module row and doc (`20261130-01`: `SessionWall`, unreachable check, stop notifications, version) and run `modules.py check`
 - [x] 9.3 Register the container launcher (`gateways/common/walled.ts`) and the key proxy (`gateways/common/keyproxy.ts`) with the create-reusable-module skill
-- [ ] 9.4 Sync the specs to `openspec/specs` when archiving
+- [x] 9.4 Sync the specs to `openspec/specs` when archiving
