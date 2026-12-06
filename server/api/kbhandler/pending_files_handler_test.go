@@ -156,3 +156,14 @@ func TestClaimOnePendingFile_RollsBackWhenFileAlreadyGone(t *testing.T) {
 		t.Fatalf("unmet db expectations: %v", err)
 	}
 }
+
+func TestListPendingFilesInDir_MissingDirReturnsEmpty(t *testing.T) {
+	missingDir := filepath.Join(t.TempDir(), "nonexistent-staging")
+	files, err := listPendingFilesInDir(missingDir)
+	if err != nil {
+		t.Fatalf("expected nil error for missing staging dir, got %v", err)
+	}
+	if len(files) != 0 {
+		t.Fatalf("expected 0 files for missing staging dir, got %d", len(files))
+	}
+}

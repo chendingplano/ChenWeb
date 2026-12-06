@@ -5,6 +5,7 @@ import (
 	"crypto/md5"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -114,10 +115,22 @@ func ListPendingFiles(c echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: err.Error() + " (CWB_KB_PF_002)"})
 	}
 
+	files, err := listPendingFilesInDir(stagingDir)
+	if err != nil {
+		logger.Error("read staging dir failed (ChenWeb#113)", "staging_dir", stagingDir, "err", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to read staging directory (CWB_KB_PF_003) (ChenWeb#113)"})
+	}
+
+	return c.JSON(http.StatusOK, listPendingFilesResponse{Status: true, Files: files})
+}
+
+func listPendingFilesInDir(stagingDir string) ([]pendingFileEntry, error) {
 	entries, err := os.ReadDir(stagingDir)
 	if err != nil {
-		logger.Error("read staging dir failed", "staging_dir", stagingDir, "err", err)
-		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to read staging directory (CWB_KB_PF_003)"})
+		if errors.Is(err, os.ErrNotExist) {
+			return []pendingFileEntry{}, nil
+		}
+		return nil, err
 	}
 
 	type candidate struct {
@@ -158,8 +171,7 @@ func ListPendingFiles(c echo.Context) error {
 	}
 
 	sort.Slice(files, func(i, j int) bool { return files[i].Name < files[j].Name })
-
-	return c.JSON(http.StatusOK, listPendingFilesResponse{Status: true, Files: files})
+	return files, nil
 }
 
 type claimPendingFilesRequest struct {
