@@ -11,6 +11,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/papersearch"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/chendingplano/shared/go/api/databaseutil"
@@ -131,6 +133,7 @@ func RegisterRoutes(e *echo.Echo) error {
 		}
 
 		proxy := httputil.NewSingleHostReverseProxy(frontendURL)
+		proxy.Transport = newDevFrontendProxyTransport()
 		proxy.ErrorHandler = devFrontendProxyErrorHandler(logger)
 		frontendHandler = proxy
 	} else {
@@ -1377,6 +1380,53 @@ func devFrontendProxyErrorHandler(logger ApiTypes.JimoLogger) func(http.Response
 			logger.Error("Dev frontend proxy failed", "path", r.URL.Path, "error", err)
 		}
 		w.WriteHeader(http.StatusBadGateway)
+	}
+}
+
+const (
+	devFrontendDialMaxWait       = 45 * time.Second
+	devFrontendDialRetryInterval = 250 * time.Millisecond
+)
+
+type dialContextFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+
+// newDevFrontendProxyTransport returns an HTTP transport that retries initial
+// connection-refused errors while the Vite dev server is still starting up.
+func newDevFrontendProxyTransport() *http.Transport {
+	base, ok := http.DefaultTransport.(*http.Transport)
+	var transport *http.Transport
+	if ok {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{}
+	}
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+	}
+	transport.DialContext = newRetryingDialContext(dialer.DialContext, devFrontendDialMaxWait, devFrontendDialRetryInterval)
+	return transport
+}
+
+func newRetryingDialContext(dialFn dialContextFunc, maxWait, retryInterval time.Duration) dialContextFunc {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		deadline := time.Now().Add(maxWait)
+		for {
+			conn, err := dialFn(ctx, network, addr)
+			if err == nil {
+				return conn, nil
+			}
+			if !errors.Is(err, syscall.ECONNREFUSED) || !time.Now().Before(deadline) {
+				return nil, err
+			}
+			timer := time.NewTimer(retryInterval)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, ctx.Err()
+			case <-timer.C:
+			}
+		}
 	}
 }
 
