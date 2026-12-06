@@ -8,7 +8,11 @@ node = "latest"
 run = "go build -buildvcs=false -o ../../../.cache/doc-service.exe ."
 
 [tasks.doc-service-run]
-run = "go run ."
+run = '''
+. ../../../scripts/system-monitor-env.sh
+export LOG_FILE_DIR="$DOC_SERVICE_LOG_DIR"
+exec go run .
+'''
 
 [tasks.doc-service-once]
 run = "go run . --once"
@@ -26,6 +30,8 @@ if [ -f ../../../.cache/doc-service.pid ] && kill -0 "$(cat ../../../.cache/doc-
   echo "doc-service already running (pid $(cat ../../../.cache/doc-service.pid))"
   exit 0
 fi
+. ../../../scripts/system-monitor-env.sh
+export LOG_FILE_DIR="$DOC_SERVICE_LOG_DIR"
 nohup go run . > ../../../.cache/doc-service.log 2>&1 &
 echo $! > ../../../.cache/doc-service.pid
 echo "doc-service (staging) started (pid $(cat ../../../.cache/doc-service.pid))"

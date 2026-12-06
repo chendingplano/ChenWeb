@@ -521,7 +521,11 @@ exit 1
 '''
 
 [tasks.doc-service-run]
-run = "go run ./server/cmd/doc-service/"
+run = '''
+. ./scripts/system-monitor-env.sh
+export LOG_FILE_DIR="$DOC_SERVICE_LOG_DIR"
+exec go run ./server/cmd/doc-service/
+'''
 
 [tasks.apply-nix]
 run = "cd ~/dev/Workspace/nix && sudo darwin-rebuild switch --flake ."

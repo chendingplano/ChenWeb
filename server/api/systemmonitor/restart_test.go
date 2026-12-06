@@ -29,6 +29,7 @@ type fakeMachine struct {
 
 func newFakeMachine(t *testing.T) *fakeMachine {
 	t.Helper()
+	t.Setenv("SYSTEM_MONITOR_LOG_ROOT", t.TempDir())
 	m := &fakeMachine{root: t.TempDir(), names: map[int]string{}, answering: map[int]bool{}, ignoreTerm: map[int]bool{}}
 	if err := os.MkdirAll(filepath.Join(m.root, ".cache"), 0o755); err != nil {
 		t.Fatal(err)
@@ -247,6 +248,7 @@ func TestRestartTargetsAreNotTheWholeList(t *testing.T) {
 }
 
 func TestRestartServiceOnDeploymentMachine(t *testing.T) {
+	t.Setenv("SYSTEM_MONITOR_LOG_ROOT", t.TempDir())
 	dir := t.TempDir()
 	sudo := filepath.Join(dir, "sudo")
 	if err := os.WriteFile(sudo, []byte("#!/bin/sh\nprintf '%s\n' \"$*\"\n"), 0755); err != nil {
@@ -289,6 +291,7 @@ func TestKratosProcessIdentification(t *testing.T) {
 }
 
 func TestDeploymentRestartUsesCorrectUnits(t *testing.T) {
+	t.Setenv("SYSTEM_MONITOR_LOG_ROOT", t.TempDir())
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\"\n"), 0755); err != nil {
 		t.Fatal(err)
@@ -329,6 +332,7 @@ func TestSystemdRestartOverrides(t *testing.T) {
 }
 
 func TestConfiguredLinuxSystemdRestartsUseMappedUnit(t *testing.T) {
+	t.Setenv("SYSTEM_MONITOR_LOG_ROOT", t.TempDir())
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\"\n"), 0755); err != nil {
 		t.Fatal(err)
@@ -430,5 +434,117 @@ func TestPDFParserRestartRunsInBackground(t *testing.T) {
 	second, err := localServicePIDs(context.Background(), "pdf-parser", dir)
 	if err != nil || len(second) != 1 || second[0] == first[0] {
 		t.Fatalf("replacement: %v %v (old %v)", second, err, first)
+	}
+}
+
+func TestRestartWritesBeginAndFinishedMarkers(t *testing.T) {
+	m := newFakeMachine(t)
+	logRoot := os.Getenv("SYSTEM_MONITOR_LOG_ROOT")
+	t.Setenv("DOC_PROCESSOR_LOG_DIR", filepath.Join(logRoot, "doc-processor"))
+	logFile := filepath.Join(logRoot, "doc-processor", "app.log")
+	if err := os.MkdirAll(filepath.Dir(logFile), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logFile, []byte("prior log line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m.onStart = func(m *fakeMachine) {
+		startsInstance(t, "doc-processor", 700, 777)(m)
+		f, err := os.OpenFile(logFile, os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = f.WriteString("new instance started\n")
+		_ = f.Close()
+	}
+
+	if out, err := restartService(context.Background(), m.root, restartTargets["doc-processor"]); err != nil {
+		t.Fatalf("restart: %v\n%s", err, out)
+	}
+	got, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "prior log line\n\n===== Restart Doc Processor begin =====\nnew instance started\n===== Restart Doc Processor finished - Servier is ready! =====\n\n"
+	if string(got) != want {
+		t.Fatalf("log content:\ngot:  %q\nwant: %q", string(got), want)
+	}
+}
+
+func TestRestartMarkersFormattingAndTargets(t *testing.T) {
+	logRoot := t.TempDir()
+	t.Setenv("SYSTEM_MONITOR_LOG_ROOT", logRoot)
+	t.Setenv("NATS_LOG_FILE", filepath.Join(logRoot, "nats.log"))
+
+	// Unlisted process (nats) does not get markers.
+	if err := writeRestartMarker("nats", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(logRoot, "nats.log")); !os.IsNotExist(err) {
+		t.Fatalf("nats.log should not be created, got err=%v", err)
+	}
+
+	// File not ending in newline still gets an empty line before begin and after finished.
+	caddyLog := filepath.Join(logRoot, "caddy.log")
+	t.Setenv("CADDY_LOG_FILE", caddyLog)
+	if err := os.WriteFile(caddyLog, []byte("no-trailing-nl"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRestartMarker("caddy", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeRestartMarker("caddy", false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(caddyLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "no-trailing-nl\n\n===== Restart Caddy begin =====\n===== Restart Caddy finished - Servier is ready! =====\n\n"
+	if string(got) != want {
+		t.Fatalf("caddy log:\ngot:  %q\nwant: %q", string(got), want)
+	}
+
+	// All 7 requested processes map to their expected names.
+	expected := map[string]string{
+		"chenweb":                 "ChenWeb",
+		"doc-processor":           "Doc Processor",
+		"kratos":                  "Kratos",
+		"doc-service":             "Doc Service",
+		"pdf-parser":              "pdf-parser",
+		"caddy":                   "Caddy",
+		"parser-result-converter": "parser-result-converter",
+	}
+	for id, name := range expected {
+		if gotName := restartLogNames[id]; gotName != name {
+			t.Errorf("restartLogNames[%q] = %q, want %q", id, gotName, name)
+		}
+	}
+}
+
+func TestChenWebFinishPendingRestart(t *testing.T) {
+	logRoot := t.TempDir()
+	t.Setenv("SYSTEM_MONITOR_LOG_ROOT", logRoot)
+	t.Setenv("GO_BACKEND_LOG_DIR", filepath.Join(logRoot, "chenweb"))
+	root := t.TempDir()
+	t.Chdir(root)
+
+	if err := writeRestartMarker("chenweb", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := markChenWebRestartPending(root); err != nil {
+		t.Fatal(err)
+	}
+	FinishPendingRestart()
+	if _, err := os.Stat(chenwebRestartPendingPath(root)); !os.IsNotExist(err) {
+		t.Fatalf("pending marker should be removed, err=%v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(logRoot, "chenweb", "app.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "\n===== Restart ChenWeb begin =====\n===== Restart ChenWeb finished - Servier is ready! =====\n\n"
+	if string(got) != want {
+		t.Fatalf("chenweb log:\ngot:  %q\nwant: %q", string(got), want)
 	}
 }

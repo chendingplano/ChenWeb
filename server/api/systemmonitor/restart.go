@@ -46,6 +46,17 @@ var restartTargets = map[string]restartTarget{
 	"parser-result-converter": {"server/cmd/parser-result-converter", "parser-result-converter"},
 }
 
+// restartLogNames maps restartable source IDs to the process names shown in restart log markers.
+var restartLogNames = map[string]string{
+	"chenweb":                 "ChenWeb",
+	"doc-processor":           "Doc Processor",
+	"kratos":                  "Kratos",
+	"doc-service":             "Doc Service",
+	"pdf-parser":              "pdf-parser",
+	"caddy":                   "Caddy",
+	"parser-result-converter": "parser-result-converter",
+}
+
 // restartLocks serialises restarts per source; a second request while one runs gets 409.
 var restartLocks = func() map[string]*sync.Mutex {
 	locks := make(map[string]*sync.Mutex, len(restartTargets))
@@ -225,9 +236,90 @@ func logTail(path string, lines int) string {
 	return "--- last lines of " + path + " ---\n" + strings.Join(all, "\n") + "\n"
 }
 
+func chenwebRestartPendingPath(root string) string {
+	return filepath.Join(root, ".cache", "chenweb-restarting")
+}
+
+func markChenWebRestartPending(root string) error {
+	p := chenwebRestartPendingPath(root)
+	if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+		return err
+	}
+	return os.WriteFile(p, []byte(time.Now().Format(time.RFC3339Nano)), 0644)
+}
+
+func clearChenWebRestartPending(root string) {
+	_ = os.Remove(chenwebRestartPendingPath(root))
+}
+
+// FinishPendingRestart writes the ChenWeb restart-finished marker if a restart
+// was initiated via the system monitor before this process started.
+func FinishPendingRestart() {
+	p := chenwebRestartPendingPath(chenwebRoot())
+	if _, err := os.Stat(p); err != nil {
+		return
+	}
+	_ = os.Remove(p)
+	_ = writeRestartMarker("chenweb", false)
+}
+
+func writeRestartMarker(id string, begin bool) error {
+	displayName, ok := restartLogNames[id]
+	if !ok {
+		return nil
+	}
+	selected, ok := selectSources(id)
+	if !ok || len(selected) == 0 {
+		return nil
+	}
+	logPath := sourcePath(selected[0])
+	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(logPath, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	endsWithNewline := true
+	if st, err := f.Stat(); err == nil && st.Size() > 0 {
+		var last [1]byte
+		if n, err := f.ReadAt(last[:], st.Size()-1); err == nil && n == 1 {
+			endsWithNewline = last[0] == '\n'
+		}
+	}
+
+	var line string
+	if begin {
+		if endsWithNewline {
+			line = fmt.Sprintf("\n===== Restart %s begin =====\n", displayName)
+		} else {
+			line = fmt.Sprintf("\n\n===== Restart %s begin =====\n", displayName)
+		}
+	} else {
+		if endsWithNewline {
+			line = fmt.Sprintf("===== Restart %s finished - Servier is ready! =====\n\n", displayName)
+		} else {
+			line = fmt.Sprintf("\n===== Restart %s finished - Servier is ready! =====\n\n", displayName)
+		}
+	}
+	_, err = f.WriteString(line)
+	return err
+}
+
 // restartService stops the service, waits for its old process to exit and starts it
 // again, reporting success only once the new instance is running.
 func restartService(ctx context.Context, root string, t restartTarget) ([]byte, error) {
+	_ = writeRestartMarker(t.name, true)
+	out, err := runRestartService(ctx, root, t)
+	if err == nil {
+		_ = writeRestartMarker(t.name, false)
+	}
+	return out, err
+}
+
+func runRestartService(ctx context.Context, root string, t restartTarget) ([]byte, error) {
 	if isDeploy() || usesSystemd(t.name) || (t.name == "nats-server" && usesSystemd("nats")) {
 		return deployment.RestartUnit(ctx, t.name)
 	}
@@ -440,6 +532,8 @@ func Restart(c echo.Context) error {
 			return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "ChenWeb is not running under Air (MID-20261205-40)"})
 		}
 		logger.Info("system monitor: ChenWeb restart scheduled (MID-20261205-42)", "loc", "MID-20261205-42")
+		_ = writeRestartMarker("chenweb", true)
+		_ = markChenWebRestartPending(chenwebRoot())
 		go func() {
 			logger := loggerutil.CreateDefaultLogger("20261205-394")
 			defer logger.Close()
@@ -448,12 +542,14 @@ func Restart(c echo.Context) error {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
 				if _, err := deployment.RestartUnit(ctx, "chenweb"); err != nil {
+					clearChenWebRestartPending(chenwebRoot())
 					logger.Error("system monitor: ChenWeb restart failed (MID-20261205-51)", "loc", "MID-20261205-51", "error", err)
 				}
 				return
 			}
 			path := filepath.Join(chenwebRoot(), "server", "api", "systemmonitor", "restart-trigger.tpl")
 			if err := os.WriteFile(path, []byte(time.Now().Format(time.RFC3339Nano)), 0644); err != nil {
+				clearChenWebRestartPending(chenwebRoot())
 				logger.Error("system monitor: Air restart failed (MID-20261205-57)", "loc", "MID-20261205-57", "error", err)
 			}
 		}()

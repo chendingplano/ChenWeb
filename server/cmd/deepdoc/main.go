@@ -28,6 +28,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
 	"github.com/chendingplano/deepdoc/server/api/scheduler"
 	"github.com/chendingplano/deepdoc/server/api/sysevents"
+	"github.com/chendingplano/deepdoc/server/api/systemmonitor"
 	"github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/deepdoc/server/processhealth"
 	shared_api "github.com/chendingplano/shared/go/api"
@@ -470,6 +471,7 @@ func main() {
 	logger.Info("doc gen worker pool started", "workers", workerCount)
 
 	logger.Info("[API] ⇨ http server started on", "server_port", pp)
+	systemmonitor.FinishPendingRestart()
 	healthCtx, cancelHealth := context.WithCancel(context.Background())
 	defer cancelHealth()
 	go processhealthalarms.Run(healthCtx, ApiTypes.ProjectDBHandle, logger)
