@@ -424,16 +424,16 @@ run = "go run ./server/cmd/autotester/"
 
 
 [tasks.doc-service-once]
-run = "go run ./server/cmd/doc-service/ --once"
+run = "cd server/cmd/doc-service && go run . --once"
 
 [tasks.llm-usage-report]
 run = "go run ./server/cmd/llm-usage-report/"
 
 [tasks.doc-service-migrate]
-run = "go run ./server/cmd/doc-service/ --migrate-only"
+run = "cd server/cmd/doc-service && go run . --migrate-only"
 
 [tasks.doc-service-verify-schema]
-run = "go run ./server/cmd/doc-service/ --verify-schema-only"
+run = "cd server/cmd/doc-service && go run . --verify-schema-only"
 
 [tasks.doc-service-start]
 run = '''
@@ -444,7 +444,7 @@ if [ -f ./.cache/doc-service.pid ] && kill -0 "$(cat ./.cache/doc-service.pid)" 
 fi
 . ./scripts/system-monitor-env.sh
 export LOG_FILE_DIR="$DOC_SERVICE_LOG_DIR"
-nohup go run ./server/cmd/doc-service/ > ./.cache/doc-service.log 2>&1 &
+nohup sh -c 'cd server/cmd/doc-service && exec go run .' > ./.cache/doc-service.log 2>&1 &
 echo $! > ./.cache/doc-service.pid
 echo "doc-service (staging) started (pid $(cat ./.cache/doc-service.pid))"
 '''
@@ -457,6 +457,7 @@ if [ ! -f ./.cache/doc-service.pid ]; then
 fi
 PID="$(cat ./.cache/doc-service.pid)"
 if kill -0 "$PID" 2>/dev/null; then
+  pkill -TERM -P "$PID" 2>/dev/null || true
   kill "$PID"
   echo "stopped doc-service (pid $PID)"
 else
