@@ -17,6 +17,7 @@ import (
 	"time"
 
 	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
+	fileconverters "github.com/chendingplano/deepdoc/server/api/file-converters"
 	"github.com/chendingplano/deepdoc/server/api/llmrun"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
@@ -317,6 +318,34 @@ func UploadInputs(c echo.Context) error {
 				}
 			}
 		}
+		if err == nil && docType == "typst" {
+			root := strings.TrimSpace(os.Getenv("ARTIFACT_DIR"))
+			if root == "" {
+				err = fmt.Errorf("ARTIFACT_DIR is required for Typst artifacts (MID-20261206-24)")
+			} else {
+				parent := filepath.Join(root, strconv.FormatInt(recordID/1000, 10))
+				dir := filepath.Join(parent, strconv.FormatInt(recordID, 10))
+				err = os.MkdirAll(parent, 0o755)
+				if err == nil {
+					err = os.Mkdir(dir, 0o755)
+				}
+				if err == nil {
+					artifactDirs = append(artifactDirs, dir)
+					var src, dst *os.File
+					src, err = os.Open(destPath)
+					if err == nil {
+						dst, err = os.OpenFile(filepath.Join(dir, stageName), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+						if err == nil {
+							_, err = io.Copy(dst, src)
+							if closeErr := dst.Close(); err == nil {
+								err = closeErr
+							}
+						}
+						_ = src.Close()
+					}
+				}
+			}
+		}
 		if err == nil {
 			err = addStoreMemberships(ctx, tx, recordID, storeIDs, userID)
 		}
@@ -354,6 +383,19 @@ func UploadInputs(c echo.Context) error {
 			})
 		}
 	}
+	if docType == "typst" && processingMode != "upload_only" {
+		for _, id := range append(recordIDs, joinedIDs...) {
+			force := false
+			payload, err := json.Marshal(fileconverters.ConvertRequest{RecordID: id, Type: "typst", Status: "success", UserID: userID, Force: &force})
+			if err == nil {
+				err = publishTypstConversion(ctx, payload)
+			}
+			if err != nil {
+				logger.Error("Typst conversion event failed", "record_id", id, "error", err, "loc", "MID-20261206-95")
+				return c.JSON(http.StatusBadGateway, errorResponse{Status: false, ErrorMsg: "Upload saved but Typst conversion could not be queued (MID-20261206-95)"})
+			}
+		}
+	}
 
 	return c.JSON(http.StatusOK, uploadInputsResponse{
 		Status:    true,
@@ -361,6 +403,19 @@ func UploadInputs(c echo.Context) error {
 		IDs:       recordIDs,
 		JoinedIDs: joinedIDs,
 	})
+}
+
+var publishTypstConversion = func(ctx context.Context, payload []byte) error {
+	url := strings.TrimSpace(os.Getenv("NATS_URL"))
+	if url == "" {
+		url = "nats://127.0.0.1:4222"
+	}
+	sub, err := fileconverters.NewNATSSubscriber(url)
+	if err != nil {
+		return err
+	}
+	defer sub.Close()
+	return sub.PublishDurable(ctx, "kb.pdf.parsed", payload)
 }
 
 type stagedUploadFile struct {

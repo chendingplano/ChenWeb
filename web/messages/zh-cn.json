@@ -10128,5 +10128,16 @@
 	"doc_viewer_type_markdown": "Markdown",
 	"doc_viewer_type_other": "其他",
 	"doc_viewer_show_non_empty": "仅显示非空",
-	"doc_viewer_show_all": "显示全部"
+	"doc_viewer_show_all": "显示全部",
+	"typst_viewer_loading": "正在加载 Typst 源文件…",
+	"typst_viewer_load_failed": "无法加载 Typst 文件。",
+	"typst_viewer_source": "源文件",
+	"typst_viewer_preview": "预览",
+	"typst_viewer_compiling": "正在编译…",
+	"typst_viewer_download": "下载 .typ",
+	"typst_viewer_preview_failed": "无法生成预览。",
+	"typst_viewer_error_at": "第 {line} 行，第 {column} 列：{message}",
+	"typst_viewer_no_preview": "尚无预览。",
+	"typst_viewer_close": "关闭",
+	"typst_viewer_resize_panels": "调整面板宽度"
 }

@@ -10128,5 +10128,16 @@
 	"doc_viewer_type_markdown": "Markdown",
 	"doc_viewer_type_other": "Other",
 	"doc_viewer_show_non_empty": "Show Non-Empty",
-	"doc_viewer_show_all": "Show All"
+	"doc_viewer_show_all": "Show All",
+	"typst_viewer_loading": "Loading Typst source…",
+	"typst_viewer_load_failed": "The Typst file could not be loaded.",
+	"typst_viewer_source": "Source",
+	"typst_viewer_preview": "Preview",
+	"typst_viewer_compiling": "Compiling…",
+	"typst_viewer_download": "Download .typ",
+	"typst_viewer_preview_failed": "The preview could not be made.",
+	"typst_viewer_error_at": "Line {line}, column {column}: {message}",
+	"typst_viewer_no_preview": "No preview yet.",
+	"typst_viewer_close": "Close",
+	"typst_viewer_resize_panels": "Resize panels"
 }

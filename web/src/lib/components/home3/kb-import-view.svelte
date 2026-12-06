@@ -15,6 +15,7 @@
 	import type { ChipOption, ChipValue } from '$lib/components/shared-ui/chip-picker/chip-picker';
 	import RemoteDocumentConfirmation from './remote-document-confirmation.svelte';
 	import KbInputSearchDialog from '$lib/components/home3/kb-input-search-dialog.svelte';
+	import TypstViewer from '$lib/components/shared-ui/typst-viewer/typst-viewer.svelte';
 	import { createDefaultRecordBrowserFilters } from '$lib/components/home3/topic-tree-record-browser.js';
 	import { listManagedUsers, type ManagedUser } from '$lib/services/userManagementService';
 	import {
@@ -391,6 +392,29 @@
 		}
 		return '';
 	}
+
+	// The kind of a record's file. It comes from the file extension first because the type
+	// column can hold the extension itself (for example "jpg").
+	function recordFileKind(record: { type?: string | null; file_name?: string | null }): string {
+		const fileName = (record.file_name ?? '').trim();
+		if (!fileName) return '';
+		return typeFromExtension(fileName) || (record.type ?? '').trim().toLowerCase();
+	}
+
+	// Link target for a file name cell, or '' when the file is not viewable here.
+	// Images open in the image viewer; PDFs open the raw file. Typst files open the
+	// Typst viewer dialog instead (see typstViewerRecord).
+	function fileLinkHref(record: { id: number; type?: string | null; file_name?: string | null }): string {
+		const kind = recordFileKind(record);
+		if (kind === 'image') return `/home3/image-viewer?id=${record.id}`;
+		if (kind === 'pdf') return `/api/v1/kb/inputs/${record.id}/file`;
+		return '';
+	}
+
+	// The record whose Typst file is open in the Typst viewer dialog.
+	let typstViewerRecord = $state<KbInputRecord | null>(null);
+	// True when the mouse went down on the backdrop, so a resize drag that ends on it does not close the dialog.
+	let typstViewerPressedBackdrop = false;
 
 	function resetUploadDialog() {
 		uploadError = '';
@@ -1608,9 +1632,15 @@
 								</td>
 								<td class="cell file-name-cell" title={record.file_name ?? '-'} style="color:{textPrimary};">
 									<span class="ellipsis-cell">
-										{#if (record.file_name ?? '').trim() && (record.type?.trim().toLowerCase() === 'image' || record.file_name!.trim().toLowerCase().endsWith('.pdf'))}
+										{#if recordFileKind(record) === 'typst' && (record.file_name ?? '').trim()}
+											<button
+												type="button"
+												onclick={() => (typstViewerRecord = record)}
+												style="color:{accent}; text-decoration:underline; background:none; border:0; padding:0; font:inherit; cursor:pointer;"
+											>{record.file_name}</button>
+										{:else if fileLinkHref(record)}
 											<a
-												href={record.type?.trim().toLowerCase() === 'image' ? `/home3/image-viewer?id=${record.id}` : `/api/v1/kb/inputs/${record.id}/file`}
+												href={fileLinkHref(record)}
 												target="_blank"
 												rel="noopener noreferrer"
 												style="color:{accent}; text-decoration:underline;"
@@ -2179,6 +2209,45 @@
 						<span style="font-size:12px; color:#ef4444;">{pendingFilesError}</span>
 					{/if}
 				</div>
+			</div>
+		</div>
+	</div>
+{/if}
+
+{#if typstViewerRecord}
+	<div
+		class="fixed inset-0 z-50 flex items-center justify-center p-4"
+		style="background:rgba(15,23,42,0.72); backdrop-filter:blur(3px);"
+		onpointerdown={(e) => (typstViewerPressedBackdrop = e.target === e.currentTarget)}
+		onclick={() => { if (typstViewerPressedBackdrop) typstViewerRecord = null; }}
+		onkeydown={(e) => { if (e.key === 'Escape') typstViewerRecord = null; }}
+		role="button"
+		tabindex="0"
+	>
+		<div
+			class="rounded-xl overflow-hidden flex flex-col"
+			style="background:{cardBg}; border:1px solid {borderColor}; resize:both; width:min(1400px, calc(100vw - 32px)); height:88vh; min-width:min(480px, calc(100vw - 32px)); min-height:min(320px, calc(100vh - 32px)); max-width:calc(100vw - 32px); max-height:calc(100vh - 32px);"
+			onclick={(e) => e.stopPropagation()}
+			onkeydown={(e) => e.stopPropagation()}
+			role="dialog"
+			aria-modal="true"
+			aria-label={typstViewerRecord.file_name ?? ''}
+			tabindex="0"
+		>
+			<div class="flex-1 min-h-0">
+				<TypstViewer
+					sourceUrl={`/api/v1/kb/inputs/${typstViewerRecord.id}/file`}
+					previewUrl={`/api/v1/kb/inputs/${typstViewerRecord.id}/typst-preview`}
+					fileName={typstViewerRecord.file_name ?? 'input.typ'}
+					{darkMode}
+				/>
+			</div>
+			<div class="flex justify-end px-4 py-2 pr-6" style="border-top:1px solid {borderColor};">
+				<button
+					type="button"
+					onclick={() => (typstViewerRecord = null)}
+					style="height:28px; padding:0 12px; border:1px solid {borderColor}; border-radius:8px; background:{surface2}; color:{textSecondary}; font-size:12px; cursor:pointer;"
+				>{m.typst_viewer_close()}</button>
 			</div>
 		</div>
 	</div>

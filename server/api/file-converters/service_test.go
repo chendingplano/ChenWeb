@@ -19,6 +19,17 @@ type fakeStore struct {
 	updatedStatus string
 	updatedError  *string
 	updateCalls   int
+	typstSource   string
+}
+
+func (f *fakeStore) UpdateTypstInput(_ context.Context, id int64, statusJSON string, source string) error {
+	if id != f.rec.ID {
+		return ErrNotFound
+	}
+	f.updateCalls++
+	f.updatedStatus = statusJSON
+	f.typstSource = source
+	return nil
 }
 
 type fakeSubscriber struct {

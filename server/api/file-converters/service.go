@@ -64,6 +64,7 @@ type InputRecord struct {
 type Store interface {
 	GetInputRecord(ctx context.Context, id int64) (InputRecord, error)
 	UpdateInputStatus(ctx context.Context, id int64, statusJSON string, errorMsg *string) error
+	UpdateTypstInput(ctx context.Context, id int64, statusJSON, source string) error
 }
 
 type Publisher interface {
@@ -176,7 +177,7 @@ func (s *Service) HandleMessage(ctx context.Context, payload []byte) error {
 		return err
 	}
 
-	if req.Type != "" && !strings.EqualFold(strings.TrimSpace(req.Type), "pdf") {
+	if req.Type != "" && !strings.EqualFold(strings.TrimSpace(req.Type), "pdf") && !strings.EqualFold(strings.TrimSpace(req.Type), "typst") {
 		s.Logger.Info("ignored message by type", "type", req.Type, "record_id", req.RecordID)
 		return nil
 	}
@@ -258,7 +259,7 @@ func (s *Service) HandleRequest(ctx context.Context, req ConvertRequest) error {
 	}
 
 	lineFilePaths, procErr = s.convert(ctx, rec)
-	if len(lineFilePaths) > 0 {
+	if len(lineFilePaths) > 0 && strings.EqualFold(strings.TrimSpace(rec.Type), "pdf") {
 		pdfPath := pathutil.ResolveDataHomePath(rec.FileName)
 		if err := s.ensurePhysicalTableGeometry(ctx, pdfPath); err != nil {
 			s.Logger.Warn("(20261007-643) table geometry companion unavailable", "record_id", rec.ID, "pdf", pdfPath, "err", err)
@@ -284,6 +285,9 @@ func (s *Service) HandleRequest(ctx context.Context, req ConvertRequest) error {
 			"record_id", req.RecordID)
 	}
 	for _, lineFilePath := range lineFilePaths {
+		if strings.EqualFold(strings.TrimSpace(rec.Type), "typst") {
+			break
+		}
 		if convertOnly {
 			break
 		}
@@ -301,6 +305,28 @@ func (s *Service) HandleRequest(ctx context.Context, req ConvertRequest) error {
 	if statusErr != nil {
 		procErr = errors.Join(procErr, fmt.Errorf("(MID_26041105) build converted status: %w", statusErr))
 		return procErr
+	}
+	if procErr == nil && strings.EqualFold(strings.TrimSpace(rec.Type), "typst") {
+		entries := decodeStatus(updatedStatus)
+		filtered := make([]statusEntry, 0, len(entries)+1)
+		for _, entry := range entries {
+			if !strings.EqualFold(asString(entry["operation"]), "parsed") {
+				filtered = append(filtered, entry)
+			}
+		}
+		filtered = append(filtered, statusEntry{"operation": "parsed", "proc_status": "success", "start_time": start.Format(statusTimeLayout), "ms-used": durationMs})
+		data, err := json.Marshal(filtered)
+		if err != nil {
+			procErr = err
+			return err
+		}
+		updatedStatus = string(data)
+		source := filepath.Join(filepath.Dir(lineFilePaths[0]), filepath.Base(rec.FileName))
+		if err := s.Store.UpdateTypstInput(ctx, rec.ID, updatedStatus, source); err != nil {
+			procErr = err
+			return err
+		}
+		return nil
 	}
 
 	var errorMsg *string
@@ -374,7 +400,35 @@ func convertOneParserFile(inputPath, parserName string) (string, error) {
 	}
 }
 
-func (s *Service) convert(_ context.Context, rec InputRecord) ([]string, error) {
+func (s *Service) convert(ctx context.Context, rec InputRecord) ([]string, error) {
+	if strings.EqualFold(strings.TrimSpace(rec.Type), "typst") {
+		root := strings.TrimSpace(os.Getenv("ARTIFACT_DIR"))
+		if root == "" {
+			return nil, fmt.Errorf("ARTIFACT_DIR is required for Typst conversion (MID-20261206-07)")
+		}
+		dir := filepath.Join(root, strconv.FormatInt(rec.ID/1000, 10), strconv.FormatInt(rec.ID, 10))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return nil, fmt.Errorf("create Typst artifact directory: %w (MID-20261206-11)", err)
+		}
+		source := pathutil.ResolveDataHomePath(rec.FileName)
+		artifactSource := filepath.Join(dir, filepath.Base(source))
+		if _, err := os.Stat(artifactSource); os.IsNotExist(err) {
+			data, readErr := os.ReadFile(source)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if writeErr := os.WriteFile(artifactSource, data, 0o644); writeErr != nil {
+				return nil, writeErr
+			}
+		} else if err != nil {
+			return nil, err
+		}
+		path, err := ConvertTypstFile(ctx, artifactSource, dir)
+		if err != nil {
+			return nil, err
+		}
+		return []string{path}, nil
+	}
 	if !strings.EqualFold(strings.TrimSpace(rec.Type), "pdf") {
 		return nil, fmt.Errorf("(MID_26041107) record_id=%d type=%q is not pdf", rec.ID, rec.Type)
 	}
@@ -880,5 +934,10 @@ SET status = $1::jsonb,
     modify_time = NOW()
 WHERE id = $3`
 	_, err := s.DB.ExecContext(ctx, stmt, statusJSON, errorMsg, id)
+	return err
+}
+
+func (s SQLStore) UpdateTypstInput(ctx context.Context, id int64, statusJSON, source string) error {
+	_, err := s.DB.ExecContext(ctx, `UPDATE kb.inputs SET status=$1::jsonb, error_msg=NULL, file_name=$2, result_filename=$2, parser_name='typst', modify_time=NOW() WHERE id=$3`, statusJSON, source, id)
 	return err
 }

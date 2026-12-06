@@ -2,6 +2,7 @@ package kbhandler
 
 import (
 	"bytes"
+	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
@@ -555,5 +556,60 @@ func TestUploadInputsDuplicateImageCreatesDuplicatedRecord(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet db expectations: %v", err)
+	}
+}
+
+func TestUploadTypstPublishesAfterStaging(t *testing.T) {
+	stubStoreUser(t, "user-alpha", "k_engineer")
+	dir := t.TempDir()
+	t.Setenv("UPLOAD_FILE_STAGING_DIR", dir)
+	artifacts := t.TempDir()
+	t.Setenv("ARTIFACT_DIR", artifacts)
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	oldDB := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = db
+	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
+	expectResolveInputTablePlural(mock)
+	expectStoreAccess(mock, storeAccessRows().AddRow(int64(7), "Standards", "active", "", []byte(`["k_engineer"]`)))
+	mock.ExpectBegin()
+	mock.ExpectQuery(`SELECT id FROM kb\.inputs\s+WHERE md5 = \$1`).WithArgs("5eb63bbbe01eeed093cb22bb8f5acdc3").WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	mock.ExpectQuery(`(?s)INSERT INTO kb\.inputs.*RETURNING id`).WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(81)))
+	mock.ExpectExec(`INSERT INTO kb\.knowledge_store_inputs`).WithArgs(sqlmock.AnyArg(), int64(81), "user-alpha").WillReturnResult(sqlmock.NewResult(0, 1))
+	mock.ExpectCommit()
+	oldPublish := publishTypstConversion
+	defer func() { publishTypstConversion = oldPublish }()
+	calls := 0
+	publishTypstConversion = func(_ context.Context, payload []byte) error {
+		calls++
+		if _, err := os.Stat(filepath.Join(dir, "sample.typ")); err != nil {
+			t.Fatalf("file not published before event: %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(artifacts, "0", "81", "sample.typ"))
+		if err != nil || string(data) != "hello world" {
+			t.Fatalf("artifact source=%q, err=%v", data, err)
+		}
+		var event map[string]any
+		if err := json.Unmarshal(payload, &event); err != nil {
+			t.Fatal(err)
+		}
+		if event["type"] != "typst" || event["record_id"] != float64(81) || event["user_id"] != "user-alpha" {
+			t.Fatalf("event = %s", payload)
+		}
+		return nil
+	}
+	body, contentType := buildUploadMultipartBody(t, map[string]string{"type": "typst", "parser_name": "mineru", "knowledge_store_ids": "7", "processing_mode": "auto"}, map[string]string{"sample.typ": "hello world"})
+	c, res := newUploadInputsContext(t, body, contentType)
+	if err := UploadInputs(c); err != nil {
+		t.Fatal(err)
+	}
+	if res.Code != http.StatusOK || calls != 1 {
+		t.Fatalf("status=%d calls=%d body=%s", res.Code, calls, res.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }
