@@ -1,1 +1,1 @@
-restart verification
+verify detached Kratos

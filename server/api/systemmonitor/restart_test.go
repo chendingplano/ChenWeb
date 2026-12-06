@@ -3,6 +3,7 @@ package systemmonitor
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -230,7 +231,7 @@ func TestSameExecutable(t *testing.T) {
 }
 
 func TestRestartTargetsAreNotTheWholeList(t *testing.T) {
-	for _, id := range []string{"caddy", "deepseek-watcher", "sshd", "doc-service;rm"} {
+	for _, id := range []string{"deepseek-watcher", "sshd", "doc-service;rm"} {
 		if _, ok := restartTargets[id]; ok {
 			t.Errorf("%q should not be restartable from the monitor", id)
 		}
@@ -354,5 +355,80 @@ func TestKratosDir(t *testing.T) {
 	t.Setenv("KRATOS_DIR", "  /opt/custom/Kratos  ")
 	if got, want := kratosDir("/workspace/ChenWeb"), "/opt/custom/Kratos"; got != want {
 		t.Fatalf("kratosDir override = %q, want %q", got, want)
+	}
+}
+
+func TestLocalMonitorServicesAreRestartable(t *testing.T) {
+	for _, id := range []string{"nats", "pdf-parser", "caddy"} {
+		if !restartAvailable(id, false) {
+			t.Errorf("%s should be restartable locally", id)
+		}
+	}
+	if restartAvailable("caddy", true) {
+		t.Fatal("Caddy is not installed on production")
+	}
+}
+
+func TestLocalServiceProcessMatching(t *testing.T) {
+	for _, tc := range []struct {
+		id, command string
+		want        bool
+	}{
+		{"nats", "/tmp/nets-server --user example", true},
+		{"nats", "/usr/bin/nats-server -js", false},
+		{"caddy", "caddy run --config Caddyfile", true},
+		{"caddy", "caddy version", false},
+		{"pdf-parser", "./.venv/bin/python ./pdf_parser.py", true},
+		{"pdf-parser", "python unrelated.py", false},
+	} {
+		if got := localProcessMatches(tc.id, tc.command); got != tc.want {
+			t.Errorf("%s %q: got %v", tc.id, tc.command, got)
+		}
+	}
+}
+
+func TestPDFParserRestartRunsInBackground(t *testing.T) {
+	for _, tool := range []string{"python3", "ps", "lsof"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s unavailable", tool)
+		}
+	}
+	root := t.TempDir()
+	dir := filepath.Join(root, "python", "pdf-parser")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pdf_parser.py"), []byte("import time\nwhile True: time.sleep(1)\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ = filepath.EvalSymlinks(dir)
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "mise"), []byte("#!/bin/sh\nexec python3 ./pdf_parser.py\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("PDF_PARSER_LOG_FILE", filepath.Join(root, "parser.log"))
+	oldStart, oldSettle, oldPoll := startWait, startupSettle, pollInterval
+	startWait, startupSettle, pollInterval = 10*time.Second, 50*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() {
+		startWait, startupSettle, pollInterval = oldStart, oldSettle, oldPoll
+		pids, _ := localServicePIDs(context.Background(), "pdf-parser", dir)
+		for _, pid := range pids {
+			_ = signalTerm(pid)
+		}
+	})
+	if out, err := restartLocalService(context.Background(), root, "pdf-parser"); err != nil {
+		t.Fatalf("start: %v %s", err, out)
+	}
+	first, err := localServicePIDs(context.Background(), "pdf-parser", dir)
+	if err != nil || len(first) != 1 {
+		t.Fatalf("first: %v %v", first, err)
+	}
+	if out, err := restartLocalService(context.Background(), root, "pdf-parser"); err != nil {
+		t.Fatalf("restart: %v %s", err, out)
+	}
+	second, err := localServicePIDs(context.Background(), "pdf-parser", dir)
+	if err != nil || len(second) != 1 || second[0] == first[0] {
+		t.Fatalf("replacement: %v %v (old %v)", second, err, first)
 	}
 }

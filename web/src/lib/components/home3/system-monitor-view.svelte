@@ -47,7 +47,7 @@
   if(!w.restartable||w.busy)return;
   if(!confirm(m.sm_restart_confirm({name:w.name()})))return;
   w.busy=true;w.notice='';
-  try{const res=await fetch(`/api/v1/system-admin/system-monitor/${encodeURIComponent(w.id)}/restart`,{method:'POST',credentials:'same-origin'});const body=await res.json().catch(()=>({}));if(!res.ok)throw new Error(body.error_msg||'');w.notice=m.sm_restarted({name:w.name()})}
+  try{const res=await fetch(`/api/v1/system-admin/system-monitor/${encodeURIComponent(w.id)}/restart`,{method:'POST',credentials:'same-origin'});const body=await res.json().catch(()=>({}));if(!res.ok)throw new Error(body.error_msg||'');w.notice=body.scheduled ? m.sm_restarting() : m.sm_restarted({name:w.name()})}
   catch(e){w.notice=m.sm_restart_failed({name:w.name()})+(e instanceof Error&&e.message?`: ${e.message}`:'')}
   finally{w.busy=false}
  }

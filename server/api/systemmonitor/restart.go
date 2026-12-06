@@ -40,6 +40,7 @@ var restartTargets = map[string]restartTarget{
 	"kratos":                  {"", "kratos"},
 	"nats":                    {"", "nats-server"},
 	"pdf-parser":              {"", "pdf-parser"},
+	"caddy":                   {"", "caddy"},
 	"doc-processor":           {"server/cmd/doc-processor", "doc-processor"},
 	"doc-service":             {"server/cmd/doc-service", "doc-service"},
 	"parser-result-converter": {"server/cmd/parser-result-converter", "parser-result-converter"},
@@ -230,6 +231,13 @@ func restartService(ctx context.Context, root string, t restartTarget) ([]byte, 
 	if isDeploy() || usesSystemd(t.name) || (t.name == "nats-server" && usesSystemd("nats")) {
 		return deployment.RestartUnit(ctx, t.name)
 	}
+	if t.name == "caddy" || t.name == "nats-server" || t.name == "pdf-parser" {
+		id := t.name
+		if id == "nats-server" {
+			id = "nats"
+		}
+		return restartLocalService(ctx, root, id)
+	}
 	if t.name == "kratos" {
 		return restartKratos(ctx, root)
 	}
@@ -273,7 +281,7 @@ func restartKratos(ctx context.Context, root string) ([]byte, error) {
 	dir := kratosDir(root)
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
-		return nil, fmt.Errorf("Kratos directory is unavailable: %w (MID-20261205-69) (ChenWeb#112)", err)
+		return nil, fmt.Errorf("Kratos directory is unavailable: %w (MID-20261205-84) (ChenWeb#112)", err)
 	}
 	out, err := exec.CommandContext(ctx, "ps", "-ax", "-o", "pid=", "-o", "command=").Output()
 	if err != nil {
@@ -290,7 +298,7 @@ func restartKratos(ctx context.Context, root string) ([]byte, error) {
 		}
 		cwd, err := exec.CommandContext(ctx, "lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output()
 		if err != nil {
-			return nil, fmt.Errorf("cannot identify Kratos working directory: %w (MID-20261205-86)", err)
+			return nil, fmt.Errorf("cannot identify Kratos working directory: %w (MID-20261205-01)", err)
 		}
 		matched := false
 		for _, row := range strings.Split(string(cwd), "\n") {
@@ -311,7 +319,7 @@ func restartKratos(ctx context.Context, root string) ([]byte, error) {
 	}
 	if conn, err := net.DialTimeout("tcp", "127.0.0.1:4433", 300*time.Millisecond); err == nil {
 		conn.Close()
-		return nil, fmt.Errorf("Kratos port 4433 is already in use by another process (MID-20261205-07)")
+		return nil, fmt.Errorf("Kratos port 4433 is already in use by another process (MID-20261205-22)")
 	}
 	logPath := sourcePath(source{id: "kratos", env: "KRATOS_LOG_FILE", fallback: "kratos.log"})
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
@@ -323,6 +331,7 @@ func restartKratos(ctx context.Context, root string) ([]byte, error) {
 	}
 	defer log.Close()
 	cmd := exec.Command("mise", "run", "start-kratos")
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Dir = dir
 	cmd.Stdout = log
 	cmd.Stderr = log
@@ -338,21 +347,21 @@ func restartKratos(ctx context.Context, root string) ([]byte, error) {
 			conn.Close()
 			select {
 			case err := <-done:
-				return nil, fmt.Errorf("Kratos exited during startup: %v (MID-20261205-34)", err)
+				return nil, fmt.Errorf("Kratos exited during startup: %v (MID-20261205-50)", err)
 			default:
 			}
 			return []byte("Kratos is listening on port 4433\n"), nil
 		}
 		select {
 		case err := <-done:
-			return nil, fmt.Errorf("Kratos exited during startup: %v (MID-20261205-41)", err)
+			return nil, fmt.Errorf("Kratos exited during startup: %v (MID-20261205-57)", err)
 		default:
 		}
 		if err := sleepCtx(ctx, pollInterval); err != nil {
 			return nil, err
 		}
 	}
-	return nil, fmt.Errorf("Kratos did not start within %s (MID-20261205-48)", startWait)
+	return nil, fmt.Errorf("Kratos did not start within %s (MID-20261205-64)", startWait)
 }
 
 // underAir accepts the shell wrapper Air uses on Linux as well as a direct child.
@@ -376,7 +385,7 @@ func underAir(pid int) bool {
 
 // usesSystemd permits only known systemd services explicitly configured by the operator.
 func usesSystemd(id string) bool {
-	if id != "kratos" && id != "nats" && id != "pdf-parser" {
+	if id != "kratos" && id != "nats" && id != "pdf-parser" && id != "caddy" {
 		return false
 	}
 	for _, configured := range strings.Split(os.Getenv("SYSTEM_MONITOR_SYSTEMD_SERVICES"), ",") {
@@ -417,7 +426,7 @@ func Restart(c echo.Context) error {
 	}
 	id := c.Param("source")
 	target, ok := restartTargets[id]
-	if !ok || (!isDeploy() && (id == "nats" || id == "pdf-parser") && !usesSystemd(id)) {
+	if !ok || !restartAvailable(id, isDeploy()) {
 		return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "this service cannot be restarted from the monitor"})
 	}
 	lock := restartLocks[id]
@@ -428,9 +437,9 @@ func Restart(c echo.Context) error {
 
 	if id == "chenweb" {
 		if !isDeploy() && !underAir(os.Getppid()) {
-			return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "ChenWeb is not running under Air (MID-20261205-24)"})
+			return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "ChenWeb is not running under Air (MID-20261205-40)"})
 		}
-		logger.Info("system monitor: ChenWeb restart scheduled (MID-20261205-26)", "loc", "MID-20261205-26")
+		logger.Info("system monitor: ChenWeb restart scheduled (MID-20261205-42)", "loc", "MID-20261205-42")
 		go func() {
 			logger := loggerutil.CreateDefaultLogger("20261205-394")
 			defer logger.Close()
@@ -439,13 +448,13 @@ func Restart(c echo.Context) error {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
 				if _, err := deployment.RestartUnit(ctx, "chenweb"); err != nil {
-					logger.Error("system monitor: ChenWeb restart failed (MID-20261205-35)", "loc", "MID-20261205-35", "error", err)
+					logger.Error("system monitor: ChenWeb restart failed (MID-20261205-51)", "loc", "MID-20261205-51", "error", err)
 				}
 				return
 			}
 			path := filepath.Join(chenwebRoot(), "server", "api", "systemmonitor", "restart-trigger.tpl")
 			if err := os.WriteFile(path, []byte(time.Now().Format(time.RFC3339Nano)), 0644); err != nil {
-				logger.Error("system monitor: Air restart failed (MID-20261205-41)", "loc", "MID-20261205-41", "error", err)
+				logger.Error("system monitor: Air restart failed (MID-20261205-57)", "loc", "MID-20261205-57", "error", err)
 			}
 		}()
 		return c.JSON(http.StatusAccepted, map[string]any{"status": true, "scheduled": true})

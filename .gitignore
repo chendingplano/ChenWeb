@@ -60,3 +60,6 @@ semantic-baseline
 
 # Operator-managed document processing defaults
 doc-pipeline-defaults.json
+
+# Air restart signal from System Monitor
+server/api/systemmonitor/restart-trigger.tpl

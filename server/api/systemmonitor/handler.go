@@ -128,7 +128,7 @@ func List(c echo.Context) error {
 			state = "error"
 			rc.GetLogger().Error("system monitor log read failed", "source", s.id, "error", err)
 		}
-		_, restartable := restartTargets[s.id]
+		restartable := restartAvailable(s.id, isDeploy())
 		row := map[string]any{"id": s.id, "content": content, "truncated": truncated, "state": state, "restartable": restartable}
 		if s.id == "doc-processor" || s.id == "pdf-parser" {
 			var paused bool
