@@ -230,7 +230,7 @@ func TestSameExecutable(t *testing.T) {
 }
 
 func TestRestartTargetsAreNotTheWholeList(t *testing.T) {
-	for _, id := range []string{"chenweb", "kratos", "nats", "caddy", "pdf-parser", "deepseek-watcher", "sshd", "doc-service;rm"} {
+	for _, id := range []string{"caddy", "deepseek-watcher", "sshd", "doc-service;rm"} {
 		if _, ok := restartTargets[id]; ok {
 			t.Errorf("%q should not be restartable from the monitor", id)
 		}
@@ -239,7 +239,7 @@ func TestRestartTargetsAreNotTheWholeList(t *testing.T) {
 		if _, ok := restartLocks[id]; !ok {
 			t.Errorf("no restart lock for %q", id)
 		}
-		if target.name != id {
+		if target.name != id && id != "nats" {
 			t.Errorf("%q: task prefix %q must match the source id", id, target.name)
 		}
 	}
@@ -261,5 +261,98 @@ func TestRestartServiceOnDeploymentMachine(t *testing.T) {
 	}
 	if string(out) != "-n /bin/systemctl restart doc-processor\n" {
 		t.Fatalf("output = %q", out)
+	}
+}
+
+func TestAdditionalRestartTargets(t *testing.T) {
+	for _, id := range []string{"chenweb", "kratos", "nats", "pdf-parser"} {
+		if _, ok := restartTargets[id]; !ok {
+			t.Errorf("%s must be restartable", id)
+		}
+	}
+}
+
+func TestKratosProcessIdentification(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{"./src/kratos/kratos serve --config ./kratos/kratos.yml --dev", true},
+		{"/usr/bin/kratos migrate sql", false},
+		{"/usr/bin/other serve kratos", false},
+	} {
+		if got := isKratosServer(tc.command); got != tc.want {
+			t.Errorf("%q: got %v", tc.command, got)
+		}
+	}
+}
+
+func TestDeploymentRestartUsesCorrectUnits(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	old := appconfig.AppConfig.Deployment.Role
+	appconfig.AppConfig.Deployment.Role = "deploy"
+	t.Cleanup(func() { appconfig.AppConfig.Deployment.Role = old })
+	for id, unit := range map[string]string{"kratos": "kratos", "nats": "nats-server", "pdf-parser": "pdf-parser"} {
+		out, err := restartService(context.Background(), t.TempDir(), restartTargets[id])
+		if err != nil || string(out) != "-n /bin/systemctl restart "+unit+"\n" {
+			t.Errorf("%s: %q %v", id, out, err)
+		}
+	}
+}
+
+func TestAirSupervisorMayBeBehindShell(t *testing.T) {
+	oldName, oldParent := processName, parentPID
+	t.Cleanup(func() { processName, parentPID = oldName, oldParent })
+	processName = func(pid int) string { return map[int]string{10: "sh", 20: "air", 30: "init"}[pid] }
+	parentPID = func(pid int) int { return map[int]int{10: 20, 20: 30}[pid] }
+	if !underAir(10) {
+		t.Fatal("Air behind shell was not found")
+	}
+	if underAir(30) {
+		t.Fatal("unrelated supervisor accepted")
+	}
+}
+
+func TestSystemdRestartOverrides(t *testing.T) {
+	t.Setenv("SYSTEM_MONITOR_SYSTEMD_SERVICES", "kratos,nats")
+	if !usesSystemd("kratos") || !usesSystemd("nats") {
+		t.Fatal("configured systemd services not selected")
+	}
+	if usesSystemd("chenweb") || usesSystemd("unknown") {
+		t.Fatal("unconfigured unit selected")
+	}
+}
+
+func TestConfiguredLinuxSystemdRestartsUseMappedUnit(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("SYSTEM_MONITOR_SYSTEMD_SERVICES", "kratos,nats")
+	old := appconfig.AppConfig.Deployment.Role
+	appconfig.AppConfig.Deployment.Role = "build"
+	t.Cleanup(func() { appconfig.AppConfig.Deployment.Role = old })
+	for id, unit := range map[string]string{"kratos": "kratos", "nats": "nats-server"} {
+		out, err := restartService(context.Background(), t.TempDir(), restartTargets[id])
+		if err != nil || string(out) != "-n /bin/systemctl restart "+unit+"\n" {
+			t.Errorf("%s: %q %v", id, out, err)
+		}
+	}
+}
+
+func TestKratosDir(t *testing.T) {
+	t.Setenv("KRATOS_DIR", "")
+	if got, want := kratosDir("/workspace/ChenWeb"), "/workspace/Kratos"; got != want {
+		t.Fatalf("kratosDir default = %q, want %q", got, want)
+	}
+
+	t.Setenv("KRATOS_DIR", "  /opt/custom/Kratos  ")
+	if got, want := kratosDir("/workspace/ChenWeb"), "/opt/custom/Kratos"; got != want {
+		t.Fatalf("kratosDir override = %q, want %q", got, want)
 	}
 }

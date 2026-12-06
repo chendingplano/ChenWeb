@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -23,6 +24,7 @@ import (
 	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
+	"github.com/chendingplano/shared/go/api/loggerutil"
 )
 
 // restartTarget is a service this machine can restart: its directory holds the mise
@@ -32,10 +34,12 @@ type restartTarget struct {
 	name string
 }
 
-// restartTargets lists the services the monitor can restart on the dev machine. Others
-// are not listed: chenweb runs under air, and kratos, nats, caddy, pdf-parser and
-// deepseek-watcher have no stop/start pair that returns with a pid file.
+// restartTargets is the allowlist of services with supported restart paths.
 var restartTargets = map[string]restartTarget{
+	"chenweb":                 {"", "chenweb"},
+	"kratos":                  {"", "kratos"},
+	"nats":                    {"", "nats-server"},
+	"pdf-parser":              {"", "pdf-parser"},
 	"doc-processor":           {"server/cmd/doc-processor", "doc-processor"},
 	"doc-service":             {"server/cmd/doc-service", "doc-service"},
 	"parser-result-converter": {"server/cmd/parser-result-converter", "parser-result-converter"},
@@ -76,6 +80,14 @@ var (
 		return string(out)
 	}
 	signalTerm = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }
+	parentPID  = func(pid int) int {
+		out, err := exec.Command("ps", "-o", "ppid=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			return 0
+		}
+		parent, _ := strconv.Atoi(strings.TrimSpace(string(out)))
+		return parent
+	}
 )
 
 var ansiEscape = regexp.MustCompile(`\x1b\[[0-9;]*m`)
@@ -215,8 +227,11 @@ func logTail(path string, lines int) string {
 // restartService stops the service, waits for its old process to exit and starts it
 // again, reporting success only once the new instance is running.
 func restartService(ctx context.Context, root string, t restartTarget) ([]byte, error) {
-	if strings.TrimSpace(appconfig.AppConfig.Deployment.Role) == deployment.RoleDeploy {
+	if isDeploy() || usesSystemd(t.name) || (t.name == "nats-server" && usesSystemd("nats")) {
 		return deployment.RestartUnit(ctx, t.name)
+	}
+	if t.name == "kratos" {
+		return restartKratos(ctx, root)
 	}
 	var out bytes.Buffer
 	if err := stopInstances(ctx, t.name, &out); err != nil {
@@ -239,6 +254,141 @@ func restartService(ctx context.Context, root string, t restartTarget) ([]byte, 
 	}
 	fmt.Fprintf(&out, "%s is running (pid %d)\n", t.name, pid)
 	return out.Bytes(), nil
+}
+
+// isKratosServer restricts process discovery to the Kratos serve command.
+func isKratosServer(command string) bool {
+	fields := strings.Fields(command)
+	return len(fields) >= 2 && filepath.Base(fields[0]) == "kratos" && fields[1] == "serve"
+}
+
+func kratosDir(root string) string {
+	if dir := strings.TrimSpace(os.Getenv("KRATOS_DIR")); dir != "" {
+		return dir
+	}
+	return filepath.Join(filepath.Dir(root), "Kratos")
+}
+
+func restartKratos(ctx context.Context, root string) ([]byte, error) {
+	dir := kratosDir(root)
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, fmt.Errorf("Kratos directory is unavailable: %w (MID-20261205-69) (ChenWeb#112)", err)
+	}
+	out, err := exec.CommandContext(ctx, "ps", "-ax", "-o", "pid=", "-o", "command=").Output()
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || !isKratosServer(strings.Join(fields[1:], " ")) {
+			continue
+		}
+		pid, err := strconv.Atoi(fields[0])
+		if err != nil || !sameExecutable(processName(pid), "kratos") {
+			continue
+		}
+		cwd, err := exec.CommandContext(ctx, "lsof", "-a", "-p", strconv.Itoa(pid), "-d", "cwd", "-Fn").Output()
+		if err != nil {
+			return nil, fmt.Errorf("cannot identify Kratos working directory: %w (MID-20261205-86)", err)
+		}
+		matched := false
+		for _, row := range strings.Split(string(cwd), "\n") {
+			if strings.HasPrefix(row, "n") {
+				actual, err := filepath.EvalSymlinks(row[1:])
+				matched = err == nil && actual == dir
+			}
+		}
+		if !matched {
+			continue
+		}
+		if err := signalTerm(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return nil, err
+		}
+		if err := waitGone(ctx, pid); err != nil {
+			return nil, err
+		}
+	}
+	if conn, err := net.DialTimeout("tcp", "127.0.0.1:4433", 300*time.Millisecond); err == nil {
+		conn.Close()
+		return nil, fmt.Errorf("Kratos port 4433 is already in use by another process (MID-20261205-07)")
+	}
+	logPath := sourcePath(source{id: "kratos", env: "KRATOS_LOG_FILE", fallback: "kratos.log"})
+	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
+		return nil, err
+	}
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return nil, err
+	}
+	defer log.Close()
+	cmd := exec.Command("mise", "run", "start-kratos")
+	cmd.Dir = dir
+	cmd.Stdout = log
+	cmd.Stderr = log
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	deadline := time.Now().Add(startWait)
+	for time.Now().Before(deadline) {
+		conn, err := net.DialTimeout("tcp", "127.0.0.1:4433", 300*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			select {
+			case err := <-done:
+				return nil, fmt.Errorf("Kratos exited during startup: %v (MID-20261205-34)", err)
+			default:
+			}
+			return []byte("Kratos is listening on port 4433\n"), nil
+		}
+		select {
+		case err := <-done:
+			return nil, fmt.Errorf("Kratos exited during startup: %v (MID-20261205-41)", err)
+		default:
+		}
+		if err := sleepCtx(ctx, pollInterval); err != nil {
+			return nil, err
+		}
+	}
+	return nil, fmt.Errorf("Kratos did not start within %s (MID-20261205-48)", startWait)
+}
+
+// underAir accepts the shell wrapper Air uses on Linux as well as a direct child.
+func underAir(pid int) bool {
+	for i := 0; i < 8 && pid > 1; i++ {
+		name := filepath.Base(strings.TrimSpace(processName(pid)))
+		if name == "air" {
+			return true
+		}
+		if name != "sh" && name != "bash" && name != "zsh" {
+			return false
+		}
+		next := parentPID(pid)
+		if next == pid {
+			return false
+		}
+		pid = next
+	}
+	return false
+}
+
+// usesSystemd permits only known systemd services explicitly configured by the operator.
+func usesSystemd(id string) bool {
+	if id != "kratos" && id != "nats" && id != "pdf-parser" {
+		return false
+	}
+	for _, configured := range strings.Split(os.Getenv("SYSTEM_MONITOR_SYSTEMD_SERVICES"), ",") {
+		if strings.TrimSpace(configured) == id {
+			return true
+		}
+	}
+	return false
+}
+
+func isDeploy() bool {
+	return strings.TrimSpace(appconfig.AppConfig.Deployment.Role) == deployment.RoleDeploy
 }
 
 // isAdmin reports whether the user may use the system monitor.
@@ -267,7 +417,7 @@ func Restart(c echo.Context) error {
 	}
 	id := c.Param("source")
 	target, ok := restartTargets[id]
-	if !ok {
+	if !ok || (!isDeploy() && (id == "nats" || id == "pdf-parser") && !usesSystemd(id)) {
 		return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "this service cannot be restarted from the monitor"})
 	}
 	lock := restartLocks[id]
@@ -275,6 +425,31 @@ func Restart(c echo.Context) error {
 		return c.JSON(http.StatusConflict, map[string]any{"status": false, "error_msg": "a restart is already in progress"})
 	}
 	defer lock.Unlock()
+
+	if id == "chenweb" {
+		if !isDeploy() && !underAir(os.Getppid()) {
+			return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "ChenWeb is not running under Air (MID-20261205-24)"})
+		}
+		logger.Info("system monitor: ChenWeb restart scheduled (MID-20261205-26)", "loc", "MID-20261205-26")
+		go func() {
+			logger := loggerutil.CreateDefaultLogger("20261205-394")
+			defer logger.Close()
+			time.Sleep(500 * time.Millisecond)
+			if isDeploy() {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				defer cancel()
+				if _, err := deployment.RestartUnit(ctx, "chenweb"); err != nil {
+					logger.Error("system monitor: ChenWeb restart failed (MID-20261205-35)", "loc", "MID-20261205-35", "error", err)
+				}
+				return
+			}
+			path := filepath.Join(chenwebRoot(), "server", "api", "systemmonitor", "restart-trigger.tpl")
+			if err := os.WriteFile(path, []byte(time.Now().Format(time.RFC3339Nano)), 0644); err != nil {
+				logger.Error("system monitor: Air restart failed (MID-20261205-41)", "loc", "MID-20261205-41", "error", err)
+			}
+		}()
+		return c.JSON(http.StatusAccepted, map[string]any{"status": true, "scheduled": true})
+	}
 
 	who := user.Email
 	if who == "" {
