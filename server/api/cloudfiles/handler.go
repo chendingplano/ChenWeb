@@ -178,9 +178,9 @@ func (h *Handler) top(c echo.Context) error {
 		"settings": map[string]any{
 			"draft_seconds": cfg.Explorer.DraftSeconds, "edit_max_mb": cfg.Explorer.EditMaxMB,
 			"upload_max_mb": cfg.Explorer.UploadMaxMB, "trash_days": cfg.Files.TrashDays,
-			"previews": cfg.Explorer.PreviewDir != "",
-			"sync": h.Service.SyncData != nil, "lock_default_minutes": cfg.Files.LockDefaultMinutes,
-			"lock_max_hours": cfg.Files.LockMaxHours,
+			"previews":             cfg.Explorer.PreviewDir != "",
+			"sync":                 h.Service.SyncData != nil,
+			"lock_default_minutes": cfg.Files.LockDefaultMinutes, "lock_max_hours": cfg.Files.LockMaxHours,
 		},
 	})
 }

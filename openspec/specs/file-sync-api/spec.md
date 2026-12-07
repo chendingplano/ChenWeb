@@ -1,5 +1,8 @@
-## ADDED Requirements
+# file-sync-api Specification
 
+## Purpose
+The server side of the Cloud File sync service: the file index and numbered change log for user and shared roots, the change feed and event stream, resumable uploads with conflict checks, device moves, deletes and downloads, shared-folder choices, and the watcher that finds changes made directly on disk.
+## Requirements
 ### Requirement: The server keeps a file index and a change log
 The server SHALL keep, for every file and folder in the `user` and `shared` file roots, its fingerprint, size and modified time, and SHALL append every put, delete and move to a change log whose ids only grow. A change's id is the cursor.
 
@@ -74,7 +77,7 @@ A committed device upload SHALL be kept as a version. If the newest version came
 - **THEN** the server answers 409 and the file stays
 
 ### Requirement: The server watches the file roots
-The server SHALL watch every `user` and `shared` file root for changes made directly on disk, wait until a file's size and modified time stay the same for `stable_seconds`, then record the change like any other. It SHALL also compare disk with the index at start and every `server_scan_minutes`. Before recording a change to a file with no version of its current content, it SHALL keep the previous content as a version. A change that matches the index SHALL record nothing.
+The server SHALL watch every `user` and `shared` file root for changes made directly on disk, wait until a file's size and modified time stay the same for `stable_seconds`, then record the change like any other. It SHALL also compare disk with the index at start and every `server_scan_minutes`. A root created, or given a new folder, while the server runs SHALL be watched and compared at once, not at the next scan. Before recording a change to a file with no version of its current content, it SHALL keep the previous content as a version. A change that matches the index SHALL record nothing.
 
 #### Scenario: Assistant writes a file
 - **WHEN** a Chat assistant writes `/semos/cloud_files/notes/plan.md` directly
@@ -83,6 +86,10 @@ The server SHALL watch every `user` and `shared` file root for changes made dire
 #### Scenario: Written while the server was stopped
 - **WHEN** a file changed on disk while the server was down
 - **THEN** the scan at start records it
+
+#### Scenario: Root added while the server runs
+- **WHEN** an administrator adds a shared root whose folder already holds files, and a file is then written into it
+- **THEN** the files already there and the new file are recorded without waiting for the next scan
 
 ### Requirement: Names that break the rules are not synced
 A file or folder on disk whose name breaks the naming rules SHALL be marked "Not synced: name not allowed" with the reason, SHALL stay on the server, and SHALL NOT be offered to any device until it is renamed. Files matching the ignore list SHALL never be indexed or offered.
@@ -119,3 +126,4 @@ Every refusal SHALL name the reason and end with a message ID, and every operati
 #### Scenario: No access
 - **WHEN** a device asks for a file in a folder its user may not see
 - **THEN** the server answers 404 as the Explorer does
+

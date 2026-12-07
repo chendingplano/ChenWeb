@@ -166,3 +166,24 @@ func TestWatcherDoesNotAnnounceExplorerWritesTwice(t *testing.T) {
 		}
 	}
 }
+
+func TestWatcherWatchesRootsAddedWhileRunning(t *testing.T) {
+	f := newSyncFixture(t)
+	ctx := context.Background()
+	f.startWatcher(t)
+
+	// A shared root added on the File roots page, with a file already in its folder.
+	dir := t.TempDir()
+	f.write(t, dir+"/plan/old.md", "there before")
+	r, err := f.store.CreateRoot(ctx, Root{Name: "Added", Folder: dir, Kind: "shared", CreatedBy: owner.UserID}, owner.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.s.Hub.Publish(Notice{Kind: NoticeResync, RootID: r.ID})
+	indexed := func(p string) func() bool {
+		return func() bool { ev, _ := f.sync.FileEvents(ctx, r.ID, p, 0, 10); return len(ev) > 0 }
+	}
+	waitFor(t, "the file already there", indexed("plan/old.md"))
+	f.write(t, dir+"/plan/new.md", "written later")
+	waitFor(t, "a file written after", indexed("plan/new.md"))
+}

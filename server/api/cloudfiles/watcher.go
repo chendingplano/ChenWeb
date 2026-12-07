@@ -100,6 +100,13 @@ func (w *Watcher) Run(ctx context.Context) {
 	close(w.scanned)
 	w.logger.Info("file root watcher started", "roots", len(w.roots))
 
+	// A root added or changed on the File roots page is watched at once, not at the next scan.
+	var notices <-chan Notice
+	if w.s.Hub != nil {
+		ch, stop := w.s.Hub.Subscribe()
+		defer stop()
+		notices = ch
+	}
 	tick := time.NewTicker(w.tick())
 	defer tick.Stop()
 	scan := time.NewTicker(w.scanEvery())
@@ -108,6 +115,12 @@ func (w *Watcher) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case n := <-notices:
+			if n.Kind == NoticeResync && n.RootID != 0 && n.UserID == "" {
+				for _, r := range w.refreshRoots(ctx) {
+					w.reconcileRoot(ctx, r)
+				}
+			}
 		case ev, ok := <-fsw.Events:
 			if !ok {
 				return
@@ -118,10 +131,10 @@ func (w *Watcher) Run(ctx context.Context) {
 				return
 			}
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
-				w.logger.Error("file root watcher missed events; scanning the roots", "error", err, "loc", "MID-20261207-21")
+				w.logger.Error("file root watcher missed events; scanning the roots", "error", err, "loc", "MID-20261207-34")
 				w.reconcile(ctx)
 			} else {
-				w.logger.Error("file root watcher reported an error", "error", err, "loc", "MID-20261207-24")
+				w.logger.Error("file root watcher reported an error", "error", err, "loc", "MID-20261207-37")
 			}
 		case <-tick.C:
 			w.settle(ctx, time.Now())
@@ -133,13 +146,14 @@ func (w *Watcher) Run(ctx context.Context) {
 }
 
 // refreshRoots watches roots that are new and forgets roots that were removed or are no longer
-// synced.
-func (w *Watcher) refreshRoots(ctx context.Context) {
+// synced. It returns the roots it started watching, new ones and those whose folder changed.
+func (w *Watcher) refreshRoots(ctx context.Context) []Root {
 	roots, err := w.s.Store.ListRoots(ctx)
 	if err != nil {
-		w.logger.Error("file roots could not be listed for the watcher", "error", err, "loc", "MID-20261207-40")
-		return
+		w.logger.Error("file roots could not be listed for the watcher", "error", err, "loc", "MID-20261207-53")
+		return nil
 	}
+	var added []Root
 	seen := map[int64]bool{}
 	for _, r := range roots {
 		if !w.s.syncs(r) {
@@ -153,6 +167,7 @@ func (w *Watcher) refreshRoots(ctx context.Context) {
 		}
 		w.roots[r.ID] = r
 		w.watchTree(r, r.Folder)
+		added = append(added, r)
 	}
 	for id, r := range w.roots {
 		if !seen[id] {
@@ -160,6 +175,7 @@ func (w *Watcher) refreshRoots(ctx context.Context) {
 			delete(w.roots, id)
 		}
 	}
+	return added
 }
 
 // unwatch removes the watches of a root's folders.
@@ -204,7 +220,7 @@ func (w *Watcher) watchTree(r Root, dir string) {
 		return nil
 	})
 	if failed > 0 {
-		w.logger.Error("folders could not be watched; the reconcile scan covers them", "root", r.ID, "folder", dir, "count", failed, "error", firstErr, "loc", "MID-20261207-07")
+		w.logger.Error("folders could not be watched; the reconcile scan covers them", "root", r.ID, "folder", dir, "count", failed, "error", firstErr, "loc", "MID-20261207-23")
 	}
 }
 
@@ -320,7 +336,7 @@ func (w *Watcher) syncEntry(ctx context.Context, r Root, rp, disk string, isDir 
 	} else {
 		var err error
 		if rec, found, err = s.SyncData.GetFile(ctx, r.ID, rp); err != nil {
-			s.syncLogError("sync index could not be read", "MID-20261207-23", "root", r.ID, "path", rp, "error", err)
+			s.syncLogError("sync index could not be read", "MID-20261207-39", "root", r.ID, "path", rp, "error", err)
 			return
 		}
 	}
@@ -340,7 +356,7 @@ func (w *Watcher) syncEntry(ctx context.Context, r Root, rp, disk string, isDir 
 	defer unlock()
 	if !isDir {
 		if err := s.capture(ctx, &target{Root: r, RootPath: rp, Disk: disk}); err != nil {
-			s.syncLogError("the file's content could not be kept as a version before recording it", "MID-20261207-43", "root", r.ID, "path", rp, "error", err.Msg)
+			s.syncLogError("the file's content could not be kept as a version before recording it", "MID-20261207-59", "root", r.ID, "path", rp, "error", err.Msg)
 		}
 	}
 	s.recordPut(ctx, r, rp, isDir, disk, ownerOf(r, rp), SourceWatcher)
@@ -382,36 +398,41 @@ func (w *Watcher) syncTree(ctx context.Context, r Root, rp, disk string, index m
 // recorded, entries gone from disk are recorded as deleted.
 func (w *Watcher) reconcile(ctx context.Context) {
 	for _, r := range w.roots {
-		index, err := w.loadIndex(ctx, r.ID)
-		if err != nil {
-			w.logger.Error("sync index could not be read for the reconcile scan", "root", r.ID, "error", err, "loc", "MID-20261207-87")
-			continue
-		}
-		if _, serr := os.Stat(r.Folder); serr != nil {
-			w.logger.Error("file root folder cannot be read; scan skipped", "root", r.ID, "folder", r.Folder, "error", serr, "loc", "MID-20261207-91")
-			continue
-		}
-		// What the index holds that is gone from disk waits to be paired with what the walk finds
-		// new; a folder's entry covers everything below it.
-		now := time.Now()
-		gone := make([]string, 0)
-		for p := range index {
-			if _, err := os.Lstat(diskPath(r.Folder, p)); errors.Is(err, fs.ErrNotExist) {
-				gone = append(gone, p)
-			}
-		}
-		sort.Strings(gone)
-		last := ""
-		for _, p := range gone {
-			if last != "" && strings.HasPrefix(p, last+"/") {
-				continue
-			}
-			last = p
-			w.noteGone(ctx, r, p, now, true)
-		}
-		w.syncTree(ctx, r, "", r.Folder, index)
-		w.flushGone(ctx, now, true)
+		w.reconcileRoot(ctx, r)
 	}
+}
+
+// reconcileRoot is the reconcile scan of one root.
+func (w *Watcher) reconcileRoot(ctx context.Context, r Root) {
+	index, err := w.loadIndex(ctx, r.ID)
+	if err != nil {
+		w.logger.Error("sync index could not be read for the reconcile scan", "root", r.ID, "error", err, "loc", "MID-20261207-09")
+		return
+	}
+	if _, serr := os.Stat(r.Folder); serr != nil {
+		w.logger.Error("file root folder cannot be read; scan skipped", "root", r.ID, "folder", r.Folder, "error", serr, "loc", "MID-20261207-13")
+		return
+	}
+	// What the index holds that is gone from disk waits to be paired with what the walk finds
+	// new; a folder's entry covers everything below it.
+	now := time.Now()
+	gone := make([]string, 0)
+	for p := range index {
+		if _, err := os.Lstat(diskPath(r.Folder, p)); errors.Is(err, fs.ErrNotExist) {
+			gone = append(gone, p)
+		}
+	}
+	sort.Strings(gone)
+	last := ""
+	for _, p := range gone {
+		if last != "" && strings.HasPrefix(p, last+"/") {
+			continue
+		}
+		last = p
+		w.noteGone(ctx, r, p, now, true)
+	}
+	w.syncTree(ctx, r, "", r.Folder, index)
+	w.flushGone(ctx, now, true)
 }
 
 // loadIndex reads a root's whole index, page by page.

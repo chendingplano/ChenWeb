@@ -60,7 +60,7 @@
 
 ## 9. Wrap-up
 
-- [ ] 9.1 Live check on the Linux dev instance with the Go test client against a real server and database: first sync, conflict, lock, watcher
-- [ ] 9.2 Update the driver devdoc (what 3a built, settings table, open question answered), the Chat Explorer devdoc and the hand-off
-- [ ] 9.3 Update the Cloud File Service module (version, files, configuration) with `create-reusable-module`; add a release item
-- [ ] 9.4 Sync specs to `openspec/specs` at archiving
+- [x] 9.1 Live check on the Linux dev instance with the Go test client against a real server and database: first sync, conflict, lock, watcher
+- [x] 9.2 Update the driver devdoc (what 3a built, settings table, open question answered), the Chat Explorer devdoc and the hand-off
+- [x] 9.3 Update the Cloud File Service module (version, files, configuration) with `create-reusable-module`; add a release item
+- [x] 9.4 Sync specs to `openspec/specs` at archiving
