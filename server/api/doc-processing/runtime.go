@@ -82,6 +82,7 @@ func defaultProductionRuntimeComponents(logger ApiTypes.JimoLogger) productionRu
 		NewProvisionsProcessor(inputStore, ProvisionsSQLStore{DB: ApiTypes.ProjectDBHandle}, newClient(), logger),
 		NewReferencesProcessor(inputStore, ApiTypes.ProjectDBHandle, newClient(), logger),
 		NewSceneBlocksProcessor(inputStore, SceneObjectsSQLStore{DB: ApiTypes.ProjectDBHandle}, newClient(), logger),
+		NewAnalyzeImagesProcessor(inputStore, ApiTypes.ProjectDBHandle, logger),
 		NewNormalizeAssertionsProcessor(),
 		NewAssociateSemanticsProcessor(),
 		NewProjectSemanticsProcessor(logger),
@@ -438,6 +439,9 @@ func applyRuntimeOverrides(f *FixedSizeChunkingService, o map[string]string) err
 }
 
 func configuredNames() []string {
+	if defaults, err := LoadPipelineDefaults(PipelineDefaultsPath()); err == nil && defaults.RequiredProcessors != nil {
+		return append([]string(nil), (*defaults.RequiredProcessors)...)
+	}
 	if names := viper.GetStringSlice("doc-processing.required_processors"); len(names) > 0 {
 		return names
 	}
@@ -445,10 +449,14 @@ func configuredNames() []string {
 	return required
 }
 
-// configuredDefaultNames returns the system default processors: the Default
-// package of [doc-processing-packages]. Without a Default package it falls back
-// to [doc-processing].default_processors.
+// configuredDefaultNames returns the system default processors: the operator
+// override in doc-pipeline-defaults.json when present, otherwise the Default
+// package of [doc-processing-packages], falling back to
+// [doc-processing].default_processors.
 func configuredDefaultNames() []string {
+	if defaults, err := LoadPipelineDefaults(PipelineDefaultsPath()); err == nil && defaults.DefaultProcessors != nil {
+		return append([]string(nil), (*defaults.DefaultProcessors)...)
+	}
 	if names := viper.GetStringSlice("doc-processing-packages.default"); len(names) > 0 {
 		return names
 	}

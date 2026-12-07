@@ -19,6 +19,7 @@ export type StatusEntry = {
 
 export type PipelineRecord = {
 	status?: StatusEntry[];
+	error_msg?: string;
 	doc_processing_plan?: {
 		plan_facts?: {
 			RequestedProcessors?: string[];
@@ -368,4 +369,134 @@ export function isActiveRecord(record: PipelineRecord, expectedProcessorIds: str
 	}
 
 	return false;
+}
+
+export type LaunchedRunStatus = 'queued' | 'running' | 'success' | 'failed';
+
+export type LaunchedStageStatus = {
+	id: string;
+	label: string;
+	status: StageStatus;
+	progress?: string;
+	error?: string;
+};
+
+export type LaunchedRun = {
+	recordId: number;
+	title: string;
+	launchedAt: number;
+	stageIds: string[];
+	baseline: Record<string, { time: string; status: StageStatus; error: string }>;
+	baselineRecordError: string;
+	status: LaunchedRunStatus;
+	error: string;
+	stages: LaunchedStageStatus[];
+};
+
+export function createLaunchedRun(
+	recordId: number,
+	title: string,
+	record: PipelineRecord,
+	stageIds: string[],
+	configuredProcessorIds: string[],
+	launchedAt = Date.now()
+): LaunchedRun {
+	const uniqueIds = [...new Set(stageIds)];
+	const computed = computeStages(record, configuredProcessorIds);
+	const byId = new Map(computed.map((s) => [s.id, s]));
+	const baseline: Record<string, { time: string; status: StageStatus; error: string }> = {};
+	const stages: LaunchedStageStatus[] = [];
+
+	for (const id of uniqueIds) {
+		const stage = byId.get(id);
+		baseline[id] = {
+			time: stage?.entry?.start_time ?? stage?.entry?.time ?? '',
+			status: stage?.status ?? 'pending',
+			error: stage?.entry?.error ?? ''
+		};
+		stages.push({
+			id,
+			label: stage?.label ?? humanizeLabel(id),
+			status: 'pending'
+		});
+	}
+
+	return {
+		recordId,
+		title,
+		launchedAt,
+		stageIds: uniqueIds,
+		baseline,
+		baselineRecordError: record.error_msg ?? '',
+		status: 'queued',
+		error: '',
+		stages
+	};
+}
+
+export function reconcileLaunchedRun(
+	run: LaunchedRun,
+	freshRecord: PipelineRecord,
+	configuredProcessorIds: string[]
+): LaunchedRun {
+	if (run.status === 'success' || run.status === 'failed') {
+		return run;
+	}
+
+	const computed = computeStages(freshRecord, configuredProcessorIds);
+	const byId = new Map(computed.map((s) => [s.id, s]));
+	let anyInProgress = false;
+	let anyChanged = false;
+	let allChangedSuccess = run.stageIds.length > 0;
+	const failedErrors: string[] = [];
+
+	const nextStages: LaunchedStageStatus[] = run.stageIds.map((id, idx) => {
+		const stage = byId.get(id);
+		const base = run.baseline[id] ?? { time: '', status: 'pending' as StageStatus, error: '' };
+		const curTime = stage?.entry?.start_time ?? stage?.entry?.time ?? '';
+		const curErr = stage?.entry?.error ?? '';
+		const curStatus = stage?.status ?? 'pending';
+		const changed = curTime !== base.time || curStatus !== base.status || curErr !== base.error;
+
+		if (changed) anyChanged = true;
+		const displayStatus: StageStatus = changed ? curStatus : run.stages[idx]?.status ?? 'pending';
+		if (displayStatus === 'in-progress') anyInProgress = true;
+		if (!(changed && curStatus === 'success')) allChangedSuccess = false;
+		if (changed && curStatus === 'failed' && curErr) {
+			failedErrors.push(curErr);
+		}
+
+		return {
+			id,
+			label: stage?.label ?? run.stages[idx]?.label ?? humanizeLabel(id),
+			status: displayStatus,
+			progress: changed ? stage?.entry?.progress : run.stages[idx]?.progress,
+			error: changed && curErr ? curErr : undefined
+		};
+	});
+
+	const recordErrChanged =
+		Boolean(freshRecord.error_msg) && freshRecord.error_msg !== run.baselineRecordError;
+	const anyFailed = nextStages.some((s) => s.status === 'failed');
+
+	let nextStatus: LaunchedRunStatus = run.status;
+	let nextError = run.error;
+
+	if (anyInProgress) {
+		nextStatus = 'running';
+	} else if (anyFailed || recordErrChanged) {
+		nextStatus = 'failed';
+		nextError = failedErrors[0] ?? (recordErrChanged ? freshRecord.error_msg ?? '' : '');
+	} else if (allChangedSuccess) {
+		nextStatus = 'success';
+	} else if (anyChanged) {
+		nextStatus = 'running';
+	}
+
+	return {
+		...run,
+		status: nextStatus,
+		error: nextError,
+		stages: nextStages
+	};
 }

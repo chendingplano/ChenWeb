@@ -21,6 +21,7 @@ type kbFrontendConfig struct {
 	SupportedLanguages     []string            `json:"supported_languages"`
 	DefaultLanguage        []string            `json:"default_language"`
 	MandatoryProcessors    []string            `json:"mandatory_processors"`
+	AvailableProcessors    []string            `json:"available_processors"`
 	RequiredProcessors     []string            `json:"required_processors"`
 	DefaultProcessors      []string            `json:"default_processors"`
 	DefaultProcessingMode  string              `json:"default_processing_mode"`
@@ -55,6 +56,7 @@ func GetKbFrontendConfig(c echo.Context) error {
 				SupportedLanguages:     defaultSupportedLanguages(),
 				DefaultLanguage:        defaultLanguageList(),
 				MandatoryProcessors:    mandatoryProcessorIDs,
+				AvailableProcessors:    availableSelectableProcessors(nil),
 				RequiredProcessors:     []string{},
 				DefaultProcessors:      []string{},
 				DefaultProcessingMode:  "auto_offpeak",
@@ -134,7 +136,16 @@ func LoadKbFrontendConfig() (kbFrontendConfig, error) {
 	}
 	mode := "auto_offpeak"
 	if defaults, err := docprocessing.LoadPipelineDefaults(docprocessing.PipelineDefaultsPath()); err == nil {
-		mode = defaults.Mode
+		if strings.TrimSpace(defaults.Mode) != "" {
+			mode = defaults.Mode
+		}
+		if defaults.RequiredProcessors != nil {
+			reqProcs = append([]string(nil), (*defaults.RequiredProcessors)...)
+		}
+		if defaults.DefaultProcessors != nil {
+			defaultProcs = append([]string(nil), (*defaults.DefaultProcessors)...)
+			setDefaultPackageProcessors(packages, defaultProcs)
+		}
 	}
 	return kbFrontendConfig{
 		DefaultProcessingMode:  mode,
@@ -142,6 +153,7 @@ func LoadKbFrontendConfig() (kbFrontendConfig, error) {
 		SupportedLanguages:     supportedLanguages,
 		DefaultLanguage:        defaultLanguage,
 		MandatoryProcessors:    mandatoryProcessorIDs,
+		AvailableProcessors:    availableSelectableProcessors(reqProcs),
 		RequiredProcessors:     reqProcs,
 		DefaultProcessors:      defaultProcs,
 		ProcessorPackages:      packages,
@@ -199,6 +211,77 @@ func defaultPackageProcessors(packages map[string][]string) []string {
 		}
 	}
 	return nil
+}
+
+// setDefaultPackageProcessors updates the existing case-insensitive "Default"
+// package entry in place, or inserts "Default" when absent.
+func setDefaultPackageProcessors(packages map[string][]string, ids []string) {
+	copied := append([]string(nil), ids...)
+	for name := range packages {
+		if strings.EqualFold(strings.TrimSpace(name), "default") {
+			packages[name] = copied
+			return
+		}
+	}
+	packages["Default"] = copied
+}
+
+// availableSelectableProcessors returns all optional doc processors known to
+// the runtime plus any non-mandatory IDs already present in required_processors.
+func availableSelectableProcessors(reqProcs []string) []string {
+	mandatory := make(map[string]bool, len(mandatoryProcessorIDs)+1)
+	mandatory["blocking"] = true
+	for _, id := range mandatoryProcessorIDs {
+		mandatory[id] = true
+	}
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, id := range docprocessing.SelectableOptionalProcessorNames() {
+		if mandatory[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	for _, raw := range reqProcs {
+		id := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), "-", "_"))
+		if id == "" || mandatory[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
+}
+
+type putDocProcessorDefaultsRequest struct {
+	RequiredProcessors []string `json:"required_processors"`
+	DefaultProcessors  []string `json:"default_processors"`
+}
+
+// PutDocProcessorDefaults saves the administrator's configured visible
+// (required_processors) and default (default_processors) doc processors.
+func PutDocProcessorDefaults(c echo.Context) error {
+	rc, err := requirePendingFilesAdmin(c, "20261207-411")
+	defer rc.Close()
+	if err != nil {
+		return err
+	}
+	var req putDocProcessorDefaultsRequest
+	if err := c.Bind(&req); err != nil {
+		rc.GetLogger().Warn("invalid doc processor defaults payload", "loc", "MID-20261207-73", "err", err)
+		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid doc processor configuration (MID-20261207-73)"})
+	}
+	if err := docprocessing.SaveDocProcessorDefaults(docprocessing.PipelineDefaultsPath(), req.RequiredProcessors, req.DefaultProcessors); err != nil {
+		rc.GetLogger().Warn("save doc processor defaults failed", "loc", "MID-20261207-76", "err", err)
+		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: err.Error()})
+	}
+	rc.GetLogger().Info("saved doc processor defaults", "loc", "MID-20261207-79", "required_count", len(req.RequiredProcessors), "default_count", len(req.DefaultProcessors))
+	cfg, cfgErr := LoadKbFrontendConfig()
+	if cfgErr != nil {
+		return c.JSON(http.StatusOK, map[string]any{"status": true})
+	}
+	return c.JSON(http.StatusOK, kbFrontendConfigResponse{Status: true, Config: cfg})
 }
 
 // PutPipelineDefaults saves the administrator's default processing mode for

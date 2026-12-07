@@ -31,15 +31,17 @@ var ErrParserNotImplemented = errors.New("parser converter is not implemented")
 var ErrMissingUserID = errors.New("kb.inputs.user_id is unset")
 
 type ConvertRequest struct {
-	RunScope       string `json:"run_scope,omitempty"`
-	StartReason    string `json:"start_reason,omitempty"`
-	RecordID       int64  `json:"record_id"`
-	UserID         string `json:"user_id,omitempty"`
-	ResultFilename string `json:"result_filename"`
-	FileFormat     string `json:"file_format"`
-	Type           string `json:"type"`
-	Status         string `json:"status"`
-	Force          *bool  `json:"force,omitempty"`
+	CrawlFetchID    int64  `json:"crawl_fetch_id,omitempty"`
+	LLMExecutionKey string `json:"llm_execution_key,omitempty"`
+	RunScope        string `json:"run_scope,omitempty"`
+	StartReason     string `json:"start_reason,omitempty"`
+	RecordID        int64  `json:"record_id"`
+	UserID          string `json:"user_id,omitempty"`
+	ResultFilename  string `json:"result_filename"`
+	FileFormat      string `json:"file_format"`
+	Type            string `json:"type"`
+	Status          string `json:"status"`
+	Force           *bool  `json:"force,omitempty"`
 	// Operations is the doc-processor list a manual re-convert (Restart
 	// dialog) selected. nil = field absent (the parser's own event): doc
 	// processing runs its full plan. Empty = convert only, no doc processing.
@@ -72,9 +74,11 @@ type Publisher interface {
 }
 
 type LineFileGeneratedEvent struct {
-	RunScope    string `json:"run_scope,omitempty"`
-	StartReason string `json:"start_reason,omitempty"`
-	RecordID    int64  `json:"record_id"`
+	CrawlFetchID    int64  `json:"crawl_fetch_id,omitempty"`
+	LLMExecutionKey string `json:"llm_execution_key,omitempty"`
+	RunScope        string `json:"run_scope,omitempty"`
+	StartReason     string `json:"start_reason,omitempty"`
+	RecordID        int64  `json:"record_id"`
 	// UserID attributes this automatic run's LLM usage for billing -- see
 	// emitLineFileGeneratedEvent, which derives it from the requester's ID
 	// stored in kb.inputs.user_id and refuses to publish when that's unset.
@@ -119,16 +123,18 @@ func ParseRequest(payload []byte) (ConvertRequest, error) {
 	// Use RawMessage for record_id so both JSON number (Python parser) and
 	// JSON string (manual UI trigger) are accepted.
 	var raw struct {
-		RunScope       string          `json:"run_scope,omitempty"`
-		StartReason    string          `json:"start_reason,omitempty"`
-		RecordID       json.RawMessage `json:"record_id"`
-		UserID         string          `json:"user_id"`
-		ResultFilename string          `json:"result_filename"`
-		FileFormat     string          `json:"file_format"`
-		Type           string          `json:"type"`
-		Status         string          `json:"status"`
-		Force          *bool           `json:"force,omitempty"`
-		Operations     *[]string       `json:"operation,omitempty"`
+		CrawlFetchID    int64           `json:"crawl_fetch_id,omitempty"`
+		LLMExecutionKey string          `json:"llm_execution_key,omitempty"`
+		RunScope        string          `json:"run_scope,omitempty"`
+		StartReason     string          `json:"start_reason,omitempty"`
+		RecordID        json.RawMessage `json:"record_id"`
+		UserID          string          `json:"user_id"`
+		ResultFilename  string          `json:"result_filename"`
+		FileFormat      string          `json:"file_format"`
+		Type            string          `json:"type"`
+		Status          string          `json:"status"`
+		Force           *bool           `json:"force,omitempty"`
+		Operations      *[]string       `json:"operation,omitempty"`
 	}
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		return ConvertRequest{}, fmt.Errorf("(MID_26041101) decode request: %w", err)
@@ -138,17 +144,22 @@ func ParseRequest(payload []byte) (ConvertRequest, error) {
 	if err != nil || rid <= 0 {
 		return ConvertRequest{}, fmt.Errorf("(MID_26041102) invalid record_id: %s", raw.RecordID)
 	}
+	if raw.CrawlFetchID < 0 || (raw.CrawlFetchID > 0 && strings.TrimSpace(raw.LLMExecutionKey) == "") {
+		return ConvertRequest{}, fmt.Errorf("crawler conversion requires a valid fetch and execution identity (MID-20261207-00)")
+	}
 	return ConvertRequest{
-		RecordID:       rid,
-		UserID:         strings.TrimSpace(raw.UserID),
-		ResultFilename: raw.ResultFilename,
-		FileFormat:     raw.FileFormat,
-		Type:           raw.Type,
-		Status:         raw.Status,
-		RunScope:       raw.RunScope,
-		StartReason:    strings.TrimSpace(raw.StartReason),
-		Force:          raw.Force,
-		Operations:     raw.Operations,
+		CrawlFetchID:    raw.CrawlFetchID,
+		LLMExecutionKey: strings.TrimSpace(raw.LLMExecutionKey),
+		RecordID:        rid,
+		UserID:          strings.TrimSpace(raw.UserID),
+		ResultFilename:  raw.ResultFilename,
+		FileFormat:      raw.FileFormat,
+		Type:            raw.Type,
+		Status:          raw.Status,
+		RunScope:        raw.RunScope,
+		StartReason:     strings.TrimSpace(raw.StartReason),
+		Force:           raw.Force,
+		Operations:      raw.Operations,
 	}, nil
 }
 
@@ -177,7 +188,7 @@ func (s *Service) HandleMessage(ctx context.Context, payload []byte) error {
 		return err
 	}
 
-	if req.Type != "" && !strings.EqualFold(strings.TrimSpace(req.Type), "pdf") && !strings.EqualFold(strings.TrimSpace(req.Type), "typst") {
+	if req.Type != "" && !strings.EqualFold(strings.TrimSpace(req.Type), "pdf") && !strings.EqualFold(strings.TrimSpace(req.Type), "typst") && !strings.EqualFold(strings.TrimSpace(req.Type), "web") && !strings.EqualFold(strings.TrimSpace(req.Type), "markdown") {
 		s.Logger.Info("ignored message by type", "type", req.Type, "record_id", req.RecordID)
 		return nil
 	}
@@ -253,7 +264,23 @@ func (s *Service) HandleRequest(ctx context.Context, req ConvertRequest) error {
 		procErr = docprocessing.ErrDocumentBusy
 		return procErr
 	}
-	if !shouldForceReprocess(req) && HasOperationSuccess(rec.StatusRaw, "converted") {
+	if req.CrawlFetchID > 0 {
+		reader, ok := s.Store.(interface {
+			CurrentCrawlFetch(context.Context, int64) (int64, error)
+		})
+		if !ok || rec.DocOrigin != "web" {
+			return fmt.Errorf("cannot verify crawler conversion ownership (MID-20261207-00)")
+		}
+		current, err := reader.CurrentCrawlFetch(ctx, req.RecordID)
+		if err != nil {
+			return err
+		}
+		if current != req.CrawlFetchID {
+			s.Logger.Info("stale crawler conversion skipped (MID-20261207-00)", "record_id", req.RecordID, "crawl_fetch_id", req.CrawlFetchID)
+			return nil
+		}
+	}
+	if (!shouldForceReprocess(req) || req.CrawlFetchID > 0) && HasOperationSuccess(rec.StatusRaw, "converted") {
 		s.Logger.Info("skip reprocess because converted already succeeded and force=false", "record_id", req.RecordID)
 		return nil
 	}
@@ -295,7 +322,11 @@ func (s *Service) HandleRequest(ctx context.Context, req ConvertRequest) error {
 		if userID == "" {
 			userID = rec.UserID
 		}
-		if emitErr := s.emitLineFileGeneratedEvent(ctx, req.RecordID, lineFilePath, userID, operations, req.RunScope, req.StartReason); emitErr != nil {
+		runScope := req.RunScope
+		if rec.DocOrigin == "web" {
+			runScope = docprocessing.RunScopeForce
+		}
+		if emitErr := s.emitLineFileGeneratedEvent(ctx, req.RecordID, lineFilePath, userID, operations, runScope, req.StartReason, rec.Type, req); emitErr != nil {
 			procErr = errors.Join(procErr, emitErr)
 		}
 	}
@@ -401,6 +432,15 @@ func convertOneParserFile(inputPath, parserName string) (string, error) {
 }
 
 func (s *Service) convert(ctx context.Context, rec InputRecord) ([]string, error) {
+	if strings.EqualFold(strings.TrimSpace(rec.Type), "web") || strings.EqualFold(strings.TrimSpace(rec.Type), "markdown") {
+		source := pathutil.ResolveDataHomePath(rec.FileName)
+		path, err := ConvertMarkdownFile(source, filepath.Dir(source))
+		if err != nil {
+			return nil, err
+		}
+		return []string{path}, nil
+	}
+
 	if strings.EqualFold(strings.TrimSpace(rec.Type), "typst") {
 		root := strings.TrimSpace(os.Getenv("ARTIFACT_DIR"))
 		if root == "" {
@@ -647,7 +687,7 @@ func preferredOpenDataJSONName(path string) string {
 }
 */
 
-func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64, lineFilePath string, userID string, operations []string, runScope string, startReason string) error {
+func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64, lineFilePath string, userID string, operations []string, runScope string, startReason string, documentType string, execution ...ConvertRequest) error {
 	if s.Publisher == nil {
 		return nil
 	}
@@ -686,13 +726,17 @@ func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64
 		StartReason:      resolvedStartReason,
 		RecordID:         recordID,
 		UserID:           userID,
-		Type:             "pdf",
+		Type:             strings.ToLower(strings.TrimSpace(documentType)),
 		Status:           "success",
 		FileFormat:       "txt",
 		LineFileFilename: strings.TrimSpace(lineFilePath),
 		Operations:       operations,
 	}
 
+	if len(execution) > 0 {
+		ev.CrawlFetchID = execution[0].CrawlFetchID
+		ev.LLMExecutionKey = execution[0].LLMExecutionKey
+	}
 	payload, err := json.Marshal(ev)
 	if err != nil {
 		return fmt.Errorf("(MID_26041112) encode line-file-generated event: %w", err)
@@ -940,4 +984,12 @@ WHERE id = $3`
 func (s SQLStore) UpdateTypstInput(ctx context.Context, id int64, statusJSON, source string) error {
 	_, err := s.DB.ExecContext(ctx, `UPDATE kb.inputs SET status=$1::jsonb, error_msg=NULL, file_name=$2, result_filename=$2, parser_name='typst', modify_time=NOW() WHERE id=$3`, statusJSON, source, id)
 	return err
+}
+
+// CurrentCrawlFetch identifies the immutable web snapshot currently assigned to
+// this input. A delayed delivery for an earlier fetch must not convert new files.
+func (s SQLStore) CurrentCrawlFetch(ctx context.Context, recordID int64) (int64, error) {
+	var id int64
+	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(doc_metadata #>> '{web_fetch,crawl_fetch_id}','')::bigint,0) FROM kb.inputs WHERE id=$1`, recordID).Scan(&id)
+	return id, err
 }

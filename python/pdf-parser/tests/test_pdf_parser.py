@@ -682,7 +682,8 @@ class _FakeStageMsg:
         self.outcome = ("nak", delay)
 
 
-def _run_stage_event(monkeypatch, tmp_path, *, conns, process_record, max_deliveries=10):
+def _run_stage_event(monkeypatch, tmp_path, *, conns, process_record, max_deliveries=10,
+                     stage_request=None, publish_parsed=None, record=None):
     """Run the JetStream worker on one stage event that JetStream redelivers
     after every nak, until it is acked or max_deliveries is reached.
 
@@ -702,6 +703,9 @@ def _run_stage_event(monkeypatch, tmp_path, *, conns, process_record, max_delive
             if acked or len(deliveries) >= max_deliveries:
                 raise asyncio.CancelledError()
             msg = _FakeStageMsg(826, stream_seq=578)
+            if stage_request is not None:
+                import json
+                msg.data = json.dumps(stage_request).encode("utf-8")
             deliveries.append(msg)
             return [msg]
 
@@ -720,6 +724,10 @@ def _run_stage_event(monkeypatch, tmp_path, *, conns, process_record, max_delive
         async def close(self):
             pass
 
+        async def publish_parsed(self, result, request):
+            if publish_parsed is not None:
+                await publish_parsed(result, request)
+
     monkeypatch.setenv("DATA_HOME_DIR", str(tmp_path / "repo"))
     monkeypatch.setenv("PDF_BACKUP_DIR", str(tmp_path / "backup"))
     monkeypatch.setattr(pdf_parser_module, "get_backend", lambda name, cache: None)
@@ -728,7 +736,7 @@ def _run_stage_event(monkeypatch, tmp_path, *, conns, process_record, max_delive
     monkeypatch.setattr(
         pdf_parser_module,
         "fetch_record_by_id",
-        lambda conn, rec_id: {"id": rec_id, "doc_origin": "local", "sync_marked": False, "status": "[]"},
+        lambda conn, rec_id: record or {"id": rec_id, "doc_origin": "local", "sync_marked": False, "status": "[]"},
     )
     monkeypatch.setattr(pdf_parser_module, "_process_record", process_record)
     monkeypatch.setattr(pdf_parser_module, "should_publish_parsed_event", lambda rec: False)

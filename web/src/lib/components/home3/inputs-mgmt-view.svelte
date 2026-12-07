@@ -19,7 +19,7 @@
 	} from './kb-input-metadata.js';
 	import { listManagedUsers, type ManagedUser } from '$lib/services/userManagementService';
 
-	let { darkMode = true }: { darkMode: boolean } = $props();
+	let { darkMode = true, initialInputId = null }: { darkMode: boolean; initialInputId?: number | null } = $props();
 
 	// ---------- Aesthetic tokens: "archival reading room" ----------
 	let pageBg = $derived(darkMode ? '#0E1116' : '#F5F1E8');
@@ -345,6 +345,10 @@
 
 	onMount(() => {
 		void loadUsers();
+		if (initialInputId !== null && Number.isSafeInteger(initialInputId) && initialInputId > 0) {
+			selectedInputId = initialInputId;
+			void loadInputRecord(initialInputId);
+		}
 	});
 
 	let pagesGrouped = $derived.by(() => {

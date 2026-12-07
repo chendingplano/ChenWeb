@@ -503,8 +503,9 @@ def record_parsed_success(
     start_time: str, ms_used: int,
     result_filename: str, file_name: str, backup_filename: str,
     parser_name: str, num_pages: int,
+    crawl_request: dict | None = None,
 ) -> str:
-    """Upsert the single 'parsed' entry to proc_status='success'."""
+    """Commit parsed success and a crawler fetch's replay result together."""
     new_status = upsert_status(
         raw_status, PARSE_OPERATION,
         {
@@ -533,6 +534,16 @@ def record_parsed_success(
             sql,
             (new_status, result_filename, file_name, backup_filename, parser_name, rec_id),
         )
+        if crawl_request is not None:
+            snapshot = {"record_id": rec_id, "type": "pdf", "status": "success",
+                        "file_format": "json", "result_filename": result_filename, "error": ""}
+            cur.execute(
+                "UPDATE kb.crawl_fetches SET provenance=jsonb_set(provenance, '{pdf_parse_result}', %s::jsonb, true) "
+                "WHERE id=%s AND crawl_page_id IN (SELECT id FROM kb.crawl_pages WHERE input_id=%s)",
+                (json.dumps(snapshot), crawl_request["crawl_fetch_id"], rec_id),
+            )
+            if cur.rowcount != 1:
+                raise ValueError("Crawl fetch no longer belongs to the parsed document (MID-20261207-00)")
     conn.commit()
     return new_status
 

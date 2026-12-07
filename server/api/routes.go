@@ -60,6 +60,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/harnesssessions"
 	"github.com/chendingplano/deepdoc/server/api/harnessspending"
 	"github.com/chendingplano/deepdoc/server/api/imagehandler"
+	"github.com/chendingplano/deepdoc/server/api/imageviewer"
 	"github.com/chendingplano/deepdoc/server/api/jetstreamhandler"
 	"github.com/chendingplano/deepdoc/server/api/kbhandler"
 	"github.com/chendingplano/deepdoc/server/api/kehandler"
@@ -408,6 +409,7 @@ func RegisterRoutes(e *echo.Echo) error {
 		return fmt.Errorf("load code monitor timezone: %w", err)
 	}
 	apiGroup.GET("/code-monitor", codemonitor.Handler(appconfig.AppConfig.Frontend.ProjectsToMonitor, monitorLoc))
+	imageviewer.RegisterRoutes(apiGroup)
 	piGatewayURL := os.Getenv("PI_GATEWAY_URL")
 	harnesses := agentservicehandler.NewHarnessRegistry()
 	if err := harnesses.Register(agentservicehandler.NewPiHarnessAdapter(piGatewayURL, os.Getenv("PI_GATEWAY_SECRET"), nil)); err != nil {
@@ -866,6 +868,10 @@ func RegisterRoutes(e *echo.Echo) error {
 	meshbrowser.NewHandler().Register(apiGroup)
 
 	// Knowledge Base (home3) endpoints
+	apiGroup.GET("/kb/crawl-config", kbhandler.GetCrawlConfig)
+	apiGroup.GET("/kb/crawl-jobs", kbhandler.ListCrawlJobs)
+	apiGroup.POST("/kb/crawl-jobs", kbhandler.SubmitCrawlJob)
+	apiGroup.GET("/kb/crawl-jobs/:id", kbhandler.GetCrawlJob)
 	apiGroup.GET("/kb/stores", kbhandler.ListKnowledgeStores)
 	apiGroup.POST("/kb/stores", kbhandler.CreateKnowledgeStore)
 	apiGroup.PUT("/kb/stores/:id", kbhandler.UpdateKnowledgeStore)
@@ -998,6 +1004,9 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/kb/inputs/:id/markdown/office-preview", kbhandler.GetInputMarkdownOfficePreview)
 	apiGroup.GET("/kb/inputs/:id/markdown/download", kbhandler.DownloadInputMarkdown)
 	apiGroup.POST("/kb/inputs/:id/markdown/gdoc", kbhandler.ViewInputMarkdownGoogleDoc)
+	apiGroup.GET("/kb/inputs/:id/images", kbhandler.ListInputImages)
+	apiGroup.GET("/kb/inputs/:id/images/:imageId", kbhandler.GetInputImageDetail)
+	apiGroup.GET("/kb/inputs/:id/images/:imageId/file", kbhandler.GetInputImageFile)
 	apiGroup.GET("/google-drive/auth/status", kbhandler.GetGoogleDriveAuthStatus)
 	apiGroup.GET("/google-drive/auth/start", kbhandler.StartGoogleDriveAuth)
 	apiGroup.GET("/google-drive/auth/callback", kbhandler.GoogleDriveAuthCallback)
@@ -1173,6 +1182,9 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.PUT("/kb/record-topic", kbhandler.UpdateRecordTopic)
 	apiGroup.GET("/kb/config", kbhandler.GetKbFrontendConfig)
 	apiGroup.PUT("/kb/pipeline-defaults", kbhandler.PutPipelineDefaults)
+	apiGroup.PUT("/kb/doc-processor-defaults", kbhandler.PutDocProcessorDefaults)
+	apiGroup.GET("/kb/analyze-images-config", kbhandler.GetAnalyzeImagesConfig)
+	apiGroup.PUT("/kb/analyze-images-config", kbhandler.PutAnalyzeImagesConfig)
 	apiGroup.GET("/kb/extractor-config/:extractor", kbhandler.GetExtractorConfig)
 	apiGroup.PUT("/kb/extractor-config/:extractor", kbhandler.PutExtractorConfig)
 	apiGroup.GET("/kb/products-config", kbhandler.GetProductsConfig)

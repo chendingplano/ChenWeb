@@ -115,3 +115,42 @@ func TestDefaultUploadProcessingModeUsesSavedSetting(t *testing.T) {
 		t.Fatalf("saved mode = %q", got)
 	}
 }
+
+func TestLoadKbFrontendConfigAppliesSavedDocProcessorDefaults(t *testing.T) {
+	path := writeTestConfig(t, `
+[doc-processing-packages]
+Default = ["extract_metrics"]
+Minimal = ["extract_products"]
+
+[doc-processing]
+required_processors = ["extract_metrics", "extract_products"]
+default_processors = ["extract_metrics"]
+`)
+	t.Setenv("KB_CONFIG_FILE", path)
+
+	overridePath := filepath.Join(filepath.Dir(path), "doc-pipeline-defaults.json")
+	overrideBody := `{"mode":"auto","required_processors":["extract_products","extract_references"],"default_processors":["extract_references"]}`
+	if err := os.WriteFile(overridePath, []byte(overrideBody), 0o644); err != nil {
+		t.Fatalf("write override: %v", err)
+	}
+
+	cfg, err := LoadKbFrontendConfig()
+	if err != nil {
+		t.Fatalf("LoadKbFrontendConfig: %v", err)
+	}
+	if got, want := cfg.RequiredProcessors, []string{"extract_products", "extract_references"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("RequiredProcessors = %#v, want %v", got, want)
+	}
+	if got, want := cfg.DefaultProcessors, []string{"extract_references"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("DefaultProcessors = %#v, want %v", got, want)
+	}
+	if got, want := cfg.ProcessorPackages["Default"], []string{"extract_references"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ProcessorPackages[Default] = %#v, want %v", got, want)
+	}
+	if got, want := cfg.ProcessorPackages["Minimal"], []string{"extract_products"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("ProcessorPackages[Minimal] = %#v, want %v", got, want)
+	}
+	if len(cfg.AvailableProcessors) == 0 {
+		t.Fatal("expected non-empty AvailableProcessors")
+	}
+}

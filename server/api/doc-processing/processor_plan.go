@@ -440,6 +440,7 @@ var productionProcessorSpecs = []ProcessorSpec{
 	{Name: "extract_product_structure", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"product_structure_candidates"}, Class: "routed", Cost: "cheap_llm", OnUndetermined: "skip", Idempotent: true},
 	{Name: "extract_test_methods", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"test_method_candidates"}, Class: "routed", Cost: "cheap_llm", OnUndetermined: "skip", Idempotent: true},
 	{Name: "generate_scene_blocks", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"scene_blocks"}},
+	{Name: "analyze_images", Phase: "B", DependsOn: []string{"static_analyzer"}, Requires: []string{"lines"}, Produces: []string{"doc_images"}, Cost: "expensive_llm", Idempotent: true},
 	// DR8 Phase D (ADR §8.1/§8.2): declared as Phase-C processors since this
 	// planner's phase model has no separate "D" tier -- they run in the same
 	// post-process-indexing tier as the rest of Phase C, ordered last via

@@ -41,15 +41,9 @@
 		childTitle?: string;
 	};
 
-	type NavGreatGrandchild = { id: string; label: string };
 	// `href` on a leaf opens that route in a new tab instead of selecting a view.
-	type NavGrandchild = {
-		id: string;
-		label: string;
-		href?: string;
-		children?: NavGreatGrandchild[];
-	};
-	type NavChild = { id: string; label: string; href?: string; children?: NavGrandchild[] };
+	type NavChild = { id: string; label: string; href?: string; children?: NavChild[] };
+	type NavGrandchild = NavChild;
 	type NavItem = {
 		id: string;
 		label: string;
@@ -555,7 +549,31 @@
 								]),
 						...(pageKey === 'development' ? [{ id: 'sysadmin-system-monitor', label: m.nav_sysadmin_system_monitor() }] : []),
 						...(pageKey === 'development' ? [{ id: 'sysadmin-system-deployment', label: m.nav_sysadmin_system_deployment() }] : []),
-						...(pageKey === 'development' ? [{ id: 'sysadmin-system-configurations', label: m.paper_config_nav_group(), children: [{ id: 'sysadmin-scientific-paper-config', label: m.paper_config_title() }] }] : []),
+						...(pageKey === 'development'
+							? [
+									{
+										id: 'sysadmin-system-configurations',
+										label: m.paper_config_nav_group(),
+										children: [
+											{
+												id: 'sysadmin-config-doc-processors',
+												label: m.nav_sysadmin_config_doc_processors(),
+												children: [
+													{
+														id: 'sysadmin-config-doc-processors-default',
+														label: m.nav_sysadmin_config_doc_processors_default()
+													},
+													{
+														id: 'sysadmin-config-doc-processors-analyze-images',
+														label: m.nav_sysadmin_config_doc_processors_analyze_images()
+													}
+												]
+											},
+											{ id: 'sysadmin-scientific-paper-config', label: m.paper_config_title() }
+										]
+									}
+								]
+							: []),
 						{ id: 'sysadmin-system-build-info', label: m.nav_sysadmin_system_build_info() },
 						{ id: 'sysadmin-system-calendar', label: m.nav_sysadmin_system_calendar() },
 						{ id: 'sysadmin-system-peak-hours', label: m.nav_sysadmin_system_peak_hours() },
@@ -794,44 +812,41 @@
 	// page-owned shape. Filtering rules mirror the Wiki menu (spec 2026072001
 	// §5.1): hiding a node hides that node; a parent whose descendants all hid
 	// collapses away.
+	function buildVisibleChildren(nodes: NavChild[]): NavChild[] {
+		const out: NavChild[] = [];
+		for (const node of nodes) {
+			if (!isVisible(node.id)) continue;
+			if (node.children) {
+				const visibleChildren = buildVisibleChildren(node.children);
+				if (visibleChildren.length === 0) continue; // folder collapses when all descendants hid
+				out.push({
+					...node,
+					label: labelFor(node.id, node.label),
+					children: visibleChildren
+				});
+			} else {
+				out.push({
+					...node,
+					label: labelFor(node.id, node.label)
+				});
+			}
+		}
+		return foldersFirst(out);
+	}
+
 	function buildVisible(items: NavItem[]): NavItem[] {
 		const out: NavItem[] = [];
 		for (const item of items) {
 			if (!isVisible(item.id)) continue;
 			let children: NavChild[] | undefined;
 			if (item.children) {
-				children = [];
-				for (const child of item.children) {
-					if (!isVisible(child.id)) continue;
-					let grandchildren: NavGrandchild[] | undefined;
-					if (child.children) {
-						grandchildren = [];
-						for (const gc of child.children) {
-							if (!isVisible(gc.id)) continue;
-							const greatGrandchildren = gc.children
-								?.filter((ggc) => isVisible(ggc.id))
-								.map((ggc) => ({ ...ggc, label: labelFor(ggc.id, ggc.label) }));
-							if (gc.children && greatGrandchildren?.length === 0) continue;
-							grandchildren.push({
-								...gc,
-								label: labelFor(gc.id, gc.label),
-								...(greatGrandchildren ? { children: greatGrandchildren } : {})
-							});
-						}
-						if (grandchildren.length === 0) continue; // sub-group collapses
-					}
-					children.push({
-						...child,
-						label: labelFor(child.id, child.label),
-						...(grandchildren ? { children: foldersFirst(grandchildren) } : {})
-					});
-				}
+				children = buildVisibleChildren(item.children);
 				if (children.length === 0) continue; // parent collapses when all children hid
 			}
 			out.push({
 				...item,
 				label: labelFor(item.id, item.label),
-				...(children ? { children: foldersFirst(children) } : {})
+				...(children ? { children } : {})
 			});
 		}
 		return foldersFirst(out);
@@ -876,16 +891,13 @@
 	// are otherwise silently inert (spec 2026072001 §4.4).
 	const knownNavIds = $derived.by(() => {
 		const ids = new Set<string>();
-		for (const item of [...activeMainNav, ...bottomNav]) {
-			ids.add(item.id);
-			for (const child of item.children ?? []) {
-				ids.add(child.id);
-				for (const gc of child.children ?? []) ids.add(gc.id);
-				for (const gc of child.children ?? []) {
-					for (const ggc of gc.children ?? []) ids.add(ggc.id);
-				}
+		function collect(nodes: { id: string; children?: { id: string; children?: any[] }[] }[]) {
+			for (const node of nodes) {
+				ids.add(node.id);
+				if (node.children) collect(node.children);
 			}
 		}
+		collect([...activeMainNav, ...bottomNav]);
 		return ids;
 	});
 
@@ -956,10 +968,9 @@
 	}
 
 	function isGrandchildActive(gc: NavGrandchild): boolean {
-		return (
-			!!activeMenu &&
-			(activeMenu.childId === gc.id || !!gc.children?.some((ggc) => activeMenu.childId === ggc.id))
-		);
+		if (!activeMenu) return false;
+		if (activeMenu.childId === gc.id) return true;
+		return !!gc.children?.some((child) => isGrandchildActive(child));
 	}
 
 	function isSubGroupActive(child: NavChild): boolean {
@@ -969,6 +980,51 @@
 	// Hover background
 	let hoverBg = $derived(darkMode ? 'rgba(45,51,72,0.6)' : 'rgba(228,230,235,0.7)');
 </script>
+
+{#snippet renderNestedChildren(item: NavItem, nodes: NavChild[], parentId: string, depth: number)}
+	<div class="ml-3" style="border-left:2px solid {borderColor};">
+		{#each nodes as node (node.id)}
+			{#if node.children}
+				<button
+					onclick={() => toggleSubAccordion(node.id)}
+					class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors duration-150"
+					style="color:{isGrandchildActive(node)
+						? accent
+						: textMuted};background:{isGrandchildActive(node)
+						? accentTint
+						: 'transparent'};font-size:12px;"
+				>
+					<FolderIcon class="h-4 w-4 shrink-0" />
+					<span class="flex-1 truncate">{node.label}</span>
+					<ChevronDownIcon
+						class="h-3 w-3 shrink-0 transition-transform duration-200"
+						style="transform:rotate({subAccordionOpen[node.id] ? '180deg' : '0deg'});"
+					/>
+				</button>
+				{#if subAccordionOpen[node.id]}
+					{@render renderNestedChildren(item, node.children, node.id, depth + 1)}
+				{/if}
+			{:else}
+				<button
+					onclick={() => selectItem(item, node)}
+					class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors duration-150"
+					style="color:{activeMenu?.childId === node.id
+						? accent
+						: textMuted};background:{activeMenu?.childId === node.id
+						? accentTint
+						: 'transparent'};font-size:{depth > 0
+						? '12px'
+						: parentId === 'sysadmin-llm-metrics'
+							? '11px'
+							: '13px'};"
+				>
+					<FileTextIcon class="h-4 w-4 shrink-0" />
+					<span class="truncate">{node.label}</span>
+				</button>
+			{/if}
+		{/each}
+	</div>
+{/snippet}
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <aside
@@ -1125,63 +1181,9 @@
 											: '0deg'});"
 									/>
 								</button>
-								<!-- Grandchildren -->
+								<!-- Grandchildren (recursive for arbitrarily nested folders) -->
 								{#if subAccordionOpen[child.id]}
-									<div class="ml-3" style="border-left:2px solid {borderColor};">
-										{#each child.children as gc (gc.id)}
-											{#if gc.children}
-												<button
-													onclick={() => toggleSubAccordion(gc.id)}
-													class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors duration-150"
-													style="color:{isGrandchildActive(gc)
-														? accent
-														: textMuted};background:{isGrandchildActive(gc)
-														? accentTint
-														: 'transparent'};font-size:12px;"
-												>
-													<FolderIcon class="h-4 w-4 shrink-0" />
-													<span class="flex-1 truncate">{gc.label}</span>
-													<ChevronDownIcon
-														class="h-3 w-3"
-														style="transform:rotate({subAccordionOpen[gc.id] ? '180deg' : '0deg'});"
-													/>
-												</button>
-												{#if subAccordionOpen[gc.id]}
-													<div class="ml-3" style="border-left:2px solid {borderColor};">
-														{#each gc.children as ggc (ggc.id)}
-															<button
-																onclick={() => selectItem(item, ggc)}
-																class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors duration-150"
-																style="color:{activeMenu?.childId === ggc.id
-																	? accent
-																	: textMuted};background:{activeMenu?.childId === ggc.id
-																	? accentTint
-																	: 'transparent'};font-size:12px;"
-															>
-																<FileTextIcon class="h-4 w-4 shrink-0" />
-																{ggc.label}
-															</button>
-														{/each}
-													</div>
-												{/if}
-											{:else}
-												<button
-													onclick={() => selectItem(item, gc)}
-													class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left transition-colors duration-150"
-													style="color:{isGrandchildActive(gc)
-														? accent
-														: textMuted};background:{isGrandchildActive(gc)
-														? accentTint
-														: 'transparent'};font-size:{child.id === 'sysadmin-llm-metrics'
-														? '11px'
-														: '13px'};"
-												>
-													<FileTextIcon class="h-4 w-4 shrink-0" />
-													{gc.label}
-												</button>
-											{/if}
-										{/each}
-									</div>
+									{@render renderNestedChildren(item, child.children, child.id, 0)}
 								{/if}
 							{:else}
 								<!-- Flat leaf child (existing behaviour) -->

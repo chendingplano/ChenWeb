@@ -185,6 +185,7 @@ var forceClearers = map[string]func(ctx context.Context, db *sql.DB, recordID in
 	"generate_topics":    deleteByInputRecord("kb.topics"),
 	"extract_summaries":  deleteByInputRecord("kb.ex_summaries"),
 	"extract_references": deleteByInputRecord("kb.ref_mentions"),
+	"analyze_images":     deleteByInputRecord("kb.doc_images"),
 
 	// Ontology rows are shared across documents and are never deleted by a
 	// forced run. These processors rerun as they are: their writers dedupe on

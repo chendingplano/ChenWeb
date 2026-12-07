@@ -1855,7 +1855,7 @@ func TestConversionForwardsUnfinishedScope(t *testing.T) {
 	publisher := &fakePublisher{}
 	svc := NewService(&fakeStore{}, nil)
 	svc.Publisher = publisher
-	if err := svc.emitLineFileGeneratedEvent(context.Background(), 856, "/tmp/example.txt", "test-user", []string{"extract_metrics"}, "unfinished", "manual_run"); err != nil {
+	if err := svc.emitLineFileGeneratedEvent(context.Background(), 856, "/tmp/example.txt", "test-user", []string{"extract_metrics"}, "unfinished", "manual_run", "pdf"); err != nil {
 		t.Fatal(err)
 	}
 	var event map[string]any
@@ -1875,7 +1875,7 @@ func TestConversionDefaultsStartReasonToAutomatic(t *testing.T) {
 	publisher := &fakePublisher{}
 	svc := NewService(&fakeStore{}, nil)
 	svc.Publisher = publisher
-	if err := svc.emitLineFileGeneratedEvent(context.Background(), 857, "/tmp/example.txt", "test-user", nil, "", ""); err != nil {
+	if err := svc.emitLineFileGeneratedEvent(context.Background(), 857, "/tmp/example.txt", "test-user", nil, "", "", "pdf"); err != nil {
 		t.Fatal(err)
 	}
 	var event map[string]any

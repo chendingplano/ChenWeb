@@ -1,0 +1,79 @@
+# Development only. Read deployment notes before enabling any crawler worker.
+name: semos-crawl4ai-dev
+
+services:
+  egress:
+    build:
+      context: .
+      dockerfile: Dockerfile.egress
+    restart: "no"
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 128m
+    cpus: 0.25
+    pids_limit: 32
+    ports:
+      - "127.0.0.1:${CRAWL4AI_HOST_PORT:-11235}:11235"
+    volumes:
+      - ./egress.nft:/etc/crawl/egress.nft:ro
+      - ./host-addresses.local.nft:/etc/crawl/host-addresses.nft:ro
+    tmpfs:
+      - /run:size=1m,mode=0755
+    healthcheck:
+      test: [CMD-SHELL, "test -f /run/egress-ready && nft list table inet crawl_egress >/dev/null"]
+      interval: 5s
+      timeout: 2s
+      retries: 3
+
+  crawler:
+    image: unclecode/crawl4ai:0.9.6
+    restart: "no"
+    network_mode: service:egress
+    depends_on:
+      egress:
+        condition: service_healthy
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 4g
+    cpus: 2
+    pids_limit: 512
+    shm_size: 1g
+    environment:
+      GUNICORN_BIND: "0.0.0.0:11235"
+      CRAWL4AI_HOOKS_ENABLED: "false"
+      CRAWL4AI_EXECUTE_JS_ENABLED: "false"
+      CRAWL4AI_ALLOW_DEEP_CRAWL: "false"
+      CRAWL4AI_ALLOW_INTERNAL_URLS: "false"
+      CRAWL4AI_ALLOW_INSECURE_TLS: "false"
+    secrets:
+      - source: api_token
+        target: api_token
+      - source: redis_password
+        target: redis_password
+    volumes:
+      - ./config.yml:/app/config.yml:ro
+      # Do not use Docker's embedded DNS forwarder or the host's resolver.
+      - ./resolv.conf:/etc/resolv.conf:ro
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /home/appuser/.crawl4ai:size=256m,uid=${CRAWL4AI_UID:?Set the pinned image appuser UID},gid=${CRAWL4AI_GID:?Set the pinned image appuser GID},mode=0700
+      # Preserve the image's installed .cache/ms-playwright browser binaries.
+      - /home/appuser/.cache/url_seeder:size=64m,uid=${CRAWL4AI_UID:?Set the pinned image appuser UID},gid=${CRAWL4AI_GID:?Set the pinned image appuser GID},mode=0700
+      - /var/lib/redis:size=64m,uid=${CRAWL4AI_UID:?Set the pinned image appuser UID},gid=${CRAWL4AI_GID:?Set the pinned image appuser GID},mode=0700
+      - /var/log/redis:size=16m,uid=${CRAWL4AI_UID:?Set the pinned image appuser UID},gid=${CRAWL4AI_GID:?Set the pinned image appuser GID},mode=0700
+      - /var/lib/crawl4ai:size=64m,uid=${CRAWL4AI_UID:?Set the pinned image appuser UID},gid=${CRAWL4AI_GID:?Set the pinned image appuser GID},mode=0700
+    healthcheck:
+      test: [CMD, python3, -c, "import json,urllib.request; r=json.load(urllib.request.urlopen('http://127.0.0.1:11235/health',timeout=2)); assert r['status']=='ok' and r['version']=='0.9.6'"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+secrets:
+  api_token:
+    file: ./secrets/api_token
+  redis_password:
+    file: ./secrets/redis_password

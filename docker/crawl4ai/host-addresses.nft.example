@@ -1,0 +1,3 @@
+# Replace with EVERY IPv4 address assigned to the development host, including
+# public addresses. Save as host-addresses.local.nft; never commit the real list.
+define host_ipv4 = { 192.0.2.10 }

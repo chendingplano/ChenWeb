@@ -21,6 +21,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/ontology/policyaudit"
 	"github.com/chendingplano/deepdoc/server/api/ontology/semrules"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
+	llmclients "github.com/chendingplano/shared/go/api/llm"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
@@ -650,7 +651,7 @@ func upsertProcessorRuntimeStatus(raw string, now time.Time, processorName strin
 			// The local extractor writes algorithm/count/provenance details before
 			// the controller records its terminal outcome. Keep that information,
 			// but clear it when starting a new invocation.
-			if operation == "extract_summaries" && status != "active" {
+			if (operation == "extract_summaries" || operation == "analyze_images") && status != "active" {
 				for key, value := range e {
 					if _, exists := entry[key]; !exists {
 						entry[key] = value
@@ -788,7 +789,7 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 		_ = json.Unmarshal(payload, &marker)
 		if marker.Recovery {
 			var eligible bool
-			if err := s.LeaseDB.QueryRowContext(ctx, `SELECT doc_origin='local' AND parse_state='parsed_success' AND pipeline_state IN ('pending','running') AND processing_mode IN ('auto','auto_offpeak') FROM kb.inputs WHERE id=$1`, evt.RecordID).Scan(&eligible); err != nil {
+			if err := s.LeaseDB.QueryRowContext(ctx, `SELECT doc_origin IN ('local','web') AND parse_state='parsed_success' AND pipeline_state IN ('pending','running') AND processing_mode IN ('auto','auto_offpeak') FROM kb.inputs WHERE id=$1`, evt.RecordID).Scan(&eligible); err != nil {
 				return err
 			}
 			if !eligible {
@@ -886,7 +887,8 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 		}
 		return nil
 	}
-	if err := s.preflightInput(ctx, evt); err != nil {
+	inputRecord, err := s.preflightInputRecord(ctx, evt)
+	if err != nil {
 		if errors.Is(err, errArchiveContainer) {
 			if s.Logger != nil {
 				s.Logger.Info("archive container skipped (ChenWeb#83) (MID-20261201-80)", "record_id", evt.RecordID)
@@ -901,6 +903,13 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 			)
 		}
 		return errors.New("(MID_26042404) preflight input failed")
+	}
+
+	// Origin comes from the persisted record, never the event payload. Mark
+	// before routing so classifier, processor, retry and fallback model calls
+	// all inherit the same boundary between task instructions and web content.
+	if strings.EqualFold(strings.TrimSpace(inputRecord.InputDocOrigin), "web") {
+		ctx = llmclients.WithUntrustedDocument(ctx)
 	}
 
 	// One cancellation covers the whole task, routing included: a user stop
@@ -1991,8 +2000,13 @@ func splitProcessorsByPhase(processors []Processor) ([]Processor, []Processor) {
 var errArchiveContainer = errors.New("archive container (ChenWeb#83) (MID-20261201-29)")
 
 func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGeneratedEvent) error {
+	_, err := s.preflightInputRecord(ctx, evt)
+	return err
+}
+
+func (s *ControlService) preflightInputRecord(ctx context.Context, evt LineFileGeneratedEvent) (DocMetadataInputRecord, error) {
 	if s.InputStore == nil {
-		return nil
+		return DocMetadataInputRecord{}, nil
 	}
 	_, recordSpan := otel.Tracer(docProcessorTracerName).Start(ctx, "doc_processor.record.load",
 		trace.WithAttributes(attribute.Int64("doc.record_id", evt.RecordID)),
@@ -2006,12 +2020,12 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 			if s.Logger != nil {
 				s.Logger.Error("kb.inputs record not found", "record_id", evt.RecordID)
 			}
-			return err
+			return rec, err
 		}
 		if s.Logger != nil {
 			s.Logger.Error("load kb.inputs record failed", "record_id", evt.RecordID, "error", err)
 		}
-		return err
+		return rec, err
 	}
 	recordSpan.SetAttributes(
 		attribute.String("doc.parser_name", strings.TrimSpace(rec.ParserName)),
@@ -2021,15 +2035,15 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 	recordSpan.End()
 
 	if strings.EqualFold(strings.TrimSpace(rec.InputDocType), "zip") {
-		return errArchiveContainer
+		return rec, errArchiveContainer
 	}
 	if strings.TrimSpace(rec.ParserName) == "" {
 		s.persistControlFailure(ctx, rec, errors.New("(MID_26042401) missing parser name"))
-		return errors.New("(MID_26042404) preflight input failed")
+		return rec, errors.New("(MID_26042404) preflight input failed")
 	}
 	if strings.TrimSpace(rec.ResultFilename) == "" {
 		s.persistControlFailure(ctx, rec, errors.New("(MID_26042402) missing result filename"))
-		return errors.New("(MID_26042404) preflight input failed")
+		return rec, errors.New("(MID_26042404) preflight input failed")
 	}
 
 	_, resolveSpan := otel.Tracer(docProcessorTracerName).Start(ctx, "doc_processor.input_file.resolve",
@@ -2044,7 +2058,7 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 		resolveSpan.SetStatus(codes.Error, err.Error())
 		resolveSpan.End()
 		s.persistControlFailure(ctx, rec, err)
-		return errors.New("(MID_26042404) preflight input failed")
+		return rec, errors.New("(MID_26042404) preflight input failed")
 	}
 	resolveSpan.SetAttributes(attribute.String("doc.input_path", inputPath))
 	resolveSpan.SetStatus(codes.Ok, "success")
@@ -2064,14 +2078,14 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 			validateSpan.SetStatus(codes.Error, procErr.Error())
 			validateSpan.End()
 			s.persistControlFailure(ctx, rec, procErr)
-			return errors.New("(MID_26042404) preflight input failed")
+			return rec, errors.New("(MID_26042404) preflight input failed")
 		}
 		procErr := fmt.Errorf("(MID_26042406) stat input file: %w", err)
 		validateSpan.RecordError(procErr)
 		validateSpan.SetStatus(codes.Error, procErr.Error())
 		validateSpan.End()
 		s.persistControlFailure(ctx, rec, procErr)
-		return errors.New("(MID_26042404) preflight input failed")
+		return rec, errors.New("(MID_26042404) preflight input failed")
 	}
 	if fi.Size() == 0 {
 		procErr := errors.New("(MID_26042403) input file empty")
@@ -2079,12 +2093,12 @@ func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGenerat
 		validateSpan.SetStatus(codes.Error, procErr.Error())
 		validateSpan.End()
 		s.persistControlFailure(ctx, rec, procErr)
-		return errors.New("(MID_26042404) preflight input failed")
+		return rec, errors.New("(MID_26042404) preflight input failed")
 	}
 	validateSpan.SetAttributes(attribute.Int64("doc.input_size_bytes", fi.Size()))
 	validateSpan.SetStatus(codes.Ok, "success")
 	validateSpan.End()
-	return nil
+	return rec, nil
 }
 
 func (s *ControlService) resolveProductionPlanFacts(ctx context.Context, evt LineFileGeneratedEvent) (ProductionPlanFacts, error) {
@@ -2851,7 +2865,7 @@ func expandProcessorDependencies(ops []string) []string {
 	for _, raw := range ops {
 		op := canonicalOperationName(raw)
 		switch op {
-		case "chunking":
+		case "chunking", "analyze_images":
 			appendOnce("static_analyzer")
 		default:
 			if !hasRequestedChunking && requiresChunkingDependency(op) {

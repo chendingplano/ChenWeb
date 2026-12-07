@@ -305,7 +305,7 @@ var processorContractOrder = []string{
 	"generate_summaries", "generate_topics", "extract_references", "extract_products",
 	"extract_provisions", "extract_metrics", "extract_metrics_simple", "extract_entity",
 	"extract_relation", "extract_inventory_items", "extract_semantic_projections",
-	"extract_structured_knowledge", "generate_scene_blocks", "extract_metric_definitions",
+	"extract_structured_knowledge", "generate_scene_blocks", "analyze_images", "extract_metric_definitions",
 	"extract_product_structure", "extract_test_methods", "normalize_assertions", "associate_semantics", "project_semantics",
 }
 
@@ -337,6 +337,7 @@ var processorContracts = map[string]processorContract{
 		{"doc_facet_values", "t.record_id=$1 AND t.method='classifier'"},
 	}},
 	"extract_summaries":  {[]string{"chunking"}, steps("ex_summaries")},
+	"analyze_images":     {[]string{"static_analyzer"}, steps("doc_images", "doc_image_objects", "doc_image_object_relations")},
 	"generate_summaries": {[]string{"chunking"}, steps("summaries")},
 	"generate_topics":    {[]string{"chunking"}, steps("topics")},
 	"extract_references": {[]string{"chunking"}, []contractStep{

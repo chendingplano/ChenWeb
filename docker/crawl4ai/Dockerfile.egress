@@ -1,0 +1,7 @@
+FROM unclecode/crawl4ai:0.9.6
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends nftables \
+    && rm -rf /var/lib/apt/lists/*
+COPY start-egress.sh /usr/local/bin/start-egress
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/start-egress"]

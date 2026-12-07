@@ -595,3 +595,28 @@ func (s *NATSSubscriber) PublishDurable(ctx context.Context, subject string, pay
 	_, err = js.Publish(subject, payload, nats.Context(ctx))
 	return err
 }
+
+// PublishDurableWithID preserves a persisted outbox row's identity across a
+// retry after a lost acknowledgement. JetStream deduplicates within its window.
+func (s *NATSSubscriber) PublishDurableWithID(ctx context.Context, subject string, payload []byte, messageID string) error {
+	js, err := s.conn.JetStream()
+	if err != nil {
+		return err
+	}
+	_, err = js.Publish(subject, payload, nats.Context(ctx), nats.MsgId(messageID))
+	return err
+}
+
+// Connected reports transport readiness without logging connection details.
+func (s *NATSSubscriber) Connected() bool { return s != nil && s.conn != nil && s.conn.IsConnected() }
+
+// RequireDurableSubject checks that startup can publish to an existing stream.
+// It does not create or alter the operators' stream/consumer configuration.
+func (s *NATSSubscriber) RequireDurableSubject(ctx context.Context, subject string) error {
+	js, err := s.conn.JetStream()
+	if err != nil {
+		return err
+	}
+	_, err = js.StreamNameBySubject(subject, nats.Context(ctx))
+	return err
+}

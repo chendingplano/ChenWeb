@@ -655,6 +655,7 @@ def _process_record(
     repo_dirs: list[str], backup_dir: str, staging_dir: str,
     default_parser: str,
     force: bool = False,
+    crawl_request: dict | None = None,
 ) -> dict:
     rec_id = rec["id"]
     raw_status = rec["status"]
@@ -852,6 +853,7 @@ def _process_record(
             relativize_to_backup_root(backup_path),
             parser_name,
             total_pages,
+            **({"crawl_request": crawl_request} if crawl_request is not None else {}),
         )
 
         # Remove source from staging after successful processing
@@ -895,6 +897,41 @@ def _process_record(
             "result_filename": "",
             "error": str(exc),
         }
+
+
+def process_crawl_stage_request(conn, rec: dict, request: dict, backend_cache: dict,
+                                repo_dirs: list[str], backup_dir: str, staging_dir: str,
+                                default_parser: str) -> dict:
+    """Process one immutable crawl fetch while the caller holds the input lease.
+
+    Its successful parse snapshot is committed with the input status. A replay
+    returns that snapshot, including when publication failed after parsing.
+    """
+    fetch_id = request.get("crawl_fetch_id")
+    execution_key = request.get("llm_execution_key")
+    if (type(fetch_id) is not int or fetch_id <= 0 or
+            not isinstance(execution_key, str) or not execution_key.strip() or
+            rec.get("doc_origin") != "web"):
+        raise ValueError("Invalid crawler PDF execution identity (MID-20261207-00)")
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT f.provenance->'pdf_parse_result', e.payload->>'llm_execution_key' "
+            "FROM kb.crawl_fetches f JOIN kb.crawl_pages p ON p.id=f.crawl_page_id "
+            "JOIN kb.crawl_processing_events e ON e.crawl_fetch_id=f.id "
+            "WHERE f.id=%s AND p.input_id=%s",
+            (fetch_id, rec["id"]),
+        )
+        stored = cur.fetchone()
+    conn.commit()
+    if stored is None or stored[1] != execution_key:
+        raise ValueError("Crawler PDF execution does not match its recorded fetch (MID-20261207-00)")
+    if stored[0] is not None:
+        log.info("Replaying completed crawler PDF parse (MID-20261207-00) record_id=%s crawl_fetch_id=%s",
+                 rec["id"], fetch_id)
+        return stored[0]
+    return _process_record(conn, rec, backend_cache, repo_dirs, backup_dir, staging_dir,
+                           default_parser, force=request.get("force") is True,
+                           crawl_request=request)
 
 
 # ---------------------------------------------------------------------------
@@ -990,6 +1027,17 @@ class JetStreamBus:
             payload["run_scope"] = stage_request["run_scope"]
         if stage_request.get("start_reason"):
             payload["start_reason"] = stage_request["start_reason"]
+        if stage_request.get("crawl_fetch_id"):
+            payload["crawl_fetch_id"] = stage_request["crawl_fetch_id"]
+            payload["llm_execution_key"] = stage_request["llm_execution_key"]
+            # A new fetch resets converted status. Redelivery must preserve a
+            # successful conversion rather than force it to execute again.
+            payload["force"] = False
+            await self._js.publish(
+                _parsed_subject(), json.dumps(payload).encode("utf-8"),
+                headers={"Nats-Msg-Id": f"crawl-parsed/{payload['crawl_fetch_id']}/{payload['llm_execution_key']}"},
+            )
+            return
         await self._js.publish(_parsed_subject(), json.dumps(payload).encode("utf-8"))
 
 
@@ -1203,6 +1251,27 @@ async def run_jetstream() -> None:
                         continue
                     if rec["sync_marked"]:
                         await msg.nak(delay=2)
+                        continue
+
+                    if "crawl_fetch_id" in payload:
+                        result = await loop.run_in_executor(
+                            None, lambda: process_crawl_stage_request(
+                                conn, rec, payload, backend_cache, repo_dirs,
+                                backup_dir, staging_dir, default_parser,
+                            ),
+                        )
+                        if result.get("status") != "stopped":
+                            try:
+                                await bus.publish_parsed(result, payload)
+                            except Exception:
+                                # Keep the durable stage message until its
+                                # handoff is acknowledged. The stored snapshot
+                                # prevents retries from invoking the parser.
+                                log.exception("Crawler parsed handoff deferred (MID-20261207-00) record_id=%s", rec_id)
+                                resend = True
+                                await msg.nak(delay=STAGE_EVENT_RESEND_DELAY_SECONDS)
+                                continue
+                        await msg.ack()
                         continue
 
                     # Skip completed records on redelivery. The acquired lease excludes

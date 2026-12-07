@@ -15,6 +15,7 @@ type DocMetadataInputRecord struct {
 	RequestedPipeline    string
 	StoreBoundPipeline   string
 	InputDocType         string
+	InputDocOrigin       string
 	SourceLanguage       string
 	DocumentNumber       string
 	ParserName           string
@@ -53,6 +54,7 @@ SELECT i.id,
        COALESCE(i.requested_pipeline, ''),
        COALESCE(bp.name, ''),
        COALESCE(i.type, ''),
+       COALESCE(i.doc_origin, 'local'),
        COALESCE(i.doc_metadata->'metadata'->>'language', i.doc_metadata->>'language', ''),
        COALESCE(NULLIF(BTRIM(i.doc_metadata->>'doc_no'), ''), NULLIF(BTRIM(i.doc_no), ''), ''),
        COALESCE(i.parser_name, ''),
@@ -76,6 +78,7 @@ WHERE i.id = $1`
 		&rec.RequestedPipeline,
 		&rec.StoreBoundPipeline,
 		&rec.InputDocType,
+		&rec.InputDocOrigin,
 		&rec.SourceLanguage,
 		&rec.DocumentNumber,
 		&rec.ParserName,

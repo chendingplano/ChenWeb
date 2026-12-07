@@ -1,0 +1,52 @@
+# Loaded atomically in a new, dedicated network namespace before crawler start.
+# The required private local file defines every host-assigned IPv4 address:
+# define host_ipv4 = { 192.0.2.10, 198.51.100.20 }
+include "/etc/crawl/host-addresses.nft"
+
+table inet crawl_egress {
+    set forbidden_ipv4 {
+        type ipv4_addr
+        flags interval
+        elements = {
+            0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8,
+            169.254.0.0/16, 172.16.0.0/12, 192.0.0.0/24,
+            192.0.2.0/24, 192.88.99.0/24, 192.168.0.0/16, 198.18.0.0/15,
+            198.51.100.0/24, 203.0.113.0/24, 224.0.0.0/4, 240.0.0.0/4
+        }
+    }
+
+    chain input {
+        type filter hook input priority filter; policy drop;
+        ct state invalid drop
+        # IPv6 is disabled at the network boundary, including transition forms.
+        meta nfproto ipv6 counter drop
+        iifname "lo" accept
+        ct state established,related accept
+        tcp dport 11235 ct state new accept
+    }
+
+    chain output {
+        type filter hook output priority filter; policy drop;
+        ct state invalid drop
+        meta nfproto ipv6 counter drop
+        # Required for Redis and Crawl4AI's ephemeral local pinning proxy.
+        # This is an explicit WC-16 gap; see the private deployment notes.
+        oifname "lo" accept
+        ct state established,related accept
+        ip daddr $host_ipv4 jump denied
+        ip daddr @forbidden_ipv4 jump denied
+        ip daddr { 1.1.1.1, 1.0.0.1 } udp dport 53 accept
+        ip daddr { 1.1.1.1, 1.0.0.1 } tcp dport 53 accept
+        tcp dport { 80, 443 } accept
+        jump denied
+    }
+
+    chain denied {
+        limit rate 1/second log prefix "crawl-egress-denied (MID-20261207-45) "
+        counter reject
+    }
+
+    chain forward {
+        type filter hook forward priority filter; policy drop;
+    }
+}

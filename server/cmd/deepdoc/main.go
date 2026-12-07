@@ -373,6 +373,15 @@ func main() {
 		healthFail("startup_failed", "deepdoc", "Service initialization failed; inspect startup logs", processhealth.OperatorAction)
 	}
 
+	crawlCtx, cancelCrawl := context.WithCancel(context.Background())
+	defer cancelCrawl()
+	stopCrawler, crawlErr := kbhandler.StartCrawlWorkers(crawlCtx)
+	if crawlErr != nil {
+		logger.Error("crawler startup failed (MID-20261207-80)", "error", crawlErr, "loc", "MID-20261207-80")
+		healthFail("configuration_invalid", "crawler", "Crawler startup checks failed (MID-20261207-81)", processhealth.OperatorAction)
+	}
+	defer stopCrawler()
+
 	// Agent-platform background workers (M1b). No-op unless
 	// AGENT_PLATFORM_ENABLE_WORKERS=true; fails fast if Docker is unreachable
 	// (unless AGENT_PLATFORM_FORCE_DRYRUN=true, which keeps execution in-process).
@@ -503,6 +512,8 @@ func main() {
 		quit := make(chan os.Signal, 1)
 		signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 		sig := <-quit
+		cancelCrawl()
+		stopCrawler()
 		logger.Info("shutdown signal received")
 		sysevents.RecordStopping(project_db, logger, "chenweb", "received "+sig.String())
 		code := 1

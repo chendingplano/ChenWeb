@@ -12,7 +12,7 @@ func TestOptionalProductionProcessorNames(t *testing.T) {
 		"extract_entity", "extract_relation", "extract_inventory_items",
 		"extract_metrics", "extract_metrics_simple", "extract_provisions", "extract_references", "extract_products",
 		"extract_metric_definitions", "extract_product_structure", "extract_test_methods",
-		"generate_scene_blocks",
+		"generate_scene_blocks", "analyze_images",
 		"normalize_assertions", "associate_semantics", "project_semantics",
 	}
 	got := OptionalProductionProcessorNames()

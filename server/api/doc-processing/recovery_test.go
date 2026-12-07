@@ -58,7 +58,7 @@ func recoveryDB(t *testing.T, idle bool, candidates ...int64) (*sql.DB, sqlmock.
 		for _, id := range candidates {
 			rows.AddRow(id)
 		}
-		mock.ExpectQuery("SELECT id FROM kb.inputs WHERE doc_origin='local' AND parse_state='parsed_success' AND pipeline_state IN \\('pending','running'\\) AND processing_mode IN \\('auto','auto_offpeak'\\)").WithArgs(float64(120)).WillReturnRows(rows)
+		mock.ExpectQuery("SELECT id FROM kb.inputs WHERE doc_origin IN \\('local','web'\\) AND parse_state='parsed_success' AND pipeline_state IN \\('pending','running'\\) AND processing_mode IN \\('auto','auto_offpeak'\\)").WithArgs(float64(120)).WillReturnRows(rows)
 	}
 	if idle {
 		mock.ExpectExec("SELECT pg_advisory_unlock").WillReturnResult(sqlmock.NewResult(0, 1))

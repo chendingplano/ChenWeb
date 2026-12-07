@@ -19,6 +19,7 @@
 	import Table2Icon from '@lucide/svelte/icons/table-2';
 	import WorkflowIcon from '@lucide/svelte/icons/workflow';
 	import KbImportView from '$lib/components/home3/kb-import-view.svelte';
+	import CrawlJobsView from '$lib/components/home3/crawl-jobs-view.svelte';
 	import MetricMgmtView from '$lib/components/home3/metric-mgmt-view.svelte';
 	import ReferencesMgmtView from '$lib/components/home3/references-mgmt-view.svelte';
 	import ContextShelf from '$lib/components/home3/context-shelf.svelte';
@@ -28,6 +29,7 @@
 	import InputsMgmtView from '$lib/components/home3/inputs-mgmt-view.svelte';
 	import DocStructureView from '$lib/components/home3/doc-structure-view.svelte';
 	import MarkdownFilesView from '$lib/components/home3/markdown-files-view.svelte';
+	import DocImagesView from '$lib/components/home3/doc-images-view.svelte';
 	import ChunkMgmtView from '$lib/components/home3/chunk-mgmt-view.svelte';
 	import KnowledgeStoreView from '$lib/components/home3/knowledge-store-view.svelte';
 	import KbSearchResultsView from '$lib/components/home3/kb-search-results-view.svelte';
@@ -70,6 +72,7 @@
 	type KbSectionId =
 		| 'kb-search'
 		| 'kb-import'
+		| 'kb-crawl'
 		| 'kb-input-details'
 		| 'kb-metrics'
 		| 'kb-extracted-summaries'
@@ -83,6 +86,7 @@
 		| 'kb-artifact-wiki'
 		| 'kb-doc-structure'
 		| 'kb-markdown-files'
+		| 'kb-images'
 		| 'kb-chunk-view'
 		| 'kb-scene-blocks'
 		| 'kb-products'
@@ -146,6 +150,11 @@
 					entryKey: 'kb-import-upload',
 					label: m.home3_knowledge_upload_files(),
 					description: m.home3_knowledge_upload_and_import_document_files()
+				},
+				{
+					id: 'kb-crawl',
+					label: m.crawl_title(),
+					description: m.crawl_menu_description()
 				}
 			]
 		},
@@ -209,6 +218,11 @@
 					id: 'kb-metrics',
 					label: m.home3_knowledge_metrics(),
 					description: m.home3_knowledge_manage_extracted_metrics()
+				},
+				{
+					id: 'kb-images',
+					label: m.kb_images_title(),
+					description: m.kb_images_menu_description()
 				},
 				{
 					id: 'kb-extracted-summaries',
@@ -443,8 +457,12 @@
 	let chunksVisited = $state(false);
 	let importVisited = $state(false);
 	let markdownVisited = $state(false);
+	let imagesVisited = $state(false);
 	$effect(() => {
 		if (activeSection === 'kb-markdown-files' && knowledgeStoreState.activeStore) markdownVisited = true;
+	});
+	$effect(() => {
+		if (activeSection === 'kb-images' && knowledgeStoreState.activeStore) imagesVisited = true;
 	});
 	$effect(() => {
 		if (activeSection === 'kb-import' && knowledgeStoreState.activeStore) importVisited = true;
@@ -472,12 +490,18 @@
 	}
 	let metricDetails = $state<Snippet | null>(null);
 	let metricShelfOpen = $state(false);
+	let imageDetails = $state<Snippet | null>(null);
+	let imageShelfOpen = $state(false);
 	let metricShelfWidth = $state(480);
 	let metricShelfDrag: { x: number; width: number } | null = null;
 
 	function handleMetricDetailsChange(details: Snippet | null) {
 		metricDetails = details;
 		metricShelfOpen = details != null;
+	}
+	function handleImageDetailsChange(details: Snippet | null) {
+		imageDetails = details;
+		imageShelfOpen = details != null;
 	}
 
 	function startMetricShelfDrag(e: MouseEvent) {
@@ -526,7 +550,8 @@
 			} else {
 				activeSection =
 					initialSection === 'kb-ontology-mesh-folder' ? 'kb-ontology-mesh' : initialSection;
-				if (initialSection === 'kb-markdown-files') documentWikiOpen = true;
+				if (initialSection === 'kb-markdown-files' || initialSection === 'kb-images') documentWikiOpen = true;
+				if (initialSection === 'kb-crawl') injestionOpen = true;
 				if (initialSection === 'kb-llm-wiki' && page.url.searchParams.get('menu') === 'knowledge-system') {
 					documentWikiOpen = true;
 				}
@@ -575,6 +600,7 @@
 
 	let needsActiveStore = $derived(
 		activeSection !== 'kb-search' &&
+			activeSection !== 'kb-crawl' &&
 			activeSection !== 'kb-llm-wiki-v3' &&
 			activeSection !== 'kb-metric-wiki' &&
 			activeSection !== 'kb-metric-ontology' &&
@@ -602,7 +628,7 @@
 			return;
 		}
 		activeSection = id;
-		if (id === 'kb-import') {
+		if (id === 'kb-import' || id === 'kb-crawl') {
 			injestionOpen = true;
 		}
 		const docProcItem = menuItems.find((item) => item.id === 'kb-chunks');
@@ -673,9 +699,13 @@
 			if (!isChildActive(child.id)) (e.currentTarget as HTMLElement).style.background = childIdleBg;
 		}}
 	>
+		{#if child.id === 'kb-crawl'}
+			<FileTextIcon class="h-3 w-3 shrink-0" />
+		{:else}
 		<span style="font-size:12px; color:{isChildActive(child.id) ? accent : textMuted};"
 			>{child.children ? (meshFolderOpen ? '−' : '+') : '•'}</span
 		>
+		{/if}
 		<span class="min-w-0">
 			<span class="block truncate" style="font-size:13px; font-weight:600;">{child.label}</span>
 			<span class="block truncate" style="font-size:11px; color:{textMuted};"
@@ -927,7 +957,7 @@
 	{/if}
 
 	<main class="flex min-w-0 flex-1 flex-col overflow-hidden" style="background:{contentBg};">
-		{#if (activeSection === 'kb-metrics' && metricDetails) || (activeSection === 'kb-provision-tree' && provisionDetails)}
+		{#if (activeSection === 'kb-metrics' && metricDetails) || (activeSection === 'kb-provision-tree' && provisionDetails) || (activeSection === 'kb-images' && imageDetails)}
 			<div class="flex shrink-0 justify-end p-2" style="border-bottom:1px solid {borderColor};">
 				<button
 					type="button"
@@ -938,13 +968,23 @@
 							? (metricShelfOpen = !metricShelfOpen)
 							: activeSection === 'kb-provision-tree'
 								? (provisionShelfOpen = !provisionShelfOpen)
-								: undefined}
-					aria-label={(activeSection === 'kb-metrics' ? metricShelfOpen : provisionShelfOpen)
+								: activeSection === 'kb-images'
+									? (imageShelfOpen = !imageShelfOpen)
+									: undefined}
+					aria-label={(activeSection === 'kb-metrics'
+						? metricShelfOpen
+						: activeSection === 'kb-images'
+							? imageShelfOpen
+							: provisionShelfOpen)
 						? m.content_panel_close_context_panel()
 						: m.content_panel_open_context_panel()}
 				>
 					<PanelRightIcon class="h-3.5 w-3.5" />
-					{(activeSection === 'kb-metrics' ? metricShelfOpen : provisionShelfOpen)
+					{(activeSection === 'kb-metrics'
+						? metricShelfOpen
+						: activeSection === 'kb-images'
+							? imageShelfOpen
+							: provisionShelfOpen)
 						? m.content_panel_close_panel()
 						: m.content_panel_open_panel()}
 				</button>
@@ -958,6 +998,15 @@
 					inert={activeSection !== 'kb-markdown-files' || !knowledgeStoreState.activeStore}
 				>
 					<MarkdownFilesView {darkMode} />
+				</div>
+			{/if}
+			{#if imagesVisited}
+				<div
+					class="h-full"
+					hidden={activeSection !== 'kb-images' || !knowledgeStoreState.activeStore}
+					inert={activeSection !== 'kb-images' || !knowledgeStoreState.activeStore}
+				>
+					<DocImagesView {darkMode} onImageDetailsChange={handleImageDetailsChange} />
 				</div>
 			{/if}
 			{#if importVisited}
@@ -1045,6 +1094,8 @@
 				{:else}
 					<KnowledgeStoreView {darkMode} />
 				{/if}
+			{:else if activeSection === 'kb-crawl'}
+				<CrawlJobsView {darkMode} />
 			{:else if activeSection === 'kb-import'}
 				<!-- The visited Import view remains mounted above. -->
 			{:else if activeSection === 'kb-llm-wiki' || activeSection === 'kb-llm-wiki-v3'}
@@ -1090,6 +1141,8 @@
 				{/if}
 			{:else if activeSection === 'kb-markdown-files'}
 				<!-- Retained above to preserve selection, filters and both scroll positions. -->
+			{:else if activeSection === 'kb-images'}
+				<!-- Retained above to preserve selection, filters, and PDF/image viewer state. -->
 			{:else if activeSection === 'kb-doc-structure'}
 				<DocStructureView {darkMode} />
 			{:else if activeSection === 'kb-scene-blocks'}
@@ -1205,6 +1258,22 @@
 				open={provisionShelfOpen}
 				onDragStart={startMetricShelfDrag}
 				onClose={() => (provisionShelfOpen = false)}
+			/>
+		</div>
+	{/if}
+	{#if imageDetails && imageShelfOpen}
+		<div
+			class="h-full shrink-0"
+			hidden={activeSection !== 'kb-images' || !knowledgeStoreState.activeStore}
+		>
+			<ContextShelf
+				{darkMode}
+				imageViewerDetails={imageDetails}
+				activeMenu={null}
+				width={metricShelfWidth}
+				open={imageShelfOpen}
+				onDragStart={startMetricShelfDrag}
+				onClose={() => (imageShelfOpen = false)}
 			/>
 		</div>
 	{/if}

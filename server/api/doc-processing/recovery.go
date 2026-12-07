@@ -177,7 +177,7 @@ func RecoverPendingEvents(ctx context.Context, db *sql.DB, js RecoveryJetStream,
 		}
 		streams = append(streams, source{stream, s.Subject, si.State.LastSeq, si.State.FirstSeq})
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT id FROM kb.inputs WHERE doc_origin='local' AND parse_state='parsed_success' AND pipeline_state IN ('pending','running') AND processing_mode IN ('auto','auto_offpeak') AND modify_time < now()-($1 * interval '1 second') ORDER BY id LIMIT 1000`, opts.Grace.Seconds())
+	rows, err := conn.QueryContext(ctx, `SELECT id FROM kb.inputs WHERE doc_origin IN ('local','web') AND parse_state='parsed_success' AND pipeline_state IN ('pending','running') AND processing_mode IN ('auto','auto_offpeak') AND modify_time < now()-($1 * interval '1 second') ORDER BY id LIMIT 1000`, opts.Grace.Seconds())
 	if err != nil {
 		return report, err
 	}

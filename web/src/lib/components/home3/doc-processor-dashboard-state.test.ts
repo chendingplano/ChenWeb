@@ -20,6 +20,8 @@ import {
 	failedProcessorIdsFromStatus,
 	buildManualLaunchPayload,
 	defaultRestartProcessorSelection,
+	createLaunchedRun,
+	reconcileLaunchedRun,
 	type StatusEntry
 } from './doc-processor-dashboard-state';
 
@@ -419,4 +421,64 @@ test('unfinished launch skips completed parsing and resumes conversion', () => {
 test('unfinished launch does not parse remote or failed records', () => {
 	assert.equal(manualUnfinishedPreStage({type: 'pdf', doc_origin: 'remote', status: []}, 'unfinished'), null);
 	assert.equal(manualUnfinishedPreStage({type: 'pdf', status: [{operation: 'parsed', proc_status: 'failed'}]}, 'unfinished'), null);
+});
+
+test('createLaunchedRun and reconcileLaunchedRun track queued -> running -> failed with error', () => {
+	const initial = makeRecord([
+		{
+			operation: 'analyze_images',
+			proc_status: 'failed',
+			start_time: '2026-12-07T16:20:00Z',
+			error: 'old error'
+		}
+	]);
+	let run = createLaunchedRun(874, 'Test Doc', initial, ['analyze_images'], ['analyze_images'], 1000);
+	assert.equal(run.status, 'queued');
+	assert.equal(run.error, '');
+
+	// Before the new run updates the record, stale failure must not prematurely mark it failed.
+	run = reconcileLaunchedRun(run, initial, ['analyze_images']);
+	assert.equal(run.status, 'queued');
+
+	// While running:
+	const runningRec = makeRecord([
+		{
+			operation: 'analyze_images',
+			proc_status: 'active',
+			start_time: '2026-12-07T16:25:00Z',
+			progress: '1/4'
+		}
+	]);
+	run = reconcileLaunchedRun(run, runningRec, ['analyze_images']);
+	assert.equal(run.status, 'running');
+	assert.equal(run.stages[0].progress, '1/4');
+
+	// When the new run fails with a new timestamp/error:
+	const failedRec = makeRecord([
+		{
+			operation: 'analyze_images',
+			proc_status: 'failed',
+			start_time: '2026-12-07T16:25:00Z',
+			error: 'invalid ANALYZE_IMAGES_TIMEOUT "180": must be positive duration (MID-20261207-24)'
+		}
+	]);
+	run = reconcileLaunchedRun(run, failedRec, ['analyze_images']);
+	assert.equal(run.status, 'failed');
+	assert.match(run.error, /ANALYZE_IMAGES_TIMEOUT/);
+});
+
+test('reconcileLaunchedRun marks run as succeeded when all launched stages complete', () => {
+	const initial = makeRecord([]);
+	let run = createLaunchedRun(101, 'Doc 101', initial, ['analyze_images'], ['analyze_images'], 1000);
+	const doneRec = makeRecord([
+		{
+			operation: 'analyze_images',
+			proc_status: 'success',
+			start_time: '2026-12-07T16:26:00Z',
+			progress: '2/2'
+		}
+	]);
+	run = reconcileLaunchedRun(run, doneRec, ['analyze_images']);
+	assert.equal(run.status, 'success');
+	assert.equal(run.error, '');
 });

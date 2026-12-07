@@ -21,6 +21,7 @@ SELECT i.id,
        COALESCE(i.requested_pipeline, ''),
        COALESCE(bp.name, ''),
        COALESCE(i.type, ''),
+       COALESCE(i.doc_origin, 'local'),
        COALESCE(i.doc_metadata->'metadata'->>'language', i.doc_metadata->>'language', ''),
        COALESCE(NULLIF(BTRIM(i.doc_metadata->>'doc_no'), ''), NULLIF(BTRIM(i.doc_no), ''), ''),
        COALESCE(i.parser_name, ''),
@@ -40,13 +41,14 @@ WHERE i.id = $1`)
 	mock.ExpectQuery(query).
 		WithArgs(int64(91)).
 		WillReturnRows(sqlmock.NewRows([]string{
-			"id", "home_knowledge_store_id", "requested_pipeline", "bound_pipeline_name", "type", "source_language", "document_number", "parser_name", "result_filename", "staging_filename", "status", "file_name", "title", "doc_metadata", "publish_date",
+			"id", "home_knowledge_store_id", "requested_pipeline", "bound_pipeline_name", "type", "doc_origin", "source_language", "document_number", "parser_name", "result_filename", "staging_filename", "status", "file_name", "title", "doc_metadata", "publish_date",
 		}).AddRow(
 			int64(91),
 			int64(42),
 			"narrative_default",
 			"store_default",
 			"pdf",
+			"web",
 			"en",
 			"YY 9706.252-2021",
 			"benchmark",
@@ -76,6 +78,9 @@ WHERE i.id = $1`)
 	}
 	if got, want := rec.InputDocType, "pdf"; got != want {
 		t.Fatalf("InputDocType=%q want=%q", got, want)
+	}
+	if got, want := rec.InputDocOrigin, "web"; got != want {
+		t.Fatalf("InputDocOrigin=%q want=%q", got, want)
 	}
 	if got, want := rec.SourceLanguage, "en"; got != want {
 		t.Fatalf("SourceLanguage=%q want=%q", got, want)

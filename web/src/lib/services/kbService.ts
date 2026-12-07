@@ -1711,6 +1711,7 @@ export type KbFrontendConfig = {
 	supported_languages: string[];
 	default_language: string[];
 	mandatory_processors: string[];
+	available_processors?: string[];
 	required_processors: string[];
 	default_processors: string[];
 	default_processing_mode: 'auto_offpeak' | 'auto' | 'upload_only' | 'pdf_parsing';
@@ -2447,4 +2448,75 @@ export async function savePipelineDefaults(mode: KbFrontendConfig['default_proce
   method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode })
  });
  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+}
+
+export async function saveDocProcessorDefaults(
+ requiredProcessors: string[],
+ defaultProcessors: string[]
+): Promise<KbFrontendConfig | null> {
+ const response = await fetch(`${BASE}/doc-processor-defaults`, {
+  method: 'PUT',
+  credentials: 'same-origin',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({
+   required_processors: requiredProcessors,
+   default_processors: defaultProcessors
+  })
+ });
+ const payload = (await response.json().catch(() => null)) as {
+  status?: boolean;
+  error_msg?: string;
+  config?: KbFrontendConfig;
+ } | null;
+ if (!response.ok || payload?.status === false) {
+  throw new Error(payload?.error_msg || `HTTP ${response.status}`);
+ }
+ return payload?.config ?? null;
+}
+
+export interface AnalyzeImagesConfigPayload {
+ config: Record<string, string>;
+ inherited: Record<string, string>;
+ models: string[];
+ vision_models: string[];
+ prompts: string[];
+}
+
+export async function getAnalyzeImagesConfig(): Promise<AnalyzeImagesConfigPayload> {
+ const response = await fetch(`${BASE}/analyze-images-config`, {
+  credentials: 'same-origin'
+ });
+ const payload = (await response.json().catch(() => null)) as
+  | (AnalyzeImagesConfigPayload & { status?: boolean; error_msg?: string })
+  | null;
+ if (!response.ok || payload?.status === false || !payload) {
+  throw new Error(payload?.error_msg || `HTTP ${response.status}`);
+ }
+ return {
+  config: payload.config ?? {},
+  inherited: payload.inherited ?? {},
+  models: payload.models ?? [],
+  vision_models: payload.vision_models ?? [],
+  prompts: payload.prompts ?? []
+ };
+}
+
+export async function saveAnalyzeImagesConfig(
+ config: Record<string, string>
+): Promise<Record<string, string>> {
+ const response = await fetch(`${BASE}/analyze-images-config`, {
+  method: 'PUT',
+  credentials: 'same-origin',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify(config)
+ });
+ const payload = (await response.json().catch(() => null)) as {
+  status?: boolean;
+  error_msg?: string;
+  config?: Record<string, string>;
+ } | null;
+ if (!response.ok || payload?.status === false) {
+  throw new Error(payload?.error_msg || `HTTP ${response.status}`);
+ }
+ return payload?.config ?? config;
 }

@@ -91,6 +91,8 @@
 	import SkillMgmtView from '$lib/components/home3/skill-mgmt-view.svelte';
 	import DocFacetsView from '$lib/components/home3/doc-facets-view.svelte';
 	import ScientificPaperConfigView from '$lib/components/home3/scientific-paper-config-view.svelte';
+	import DocProcessorDefaultsView from '$lib/components/home3/doc-processor-defaults-view.svelte';
+	import AnalyzeImagesConfigView from '$lib/components/home3/analyze-images-config-view.svelte';
 	import ScientificPaperSearchView from '$lib/components/home3/scientific-paper-search-view.svelte';
 	import KbSearchLabView from '$lib/components/home3/kb-search-lab-view.svelte';
 	import VideoManagementView from '$lib/components/home3/video-management-view.svelte';
@@ -253,6 +255,8 @@
 		{ id: 'apps-user-manual-compliance-review', component: DocumentReviewView },
 		{ id: 'apps-installation-manual-compliance-review', component: DocumentReviewView },
 		{ id: 'sysadmin-scientific-paper-config', component: ScientificPaperConfigView },
+		{ id: 'sysadmin-config-doc-processors-default', component: DocProcessorDefaultsView },
+		{ id: 'sysadmin-config-doc-processors-analyze-images', component: AnalyzeImagesConfigView },
 		{ id: 'scientific-paper-search', component: ScientificPaperSearchView },
 		{ id: 'doc-processor-dashboard', component: DocProcessorDashboardView },
 		{ id: 'kb-import', component: KbImportView },

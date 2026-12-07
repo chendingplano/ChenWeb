@@ -130,3 +130,11 @@ func TestParseLineFileGeneratedEvent_ForceClearTrue(t *testing.T) {
 		t.Fatalf("ForceClear = %v, want true", evt.ForceClear)
 	}
 }
+
+func TestWebAndMarkdownLineEventsAreProcessed(t *testing.T) {
+	for _, kind := range []string{"web", "markdown"} {
+		if ShouldSkipLineFileGeneratedEvent(LineFileGeneratedEvent{RecordID: 1, Type: kind, Status: "success"}) {
+			t.Errorf("%s canonical line event was skipped", kind)
+		}
+	}
+}

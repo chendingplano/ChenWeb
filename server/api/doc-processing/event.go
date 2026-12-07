@@ -167,7 +167,7 @@ func ShouldSkipLineFileGeneratedEvent(evt LineFileGeneratedEvent) bool {
 }
 
 func skipReasonLineFileGeneratedEvent(evt LineFileGeneratedEvent) string {
-	if evt.Type != "" && evt.Type != "pdf" {
+	if evt.Type != "" && evt.Type != "pdf" && evt.Type != "web" && evt.Type != "markdown" {
 		return fmt.Sprintf("type=%q", evt.Type)
 	}
 	if evt.Status != "" && evt.Status != "success" {

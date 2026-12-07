@@ -16,6 +16,7 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import PauseIcon from '@lucide/svelte/icons/pause';
 	import {
+		getKbInput,
 		listDocProcLogs,
 		listKbInputs,
 		getKbFrontendConfig,
@@ -34,8 +35,10 @@
 		buildManualLaunchPayload,
 		buildStageDefs,
 		computeStages,
+		createLaunchedRun,
 		manualUnfinishedPreStage,
 		activeProcessorStages,
+		reconcileLaunchedRun,
 		recordConfiguredProcessors,
 		failedProcessorIdsFromStatus,
 		defaultRestartProcessorSelection,
@@ -44,6 +47,7 @@
 		retainUnchangedData,
 		visibleStages,
 		processorSelectionForPackage,
+		type LaunchedRun,
 		type ProcessorPackages,
 		type StageInfo,
 		type StageStatus,
@@ -333,6 +337,8 @@
 	let launching = $state(false);
 	let launchError = $state('');
 	let launchToast = $state<{ kind: 'success' | 'error'; msg: string } | null>(null);
+	let launchedRuns = $state<LaunchedRun[]>([]);
+	let pollingLaunchedRuns = $state(false);
 	type RunMode = 'unfinished' | 'failed' | 'unfinished_failed' | 'force';
 	let runMode = $state<RunMode>('failed');
 	// Records the confirm dialog lists: the records picked in the window. The run
@@ -573,8 +579,19 @@
 				startAutoSync();
 			}
 			// Track consecutive empty polls; disable sync after 5 with no active tasks.
-			// Keep syncing as long as PDF parsing is active (pdfStats from previous poll).
-			if (newCount === 0 && waitingPipelines.length === 0 && pdfStats.active === 0) {
+			// Keep syncing as long as PDF parsing is active or a recent manual launch is still pending.
+			const hasRecentPendingLaunch = launchedRuns.some(
+				(r) => (r.status === 'queued' || r.status === 'running') && Date.now() - r.launchedAt < 180_000
+			);
+			if (hasRecentPendingLaunch) {
+				await pollLaunchedRuns();
+			}
+			if (
+				newCount === 0 &&
+				waitingPipelines.length === 0 &&
+				pdfStats.active === 0 &&
+				!hasRecentPendingLaunch
+			) {
 				emptyPollCount++;
 				if (emptyPollCount >= 5 && autoSync) stopAutoSync();
 			} else {
@@ -585,6 +602,32 @@
 				err instanceof Error ? err.message : m.doc_processor_dashboard_failed_to_load_pipelines();
 		} finally {
 			pipelinesLoading = false;
+		}
+	}
+
+	async function pollLaunchedRuns(forceAll = false) {
+		const targets = launchedRuns.filter(
+			(r) => forceAll || r.status === 'queued' || r.status === 'running'
+		);
+		if (targets.length === 0 || pollingLaunchedRuns) return;
+		pollingLaunchedRuns = true;
+		try {
+			const settled = await Promise.allSettled(targets.map((r) => getKbInput(r.recordId)));
+			const byId = new Map<number, KbInputRecord>();
+			settled.forEach((res, idx) => {
+				if (res.status === 'fulfilled' && res.value?.record) {
+					byId.set(targets[idx].recordId, res.value.record);
+				}
+			});
+			if (byId.size > 0) {
+				launchedRuns = launchedRuns.map((run) => {
+					const fresh = byId.get(run.recordId);
+					if (!fresh) return run;
+					return reconcileLaunchedRun(run, fresh, configuredProcessorIds);
+				});
+			}
+		} finally {
+			pollingLaunchedRuns = false;
 		}
 	}
 
@@ -760,13 +803,44 @@
 			}
 			showConfirm = false;
 			if (eligible.length === 0) return;
+			const now = Date.now();
+			const pendingRuns = eligible.map((record) => {
+				const stageIds = fullRerun
+					? [...stageIdsFor(record)]
+					: stepsToRun(record, runMode).map((s) => s.id);
+				return createLaunchedRun(
+					record.id,
+					recordTitle(record),
+					record,
+					stageIds,
+					configuredProcessorIds,
+					now
+				);
+			});
 			const results = await Promise.allSettled(
 				eligible.map((record) => doLaunch(record, activeSelection, parseFileChecked || (!fullRerun && manualUnfinishedPreStage(record, runMode) === 'parsing'), convertChecked || (!fullRerun && manualUnfinishedPreStage(record, runMode) !== null), record.doc_origin === 'remote', runMode, 'manual_run'))
 			);
+			const updatedRuns = pendingRuns.map((run, idx) => {
+				const res = results[idx];
+				if (res.status === 'rejected') {
+					const msg =
+						res.reason instanceof Error ? res.reason.message : m.doc_processor_dashboard_unknown_error();
+					return { ...run, status: 'failed' as const, error: msg };
+				}
+				return run;
+			});
+			const launchedIds = new Set(updatedRuns.map((r) => r.recordId));
+			launchedRuns = [
+				...updatedRuns,
+				...launchedRuns.filter((r) => !launchedIds.has(r.recordId))
+			].slice(0, 20);
 			const failures = results.filter((r) => r.status === 'rejected') as PromiseRejectedResult[];
 			if (failures.length === 0) {
 				const n = eligible.length;
 				if (!autoSync) startAutoSync();
+				setTimeout(() => {
+					void pollLaunchedRuns();
+				}, 1000);
 				launchToast = {
 					kind: 'success',
 					msg: m.doc_processor_dashboard_launched_record({ n, plural: n !== 1 ? 's' : '' })
@@ -1147,7 +1221,7 @@
 		}
 	}
 
-	onMount(() => {
+	function loadProcessorConfig() {
 		getKbFrontendConfig()
 			.then((cfg) => {
 				const req = cfg.required_processors ?? [];
@@ -1167,6 +1241,12 @@
 			.catch(() => {
 				// Keep defaults on failure
 			});
+	}
+
+	onMount(() => {
+		loadProcessorConfig();
+		const handleConfigUpdated = () => loadProcessorConfig();
+		window.addEventListener('kb-doc-processor-config-updated', handleConfigUpdated);
 
 		pollPipelines();
 		syncInterval = setInterval(pollPipelines, SYNC_INTERVAL_SECONDS * 1000);
@@ -1175,6 +1255,7 @@
 		pollPdfParsing();
 		pdfPollInterval = setInterval(pollPdfParsing, SYNC_INTERVAL_SECONDS * 1000);
 		return () => {
+			window.removeEventListener('kb-doc-processor-config-updated', handleConfigUpdated);
 			if (syncInterval !== null) clearInterval(syncInterval);
 			if (pdfPollInterval !== null) clearInterval(pdfPollInterval);
 		};
@@ -2035,6 +2116,114 @@
 				{/if}
 			</div>
 		</div>
+
+		<!-- Launch request status -->
+		{#if launchedRuns.length > 0}
+			<div
+				class="mb-4 rounded-xl p-3 select-text"
+				style="background:{surface2}; border:1px solid {borderColor};"
+			>
+				<div class="mb-2 flex items-center justify-between gap-2">
+					<span
+						style="font-size:10px; font-weight:600; color:{textMuted}; text-transform:uppercase; letter-spacing:0.08em;"
+					>
+						{m.doc_processor_dashboard_launch_status_title()}
+					</span>
+					<div class="flex items-center gap-3">
+						<button
+							onclick={() => void pollLaunchedRuns(true)}
+							disabled={pollingLaunchedRuns}
+							style="font-size:11px; color:{textMuted}; background:none; border:none; cursor:pointer; padding:0; opacity:{pollingLaunchedRuns ? 0.5 : 1};"
+						>
+							{m.doc_processor_dashboard_launch_status_refresh()}
+						</button>
+						<button
+							onclick={() => {
+								launchedRuns = [];
+							}}
+							style="font-size:11px; color:{textMuted}; background:none; border:none; cursor:pointer; padding:0;"
+						>
+							{m.doc_processor_dashboard_launch_status_clear()}
+						</button>
+					</div>
+				</div>
+				<div class="flex flex-col gap-2">
+					{#each launchedRuns as run (run.recordId)}
+						{@const statusColor =
+							run.status === 'success'
+								? colorSuccess
+								: run.status === 'failed'
+									? colorError
+									: run.status === 'running'
+										? accent
+										: colorWarning}
+						{@const statusBg =
+							run.status === 'success'
+								? colorSuccessTint
+								: run.status === 'failed'
+									? colorErrorTint
+									: run.status === 'running'
+										? accentTint
+										: colorWarningTint}
+						{@const statusLabel =
+							run.status === 'success'
+								? m.doc_processor_dashboard_launch_status_succeeded()
+								: run.status === 'failed'
+									? m.doc_processor_dashboard_launch_status_failed()
+									: run.status === 'running'
+										? m.doc_processor_dashboard_launch_status_running()
+										: m.doc_processor_dashboard_launch_status_queued()}
+						<div
+							class="rounded-lg px-3 py-2"
+							style="background:{cardBg}; border:1px solid {run.status === 'failed' ? colorError + '55' : borderColor};"
+						>
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex min-w-0 items-center gap-2">
+									<span style="font-family:monospace; color:{accent}; font-size:11px;">#{run.recordId}</span>
+									<span class="truncate" style="font-size:12px; font-weight:500; color:{textPrimary};" title={run.title}>
+										{run.title}
+									</span>
+								</div>
+								<div class="flex flex-wrap items-center gap-1.5">
+									{#each run.stages as st (st.id)}
+										<span
+											class="rounded px-1.5 py-0.5"
+											style="font-size:10px; background:{stageStatusBg(st.status)}; color:{stageStatusColor(st.status)}; border:1px solid {borderColor};"
+											title={st.error || ''}
+										>
+											{processorLabels[st.id] ?? st.label}{st.progress ? ` (${st.progress})` : ''}
+										</span>
+									{/each}
+									<span
+										class="inline-flex items-center gap-1 rounded-full px-2 py-0.5"
+										style="font-size:11px; font-weight:600; background:{statusBg}; color:{statusColor};"
+									>
+										{#if run.status === 'success'}
+											<CircleCheckIcon class="h-3 w-3" />
+										{:else if run.status === 'failed'}
+											<XCircleIcon class="h-3 w-3" />
+										{:else if run.status === 'running'}
+											<RefreshCwIcon class="h-3 w-3 animate-spin" />
+										{:else}
+											<ClockIcon class="h-3 w-3" />
+										{/if}
+										{statusLabel}
+									</span>
+								</div>
+							</div>
+							{#if run.status === 'failed' && run.error}
+								<div
+									class="mt-2 rounded px-2.5 py-1.5 select-text"
+									style="background:{colorErrorTint}; color:{colorError}; font-size:11px; font-family:monospace; white-space:pre-wrap; word-break:break-word;"
+								>
+									{run.error}
+								</div>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			</div>
+		{/if}
 
 		<!-- Selected records chip list -->
 		{#if selectedRecords.length > 0}
