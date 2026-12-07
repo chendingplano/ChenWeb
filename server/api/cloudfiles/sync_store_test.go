@@ -203,20 +203,26 @@ func syncStoreContract(t *testing.T, st SyncStore, root int64, u1, u2 string, no
 			_, err := st.InsertEvent(ctx, SyncEvent{UserID: u1, RootID: root, Path: "doc.md", Kind: k, Reason: map[bool]string{true: "both changed"}[i == 2]})
 			must(err)
 		}
-		_, err := st.InsertEvent(ctx, SyncEvent{UserID: u2, RootID: root, Path: "doc.md", Kind: "send", Source: "watcher"})
+		_, err := st.InsertEvent(ctx, SyncEvent{UserID: u2, RootID: root, Path: "doc.md", Kind: "send", Source: "watcher", LockedBy: u1})
 		must(err)
 		_, err = st.InsertEvent(ctx, SyncEvent{UserID: u1, Kind: "sign_in"})
 		must(err)
-		fe, _ := st.FileEvents(ctx, root, "doc.md", 10)
-		if len(fe) != 4 || fe[0].Source != "watcher" || fe[3].Kind != "send" || fe[3].Source != "device" {
+		fe, _ := st.FileEvents(ctx, root, "doc.md", 0, 10)
+		if len(fe) != 4 || fe[0].Source != "watcher" || fe[0].LockedBy != u1 || fe[3].Kind != "send" || fe[3].Source != "device" || fe[3].LockedBy != "" {
 			t.Fatalf("file events newest first: %+v", fe)
 		}
-		if fe, _ := st.FileEvents(ctx, root, "doc.md", 2); len(fe) != 2 {
+		if fe, _ := st.FileEvents(ctx, root, "doc.md", 0, 2); len(fe) != 2 {
 			t.Fatal("limit ignored")
 		}
-		ue, _ := st.UserEvents(ctx, u1, 10)
+		if older, _ := st.FileEvents(ctx, root, "doc.md", fe[1].ID, 10); len(older) != 2 || older[0].ID != fe[2].ID {
+			t.Fatalf("before cursor: %+v", older)
+		}
+		ue, _ := st.UserEvents(ctx, u1, 0, 10)
 		if len(ue) != 4 || ue[0].Kind != "sign_in" || ue[0].RootID != 0 {
 			t.Fatalf("user events: %+v", ue)
+		}
+		if older, _ := st.UserEvents(ctx, u1, ue[0].ID, 10); len(older) != 3 || older[0].Kind != "conflict" {
+			t.Fatalf("user events before cursor: %+v", older)
 		}
 		if global {
 			if n, _ := st.PruneEvents(ctx, now.Add(time.Hour)); n != 5 {

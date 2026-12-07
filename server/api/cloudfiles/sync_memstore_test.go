@@ -255,24 +255,24 @@ func (m *memSyncStore) InsertEvent(ctx context.Context, e SyncEvent) (SyncEvent,
 	return e, nil
 }
 
-func (m *memSyncStore) newestEvents(match func(SyncEvent) bool, limit int) []SyncEvent {
+func (m *memSyncStore) newestEvents(match func(SyncEvent) bool, before int64, limit int) []SyncEvent {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := []SyncEvent{}
 	for i := len(m.events) - 1; i >= 0 && len(out) < limit; i-- {
-		if match(m.events[i]) {
+		if match(m.events[i]) && (before <= 0 || m.events[i].ID < before) {
 			out = append(out, m.events[i])
 		}
 	}
 	return out
 }
 
-func (m *memSyncStore) FileEvents(ctx context.Context, root int64, path string, limit int) ([]SyncEvent, error) {
-	return m.newestEvents(func(e SyncEvent) bool { return e.RootID == root && e.Path == path }, limit), nil
+func (m *memSyncStore) FileEvents(ctx context.Context, root int64, path string, before int64, limit int) ([]SyncEvent, error) {
+	return m.newestEvents(func(e SyncEvent) bool { return e.RootID == root && e.Path == path }, before, limit), nil
 }
 
-func (m *memSyncStore) UserEvents(ctx context.Context, user string, limit int) ([]SyncEvent, error) {
-	return m.newestEvents(func(e SyncEvent) bool { return e.UserID == user }, limit), nil
+func (m *memSyncStore) UserEvents(ctx context.Context, user string, before int64, limit int) ([]SyncEvent, error) {
+	return m.newestEvents(func(e SyncEvent) bool { return e.UserID == user }, before, limit), nil
 }
 
 func (m *memSyncStore) PruneEvents(ctx context.Context, before time.Time) (int64, error) {

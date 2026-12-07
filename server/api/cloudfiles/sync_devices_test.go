@@ -67,7 +67,7 @@ func TestDeviceSignIn(t *testing.T) {
 	if _, err := f.s.ExchangeCode(ctx, code, testVerifier, "Laptop", "darwin"); err == nil || err.Code != "code_refused" {
 		t.Fatalf("reuse: %v", err)
 	}
-	events, _ := f.sync.UserEvents(ctx, alice.UserID, 10)
+	events, _ := f.sync.UserEvents(ctx, alice.UserID, 0, 10)
 	kinds := map[string]bool{}
 	for _, e := range events {
 		kinds[e.Kind] = true

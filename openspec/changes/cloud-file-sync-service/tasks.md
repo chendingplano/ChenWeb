@@ -41,8 +41,8 @@
 
 ## 7. History
 
-- [ ] 7.1 Record all event kinds (including watcher and changed-while-locked marks); daily pruning
-- [ ] 7.2 Per-file and per-user history endpoints with grant filtering
+- [x] 7.1 Record all event kinds (including watcher and changed-while-locked marks); daily pruning
+- [x] 7.2 Per-file and per-user history endpoints with grant filtering
 
 ## 8. Web
 

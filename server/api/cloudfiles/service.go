@@ -1029,9 +1029,9 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 	}
 	_ = os.RemoveAll(dir)
 	if item.IsFolder {
-		s.recordTree(ctx, base.Root, item.Path, dest, c.UserID, SourceExplorer)
+		s.recordTree(asRestore(ctx), base.Root, item.Path, dest, c.UserID, SourceExplorer)
 	} else {
-		s.recordPut(ctx, base.Root, item.Path, false, dest, c.UserID, SourceExplorer)
+		s.recordPut(asRestore(ctx), base.Root, item.Path, false, dest, c.UserID, SourceExplorer)
 	}
 	if derr := s.Store.DeleteTrash(ctx, item.ID); derr != nil {
 		return nil, fail(500, "internal", "The item was restored, but the trash record could not be removed", "MID-20261130-37")

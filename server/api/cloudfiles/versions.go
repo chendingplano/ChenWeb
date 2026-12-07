@@ -191,6 +191,9 @@ func (s *Service) recordFileVersion(ctx context.Context, t *target, source, user
 	if err != nil {
 		return Version{}, fail(500, "internal", "The new version could not be kept", "MID-20261130-92")
 	}
+	if source == "restore" {
+		ctx = asRestore(ctx)
+	}
 	s.recordPut(ctx, t.Root, t.RootPath, false, t.Disk, userID, versionEventSource(source))
 	return v, nil
 }
@@ -208,10 +211,10 @@ func (s *Service) editTarget(ctx context.Context, c Caller, loc Location) (*targ
 		return nil, err
 	}
 	if t.IsDir {
-		return nil, badRequest("not_file", "This item is a folder", "MID-20261130-11")
+		return nil, badRequest("not_file", "This item is a folder", "MID-20261130-14")
 	}
 	if !editableKind(kindFor(t.Rel)) {
-		return nil, badRequest("not_editable", "This kind of file cannot be edited", "MID-20261130-14")
+		return nil, badRequest("not_editable", "This kind of file cannot be edited", "MID-20261130-17")
 	}
 	return t, nil
 }
@@ -220,7 +223,7 @@ func (s *Service) checkBodySize(body string) *apiError {
 	max := s.Settings().Explorer.EditMaxMB
 	if len(body) > max<<20 {
 		mb := strconv.Itoa(max)
-		return fail(http.StatusRequestEntityTooLarge, "edit_too_large", "The text is larger than "+mb+" MB", "MID-20261130-23", "max", mb)
+		return fail(http.StatusRequestEntityTooLarge, "edit_too_large", "The text is larger than "+mb+" MB", "MID-20261130-26", "max", mb)
 	}
 	return nil
 }
@@ -242,7 +245,7 @@ func (s *Service) GetDraft(ctx context.Context, c Caller, loc Location) (*DraftV
 	}
 	d, found, derr := s.Store.GetDraft(ctx, c.UserID, t.Root.ID, t.RootPath)
 	if derr != nil {
-		return nil, fail(500, "internal", "Your draft could not be read", "MID-20261130-45")
+		return nil, fail(500, "internal", "Your draft could not be read", "MID-20261130-48")
 	}
 	if !found {
 		return nil, nil
@@ -261,19 +264,19 @@ func (s *Service) SaveDraft(ctx context.Context, c Caller, loc Location, body, b
 		return nil, err
 	}
 	if editorID == "" {
-		return nil, badRequest("editor_missing", "The editor window has no ID", "MID-20261130-64")
+		return nil, badRequest("editor_missing", "The editor window has no ID", "MID-20261130-67")
 	}
 	existing, found, derr := s.Store.GetDraft(ctx, c.UserID, t.Root.ID, t.RootPath)
 	if derr != nil {
-		return nil, fail(500, "internal", "Your draft could not be read", "MID-20261130-68")
+		return nil, fail(500, "internal", "Your draft could not be read", "MID-20261130-71")
 	}
 	if found && existing.EditorID != editorID && !takeOver {
-		return nil, fail(http.StatusConflict, "draft_elsewhere", "You are editing this file in another window", "MID-20261130-71",
+		return nil, fail(http.StatusConflict, "draft_elsewhere", "You are editing this file in another window", "MID-20261130-74",
 			"updated_at", existing.UpdatedAt.Format(time.RFC3339))
 	}
 	d := Draft{UserID: c.UserID, RootID: t.Root.ID, Path: t.RootPath, Body: body, BaseFingerprint: base, EditorID: editorID}
 	if serr := s.Store.SaveDraft(ctx, d); serr != nil {
-		return nil, fail(500, "internal", "Your draft could not be saved", "MID-20261130-76")
+		return nil, fail(500, "internal", "Your draft could not be saved", "MID-20261130-79")
 	}
 	return &DraftView{Body: body, BaseFingerprint: base, EditorID: editorID, UpdatedAt: s.now(), FileExists: t.Exists}, nil
 }
@@ -285,7 +288,7 @@ func (s *Service) DiscardDraft(ctx context.Context, c Caller, loc Location) *api
 		return err
 	}
 	if derr := s.Store.DeleteDraft(ctx, c.UserID, t.Root.ID, t.RootPath); derr != nil {
-		return fail(500, "internal", "Your draft could not be removed", "MID-20261130-88")
+		return fail(500, "internal", "Your draft could not be removed", "MID-20261130-91")
 	}
 	return nil
 }
@@ -323,10 +326,10 @@ func (s *Service) Sync(ctx context.Context, c Caller, loc Location, body, base, 
 		return s.keepBoth(ctx, c, t, body)
 	}
 	if mode != "normal" && mode != "replace" {
-		return nil, badRequest("mode_invalid", "The sync mode must be normal, replace or keep_both", "MID-20261130-26")
+		return nil, badRequest("mode_invalid", "The sync mode must be normal, replace or keep_both", "MID-20261130-29")
 	}
 	if !t.Exists {
-		return nil, fail(http.StatusConflict, "file_gone", "The file no longer exists; save your text as a new file", "MID-20261130-29")
+		return nil, fail(http.StatusConflict, "file_gone", "The file no longer exists; save your text as a new file", "MID-20261130-32")
 	}
 	unlock := s.lock(t.Disk)
 	defer unlock()
@@ -335,16 +338,19 @@ func (s *Service) Sync(ctx context.Context, c Caller, loc Location, body, base, 
 	}
 	current, _, ferr := fingerprintFile(t.Disk)
 	if ferr != nil {
-		return nil, fail(500, "internal", "The file could not be read", "MID-20261130-38")
+		return nil, fail(500, "internal", "The file could not be read", "MID-20261130-41")
 	}
 	if mode == "normal" && current != base {
-		return nil, fail(http.StatusConflict, "changed_meanwhile", "The file changed since you began editing", "MID-20261130-41", "fingerprint", current)
+		if s.syncs(t.Root) {
+			s.event(ctx, s.originFor(ctx, c.UserID, SourceExplorer), t.Root, t.RootPath, EventConflict, "The file changed since editing began")
+		}
+		return nil, fail(http.StatusConflict, "changed_meanwhile", "The file changed since you began editing", "MID-20261130-47", "fingerprint", current)
 	}
 	if err := s.capture(ctx, t); err != nil {
 		return nil, err
 	}
 	if werr := atomicWrite(t.Disk, []byte(body)); werr != nil {
-		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-47")
+		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-53")
 	}
 	v, verr := s.recordFileVersion(ctx, t, "explorer", c.UserID)
 	if verr != nil {
@@ -367,7 +373,7 @@ func (s *Service) keepBoth(ctx context.Context, c Caller, t *target, body string
 		}
 	}
 	if childLevel(c, folder, name, false) < LevelEdit {
-		return nil, fail(http.StatusForbidden, "not_allowed", "You may not make files here", "MID-20261130-70")
+		return nil, fail(http.StatusForbidden, "not_allowed", "You may not make files here", "MID-20261130-76")
 	}
 	if err := s.checkNewName(folder, name, ""); err != nil {
 		return nil, err
@@ -375,7 +381,7 @@ func (s *Service) keepBoth(ctx context.Context, c Caller, t *target, body string
 	copyTarget := &target{Loc: Location{Space: t.Loc.Space, RootID: t.Loc.RootID, Path: joinRel(folder.Rel, name)}, Root: t.Root,
 		Rel: joinRel(folder.Rel, name), RootPath: joinRel(folder.RootPath, name), Base: t.Base, Disk: filepath.Join(folder.Disk, name)}
 	if werr := atomicWrite(copyTarget.Disk, []byte(body)); werr != nil {
-		return nil, fail(500, "internal", "The conflict copy could not be written", "MID-20261130-78")
+		return nil, fail(500, "internal", "The conflict copy could not be written", "MID-20261130-84")
 	}
 	v, verr := s.recordFileVersion(ctx, copyTarget, "explorer", c.UserID)
 	if verr != nil {
@@ -395,7 +401,7 @@ func (s *Service) BeaconSync(ctx context.Context, c Caller, loc Location, body *
 	}
 	d, found, derr := s.Store.GetDraft(ctx, c.UserID, t.Root.ID, t.RootPath)
 	if derr != nil {
-		return fail(500, "internal", "Your draft could not be read", "MID-20261130-98")
+		return fail(500, "internal", "Your draft could not be read", "MID-20261130-04")
 	}
 	if !found {
 		if body == nil {
@@ -431,7 +437,7 @@ func (s *Service) Versions(ctx context.Context, c Caller, loc Location) ([]Versi
 	}
 	vs, verr := s.Store.ListVersions(ctx, t.Root.ID, t.RootPath)
 	if verr != nil {
-		return nil, fail(500, "internal", "The versions could not be read", "MID-20261130-34")
+		return nil, fail(500, "internal", "The versions could not be read", "MID-20261130-40")
 	}
 	ids := []string{}
 	for _, v := range vs {
@@ -451,18 +457,18 @@ func (s *Service) Versions(ctx context.Context, c Caller, loc Location) ([]Versi
 func (s *Service) versionTarget(ctx context.Context, c Caller, id int64, level Level) (Version, *target, *apiError) {
 	v, found, err := s.Store.GetVersion(ctx, id)
 	if err != nil {
-		return Version{}, nil, fail(500, "internal", "The version could not be read", "MID-20261130-54")
+		return Version{}, nil, fail(500, "internal", "The version could not be read", "MID-20261130-60")
 	}
 	if !found {
-		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-57")
+		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-63")
 	}
 	root, ok, rerr := s.Store.GetRoot(ctx, v.RootID)
 	if rerr != nil || !ok {
-		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-61")
+		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-67")
 	}
 	loc, _, ok := s.placesOf(ctx, c).locate(root, v.Path)
 	if !ok {
-		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-65")
+		return Version{}, nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261130-71")
 	}
 	t, terr := s.resolve(ctx, c, loc)
 	if terr != nil {
@@ -494,7 +500,7 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 	}
 	data, rerr := os.ReadFile(s.blobPath(v.RootID, v.Fingerprint))
 	if rerr != nil {
-		return nil, fail(500, "internal", "The version's content could not be read", "MID-20261130-97")
+		return nil, fail(500, "internal", "The version's content could not be read", "MID-20261130-03")
 	}
 	unlock := s.lock(t.Disk)
 	defer unlock()
@@ -505,7 +511,7 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 		return nil, err
 	}
 	if werr := atomicWrite(t.Disk, data); werr != nil {
-		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-08")
+		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-14")
 	}
 	nv, verr := s.recordFileVersion(ctx, t, "restore", c.UserID)
 	if verr != nil {
@@ -520,7 +526,7 @@ func (s *Service) KeepVersion(ctx context.Context, c Caller, id int64, kept bool
 		return err
 	}
 	if err := s.Store.SetVersionKept(ctx, id, kept); err != nil {
-		return fail(500, "internal", "The version could not be changed", "MID-20261130-23")
+		return fail(500, "internal", "The version could not be changed", "MID-20261130-29")
 	}
 	return nil
 }

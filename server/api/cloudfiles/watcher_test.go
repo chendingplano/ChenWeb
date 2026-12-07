@@ -58,7 +58,7 @@ func TestWatcherRecordsAssistantWrites(t *testing.T) {
 
 	f.write(t, f.cloud(alice, "notes/plan.md"), "first")
 	f.waitChanges(t, "put:notes put:notes/plan.md")
-	ev, _ := f.sync.FileEvents(ctx, f.userRoot.ID, alice.UserID+"/notes/plan.md", 10)
+	ev, _ := f.sync.FileEvents(ctx, f.userRoot.ID, alice.UserID+"/notes/plan.md", 0, 10)
 	if len(ev) != 1 || ev[0].Source != SourceWatcher || ev[0].UserID != alice.UserID {
 		t.Fatalf("history = %+v", ev)
 	}

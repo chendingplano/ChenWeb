@@ -155,9 +155,51 @@ func plainReason(msg string) string {
 }
 
 func (s *Service) event(ctx context.Context, o origin, root Root, p, kind, reason string) {
-	if _, err := s.SyncData.InsertEvent(ctx, SyncEvent{UserID: o.UserID, DeviceID: o.DeviceID, RootID: root.ID, Path: p, Kind: kind, Source: o.Source, Reason: reason}); err != nil {
-		s.syncLogError("sync history event not recorded", "MID-20261206-59", "root", root.ID, "path", p, "kind", kind, "error", err)
+	s.markedEvent(ctx, o, root, p, kind, reason, "")
+}
+
+// markedEvent is event with the holder of the lock the item carried when the file watch found it
+// changed ("changed while locked"); lockedBy is empty for an ordinary event.
+func (s *Service) markedEvent(ctx context.Context, o origin, root Root, p, kind, reason, lockedBy string) {
+	if _, err := s.SyncData.InsertEvent(ctx, SyncEvent{UserID: o.UserID, DeviceID: o.DeviceID, RootID: root.ID, Path: p, Kind: kind, Source: o.Source, Reason: reason, LockedBy: lockedBy}); err != nil {
+		s.syncLogError("sync history event not recorded", "MID-20261206-65", "root", root.ID, "path", p, "kind", kind, "error", err)
 	}
+}
+
+type restoreKey struct{}
+
+// asRestore marks a context as restoring an item (from the trash or an older version), so the
+// history calls it a restore rather than a send.
+func asRestore(ctx context.Context) context.Context {
+	return context.WithValue(ctx, restoreKey{}, true)
+}
+
+func putKind(ctx context.Context) string {
+	if r, _ := ctx.Value(restoreKey{}).(bool); r {
+		return EventRestore
+	}
+	return EventSend
+}
+
+// changedWhileLocked returns the holder of an active lock on the item, or on a file below a
+// folder, when the server's file watch found the change. Every other writer is refused while
+// someone else holds the lock, but an assistant writes to disk directly; who wrote cannot be told,
+// so any change the watch finds on a locked file is marked.
+func (s *Service) changedWhileLocked(ctx context.Context, o origin, root Root, rootPath string) string {
+	if o.Source != SourceWatcher || root.Kind != "shared" {
+		return ""
+	}
+	locks, err := s.SyncData.LocksInRoots(ctx, []int64{root.ID}, s.now())
+	if err != nil {
+		s.syncLogError("locks not read for the sync history", "MID-20261207-94", "root", root.ID, "path", rootPath, "error", err)
+		return ""
+	}
+	for _, l := range locks {
+		if isWithin(l.Path, rootPath) {
+			return l.UserID
+		}
+	}
+	return ""
 }
 
 func (s *Service) announce(c Change) {
@@ -181,14 +223,14 @@ func (s *Service) recordPut(ctx context.Context, root Root, rootPath string, isF
 	var size int64
 	if !isFolder {
 		if fp, size, err = fingerprintFile(disk); err != nil {
-			s.syncLogError("file could not be fingerprinted for the sync index", "MID-20261206-84", "root", root.ID, "path", rootPath, "error", err)
+			s.syncLogError("file could not be fingerprinted for the sync index", "MID-20261206-26", "root", root.ID, "path", rootPath, "error", err)
 			return
 		}
 	}
 	reason := s.notAllowedReason(root, rootPath)
 	old, found, err := s.SyncData.GetFile(ctx, root.ID, rootPath)
 	if err != nil {
-		s.syncLogError("sync index could not be read", "MID-20261206-91", "root", root.ID, "path", rootPath, "error", err)
+		s.syncLogError("sync index could not be read", "MID-20261206-33", "root", root.ID, "path", rootPath, "error", err)
 		return
 	}
 	if found && old.IsFolder == isFolder && old.Fingerprint == fp && old.NotAllowedReason == reason {
@@ -196,7 +238,7 @@ func (s *Service) recordPut(ctx context.Context, root Root, rootPath string, isF
 	}
 	rec := FileRec{RootID: root.ID, Path: rootPath, IsFolder: isFolder, Fingerprint: fp, Size: size, ModifiedAt: info.ModTime(), NotAllowedReason: reason}
 	if err := s.SyncData.UpsertFile(ctx, rec); err != nil {
-		s.syncLogError("sync index could not be written", "MID-20261206-99", "root", root.ID, "path", rootPath, "error", err)
+		s.syncLogError("sync index could not be written", "MID-20261206-41", "root", root.ID, "path", rootPath, "error", err)
 		return
 	}
 	if reason != "" {
@@ -205,10 +247,10 @@ func (s *Service) recordPut(ctx context.Context, root Root, rootPath string, isF
 	}
 	ch, err := s.SyncData.AppendChange(ctx, Change{RootID: root.ID, Path: rootPath, Kind: ChangePut, IsFolder: isFolder, Fingerprint: fp, Size: size, DeviceID: o.DeviceID, UserID: userID})
 	if err != nil {
-		s.syncLogError("sync change could not be logged", "MID-20261206-08", "root", root.ID, "path", rootPath, "error", err)
+		s.syncLogError("sync change could not be logged", "MID-20261206-50", "root", root.ID, "path", rootPath, "error", err)
 		return
 	}
-	s.event(ctx, o, root, rootPath, EventSend, "")
+	s.markedEvent(ctx, o, root, rootPath, putKind(ctx), "", s.changedWhileLocked(ctx, o, root, rootPath))
 	s.announce(ch)
 }
 
@@ -248,16 +290,22 @@ func (s *Service) recordDelete(ctx context.Context, root Root, rootPath string, 
 		return
 	}
 	o := s.originFor(ctx, userID, source)
+	lockedBy := s.changedWhileLocked(ctx, o, root, rootPath)
+	if o.Source == SourceWatcher {
+		// A delete through the file service ends the item's locks itself; one the watch found ends
+		// them here, after the delete is recorded with the mark.
+		defer s.endLocks(ctx, root, rootPath, "deleted")
+	}
 	old, found, err := s.SyncData.GetFile(ctx, root.ID, rootPath)
 	if err != nil {
-		s.syncLogError("sync index could not be read", "MID-20261206-53", "root", root.ID, "path", rootPath, "error", err)
+		s.syncLogError("sync index could not be read", "MID-20261206-01", "root", root.ID, "path", rootPath, "error", err)
 		return
 	}
 	if !found {
 		return
 	}
 	if err := s.SyncData.DeleteFiles(ctx, root.ID, rootPath); err != nil {
-		s.syncLogError("sync index could not be updated", "MID-20261206-60", "root", root.ID, "path", rootPath, "error", err)
+		s.syncLogError("sync index could not be updated", "MID-20261206-08", "root", root.ID, "path", rootPath, "error", err)
 		return
 	}
 	if old.NotAllowedReason != "" {
@@ -265,10 +313,10 @@ func (s *Service) recordDelete(ctx context.Context, root Root, rootPath string, 
 	}
 	ch, err := s.SyncData.AppendChange(ctx, Change{RootID: root.ID, Path: rootPath, Kind: ChangeDelete, IsFolder: old.IsFolder, DeviceID: o.DeviceID, UserID: userID})
 	if err != nil {
-		s.syncLogError("sync change could not be logged", "MID-20261206-68", "root", root.ID, "path", rootPath, "error", err)
+		s.syncLogError("sync change could not be logged", "MID-20261206-16", "root", root.ID, "path", rootPath, "error", err)
 		return
 	}
-	s.event(ctx, o, root, rootPath, EventDelete, "")
+	s.markedEvent(ctx, o, root, rootPath, EventDelete, "", lockedBy)
 	s.announce(ch)
 }
 
@@ -281,7 +329,7 @@ func (s *Service) recordMove(ctx context.Context, root Root, from, to string, is
 	o := s.originFor(ctx, userID, source)
 	old, found, err := s.SyncData.GetFile(ctx, root.ID, from)
 	if err != nil {
-		s.syncLogError("sync index could not be read", "MID-20261206-84", "root", root.ID, "path", from, "error", err)
+		s.syncLogError("sync index could not be read", "MID-20261206-32", "root", root.ID, "path", from, "error", err)
 		return
 	}
 	if !found || old.NotAllowedReason != "" {
@@ -296,12 +344,12 @@ func (s *Service) recordMove(ctx context.Context, root Root, from, to string, is
 		return
 	}
 	if err := s.SyncData.MoveFiles(ctx, root.ID, from, to); err != nil {
-		s.syncLogError("sync index could not be updated", "MID-20261206-99", "root", root.ID, "path", from, "error", err)
+		s.syncLogError("sync index could not be updated", "MID-20261206-47", "root", root.ID, "path", from, "error", err)
 		return
 	}
 	ch, err := s.SyncData.AppendChange(ctx, Change{RootID: root.ID, Path: to, OldPath: from, Kind: ChangeMove, IsFolder: isFolder, Fingerprint: old.Fingerprint, Size: old.Size, DeviceID: o.DeviceID, UserID: userID})
 	if err != nil {
-		s.syncLogError("sync change could not be logged", "MID-20261206-04", "root", root.ID, "path", to, "error", err)
+		s.syncLogError("sync change could not be logged", "MID-20261206-52", "root", root.ID, "path", to, "error", err)
 		return
 	}
 	s.event(ctx, o, root, to, EventMove, "from "+from)
@@ -317,16 +365,16 @@ func (s *Service) pruneSync(ctx context.Context, logger ApiTypes.JimoLogger, now
 	}
 	cutoff := now.AddDate(0, 0, -historyDays)
 	if n, err := s.SyncData.PruneChanges(ctx, cutoff); err != nil {
-		logger.Error("sync change log pruning failed", "error", err, "loc", "MID-20261206-20")
+		logger.Error("sync change log pruning failed", "error", err, "loc", "MID-20261206-68")
 	} else if n > 0 {
 		logger.Info("sync change log pruned", "count", n)
 	}
 	if n, err := s.SyncData.PruneEvents(ctx, cutoff); err != nil {
-		logger.Error("sync history pruning failed", "error", err, "loc", "MID-20261206-25")
+		logger.Error("sync history pruning failed", "error", err, "loc", "MID-20261206-73")
 	} else if n > 0 {
 		logger.Info("sync history pruned", "count", n)
 	}
 	if _, err := s.SyncData.PruneCodes(ctx, now.AddDate(0, 0, -1)); err != nil {
-		logger.Error("sync sign-in code pruning failed", "error", err, "loc", "MID-20261206-30")
+		logger.Error("sync sign-in code pruning failed", "error", err, "loc", "MID-20261206-78")
 	}
 }

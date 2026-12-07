@@ -53,6 +53,8 @@ func RegisterSyncRoutes(g *echo.Group, h *SyncHandler) {
 	g.POST("/lock", h.lock)
 	g.POST("/lock/extend", h.extendLock)
 	g.POST("/unlock", h.unlock)
+	g.GET("/history/file", h.fileHistory)
+	g.GET("/history/mine", h.userHistory)
 }
 
 // DeviceAuth identifies a device from "Authorization: Bearer sfk_…". A key is never read from the
@@ -70,7 +72,7 @@ func (h *SyncHandler) DeviceAuth(c echo.Context) (Caller, int64, bool) {
 	if h.Users != nil {
 		u, lerr := h.Users(d.UserID)
 		if lerr != nil {
-			h.Logger.Warn("device user not read", "user", d.UserID, "device", d.ID, "error", lerr, "loc", "MID-20261207-73")
+			h.Logger.Warn("device user not read", "user", d.UserID, "device", d.ID, "error", lerr, "loc", "MID-20261207-75")
 		}
 		user = u
 	}
@@ -118,7 +120,7 @@ func intParam(c echo.Context, name string) (int64, *apiError) {
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || n < 0 {
-		return 0, badRequest("param_invalid", "The "+name+" is not valid", "MID-20261206-21", "param", name)
+		return 0, badRequest("param_invalid", "The "+name+" is not valid", "MID-20261206-23", "param", name)
 	}
 	return n, nil
 }
@@ -230,7 +232,7 @@ func (h *SyncHandler) appendUpload(c echo.Context) error {
 	}
 	offset, perr := strconv.ParseInt(c.Request().Header.Get("Upload-Offset"), 10, 64)
 	if perr != nil || offset < 0 {
-		return h.refuse(c, caller, "append-upload", badRequest("offset_invalid", "The Upload-Offset header is missing or not valid", "MID-20261207-33"))
+		return h.refuse(c, caller, "append-upload", badRequest("offset_invalid", "The Upload-Offset header is missing or not valid", "MID-20261207-35"))
 	}
 	st, err := h.Service.AppendUpload(caller, deviceID, c.Param("id"), offset, c.Request().Body)
 	if err != nil {
@@ -271,7 +273,7 @@ func (h *SyncHandler) download(c echo.Context) error {
 	}
 	f, oerr := os.Open(disk)
 	if oerr != nil {
-		return h.refuse(c, caller, "download", fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261207-74"))
+		return h.refuse(c, caller, "download", fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261207-76"))
 	}
 	defer f.Close()
 	rng := c.Request().Header.Get("Range")

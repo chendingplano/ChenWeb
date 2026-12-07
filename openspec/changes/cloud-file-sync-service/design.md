@@ -106,6 +106,24 @@ files; phone apps; enforcing locks against an assistant's raw disk write (see Ri
     see, its level and whether it syncs; `PUT` changes it and emits `resync`. Choice is per user,
     not per device.
 
+11a. **History** (as built in group 7). `kb.file_sync_events` rows have a kind (`send`, `fetch`, `move`,
+    `delete`, `restore`, `conflict`, `refused`, `lock`, `extend`, `unlock`, `force_release`, `sign_in`,
+    `device_removed`) and a source (`device`, `explorer`, `watcher`, `server`). A restore from the
+    trash or of an older version is `restore`, not `send`; an Explorer save refused because the file
+    changed meanwhile is a `conflict`. Column `locked_by` (migration `20261207000002`) holds the lock
+    holder when the file watch found a file changed, or deleted, while it was locked: the watch cannot
+    tell who wrote, so every change it finds on a locked file is marked. A delete the watch finds also
+    ends the item's locks, as a delete through the file service does. Endpoints, newest first, paged
+    with `before` (an event id) and `limit` (default 100, at most 500), answering `{events, next_before}`:
+    `GET /files/history/file?space=&root=&path=` and `GET /sync/history/file?…` (a file or folder the
+    caller may see, every user's events; not visible → 404, administrators included; the item need
+    not exist any more; workspace and host roots have no history), and `GET /files/history/mine` and
+    `GET /sync/history/mine` (the caller's own events from every device and the Explorer, their
+    sign-ins and device removals and what happened to their locks, shown even where their access has
+    since ended). An event names its device only to the device's owner. Pruning after `history_days`
+    runs in the hourly cleanup. A file's history does not follow it across a rename: events before
+    the rename stay under the old path (the `move` event says where it came from).
+
 12. **Settings.** Added to `[cloud_files]` (`cloud_files_config.go`), served to devices by
     `GET /sync/settings` and announced by `settings` events after a restart. New: `shared_sync_default`,
     `stable_seconds`, `full_scan_minutes`, `server_scan_minutes`, `lock_default_minutes`,

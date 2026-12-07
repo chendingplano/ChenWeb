@@ -101,8 +101,9 @@ func TestRecorderFollowsExplorerWrites(t *testing.T) {
 	if r := f.changes(t, alice, cursor); len(r.Changes) != 0 || r.Cursor != cursor {
 		t.Fatalf("idle page = %+v", r)
 	}
-	hist, _ := f.sync.UserEvents(ctx, alice.UserID, 50)
-	if len(hist) < 5 || hist[0].Kind != EventSend || hist[0].Source != SourceExplorer {
+	hist, _ := f.sync.UserEvents(ctx, alice.UserID, 0, 50)
+	// The last write was a restore from the trash.
+	if len(hist) < 5 || hist[0].Kind != EventRestore || hist[1].Kind != EventDelete || hist[0].Source != SourceExplorer {
 		t.Fatalf("history = %+v", hist)
 	}
 }
@@ -258,7 +259,7 @@ func TestNamesThatBreakTheRulesAreNotOffered(t *testing.T) {
 	if len(tree.Entries) != 0 {
 		t.Fatalf("tree lists a bad name: %+v", tree.Entries)
 	}
-	ev, _ := f.sync.UserEvents(ctx, "", 10)
+	ev, _ := f.sync.UserEvents(ctx, "", 0, 10)
 	if len(ev) != 1 || ev[0].Kind != EventRefused || !strings.HasPrefix(ev[0].Reason, "Not synced: name not allowed") {
 		t.Fatalf("history = %+v", ev)
 	}
@@ -360,7 +361,7 @@ func TestPruneSyncUsesHistoryDays(t *testing.T) {
 	if _, _, ok, _ := f.sync.ChangeRange(ctx); ok {
 		t.Fatal("a change 91 days old was kept")
 	}
-	if ev, _ := f.sync.UserEvents(ctx, alice.UserID, 10); len(ev) != 0 {
+	if ev, _ := f.sync.UserEvents(ctx, alice.UserID, 0, 10); len(ev) != 0 {
 		t.Fatal("old history was kept")
 	}
 	if _, used, _ := f.sync.UseCode(ctx, "h", f.clock.AddDate(0, 0, -3)); used {
