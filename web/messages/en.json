@@ -10012,6 +10012,7 @@
 	"fexp_err_sync_off": "File sync is not set up on this server.",
 	"fexp_err_device_request_invalid": "The sync program's sign-in request is not valid. Start the sign-in from the sync program again.",
 	"fexp_err_device_not_found": "That device is not in your list.",
+	"fexp_err_locked": "“{name}” is locked by {holder} until {until}. You can read it but not change it.",
 	"sync_authorize_title": "Sign in a sync program",
 	"sync_authorize_ask": "A Cloud File sync program on your computer asks to sync your files as you. Approve only if you started it yourself just now.",
 	"sync_authorize_port": "It will receive the sign-in on this computer's port {port}.",

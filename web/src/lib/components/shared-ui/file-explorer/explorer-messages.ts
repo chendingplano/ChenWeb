@@ -60,7 +60,9 @@ const byCode: Record<string, (p: P) => string> = {
 	device_port_invalid: () => m.fexp_err_device_request_invalid(),
 	device_state_invalid: () => m.fexp_err_device_request_invalid(),
 	device_challenge_invalid: () => m.fexp_err_device_request_invalid(),
-	device_not_found: () => m.fexp_err_device_not_found()
+	device_not_found: () => m.fexp_err_device_not_found(),
+	locked: (p) =>
+		m.fexp_err_locked({ name: p.name ?? '', holder: p.holder ?? '', until: p.until ? new Date(p.until).toLocaleString() : '' })
 };
 
 /** A refusal from the file service as text for the user, ending with its message ID. */

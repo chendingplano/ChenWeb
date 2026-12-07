@@ -49,6 +49,10 @@ func RegisterSyncRoutes(g *echo.Group, h *SyncHandler) {
 	g.GET("/shared-folders", h.sharedFolders)
 	g.PUT("/shared-folders", h.setSharedFolder)
 	g.GET("/settings", h.settings)
+	g.GET("/locks", h.locks)
+	g.POST("/lock", h.lock)
+	g.POST("/lock/extend", h.extendLock)
+	g.POST("/unlock", h.unlock)
 }
 
 // DeviceAuth identifies a device from "Authorization: Bearer sfk_…". A key is never read from the
@@ -66,7 +70,7 @@ func (h *SyncHandler) DeviceAuth(c echo.Context) (Caller, int64, bool) {
 	if h.Users != nil {
 		u, lerr := h.Users(d.UserID)
 		if lerr != nil {
-			h.Logger.Warn("device user not read", "user", d.UserID, "device", d.ID, "error", lerr, "loc", "MID-20261207-69")
+			h.Logger.Warn("device user not read", "user", d.UserID, "device", d.ID, "error", lerr, "loc", "MID-20261207-73")
 		}
 		user = u
 	}
@@ -114,7 +118,7 @@ func intParam(c echo.Context, name string) (int64, *apiError) {
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || n < 0 {
-		return 0, badRequest("param_invalid", "The "+name+" is not valid", "MID-20261206-17", "param", name)
+		return 0, badRequest("param_invalid", "The "+name+" is not valid", "MID-20261206-21", "param", name)
 	}
 	return n, nil
 }
@@ -226,7 +230,7 @@ func (h *SyncHandler) appendUpload(c echo.Context) error {
 	}
 	offset, perr := strconv.ParseInt(c.Request().Header.Get("Upload-Offset"), 10, 64)
 	if perr != nil || offset < 0 {
-		return h.refuse(c, caller, "append-upload", badRequest("offset_invalid", "The Upload-Offset header is missing or not valid", "MID-20261207-29"))
+		return h.refuse(c, caller, "append-upload", badRequest("offset_invalid", "The Upload-Offset header is missing or not valid", "MID-20261207-33"))
 	}
 	st, err := h.Service.AppendUpload(caller, deviceID, c.Param("id"), offset, c.Request().Body)
 	if err != nil {
@@ -267,7 +271,7 @@ func (h *SyncHandler) download(c echo.Context) error {
 	}
 	f, oerr := os.Open(disk)
 	if oerr != nil {
-		return h.refuse(c, caller, "download", fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261207-70"))
+		return h.refuse(c, caller, "download", fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261207-74"))
 	}
 	defer f.Close()
 	rng := c.Request().Header.Get("Range")
@@ -387,4 +391,67 @@ func (h *SyncHandler) settings(c echo.Context) error {
 		return h.refuse(c, caller, "settings", err)
 	}
 	return c.JSON(http.StatusOK, st)
+}
+
+// locks answers GET /sync/locks: the active locks on files the device's user may see.
+func (h *SyncHandler) locks(c echo.Context) error {
+	caller, _, ok := h.Auth(c)
+	if !ok {
+		return nil
+	}
+	list, err := h.Service.SyncLocks(c.Request().Context(), caller)
+	if err != nil {
+		return h.refuse(c, caller, "locks", err)
+	}
+	return c.JSON(http.StatusOK, list)
+}
+
+// lock answers POST /sync/lock {space, root, path, minutes}.
+func (h *SyncHandler) lock(c echo.Context) error {
+	caller, deviceID, ok := h.Auth(c)
+	if !ok {
+		return nil
+	}
+	var req lockRequest
+	if err := readJSON(c, &req, 4096); err != nil {
+		return h.refuse(c, caller, "lock", err)
+	}
+	v, err := h.Service.LockFile(deviceCtx(c, deviceID), caller, req.loc(), req.Minutes)
+	if err != nil {
+		return h.refuse(c, caller, "lock", err)
+	}
+	return c.JSON(http.StatusOK, v)
+}
+
+// extendLock answers POST /sync/lock/extend {space, root, path, minutes}.
+func (h *SyncHandler) extendLock(c echo.Context) error {
+	caller, deviceID, ok := h.Auth(c)
+	if !ok {
+		return nil
+	}
+	var req lockRequest
+	if err := readJSON(c, &req, 4096); err != nil {
+		return h.refuse(c, caller, "extend-lock", err)
+	}
+	v, err := h.Service.ExtendLock(deviceCtx(c, deviceID), caller, req.loc(), req.Minutes)
+	if err != nil {
+		return h.refuse(c, caller, "extend-lock", err)
+	}
+	return c.JSON(http.StatusOK, v)
+}
+
+// unlock answers POST /sync/unlock {space, root, path}.
+func (h *SyncHandler) unlock(c echo.Context) error {
+	caller, deviceID, ok := h.Auth(c)
+	if !ok {
+		return nil
+	}
+	var req lockRequest
+	if err := readJSON(c, &req, 4096); err != nil {
+		return h.refuse(c, caller, "unlock", err)
+	}
+	if err := h.Service.UnlockFile(deviceCtx(c, deviceID), caller, req.loc()); err != nil {
+		return h.refuse(c, caller, "unlock", err)
+	}
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }

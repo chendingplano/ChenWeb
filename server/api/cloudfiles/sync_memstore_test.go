@@ -363,8 +363,8 @@ func (m *memSyncStore) MoveLock(ctx context.Context, root int64, from, to string
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, l := range m.locks {
-		if l.ReleasedAt == nil && l.RootID == root && l.Path == from {
-			l.Path = to
+		if l.ReleasedAt == nil && l.RootID == root && strictUnder(l.Path, from) {
+			l.Path = to + l.Path[len(from):]
 		}
 	}
 	return nil

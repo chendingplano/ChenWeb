@@ -113,8 +113,9 @@ func (s *Service) syncMove(ctx context.Context, c Caller, space string, rootID i
 		s.stopWalls(t.Disk)
 	}
 	s.recordMove(ctx, t.Root, t.RootPath, newRootPath, t.IsDir, newDisk, c.UserID, SourceDevice)
+	s.moveLocks(ctx, t.Root, t.RootPath, newRootPath)
 	if merr := s.Store.MovePaths(ctx, t.Root.ID, t.RootPath, newRootPath); merr != nil {
-		return nil, fail(500, "internal", "The item was moved, but its history could not be moved", "MID-20261207-17")
+		return nil, fail(500, "internal", "The item was moved, but its history could not be moved", "MID-20261207-18")
 	}
 	res := &PutResult{Location: Location{Space: space, RootID: t.Loc.RootID, Path: toRel}}
 	if !t.IsDir {
@@ -142,12 +143,7 @@ func (s *Service) syncDelete(ctx context.Context, c Caller, loc Location, seen s
 	if err := syncSpace(loc); err != nil {
 		return err
 	}
-	return s.deleteChecked(ctx, c, loc, func(t *target) *apiError {
-		if err := fingerprintCheck(t, seen); err != nil {
-			return err
-		}
-		return s.checkWritable(ctx, c, t)
-	})
+	return s.deleteChecked(ctx, c, loc, func(t *target) *apiError { return fingerprintCheck(t, seen) })
 }
 
 // SyncFolder makes a folder; one that is already there is fine.
@@ -163,7 +159,7 @@ func (s *Service) SyncFolder(ctx context.Context, c Caller, loc Location) (*PutR
 		return nil, err
 	}
 	if t.Rel == "" {
-		return nil, badRequest("top_fixed", "The top folder is always there", "MID-20261207-66")
+		return nil, badRequest("top_fixed", "The top folder is always there", "MID-20261207-62")
 	}
 	if t.Exists && t.IsDir && t.Level >= LevelView {
 		return &PutResult{Location: t.Loc}, nil
@@ -194,10 +190,10 @@ func (s *Service) SyncDownload(ctx context.Context, c Caller, loc Location) (str
 		return "", nil, "", err
 	}
 	if t.IsDir {
-		return "", nil, "", badRequest("not_file", "This item is a folder", "MID-20261207-97")
+		return "", nil, "", badRequest("not_file", "This item is a folder", "MID-20261207-93")
 	}
 	if s.ignoredPath(t.RootPath) || s.notAllowedReason(t.Root, t.RootPath) != "" {
-		return "", nil, "", fail(http.StatusNotFound, "not_synced", "This file is not synced", "MID-20261207-00")
+		return "", nil, "", fail(http.StatusNotFound, "not_synced", "This file is not synced", "MID-20261207-96")
 	}
 	fp := ""
 	if rec, found, rerr := s.SyncData.GetFile(ctx, t.Root.ID, t.RootPath); rerr == nil && found &&
@@ -206,7 +202,7 @@ func (s *Service) SyncDownload(ctx context.Context, c Caller, loc Location) (str
 	} else {
 		var ferr error
 		if fp, _, ferr = fingerprintFile(t.Disk); ferr != nil {
-			return "", nil, "", fail(500, "internal", "The file could not be read", "MID-20261207-09")
+			return "", nil, "", fail(500, "internal", "The file could not be read", "MID-20261207-05")
 		}
 	}
 	return t.Disk, t.Info, fp, nil
@@ -239,7 +235,7 @@ func (s *Service) SharedFolders(ctx context.Context, c Caller) ([]SharedFolder, 
 	}
 	choices, cerr := s.SyncData.ListFolderChoices(ctx, c.UserID)
 	if cerr != nil {
-		return nil, fail(500, "internal", "Your sync choices could not be read", "MID-20261207-42")
+		return nil, fail(500, "internal", "Your sync choices could not be read", "MID-20261207-38")
 	}
 	type place struct {
 		root int64
@@ -271,14 +267,14 @@ func (s *Service) SetSharedFolder(ctx context.Context, c Caller, rootID int64, p
 	for _, f := range list {
 		if f.RootID == rootID && f.Path == p {
 			if serr := s.SyncData.SetFolderChoice(ctx, c.UserID, FolderChoice{RootID: rootID, Path: p, Enabled: on}, s.now()); serr != nil {
-				return nil, fail(500, "internal", "Your sync choice could not be saved", "MID-20261207-74")
+				return nil, fail(500, "internal", "Your sync choice could not be saved", "MID-20261207-70")
 			}
 			s.Hub.Publish(Notice{Kind: NoticeResync, UserID: c.UserID, RootID: rootID})
 			f.Sync = on
 			return &f, nil
 		}
 	}
-	return nil, fail(http.StatusNotFound, "not_found", "This item does not exist or is not shared with you", "MID-20261207-81")
+	return nil, fail(http.StatusNotFound, "not_found", "This item does not exist or is not shared with you", "MID-20261207-77")
 }
 
 // DeviceSettings are the settings devices follow, from [cloud_files].

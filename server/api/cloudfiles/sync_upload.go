@@ -70,28 +70,6 @@ func syncSpace(loc Location) *apiError {
 	return nil
 }
 
-// checkWritable refuses a change to a file that another user has locked.
-func (s *Service) checkWritable(ctx context.Context, c Caller, t *target) *apiError {
-	if s.SyncData == nil || t.Root.Kind != "shared" {
-		return nil
-	}
-	l, found, err := s.SyncData.ActiveLock(ctx, t.Root.ID, t.RootPath, s.now())
-	if err != nil {
-		return fail(500, "internal", "The file's lock could not be read", "MID-20261207-80")
-	}
-	if found && l.UserID != c.UserID {
-		names := s.names(ctx, []string{l.UserID})
-		holder := names[l.UserID]
-		if holder == "" {
-			holder = l.UserID
-		}
-		until := l.ExpiresAt.UTC().Format(time.RFC3339)
-		return fail(http.StatusLocked, "locked", "“"+baseRel(t.Rel)+"” is locked by "+holder+" until "+until, "MID-20261207-89",
-			"holder", holder, "until", until)
-	}
-	return nil
-}
-
 // checkPut checks that the caller may write a file at loc whose server copy is still the one with
 // fingerprint base (empty: no file there yet). It returns the file's target.
 func (s *Service) checkPut(ctx context.Context, c Caller, loc Location, base string) (*target, *apiError) {
@@ -103,7 +81,7 @@ func (s *Service) checkPut(ctx context.Context, c Caller, loc Location, base str
 		return nil, err
 	}
 	if t.Rel == "" {
-		return nil, badRequest("top_fixed", "The top folder cannot be written", "MID-20261207-06")
+		return nil, badRequest("top_fixed", "The top folder cannot be written", "MID-20261207-84")
 	}
 	folder, err := s.folderTarget(ctx, c, Location{Space: t.Loc.Space, RootID: t.Loc.RootID, Path: parentRel(t.Rel)})
 	if err != nil {
@@ -112,12 +90,12 @@ func (s *Service) checkPut(ctx context.Context, c Caller, loc Location, base str
 	name := baseRel(t.Rel)
 	if lvl := childLevel(c, folder, name, false); lvl < LevelEdit {
 		if lvl == LevelNone {
-			return nil, fail(http.StatusNotFound, "not_found", "This item does not exist or is not shared with you", "MID-20261207-15")
+			return nil, fail(http.StatusNotFound, "not_found", "This item does not exist or is not shared with you", "MID-20261207-93")
 		}
-		return nil, fail(http.StatusForbidden, "not_allowed", "You may not change this item", "MID-20261207-17")
+		return nil, fail(http.StatusForbidden, "not_allowed", "You may not change this item", "MID-20261207-95")
 	}
 	if t.Exists && t.IsDir {
-		return nil, fail(http.StatusConflict, "name_taken", "“"+name+"” already exists in this folder", "MID-20261207-20", "name", name)
+		return nil, fail(http.StatusConflict, "name_taken", "“"+name+"” already exists in this folder", "MID-20261207-98", "name", name)
 	}
 	except := ""
 	if t.Exists {
@@ -133,12 +111,12 @@ func (s *Service) checkPut(ctx context.Context, c Caller, loc Location, base str
 	if t.Exists {
 		fp, _, ferr := fingerprintFile(t.Disk)
 		if ferr != nil {
-			return nil, fail(500, "internal", "The file could not be read", "MID-20261207-36")
+			return nil, fail(500, "internal", "The file could not be read", "MID-20261207-14")
 		}
 		current = fp
 	}
 	if current != base {
-		return nil, fail(http.StatusConflict, "conflict", "The server's copy changed since the device last synced it", "MID-20261207-41", "fingerprint", current)
+		return nil, fail(http.StatusConflict, "conflict", "The server's copy changed since the device last synced it", "MID-20261207-19", "fingerprint", current)
 	}
 	return t, nil
 }
@@ -149,26 +127,26 @@ func (s *Service) BeginUpload(ctx context.Context, c Caller, deviceID int64, loc
 		return nil, err
 	}
 	if size < 0 {
-		return nil, badRequest("size_invalid", "The size is not valid", "MID-20261207-52")
+		return nil, badRequest("size_invalid", "The size is not valid", "MID-20261207-30")
 	}
 	if !sha256Pattern.MatchString(sum) {
-		return nil, badRequest("sha256_invalid", "The sha256 must be 64 lowercase hex digits", "MID-20261207-55")
+		return nil, badRequest("sha256_invalid", "The sha256 must be 64 lowercase hex digits", "MID-20261207-33")
 	}
 	t, err := s.checkPut(ctx, c, loc, base)
 	if err != nil {
 		return nil, err
 	}
 	if mkErr := os.MkdirAll(s.uploadsDir(), 0o755); mkErr != nil {
-		return nil, fail(500, "internal", "The upload could not be started", "MID-20261207-62")
+		return nil, fail(500, "internal", "The upload could not be started", "MID-20261207-40")
 	}
 	m := uploadMeta{ID: randomHex(16), UserID: c.UserID, DeviceID: deviceID, Location: t.Loc, Base: base, Size: size, SHA256: sum, CreatedAt: s.now()}
 	data, _ := json.Marshal(m)
 	if werr := os.WriteFile(s.uploadPart(m.ID), nil, 0o644); werr != nil {
-		return nil, fail(500, "internal", "The upload could not be started", "MID-20261207-67")
+		return nil, fail(500, "internal", "The upload could not be started", "MID-20261207-45")
 	}
 	if werr := os.WriteFile(s.uploadMetaPath(m.ID), data, 0o644); werr != nil {
 		_ = os.Remove(s.uploadPart(m.ID))
-		return nil, fail(500, "internal", "The upload could not be started", "MID-20261207-71")
+		return nil, fail(500, "internal", "The upload could not be started", "MID-20261207-49")
 	}
 	return &UploadState{ID: m.ID, Size: size}, nil
 }
@@ -178,7 +156,7 @@ func (s *Service) upload(c Caller, deviceID int64, id string) (*uploadMeta, int6
 	if err := s.syncReady(); err != nil {
 		return nil, 0, err
 	}
-	gone := fail(http.StatusNotFound, "upload_not_found", "This upload does not exist or has expired; begin again", "MID-20261207-81")
+	gone := fail(http.StatusNotFound, "upload_not_found", "This upload does not exist or has expired; begin again", "MID-20261207-59")
 	if !uploadIDPattern.MatchString(id) {
 		return nil, 0, gone
 	}
@@ -216,18 +194,18 @@ func (s *Service) AppendUpload(c Caller, deviceID int64, id string, offset int64
 		return nil, err
 	}
 	if offset != have {
-		return nil, fail(http.StatusConflict, "offset_mismatch", "The server has "+strconv.FormatInt(have, 10)+" bytes of this upload", "MID-20261207-19",
+		return nil, fail(http.StatusConflict, "offset_mismatch", "The server has "+strconv.FormatInt(have, 10)+" bytes of this upload", "MID-20261207-97",
 			"offset", strconv.FormatInt(have, 10))
 	}
 	f, ferr := os.OpenFile(part, os.O_WRONLY|os.O_APPEND, 0o644)
 	if ferr != nil {
-		return nil, fail(500, "internal", "The piece could not be stored", "MID-20261207-24")
+		return nil, fail(500, "internal", "The piece could not be stored", "MID-20261207-02")
 	}
 	n, cerr := io.Copy(f, io.LimitReader(body, m.Size-have+1))
 	closeErr := f.Close()
 	if have+n > m.Size {
 		_ = os.Truncate(part, have)
-		return nil, badRequest("upload_too_long", "The piece goes past the declared size", "MID-20261207-30")
+		return nil, badRequest("upload_too_long", "The piece goes past the declared size", "MID-20261207-08")
 	}
 	if cerr != nil || closeErr != nil {
 		// The bytes that arrived stay; the device asks the offset and goes on from there.
@@ -253,23 +231,23 @@ func (s *Service) CommitUpload(ctx context.Context, c Caller, deviceID int64, id
 		return nil, err
 	}
 	if have != m.Size {
-		return nil, fail(http.StatusConflict, "upload_incomplete", "The server has "+strconv.FormatInt(have, 10)+" of "+strconv.FormatInt(m.Size, 10)+" bytes", "MID-20261207-56",
+		return nil, fail(http.StatusConflict, "upload_incomplete", "The server has "+strconv.FormatInt(have, 10)+" of "+strconv.FormatInt(m.Size, 10)+" bytes", "MID-20261207-34",
 			"offset", strconv.FormatInt(have, 10))
 	}
 	part := s.uploadPart(id)
 	f, ferr := os.Open(part)
 	if ferr != nil {
-		return nil, fail(500, "internal", "The upload could not be read", "MID-20261207-62")
+		return nil, fail(500, "internal", "The upload could not be read", "MID-20261207-40")
 	}
 	h := sha256.New()
 	_, cerr := io.Copy(h, f)
 	_ = f.Close()
 	if cerr != nil {
-		return nil, fail(500, "internal", "The upload could not be read", "MID-20261207-68")
+		return nil, fail(500, "internal", "The upload could not be read", "MID-20261207-46")
 	}
 	if hex.EncodeToString(h.Sum(nil)) != m.SHA256 {
 		s.removeUpload(id)
-		return nil, badRequest("checksum_mismatch", "The bytes received do not match the sha256; the upload was removed", "MID-20261207-72")
+		return nil, badRequest("checksum_mismatch", "The bytes received do not match the sha256; the upload was removed", "MID-20261207-50")
 	}
 	t0, err := s.resolve(ctx, c, m.Location)
 	if err != nil {
@@ -289,11 +267,11 @@ func (s *Service) CommitUpload(ctx context.Context, c Caller, deviceID int64, id
 	}
 	tmp := filepath.Join(filepath.Dir(t.Disk), ".semos-upload-"+randomHex(8))
 	if merr := moveAll(part, tmp); merr != nil {
-		return nil, fail(500, "internal", "The file could not be stored", "MID-20261207-92")
+		return nil, fail(500, "internal", "The file could not be stored", "MID-20261207-70")
 	}
 	if rerr := os.Rename(tmp, t.Disk); rerr != nil {
 		_ = os.Remove(tmp)
-		return nil, fail(500, "internal", "The file could not be stored", "MID-20261207-96")
+		return nil, fail(500, "internal", "The file could not be stored", "MID-20261207-74")
 	}
 	s.removeUpload(id)
 	v, verr := s.recordDeviceVersion(withDevice(ctx, deviceID), t, c.UserID, deviceID)
@@ -309,11 +287,11 @@ func (s *Service) CommitUpload(ctx context.Context, c Caller, deviceID int64, id
 func (s *Service) recordDeviceVersion(ctx context.Context, t *target, userID string, deviceID int64) (Version, *apiError) {
 	fp, size, err := s.putBlobFile(t.Root.ID, t.Disk)
 	if err != nil {
-		return Version{}, fail(500, "internal", "The new version could not be kept", "MID-20261207-12")
+		return Version{}, fail(500, "internal", "The new version could not be kept", "MID-20261207-90")
 	}
 	newest, found, err := s.Store.NewestVersion(ctx, t.Root.ID, t.RootPath)
 	if err != nil {
-		return Version{}, fail(500, "internal", "The file's versions could not be read", "MID-20261207-16")
+		return Version{}, fail(500, "internal", "The file's versions could not be read", "MID-20261207-94")
 	}
 	window := time.Duration(s.Settings().Files.VersionWindowMinutes) * time.Minute
 	var v Version
@@ -325,7 +303,7 @@ func (s *Service) recordDeviceVersion(ctx context.Context, t *target, userID str
 		v, err = s.Store.InsertVersion(ctx, Version{RootID: t.Root.ID, Path: t.RootPath, Fingerprint: fp, Size: size, Source: "device", UserID: userID, DeviceID: deviceID})
 	}
 	if err != nil {
-		return Version{}, fail(500, "internal", "The new version could not be kept", "MID-20261207-28")
+		return Version{}, fail(500, "internal", "The new version could not be kept", "MID-20261207-06")
 	}
 	s.recordPut(ctx, t.Root, t.RootPath, false, t.Disk, userID, SourceDevice)
 	return v, nil
@@ -366,6 +344,6 @@ func (s *Service) putRefused(ctx context.Context, c Caller, deviceID int64, loc 
 		ev.RootID, ev.Path = t.Root.ID, t.RootPath
 	}
 	if _, err := s.SyncData.InsertEvent(ctx, ev); err != nil {
-		s.syncLogError("sync history event not recorded", "MID-20261207-69", "user", c.UserID, "device", deviceID, "kind", kind, "error", err)
+		s.syncLogError("sync history event not recorded", "MID-20261207-47", "user", c.UserID, "device", deviceID, "kind", kind, "error", err)
 	}
 }

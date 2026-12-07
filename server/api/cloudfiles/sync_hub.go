@@ -14,6 +14,9 @@ type Notice struct {
 	UserID   string
 	Path     string
 	DeviceID int64
+	// Detail says what happened to a lock: locked, extended, unlocked, expired, ending (to the
+	// holder only), released (by an administrator) or deleted.
+	Detail string
 }
 
 // Kinds of Notice.

@@ -263,6 +263,20 @@ func syncStoreContract(t *testing.T, st SyncStore, root int64, u1, u2 string, no
 		if _, ok, _ := st.ActiveLock(ctx, root, "t.md", now); !ok {
 			t.Fatal("lock did not follow the move")
 		}
+		// A folder's move takes the locks below it along, and not those of a folder with a longer name.
+		inner, err := st.InsertLock(ctx, Lock{RootID: root, Path: "d/x.md", UserID: u1, ExpiresAt: now.Add(time.Hour)})
+		must(err)
+		other, err := st.InsertLock(ctx, Lock{RootID: root, Path: "d2/x.md", UserID: u1, ExpiresAt: now.Add(time.Hour)})
+		must(err)
+		must(st.MoveLock(ctx, root, "d", "e"))
+		if _, ok, _ := st.ActiveLock(ctx, root, "e/x.md", now); !ok {
+			t.Fatal("lock below a folder did not follow its move")
+		}
+		if _, ok, _ := st.ActiveLock(ctx, root, "d2/x.md", now); !ok {
+			t.Fatal("lock of another folder moved")
+		}
+		must(st.ReleaseLock(ctx, inner.ID, u1, now))
+		must(st.ReleaseLock(ctx, other.ID, u1, now))
 		// Due: 5 minutes before the end, once.
 		end := now.Add(time.Hour)
 		_, warning, _ := st.DueLocks(ctx, end.Add(-4*time.Minute), 5*time.Minute)

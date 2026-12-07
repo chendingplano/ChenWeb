@@ -376,6 +376,10 @@ func RegisterRoutes(e *echo.Echo) error {
 	})
 	go filesService.RunCleanup(context.Background(), filesLogger, time.Hour)
 	go filesService.RunWatcher(context.Background(), filesLogger)
+	go filesService.RunLockSweep(context.Background(), filesLogger)
+	cloudfiles.RegisterLockAdminRoutes(apiGroup.Group("/system-admin/file-locks"), &cloudfiles.Handler{
+		Service: filesService, Logger: filesLogger, ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) },
+	})
 	// Devices authenticate with their own key, not the browser's session, so the sync group is
 	// not under apiGroup's session middleware.
 	cloudfiles.RegisterSyncRoutes(e.Group("/api/v1/sync"), &cloudfiles.SyncHandler{
@@ -460,7 +464,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	// Walled-off sessions (openspec walled-off-sessions): Linux only; the setting is ignored elsewhere.
 	if appconfig.WalledSessionsRequested() && !appconfig.WalledSessionsOn() {
 		filesLogger.Error("[walled_sessions] enabled is set, but walled sessions need a Linux server; sessions run unwalled and Chat stays for administrators",
-			"loc", "MID-20261202-65", "os", runtime.GOOS)
+			"loc", "MID-20261202-69", "os", runtime.GOOS)
 	}
 	filesService.StopWalls = func(paths []string) { harnessFrontends.StopWalls(paths, filesLogger) }
 	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).

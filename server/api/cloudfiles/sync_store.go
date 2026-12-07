@@ -153,6 +153,7 @@ type SyncStore interface {
 	ListActiveLocks(ctx context.Context, now time.Time) ([]Lock, error)
 	// LocksInRoots lists active locks in the given roots.
 	LocksInRoots(ctx context.Context, rootIDs []int64, now time.Time) ([]Lock, error)
+	// MoveLock moves the unreleased locks at from, and below it, to to.
 	MoveLock(ctx context.Context, rootID int64, from, to string) error
 	// DueLocks returns unreleased locks that have ended (expired) and those ending within warn
 	// that have not been warned about yet (warning).
@@ -565,7 +566,8 @@ func (s SQLSyncStore) MoveLock(ctx context.Context, rootID int64, from, to strin
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `UPDATE kb.file_locks SET path=$3 WHERE file_root_dir_id=$1 AND path=$2 AND released_at IS NULL`, rootID, from, to)
+	_, err = db.ExecContext(ctx, `UPDATE kb.file_locks SET path = $3 || substr(path, char_length($2)+1)
+		WHERE file_root_dir_id=$1 AND (path=$2 OR path LIKE $4) AND released_at IS NULL`, rootID, from, to, likePrefix(from))
 	return err
 }
 

@@ -98,8 +98,11 @@ func (h *SyncHandler) events(c echo.Context) error {
 					werr = sendEvent(c, NoticeChange, map[string]int64{"cursor": n.Cursor})
 				}
 			case NoticeLock:
-				if slices.Contains(view.rootIDs(), n.RootID) {
-					werr = sendEvent(c, NoticeLock, map[string]any{"root": n.RootID, "path": n.Path})
+				if n.UserID != "" && n.UserID != caller.UserID {
+					continue
+				}
+				if space, root, rel, seen := view.locate(n.RootID, n.Path, false); seen {
+					werr = sendEvent(c, NoticeLock, map[string]any{"space": space, "root": root, "path": rel, "detail": n.Detail})
 				}
 			case NoticeSettings:
 				if fresh, serr := s.SyncSettings(); serr == nil {

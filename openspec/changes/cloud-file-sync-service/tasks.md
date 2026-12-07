@@ -34,10 +34,10 @@
 
 ## 6. Locks
 
-- [ ] 6.1 Lock, extend, unlock endpoints with the shared-only, edit-level and time rules
-- [ ] 6.2 `checkWritable` in every write path and the sync API; 423 answers; lock follows rename, ends on delete
-- [ ] 6.3 Expiry sweep with the notice event; locks reported to devices
-- [ ] 6.4 Administrator list and Force release with notification; tests including the no-file-access rule
+- [x] 6.1 Lock, extend, unlock endpoints with the shared-only, edit-level and time rules
+- [x] 6.2 `checkWritable` in every write path and the sync API; 423 answers; lock follows rename, ends on delete
+- [x] 6.3 Expiry sweep with the notice event; locks reported to devices
+- [x] 6.4 Administrator list and Force release with notification; tests including the no-file-access rule
 
 ## 7. History
 

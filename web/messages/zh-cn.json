@@ -10012,6 +10012,7 @@
 	"fexp_err_sync_off": "此服务器未设置文件同步。",
 	"fexp_err_device_request_invalid": "同步程序的登录请求无效。请在同步程序中重新开始登录。",
 	"fexp_err_device_not_found": "你的设备列表中没有该设备。",
+	"fexp_err_locked": "“{name}”已被 {holder} 锁定，直到 {until}。你可以查看，但不能修改。",
 	"sync_authorize_title": "登录同步程序",
 	"sync_authorize_ask": "你电脑上的云文件同步程序请求以你的身份同步文件。只有当你刚刚亲自启动它时才批准。",
 	"sync_authorize_port": "它将在本机端口 {port} 接收登录信息。",
