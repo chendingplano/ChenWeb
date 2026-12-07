@@ -16,8 +16,17 @@ type Notice struct {
 	DeviceID int64
 }
 
-// NoticeDeviceRemoved tells the removed device's open event stream to close.
-const NoticeDeviceRemoved = "device_removed"
+// Kinds of Notice.
+const (
+	NoticeChange   = "change"
+	NoticeLock     = "lock"
+	NoticeSettings = "settings"
+	// NoticeResync tells devices to compare again: access or a folder choice changed. UserID
+	// limits it to one user; RootID names the root whose access changed.
+	NoticeResync = "resync"
+	// NoticeDeviceRemoved tells the removed device's open event stream to close.
+	NoticeDeviceRemoved = "device_removed"
+)
 
 // SyncHub fans notices out to the open event streams. A stream that cannot keep up misses
 // notices, which is safe: every notice names only the newest state, and a device reads

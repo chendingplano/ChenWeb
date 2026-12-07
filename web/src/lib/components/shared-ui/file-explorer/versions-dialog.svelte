@@ -31,6 +31,8 @@
 				return m.fexp_source_upload();
 			case 'restore':
 				return m.fexp_source_restore();
+			case 'device':
+				return m.fexp_source_device();
 			default:
 				return m.fexp_source_server();
 		}

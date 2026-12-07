@@ -161,7 +161,7 @@ func (s *Service) event(ctx context.Context, o origin, root Root, p, kind, reaso
 }
 
 func (s *Service) announce(c Change) {
-	s.Hub.Publish(Notice{Kind: "change", Cursor: c.ID, RootID: c.RootID})
+	s.Hub.Publish(Notice{Kind: NoticeChange, Cursor: c.ID, RootID: c.RootID})
 }
 
 // recordPut records that the file or folder at rootPath is now on disk as it is.

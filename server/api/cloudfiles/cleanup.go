@@ -50,9 +50,12 @@ func (s *Service) Cleanup(ctx context.Context, logger ApiTypes.JimoLogger) {
 	}
 	s.MeasureWorkspaces(ctx, logger)
 	s.pruneSync(ctx, logger, now, cfg.HistoryDays)
+	if n := s.cleanUploads(now); n > 0 {
+		logger.Info("stale sync uploads removed", "files", n)
+	}
 	pruned, err := s.Store.PruneVersions(ctx, now.AddDate(0, 0, -cfg.VersionDays), cfg.VersionMax)
 	if err != nil {
-		logger.Error("file version pruning failed", "error", err, "loc", "MID-20261130-54")
+		logger.Error("file version pruning failed", "error", err, "loc", "MID-20261130-58")
 		return
 	}
 	if pruned > 0 {

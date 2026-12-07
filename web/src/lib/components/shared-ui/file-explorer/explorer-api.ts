@@ -60,7 +60,7 @@ export type Version = {
 	id: number;
 	fingerprint: string;
 	size: number;
-	source: 'explorer' | 'upload' | 'restore' | 'server';
+	source: 'explorer' | 'upload' | 'restore' | 'server' | 'device';
 	user_id: string;
 	user_name: string;
 	kept: boolean;

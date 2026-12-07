@@ -9958,6 +9958,7 @@
 	"fexp_source_explorer": "资源管理器",
 	"fexp_source_restore": "已恢复",
 	"fexp_source_server": "服务器上",
+	"fexp_source_device": "来自同步的电脑",
 	"fexp_source_upload": "上传",
 	"fexp_sync_anyway": "仍然同步",
 	"fexp_sync_changes": "同步更改",

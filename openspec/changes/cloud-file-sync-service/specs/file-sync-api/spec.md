@@ -51,6 +51,17 @@ A committed device upload SHALL be kept as a version. If the newest version came
 - **WHEN** a device uploads a file every minute for an hour
 - **THEN** at most 6 versions from that device exist for it
 
+### Requirement: Devices download files and make folders
+`GET /api/v1/sync/files` SHALL return a file's bytes with its fingerprint in `X-Fingerprint` and SHALL honour byte ranges, so a broken download can continue. It SHALL refuse folders and files whose names are not allowed or ignored. `POST /api/v1/sync/folders` SHALL make a folder under the Explorer's rules and SHALL succeed when the folder is already there. An upload of a new file SHALL need its folder to exist.
+
+#### Scenario: Continue a download
+- **WHEN** a download breaks and the device asks for the rest with a range
+- **THEN** the server sends the remaining bytes
+
+#### Scenario: Folder already there
+- **WHEN** a device makes a folder that another device made meanwhile
+- **THEN** the server answers success and changes nothing
+
 ### Requirement: Rename, move and delete keep history and respect fingerprints
 `POST /api/v1/sync/move` and `DELETE /api/v1/sync/files` SHALL apply the Explorer's rules: grants, versions and drafts follow a rename or move, and a delete goes to the file root's trash. Each request SHALL carry the fingerprint the device last saw, and the server SHALL refuse with 409 if the file has changed since.
 

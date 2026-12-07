@@ -742,6 +742,12 @@ func copyFile(from, to string) error {
 
 // Delete moves an item to the trash.
 func (s *Service) Delete(ctx context.Context, c Caller, loc Location) *apiError {
+	return s.deleteChecked(ctx, c, loc, nil)
+}
+
+// deleteChecked is Delete with a check that runs under the item's lock just before the move, so
+// nothing changes the item between the check and the delete. check may be nil.
+func (s *Service) deleteChecked(ctx context.Context, c Caller, loc Location, check func(t *target) *apiError) *apiError {
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
 		return err
@@ -753,10 +759,10 @@ func (s *Service) Delete(ctx context.Context, c Caller, loc Location) *apiError 
 		return err
 	}
 	if t.Rel == "" {
-		return badRequest("top_fixed", "The top folder cannot be deleted", "MID-20261130-56")
+		return badRequest("top_fixed", "The top folder cannot be deleted", "MID-20261130-62")
 	}
 	if changeLevel(c, t) < LevelEdit {
-		return fail(http.StatusForbidden, "not_allowed", "You may not delete this item", "MID-20261130-59")
+		return fail(http.StatusForbidden, "not_allowed", "You may not delete this item", "MID-20261130-65")
 	}
 	count, size := 1, int64(0)
 	if t.IsDir {
@@ -775,9 +781,14 @@ func (s *Service) Delete(ctx context.Context, c Caller, loc Location) *apiError 
 	}
 	unlock := s.lock(t.Disk)
 	defer unlock()
+	if check != nil {
+		if err := check(t); err != nil {
+			return err
+		}
+	}
 	item, ierr := s.Store.InsertTrash(ctx, TrashItem{RootID: t.Root.ID, Path: t.RootPath, IsFolder: t.IsDir, FileCount: count, Size: size, DeletedBy: c.UserID})
 	if ierr != nil {
-		return fail(500, "internal", "The item could not be moved to the trash", "MID-20261130-80")
+		return fail(500, "internal", "The item could not be moved to the trash", "MID-20261130-91")
 	}
 	dir := s.trashDir(t.Root.ID, item.ID)
 	if merr := os.MkdirAll(dir, 0o755); merr == nil {
@@ -791,7 +802,7 @@ func (s *Service) Delete(ctx context.Context, c Caller, loc Location) *apiError 
 	}
 	_ = s.Store.DeleteTrash(ctx, item.ID)
 	_ = os.RemoveAll(dir)
-	return fail(500, "internal", "The item could not be moved to the trash", "MID-20261130-94")
+	return fail(500, "internal", "The item could not be moved to the trash", "MID-20261130-05")
 }
 
 // CountFiles returns how many files a folder holds, for the delete question.
@@ -889,7 +900,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 	}
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-92")
+		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-03")
 	}
 	byRoot := map[int64][]Grant{}
 	for _, g := range grants {
@@ -905,7 +916,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 		if root.Kind == "shared" {
 			all, gerr := s.Store.GrantsForRoot(ctx, id)
 			if gerr != nil {
-				return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-08")
+				return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-19")
 			}
 			byRoot[id] = all
 		}
@@ -913,7 +924,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 	since := s.now().AddDate(0, 0, -s.Settings().Files.TrashDays)
 	items, err := s.Store.ListTrash(ctx, ids, since)
 	if err != nil {
-		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-16")
+		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-27")
 	}
 	views, raw, deleters := []TrashView{}, map[int64]TrashItem{}, []string{}
 	for _, it := range items {
@@ -963,7 +974,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		}
 	}
 	if view == nil {
-		return nil, fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261130-66")
+		return nil, fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261130-77")
 	}
 	item := raw[id]
 	if view.Location.Space == "workspace" && view.Location.Path == "" {
@@ -981,12 +992,12 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		return nil, cerr
 	}
 	if merr := os.MkdirAll(parentDisk, 0o755); merr != nil {
-		return nil, fail(500, "internal", "The folder to restore into could not be made", "MID-20261130-84")
+		return nil, fail(500, "internal", "The folder to restore into could not be made", "MID-20261130-95")
 	}
 	if entries, derr := os.ReadDir(parentDisk); derr == nil {
 		for _, e := range entries {
 			if sameName(e.Name(), view.Name) {
-				return nil, fail(http.StatusConflict, "restore_taken", "“"+e.Name()+"” already exists where this item was; it stays in the trash", "MID-20261130-89", "name", e.Name())
+				return nil, fail(http.StatusConflict, "restore_taken", "“"+e.Name()+"” already exists where this item was; it stays in the trash", "MID-20261130-00", "name", e.Name())
 			}
 		}
 	}
@@ -995,7 +1006,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 	defer unlock()
 	dir := s.trashDir(item.RootID, item.ID)
 	if merr := moveAll(filepath.Join(dir, view.Name), dest); merr != nil {
-		return nil, fail(500, "internal", "The item could not be restored", "MID-20261130-98")
+		return nil, fail(500, "internal", "The item could not be restored", "MID-20261130-09")
 	}
 	_ = os.RemoveAll(dir)
 	if item.IsFolder {
@@ -1004,7 +1015,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		s.recordPut(ctx, base.Root, item.Path, false, dest, c.UserID, SourceExplorer)
 	}
 	if derr := s.Store.DeleteTrash(ctx, item.ID); derr != nil {
-		return nil, fail(500, "internal", "The item was restored, but the trash record could not be removed", "MID-20261130-07")
+		return nil, fail(500, "internal", "The item was restored, but the trash record could not be removed", "MID-20261130-18")
 	}
 	return view, nil
 }

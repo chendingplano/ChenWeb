@@ -25,12 +25,12 @@
 
 ## 5. Sync API
 
-- [ ] 5.1 Resumable uploads (begin, patch, head, commit, cleanup of stale pieces) with all commit checks and 409/423 answers
-- [ ] 5.2 Device version window (`source = device`)
-- [ ] 5.3 `POST /sync/move`, `DELETE /sync/files` with fingerprint checks
-- [ ] 5.4 Event stream (change, lock, settings, resync, heartbeat) and `resync` on grant, root and choice changes
-- [ ] 5.5 Shared-folder choice endpoints and `GET /sync/settings`
-- [ ] 5.6 Go test client and scenario tests (first sync, both sides edit, offline cursor, cut upload, removed device, grant removed)
+- [x] 5.1 Resumable uploads (begin, patch, head, commit, cleanup of stale pieces) with all commit checks and 409/423 answers
+- [x] 5.2 Device version window (`source = device`)
+- [x] 5.3 `POST /sync/move`, `DELETE /sync/files` with fingerprint checks
+- [x] 5.4 Event stream (change, lock, settings, resync, heartbeat) and `resync` on grant, root and choice changes
+- [x] 5.5 Shared-folder choice endpoints and `GET /sync/settings`
+- [x] 5.6 Go test client and scenario tests (first sync, both sides edit, offline cursor, cut upload, removed device, grant removed)
 
 ## 6. Locks
 

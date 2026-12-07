@@ -9958,6 +9958,7 @@
 	"fexp_source_explorer": "Explorer",
 	"fexp_source_restore": "Restored",
 	"fexp_source_server": "On the server",
+	"fexp_source_device": "From a synced computer",
 	"fexp_source_upload": "Upload",
 	"fexp_sync_anyway": "Sync anyway",
 	"fexp_sync_changes": "Sync Changes",

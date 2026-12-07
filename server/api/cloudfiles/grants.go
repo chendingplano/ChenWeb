@@ -128,6 +128,7 @@ func (s *Service) AddGrant(ctx context.Context, c Caller, loc Location, principa
 			s.stopWalls(t.Disk)
 		}
 	}
+	s.accessChanged(saved)
 	views := s.grantViews(ctx, []Grant{saved}, func(Grant) bool { return false })
 	return &views[0], nil
 }
@@ -136,23 +137,34 @@ func (s *Service) AddGrant(ctx context.Context, c Caller, loc Location, principa
 func (s *Service) RemoveGrant(ctx context.Context, c Caller, id int64) (*Grant, *apiError) {
 	g, found, err := s.Store.GetGrant(ctx, id)
 	if err != nil {
-		return nil, fail(500, "internal", "The grant could not be read", "MID-20261130-39")
+		return nil, fail(500, "internal", "The grant could not be read", "MID-20261130-40")
 	}
 	if !found {
-		return nil, fail(http.StatusNotFound, "not_found", "This grant does not exist", "MID-20261130-42")
+		return nil, fail(http.StatusNotFound, "not_found", "This grant does not exist", "MID-20261130-43")
 	}
 	t, terr := s.ownTarget(ctx, c, Location{Space: "shared", RootID: g.RootID, Path: g.Path})
 	if terr != nil {
 		return nil, terr
 	}
 	if isLastOwner(t.Grants, g) {
-		return nil, fail(http.StatusConflict, "last_owner", "A shared root must keep at least one owner", "MID-20261130-49")
+		return nil, fail(http.StatusConflict, "last_owner", "A shared root must keep at least one owner", "MID-20261130-50")
 	}
 	if derr := s.Store.DeleteGrant(ctx, id); derr != nil {
-		return nil, fail(500, "internal", "The grant could not be removed", "MID-20261130-52")
+		return nil, fail(500, "internal", "The grant could not be removed", "MID-20261130-53")
 	}
 	s.stopWalls(t.Disk)
+	s.accessChanged(g)
 	return &g, nil
+}
+
+// accessChanged tells the sync event streams that who may see part of a root changed: the user of
+// a user grant, or everyone whose view holds the root for a role grant.
+func (s *Service) accessChanged(g Grant) {
+	n := Notice{Kind: NoticeResync, RootID: g.RootID}
+	if g.PrincipalType == "user" {
+		n.UserID = g.Principal
+	}
+	s.Hub.Publish(n)
 }
 
 // OwnsAny reports whether the caller owns at least one shared item; only owners may search
@@ -160,7 +172,7 @@ func (s *Service) RemoveGrant(ctx context.Context, c Caller, id int64) (*Grant, 
 func (s *Service) OwnsAny(ctx context.Context, c Caller) (bool, *apiError) {
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return false, fail(500, "internal", "Your grants could not be read", "MID-20261130-63")
+		return false, fail(500, "internal", "Your grants could not be read", "MID-20261130-75")
 	}
 	for _, g := range grants {
 		if c.holds(g) && g.AccessLevel == "own" {
@@ -177,7 +189,7 @@ func (s *Service) SharedTop(ctx context.Context, c Caller) ([]Entry, *apiError) 
 	}
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return nil, fail(500, "internal", "Your shared folders could not be read", "MID-20261130-80")
+		return nil, fail(500, "internal", "Your shared folders could not be read", "MID-20261130-92")
 	}
 	roots := map[int64]Root{}
 	names := map[int64]string{}
@@ -231,7 +243,7 @@ type DraftRef struct {
 func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, workspaceID int64) ([]PathProblem, []DraftRef, []PathProblem, *apiError) {
 	roots, err := s.Store.ListRoots(ctx)
 	if err != nil {
-		return nil, nil, nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-34")
+		return nil, nil, nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-46")
 	}
 	var wall *Wall
 	if workspaceID > 0 && s.Settings().Walled {
@@ -260,7 +272,7 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, work
 			}
 			loc, _, ok := pl.locate(root, rel)
 			if !ok {
-				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-63"))
+				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-75"))
 				break
 			}
 			t, terr := s.resolve(ctx, c, loc)
@@ -268,7 +280,7 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, work
 				terr = need(t, LevelView)
 			}
 			if terr == nil && !t.Exists {
-				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-71")
+				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-83")
 			}
 			if terr != nil {
 				add(p, terr)
@@ -292,11 +304,11 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, work
 // folder, not inside or around another root, and not around or inside the storage folder.
 func rootFolderProblem(folder string, others []Root, storeDir string) *apiError {
 	if !filepath.IsAbs(folder) {
-		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-95")
+		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-07")
 	}
 	info, err := os.Stat(folder)
 	if err != nil || !info.IsDir() {
-		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-99")
+		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-11")
 	}
 	overlaps := func(a, b string) bool {
 		a, b = filepath.Clean(a), filepath.Clean(b)
@@ -304,11 +316,11 @@ func rootFolderProblem(folder string, others []Root, storeDir string) *apiError 
 	}
 	for _, r := range others {
 		if overlaps(folder, r.Folder) {
-			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-07", "name", r.Name)
+			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-19", "name", r.Name)
 		}
 	}
 	if storeDir != "" && overlaps(folder, storeDir) {
-		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-11")
+		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-23")
 	}
 	return nil
 }

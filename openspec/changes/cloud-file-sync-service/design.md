@@ -84,6 +84,13 @@ files; phone apps; enforcing locks against an assistant's raw disk write (see Ri
    goes to the trash). They carry the fingerprint the device last saw so a stale move/delete of
    a changed file is refused with 409 rather than discarding a newer change.
 
+9a. **Downloads and folders** (added while building group 5). `GET /sync/files?space=&root=&path=`
+   serves the bytes through `http.ServeContent` (ranges) with `X-Fingerprint`, taken from `kb.files`
+   when size and modified time match the disk, else computed. `POST /sync/folders` makes a folder,
+   succeeding when it exists. A new file's folder must exist, so a driver sends folders first.
+   Version rows gain `device_id` (migration `20261207000001`) for the device window. The change feed
+   is not filtered by folder choices; the driver skips folders the user does not sync.
+
 10. **Locks.** `kb.file_locks(id, root_id, path, holder, expires_at, created_at, released_at,
     released_by)` with a partial unique index on `(root_id, path)` where `released_at IS NULL`.
     Only `shared` roots; a lock is refused unless the caller holds edit. A single helper

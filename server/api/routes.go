@@ -365,6 +365,9 @@ func RegisterRoutes(e *echo.Echo) error {
 		Hub:      &cloudfiles.SyncHub{},
 		Logger:   filesLogger,
 	}
+	for _, problem := range appconfig.CheckCloudFilesConfig() {
+		filesLogger.Error("[cloud_files] setting replaced by its default", "problem", problem)
+	}
 	// Host workspaces come from this computer's [[workspaces.host]] (openspec chat-workspaces).
 	filesService.SyncHostWorkspaces(context.Background(), filesLogger)
 	cloudfiles.RegisterRoutes(apiGroup.Group("/files"), apiGroup.Group("/system-admin/file-roots"), &cloudfiles.Handler{
@@ -457,7 +460,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	// Walled-off sessions (openspec walled-off-sessions): Linux only; the setting is ignored elsewhere.
 	if appconfig.WalledSessionsRequested() && !appconfig.WalledSessionsOn() {
 		filesLogger.Error("[walled_sessions] enabled is set, but walled sessions need a Linux server; sessions run unwalled and Chat stays for administrators",
-			"loc", "MID-20261202-62", "os", runtime.GOOS)
+			"loc", "MID-20261202-65", "os", runtime.GOOS)
 	}
 	filesService.StopWalls = func(paths []string) { harnessFrontends.StopWalls(paths, filesLogger) }
 	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).

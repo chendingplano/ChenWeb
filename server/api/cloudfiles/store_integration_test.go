@@ -111,6 +111,17 @@ func TestSQLStoreAgainstPostgres(t *testing.T) {
 	if len(vs) != 3 {
 		t.Fatalf("versions after the rename = %d", len(vs))
 	}
+	// A device's version keeps its device (openspec cloud-file-sync-service).
+	dv, derr := store.InsertVersion(ctx, Version{RootID: root.ID, Path: "Specifications/plan.md", Fingerprint: vs[0].Fingerprint, Size: 1, Source: "device", UserID: member.UserID, DeviceID: 42})
+	if derr != nil {
+		t.Fatal(derr)
+	}
+	if newest, found, _ := store.NewestVersion(ctx, root.ID, "Specifications/plan.md"); !found || newest.ID != dv.ID || newest.DeviceID != 42 {
+		t.Fatalf("device version = %+v", newest)
+	}
+	if v, _, _ := store.GetVersion(ctx, vs[0].ID); v.DeviceID != 0 {
+		t.Fatalf("explorer version has device %d", v.DeviceID)
+	}
 
 	// Delete and restore through the trash.
 	ok(t, s.Delete(ctx, member, at("Specifications/plan.md")))

@@ -35,16 +35,18 @@ type Draft struct {
 
 // Version is one row of kb.file_versions.
 type Version struct {
-	ID          int64     `json:"id"`
-	RootID      int64     `json:"-"`
-	Path        string    `json:"-"`
-	Fingerprint string    `json:"fingerprint"`
-	Size        int64     `json:"size"`
-	Source      string    `json:"source"`
-	UserID      string    `json:"user_id"`
-	Kept        bool      `json:"kept"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          int64  `json:"id"`
+	RootID      int64  `json:"-"`
+	Path        string `json:"-"`
+	Fingerprint string `json:"fingerprint"`
+	Size        int64  `json:"size"`
+	Source      string `json:"source"`
+	UserID      string `json:"user_id"`
+	// DeviceID is the device that wrote a version of source "device"; 0 otherwise.
+	DeviceID  int64     `json:"device_id,omitempty"`
+	Kept      bool      `json:"kept"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // TrashItem is one row of kb.file_trash_items.
@@ -441,14 +443,14 @@ func (s SQLStore) DraftPaths(ctx context.Context, userID string, rootID int64, d
 	return out, rows.Err()
 }
 
-const versionCols = `id, file_root_dir_id, path, fingerprint, size, source, user_id, kept, created_at, updated_at`
+const versionCols = `id, file_root_dir_id, path, fingerprint, size, source, user_id, COALESCE(device_id, 0), kept, created_at, updated_at`
 
 func scanVersions(rows *sql.Rows) ([]Version, error) {
 	defer rows.Close()
 	out := []Version{}
 	for rows.Next() {
 		var v Version
-		if err := rows.Scan(&v.ID, &v.RootID, &v.Path, &v.Fingerprint, &v.Size, &v.Source, &v.UserID, &v.Kept, &v.CreatedAt, &v.UpdatedAt); err != nil {
+		if err := rows.Scan(&v.ID, &v.RootID, &v.Path, &v.Fingerprint, &v.Size, &v.Source, &v.UserID, &v.DeviceID, &v.Kept, &v.CreatedAt, &v.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, v)
@@ -482,9 +484,9 @@ func (s SQLStore) InsertVersion(ctx context.Context, v Version) (Version, error)
 	if err != nil {
 		return Version{}, err
 	}
-	err = db.QueryRowContext(ctx, `INSERT INTO kb.file_versions (file_root_dir_id, path, fingerprint, size, source, user_id)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at, updated_at`,
-		v.RootID, v.Path, v.Fingerprint, v.Size, v.Source, v.UserID).Scan(&v.ID, &v.CreatedAt, &v.UpdatedAt)
+	err = db.QueryRowContext(ctx, `INSERT INTO kb.file_versions (file_root_dir_id, path, fingerprint, size, source, user_id, device_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, created_at, updated_at`,
+		v.RootID, v.Path, v.Fingerprint, v.Size, v.Source, v.UserID, nullID(v.DeviceID)).Scan(&v.ID, &v.CreatedAt, &v.UpdatedAt)
 	return v, err
 }
 
