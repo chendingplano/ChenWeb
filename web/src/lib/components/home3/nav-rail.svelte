@@ -191,7 +191,10 @@
 						{ id: 'apps-installation-manual-compliance-review', label: m.nav_apps_installation_manual_compliance_review() }
 					]
 				}] : []),
-				{ id: 'apps-product-review', label: m.nav_apps_product_review() }
+				{ id: 'apps-product-review', label: m.nav_apps_product_review() },
+				...(pageKey === 'development'
+					? [{ id: 'apps-images', label: m.nav_apps_images() }]
+					: [])
 			]
 		},
 		{

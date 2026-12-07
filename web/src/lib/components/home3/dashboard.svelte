@@ -87,6 +87,7 @@
 	});
 	let metricDetails = $state<Snippet | null>(null);
 	let summaryDetails = $state<Snippet | null>(null);
+	let imageViewerDetails = $state<Snippet | null>(null);
 	let referenceDetails = $state<KbReferenceDetails | null>(null);
 	let selectedReferences = $state<{
 		production: Record<string, unknown> | null;
@@ -125,6 +126,7 @@
 		}
 		if (activeMenu?.childId !== 'sysadmin-llm-references-benchmark') selectedReferences = null;
 		if (activeMenu?.childId !== 'sysadmin-llm-references-gold') referenceDetails = null;
+		if (activeMenu?.childId !== 'apps-images') imageViewerDetails = null;
 	});
 	// Product Review, Review Metrics and Gold Products (Product Viewer) use the shelf's space for their own panes — hide it while
 	// it's the active content, without touching the stored shelfOpen toggle so
@@ -371,6 +373,10 @@
 				summaryDetails = details;
 				if (details) shelfOpen = true;
 			}}
+			onImageViewerDetailsChange={(details) => {
+				imageViewerDetails = details;
+				if (details) shelfOpen = true;
+			}}
 			railOffset={currentRailOffset}
 			onToggleShelf={() => {
 				shelfOpen = !shelfOpen;
@@ -413,6 +419,7 @@
 				{selectedReferences}
 				{metricDetails}
 				{summaryDetails}
+				{imageViewerDetails}
 				{referenceDetails}
 				width={shelfWidth}
 				open={shelfOpen}

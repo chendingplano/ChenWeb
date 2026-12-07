@@ -48,6 +48,7 @@
 		provisionDetails = null,
 		productDetails = null,
 		summaryDetails = null,
+		imageViewerDetails = null,
 		referenceDetails = null,
 		width = 280,
 		onDragStart,
@@ -59,6 +60,7 @@
 		provisionDetails?: Snippet | null;
 		productDetails?: Snippet | null;
 		summaryDetails?: Snippet | null;
+		imageViewerDetails?: Snippet | null;
 		referenceDetails?: KbReferenceDetails | null;
 		selectedMetrics?: {
 			production: Record<string, unknown> | null;
@@ -350,7 +352,8 @@
 		class:metric-details-shelf={metricDetails != null ||
 			provisionDetails != null ||
 			productDetails != null ||
-			summaryDetails != null}
+			summaryDetails != null ||
+			imageViewerDetails != null}
 	>
 		<!-- Header -->
 		<div class="flex items-center justify-between pt-1 pl-1">
@@ -361,6 +364,7 @@
 				{#if referenceDetails}{msg.rsc_reference_details()}
 				{:else if selectedReferences}{msg.rsc_reference_details()}
 				{:else if summaryDetails}{msg.sgv_summary_detail()}
+				{:else if imageViewerDetails}{msg.imgv_details_heading()}
 				{:else if provisionDetails}{msg.context_shelf_provision_details()}
 				{:else if productDetails}{msg.context_shelf_product_details()}
 				{:else if metricDetails || selectedMetrics}{msg.context_shelf_metric_details()}
@@ -474,6 +478,10 @@
 			</div>
 		{:else if summaryDetails}
 			{@render summaryDetails?.()}
+		{:else if imageViewerDetails}
+			<div class="details-scroll" style="scrollbar-color:{textMuted} transparent;">
+				{@render imageViewerDetails?.()}
+			</div>
 		{:else if provisionDetails}
 			<div class="details-scroll" style="scrollbar-color:{textMuted} transparent;">
 				{@render provisionDetails?.()}

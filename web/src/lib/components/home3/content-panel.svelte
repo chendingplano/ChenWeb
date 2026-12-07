@@ -18,6 +18,7 @@
 	import ComplianceGoldView from '$lib/components/home3/compliance-gold-view.svelte';
 	import ReferencesMgmtView from '$lib/components/home3/references-mgmt-view.svelte';
 	import DocGenView from '$lib/components/home3/doc-gen-view.svelte';
+	import ImageAnalysisViewer from '$lib/components/shared-ui/image-analysis-viewer/image-analysis-viewer.svelte';
 	import DocumentReviewView from '$lib/components/home3/document-review-view.svelte';
 	import ProductReviewIntakeView from '$lib/components/home3/product-review-intake-view.svelte';
 	import ProductMetricReviewView from '$lib/components/home3/product-metric-review-view.svelte';
@@ -143,6 +144,7 @@
 		onToggleShelf,
 		onMetricDetailsChange,
 		onSummaryDetailsChange,
+		onImageViewerDetailsChange,
 		onReferenceDetailsChange = (_details: KbReferenceDetails | null) => {},
 		onSelectReferences = (
 			_references: {
@@ -171,6 +173,7 @@
 		onToggleShelf: () => void;
 		onMetricDetailsChange?: (details: Snippet | null) => void;
 		onSummaryDetailsChange?: (details: Snippet | null) => void;
+		onImageViewerDetailsChange?: (details: Snippet | null) => void;
 		onReferenceDetailsChange?: (details: KbReferenceDetails | null) => void;
 		onSelectReferences?: (
 			references: {
@@ -540,6 +543,8 @@
 			<SummaryGoldView {darkMode} {onSummaryDetailsChange} />
 		{:else if activeMenu?.childId === 'apps-generate-doc'}
 			<DocGenView {darkMode} />
+		{:else if activeMenu?.childId === 'apps-images'}
+			<ImageAnalysisViewer {darkMode} onDetailsChange={onImageViewerDetailsChange} />
 		{:else if activeMenu?.childId === 'apps-product-review'}
 			{#if productReviewRunId}
 				<ProductMetricReviewView
