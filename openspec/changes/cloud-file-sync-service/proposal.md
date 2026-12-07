@@ -19,7 +19,9 @@ without any driver, so it is built first. The driver program is a separate chang
   rename/move, delete to the trash, and the per-user choice of which shared folders to sync.
 - **Locks** on shared files (default 60 minutes, at most 24 hours, extend, five-minute notice,
   early unlock), enforced on every write path, with a System Admin page and **Force release**.
-- **Sync history** (`kb.file_sync_events`, 90 days) with a file's **History** in the Explorer.
+- **One activity log** (`kb.file_sync_events`, 90 days) of every operation on shared and Cloud Files: who, how
+  (Explorer, device, Chat assistant and session, server), what, when and which file; a file's **History** in the
+  Explorer follows it through renames and moves back to its creation. Deleted files can be viewed in the trash.
 - Names that break the naming rules, made directly on disk, are marked "Not synced: name not
   allowed" and are not offered to devices until renamed.
 - New `[cloud_files]` settings (stable wait, scan interval, lock times, history days, shared-sync
@@ -38,10 +40,12 @@ that locks now refuse writes by other users.
   rename/move/delete, root watcher, ignored and not-allowed names, shared-folder sync choice,
   settings for devices.
 - `file-locks`: locks on shared files, enforcement, expiry and notice, administrator release.
-- `file-sync-history`: the record of syncs, refusals and conflicts; per-file and per-user views.
+- `file-sync-history`: the activity log of every file operation, who made changes found on disk, history that
+  follows renames; per-file and per-user views.
 
 ### Modified Capabilities
-<!-- None: Explorer additions (Lock button, History, Devices) are stated in the new specs, so no existing requirement text changes. -->
+- `file-explorer-tab`: adds viewing deleted files, read-only, in the trash. (Lock button, History and Devices are
+  stated in the new specs.)
 
 ## Impact
 

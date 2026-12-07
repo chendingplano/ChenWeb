@@ -106,23 +106,59 @@ files; phone apps; enforcing locks against an assistant's raw disk write (see Ri
     see, its level and whether it syncs; `PUT` changes it and emits `resync`. Choice is per user,
     not per device.
 
-11a. **History** (as built in group 7). `kb.file_sync_events` rows have a kind (`send`, `fetch`, `move`,
-    `delete`, `restore`, `conflict`, `refused`, `lock`, `extend`, `unlock`, `force_release`, `sign_in`,
-    `device_removed`) and a source (`device`, `explorer`, `watcher`, `server`). A restore from the
-    trash or of an older version is `restore`, not `send`; an Explorer save refused because the file
-    changed meanwhile is a `conflict`. Column `locked_by` (migration `20261207000002`) holds the lock
-    holder when the file watch found a file changed, or deleted, while it was locked: the watch cannot
-    tell who wrote, so every change it finds on a locked file is marked. A delete the watch finds also
-    ends the item's locks, as a delete through the file service does. Endpoints, newest first, paged
-    with `before` (an event id) and `limit` (default 100, at most 500), answering `{events, next_before}`:
-    `GET /files/history/file?space=&root=&path=` and `GET /sync/history/file?…` (a file or folder the
-    caller may see, every user's events; not visible → 404, administrators included; the item need
-    not exist any more; workspace and host roots have no history), and `GET /files/history/mine` and
-    `GET /sync/history/mine` (the caller's own events from every device and the Explorer, their
-    sign-ins and device removals and what happened to their locks, shown even where their access has
-    since ended). An event names its device only to the device's owner. Pruning after `history_days`
-    runs in the hourly cleanup. A file's history does not follow it across a rename: events before
-    the rename stay under the old path (the `move` event says where it came from).
+11a. **One activity log** (decided 2026-12-07; the sync history is this log). `kb.file_sync_events` logs every
+    operation on files and folders in user and shared roots: who (`user_id`), how (`source`: `explorer`,
+    `device` with `device_id`, `assistant` with `assistant` and `session_id`, `admin`, `server`, or
+    `watcher` when the writer is not known), what (`kind`), when, which file (`path`, `old_path` for a
+    rename or move) and why (`reason`, for refusals and conflicts). Kinds: `create`, `send` (content
+    changed), `view`, `download`, `fetch`, `rename` (same folder), `move` (another folder), `delete` (to
+    the trash), `restore` (from the trash or an older version), `purge` (trash emptied, or old versions
+    pruned, with the count), `keep` and `unkeep` (a version), `share` and `unshare` (a grant added,
+    changed or removed), `lock`, `extend`, `unlock`, `force_release`, `conflict`, `refused`, `sign_in`,
+    `device_removed`. Views by the same user of the same file within 10 minutes are logged once (kept in
+    memory; a restart may log one more). The log is kept `history_days` (90), longer than the trash and
+    versions (30 days each), so a purged file's history can still be read. Workspace and host roots are
+    not logged: they are a user's or an administrator's own working folders, not shared files.
+    The server's application log keeps its own lines for every operation, as before; this table is the
+    record users and administrators read.
+
+11b. **Who made a change the watch found.** Assistants write straight to disk, so the relay tells the
+    file service what each Chat turn is doing: at turn start and end (user, assistant, session, and the
+    folders it can write: the user's Cloud Files folder and shared folders granted at edit level), and
+    each `tool_use` that names a file in a write tool (Claude Code `Write`, `Edit`, `MultiEdit`,
+    `NotebookEdit`; Codex file changes; Pi `write` and `edit`). Kept in memory for a few minutes. When
+    the watch records a change at a path: a write tool call on that path within `stable_seconds` + 60 s
+    → `source = assistant`, `attribution = exact`; else exactly one session whose turn was running (or
+    ended within that window) and could write the folder → `attribution = likely`; else
+    `source = watcher`, `attribution = unknown`, and `reason` names the candidate sessions, if any (none:
+    the change came from outside SemOS, such as someone on the server machine). A shell command's
+    writes are at best `likely`. "Changed while locked" (`locked_by`) is set when the file was locked
+    and the change is not attributed to the holder's own session. Columns `assistant`, `session_id`,
+    `attribution` and `old_path` are added by migration `20261207000003`.
+
+11c. **A file's history follows the file.** The history of a path is built backwards from the newest
+    entry: entries at the path are taken; a `rename` or `move` into it switches to its `old_path` for
+    older entries; a `rename` or `move` of a folder above it is shown and switches the folder part of
+    the path; a `delete` followed by a `restore` carries on; a `create` (a path that was not in the
+    index, not a restore) ends the walk. So a new file at a reused path starts its own history. Paging
+    is over the walked list. A rename on disk found by the watch (a file gone and one with the same
+    fingerprint and size appearing in the same root within the stable wait, or in one reconcile scan)
+    is recorded as a rename or move, like the driver's own rename detection, so versions, grants,
+    locks and history follow it.
+
+11d. **History endpoints.** Newest first, paged with `before` (an entry id) and `limit` (default 100,
+    at most 500), answering `{events, next_before}`: `GET /files/history/file?space=&root=&path=` and
+    `GET /sync/history/file?…` (every entry on a file the caller may see, following it as 11c says; not
+    visible → 404, administrators included; a deleted file's history can still be read; workspace and
+    host roots answer an empty list), and `GET /files/history/mine` and `GET /sync/history/mine` (every
+    entry naming the caller as the one who acted or as the lock holder affected, wherever it was). An
+    entry names its device only to the device's owner.
+
+11e. **Deleted files can be viewed.** A file in the trash can be previewed read-only, and its versions
+    read, by those who may restore it (`GET /files/trash/:id/content`, and the versions of a trash item),
+    until the cleanup removes it for good. Versions are immutable: each is stored by its fingerprint;
+    restoring one writes a new version. Versions are pruned after `version_days` (30) or beyond
+    `version_max` per file, except versions marked kept and each file's newest version.
 
 12. **Settings.** Added to `[cloud_files]` (`cloud_files_config.go`), served to devices by
     `GET /sync/settings` and announced by `settings` events after a restart. New: `shared_sync_default`,
@@ -144,8 +180,11 @@ files; phone apps; enforcing locks against an assistant's raw disk write (see Ri
 
 - **Assistants write raw to disk, so a lock cannot stop them.** → v1: guidance names locked
   files as read-only; the watcher records an assistant's write to a locked file as an ordinary
-  version and flags it in history ("changed while locked"). Real enforcement would need a
-  read-only mount of the file in walled sessions; deferred.
+  version and flags it in history ("changed while locked"), naming the session when it can (11b).
+  Real enforcement would need a read-only mount of the file in walled sessions; deferred.
+- **Attribution from turns can be wrong.** A shell command's writes are matched only by time and
+  folder (`likely`), and two sessions writing the same folder at once leave the writer unknown. The
+  entry says how sure it is; it never claims `exact` without a write tool call on that path.
 - **inotify limits on very large trees** → the reconcile scan is the safety net; log when adding a
   watch fails.
 - **Change log growth** → pruned by `history_days`; stale cursors fall back to a full tree
