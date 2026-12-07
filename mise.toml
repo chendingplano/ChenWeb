@@ -138,6 +138,40 @@ run = "bunx pocketbase-typegen --db ./pb_data/data.db -o web/src/lib/pocketbase-
 [tasks.build-both]
 run = "mise build-web && mise build-server"
 
+[tasks.build-sync-driver]
+description = "Build the Cloud File driver (semos-sync) for every system into .cache/sync-driver/<version>/, with SHA256SUMS signed by the release key in ~/.config/semos-sync-release/. Needs SEMOS_SYNC_SERVER_URL (in the untracked mise.local.toml). SEMOS_SYNC_VERSION sets the version (default 0.1.<yymmddHHMM>); SEMOS_SYNC_ALLOW_HTTP_UPDATES=1 only for the LAN test server."
+run = '''
+set -euo pipefail
+: "${SEMOS_SYNC_SERVER_URL:?set SEMOS_SYNC_SERVER_URL in mise.local.toml (never in a committed file)}"
+VERSION="${SEMOS_SYNC_VERSION:-0.1.$(date -u +%y%m%d%H%M)}"
+OUT=".cache/sync-driver/$VERSION"
+mkdir -p "$OUT"
+PKG=github.com/chendingplano/deepdoc/server/syncdriver/app
+LDFLAGS="-s -w -X $PKG.Version=$VERSION -X $PKG.BuildTime=$(date -u +%Y-%m-%dT%H:%M:%SZ) -X $PKG.ServerURL=$SEMOS_SYNC_SERVER_URL -X $PKG.AllowHTTPUpdates=${SEMOS_SYNC_ALLOW_HTTP_UPDATES:-}"
+export CGO_CXXFLAGS="-Wno-deprecated-literal-operator"
+BUILT=""; SKIPPED=""
+build() { # goos goarch cgo
+  local name="semos-sync-$VERSION-$1-$2"; [ "$1" = windows ] && name="$name.exe"
+  if GOOS=$1 GOARCH=$2 CGO_ENABLED=$3 go build -buildvcs=false -trimpath -ldflags "$LDFLAGS" -o "$OUT/$name" ./server/cmd/semos-sync; then
+    BUILT="$BUILT $name"; else SKIPPED="$SKIPPED $1-$2"; fi
+}
+if [ "$(uname -s)" = Darwin ]; then
+  build darwin arm64 1   # icon and windows need cgo; built here
+  build darwin amd64 1
+else
+  SKIPPED="$SKIPPED darwin-arm64 darwin-amd64 (build them on a Mac)"
+fi
+# Linux and Windows from here are headless (no cgo): terminal sign-in, no icon, the activity page
+# in the browser. A Linux desktop build with the icon needs cgo on Linux with WebKitGTK.
+build linux amd64 0
+build linux arm64 0
+build windows amd64 0
+go run ./server/cmd/semos-sync-sign sign "$OUT"
+echo "built:$BUILT"
+[ -z "$SKIPPED" ] || echo "not built:$SKIPPED"
+echo "Copy $OUT/* to the server's [cloud_files].driver_dir to publish."
+'''
+
 [tasks.build-server-linux]
 description = "Cross-build ChenWeb linux/amd64 binaries + sha256 + migration files + runtime prompts + *.local.toml reviewer configs + config.toml/config//docs/doc-templates into /tmp/chenweb-deploy for the China box. Doc-processor prompts are embedded in its binary. BINS=server,doc-processor subsets; default builds every listed binary."
 run = '''

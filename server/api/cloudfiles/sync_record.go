@@ -4,11 +4,11 @@ import (
 	"context"
 	"io/fs"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"github.com/chendingplano/deepdoc/server/api/cloudfiles/syncrules"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
 
@@ -103,28 +103,11 @@ func (s *Service) syncs(root Root) bool {
 }
 
 // ignoredName reports whether a name is never synced: it starts with a dot or matches the ignore list.
-func ignoredName(name string, patterns []string) bool {
-	if strings.HasPrefix(name, ".") {
-		return true
-	}
-	lower := strings.ToLower(name)
-	for _, p := range patterns {
-		if ok, _ := path.Match(strings.ToLower(p), lower); ok {
-			return true
-		}
-	}
-	return false
-}
+func ignoredName(name string, patterns []string) bool { return syncrules.IgnoredName(name, patterns) }
 
 // ignoredPath reports whether any part of a path inside a root is ignored.
 func (s *Service) ignoredPath(rootPath string) bool {
-	patterns := s.Settings().Files.Ignore
-	for _, part := range strings.Split(rootPath, "/") {
-		if ignoredName(part, patterns) {
-			return true
-		}
-	}
-	return false
+	return syncrules.IgnoredPath(rootPath, s.Settings().Files.Ignore)
 }
 
 // userRelative returns the part of a root path that the naming rules apply to: in a user root

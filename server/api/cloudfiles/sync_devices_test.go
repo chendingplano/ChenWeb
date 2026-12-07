@@ -28,13 +28,13 @@ func testChallenge(verifier string) string {
 // approveCode approves a driver for the caller and returns the code from the redirect.
 func approveCode(t *testing.T, f *syncFixture, c Caller) string {
 	t.Helper()
-	redirect, err := f.s.ApproveDevice(context.Background(), c, 53682, "st-1", testChallenge(testVerifier))
+	approval, err := f.s.ApproveDevice(context.Background(), c, 53682, "st-1", testChallenge(testVerifier))
 	if err != nil {
 		t.Fatalf("approve: %v", err)
 	}
-	u, perr := url.Parse(redirect)
-	if perr != nil || u.Host != "127.0.0.1:53682" || u.Path != "/callback" || u.Query().Get("state") != "st-1" {
-		t.Fatalf("redirect = %q", redirect)
+	u, perr := url.Parse(approval.Redirect)
+	if perr != nil || approval.Code != "" || u.Host != "127.0.0.1:53682" || u.Path != "/callback" || u.Query().Get("state") != "st-1" {
+		t.Fatalf("approval = %+v", approval)
 	}
 	return u.Query().Get("code")
 }
@@ -265,5 +265,50 @@ func TestDeviceLastSeen(t *testing.T) {
 	d, _ = f.s.DeviceForKey(ctx, nd.Key)
 	if !d.LastSeenAt.Equal(f.clock) || !f.sync.devices[d.ID].LastSeenAt.Equal(f.clock) {
 		t.Fatalf("last seen = %v", d.LastSeenAt)
+	}
+}
+
+// Code mode: no port and no state; the page shows the code, which works only with the verifier
+// of the challenge it was made for, once, within 5 minutes.
+func TestDeviceSignInCodeMode(t *testing.T) {
+	f := newSyncFixture(t)
+	ctx := context.Background()
+	approval, err := f.s.ApproveDevice(ctx, alice, 0, "", testChallenge(testVerifier))
+	if err != nil {
+		t.Fatalf("approve in code mode: %v", err)
+	}
+	if approval.Redirect != "" || approval.Code == "" {
+		t.Fatalf("approval = %+v", approval)
+	}
+	if _, err := f.s.ExchangeCode(ctx, approval.Code, "another-verifier-0123456789-abcdefghijklmnop", "Linux box", "linux"); err == nil || err.Code != "code_refused" {
+		t.Fatalf("wrong verifier: %v", err)
+	}
+	// A wrong verifier uses the code up.
+	if _, err := f.s.ExchangeCode(ctx, approval.Code, testVerifier, "Linux box", "linux"); err == nil || err.Code != "code_refused" {
+		t.Fatalf("code reused after a wrong verifier: %v", err)
+	}
+	approval, err = f.s.ApproveDevice(ctx, alice, 0, "", testChallenge(testVerifier))
+	if err != nil {
+		t.Fatalf("approve again: %v", err)
+	}
+	nd, err := f.s.ExchangeCode(ctx, approval.Code, testVerifier, "Linux box", "linux")
+	if err != nil || nd.Device.UserID != alice.UserID {
+		t.Fatalf("exchange: %+v %v", nd, err)
+	}
+	if _, err := f.s.ExchangeCode(ctx, approval.Code, testVerifier, "Linux box", "linux"); err == nil || err.Code != "code_refused" {
+		t.Fatalf("second use: %v", err)
+	}
+	// Expired.
+	approval, _ = f.s.ApproveDevice(ctx, alice, 0, "", testChallenge(testVerifier))
+	f.clock = f.clock.Add(codeTTL + time.Second)
+	if _, err := f.s.ExchangeCode(ctx, approval.Code, testVerifier, "Linux box", "linux"); err == nil || err.Code != "code_refused" {
+		t.Fatalf("expired: %v", err)
+	}
+	// A port without a state, or a state without a port, is not code mode.
+	if _, err := f.s.ApproveDevice(ctx, alice, 0, "st", testChallenge(testVerifier)); err == nil || err.Code != "device_port_invalid" {
+		t.Fatalf("state without port: %v", err)
+	}
+	if _, err := f.s.ApproveDevice(ctx, alice, 5000, "", testChallenge(testVerifier)); err == nil || err.Code != "device_state_invalid" {
+		t.Fatalf("port without state: %v", err)
 	}
 }

@@ -889,7 +889,8 @@ func (h *Handler) removeDevice(c echo.Context) error {
 }
 
 // approveDevice answers POST /files/devices/approve {port, state, challenge} from the authorize
-// page: it returns the address on the user's computer to send the browser to, with the code.
+// page: it returns the address on the user's computer to send the browser to, with the code, or,
+// in code mode (no port and no state), the code for the page to show.
 func (h *Handler) approveDevice(c echo.Context) error {
 	caller, done, ok := h.session(c, "MID-20261207-94")
 	if !ok {
@@ -904,12 +905,12 @@ func (h *Handler) approveDevice(c echo.Context) error {
 	if err := readJSON(c, &req, 4096); err != nil {
 		return h.refuse(c, caller, "approve-device", err)
 	}
-	redirect, err := h.Service.ApproveDevice(c.Request().Context(), caller, req.Port, req.State, req.Challenge)
+	approval, err := h.Service.ApproveDevice(c.Request().Context(), caller, req.Port, req.State, req.Challenge)
 	if err != nil {
 		return h.refuse(c, caller, "approve-device", err)
 	}
-	h.Logger.Info("sync device approved", "user", caller.UserID, "port", req.Port)
-	return c.JSON(http.StatusOK, map[string]string{"redirect": redirect})
+	h.Logger.Info("sync device approved", "user", caller.UserID, "port", req.Port, "code_mode", approval.Code != "")
+	return c.JSON(http.StatusOK, approval)
 }
 
 type lockRequest struct {

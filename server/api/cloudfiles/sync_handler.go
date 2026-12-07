@@ -29,12 +29,18 @@ type SyncHandler struct {
 }
 
 // RegisterSyncRoutes adds the device routes to the /sync group. The group must not use the
-// browser's session middleware: /token is open, and the others check the device key.
+// browser's session middleware: /token, /login and /driver/* are open, and the others check the
+// device key.
 func RegisterSyncRoutes(g *echo.Group, h *SyncHandler) {
 	if h.Auth == nil {
 		h.Auth = h.DeviceAuth
 	}
 	g.POST("/token", h.token)
+	g.POST("/login", h.passwordLogin)
+	g.DELETE("/device", h.removeSelf)
+	g.GET("/driver/releases", h.driverReleases)
+	g.GET("/driver/files/:name", h.driverFile)
+	g.GET("/driver/latest/:platform", h.driverLatest)
 	g.GET("/changes", h.changes)
 	g.GET("/tree", h.tree)
 	g.GET("/events", h.events)
@@ -105,6 +111,41 @@ func (h *SyncHandler) token(c echo.Context) error {
 		return h.refuse(c, Caller{}, "token", err)
 	}
 	return c.JSON(http.StatusOK, res)
+}
+
+// passwordLogin answers POST /sync/login {identifier, password, device_name, os} with a new
+// device key. The password is passed on to the identity service and never logged.
+func (h *SyncHandler) passwordLogin(c echo.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	var req struct {
+		Identifier string `json:"identifier"`
+		Password   string `json:"password"`
+		DeviceName string `json:"device_name"`
+		OS         string `json:"os"`
+	}
+	if err := readJSON(c, &req, 8192); err != nil {
+		return h.refuse(c, Caller{}, "password-login", err)
+	}
+	// RealIP trusts the proxy's X-Forwarded-For; a faked one only weakens the per-address limit,
+	// not the per-email one.
+	res, err := h.Service.PasswordSignIn(c.Request().Context(), req.Identifier, req.Password, req.DeviceName, req.OS, c.RealIP())
+	if err != nil {
+		return h.refuse(c, Caller{}, "password-login", err)
+	}
+	return c.JSON(http.StatusOK, res)
+}
+
+// removeSelf answers DELETE /sync/device: the calling device removes itself (semos-sync logout).
+func (h *SyncHandler) removeSelf(c echo.Context) error {
+	caller, deviceID, ok := h.Auth(c)
+	if !ok {
+		return nil
+	}
+	if err := h.Service.RemoveDevice(c.Request().Context(), caller, deviceID); err != nil {
+		return h.refuse(c, caller, "remove-self", err)
+	}
+	h.Logger.Info("sync device removed itself", "user", caller.UserID, "device", deviceID)
+	return c.JSON(http.StatusOK, map[string]bool{"ok": true})
 }
 
 func (h *SyncHandler) refuse(c echo.Context, caller Caller, action string, e *apiError) error {

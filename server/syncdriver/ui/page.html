@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<style>
+  :root { color-scheme: light dark; --line: rgba(127,127,127,.25); --muted: rgba(127,127,127,.9); --accent: #2f6fde; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; }
+  header { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  #state { font-weight: 600; flex: 1; }
+  #detail { color: var(--muted); font-size: 12px; padding: 0 12px; }
+  nav { display: flex; flex-wrap: wrap; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+  nav button { border: 0; background: none; padding: 4px 8px; border-radius: 6px; cursor: pointer; color: inherit; }
+  nav button.on { background: var(--accent); color: #fff; }
+  main { padding: 8px 12px 12px; }
+  section { display: none; }
+  section.on { display: block; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 4px 4px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 500; color: var(--muted); font-size: 12px; }
+  .muted { color: var(--muted); }
+  .bar { height: 4px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 2px; }
+  .bar i { display: block; height: 100%; background: var(--accent); }
+  .notice { padding: 6px 8px; border-left: 3px solid var(--accent); margin: 6px 0; background: rgba(127,127,127,.08); }
+  .notice.warn, .notice.error { border-color: #d9822b; }
+  footer { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  button.act { padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line); background: none; color: inherit; cursor: pointer; }
+  input[type=text], input[type=number] { padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: none; color: inherit; }
+  .row { display: flex; gap: 6px; align-items: center; margin: 6px 0; flex-wrap: wrap; }
+  #error { color: #d9534f; padding: 0 12px; }
+</style>
+</head>
+<body data-cid="sd-1">
+<header data-cid="sd-2"><span id="state"></span><button class="act" id="pause" data-cid="sd-3"></button></header>
+<div id="detail"></div>
+<div id="error" role="alert"></div>
+<nav data-cid="sd-4">
+  <button data-tab="now" data-m="tab_now" class="on"></button>
+  <button data-tab="activity" data-m="tab_activity"></button>
+  <button data-tab="history" data-m="tab_history"></button>
+  <button data-tab="folders" data-m="tab_folders"></button>
+  <button data-tab="locks" data-m="tab_locks"></button>
+  <button data-tab="settings" data-m="tab_settings"></button>
+</nav>
+<main>
+  <section id="now" class="on" data-cid="sd-5">
+    <div id="transfers"></div>
+    <p class="muted" id="queue"></p>
+    <h4 data-m="now_notices"></h4>
+    <div id="notices"></div>
+  </section>
+  <section id="activity" data-cid="sd-6">
+    <table><thead><tr><th data-m="col_when"></th><th data-m="col_what"></th><th data-m="col_path"></th></tr></thead><tbody id="activity-rows"></tbody></table>
+  </section>
+  <section id="history" data-cid="sd-7">
+    <table><thead><tr><th data-m="col_when"></th><th data-m="col_what"></th><th data-m="col_path"></th><th data-m="col_device"></th></tr></thead><tbody id="history-rows"></tbody></table>
+    <div class="row"><button class="act" id="history-more" data-m="history_more"></button></div>
+  </section>
+  <section id="folders" data-cid="sd-8">
+    <table><thead><tr><th data-m="col_folder"></th><th data-m="col_level"></th><th data-m="col_sync"></th></tr></thead><tbody id="folder-rows"></tbody></table>
+  </section>
+  <section id="locks" data-cid="sd-9">
+    <div class="row">
+      <input type="text" id="lock-path" size="34" data-mp="lock_path_placeholder">
+      <input type="number" id="lock-minutes" value="60" min="1" style="width:5em" data-ml="lock_minutes">
+      <button class="act" id="lock-add" data-m="lock_btn"></button>
+    </div>
+    <table><thead><tr><th data-m="col_path"></th><th data-m="col_lock"></th><th></th></tr></thead><tbody id="lock-rows"></tbody></table>
+  </section>
+  <section id="settings" data-cid="sd-10">
+    <table>
+      <tr><th data-m="settings_folder"></th><td><span id="set-folder"></span> <button class="act" id="move" data-m="settings_move"></button></td></tr>
+      <tr><th data-m="settings_updates"></th><td><input type="checkbox" id="set-updates"> <button class="act" id="check" data-m="settings_check"></button> <span id="update-result" class="muted"></span></td></tr>
+      <tr><th data-m="settings_version"></th><td id="set-version"></td></tr>
+      <tr><th data-m="settings_server"></th><td id="set-server"></td></tr>
+      <tr><th data-m="settings_key"></th><td id="set-key"></td></tr>
+    </table>
+  </section>
+</main>
+<footer data-cid="sd-11">
+  <button class="act" id="open" data-m="btn_open"></button>
+  <button class="act" id="signout" data-m="btn_signout"></button>
+  <button class="act" id="quit" data-m="btn_quit"></button>
+</footer>
+<script>
+const MSG = {{.Messages}};
+function M(key, params) {
+  let s = MSG[key] || key;
+  for (const [k, v] of Object.entries(params || {})) s = s.split('{' + k + '}').join(String(v));
+  return s;
+}
+const $ = (id) => document.getElementById(id);
+document.querySelectorAll('[data-m]').forEach((el) => { el.textContent = M(el.dataset.m); });
+document.querySelectorAll('[data-mp]').forEach((el) => { el.placeholder = M(el.dataset.mp); });
+document.querySelectorAll('[data-ml]').forEach((el) => { el.setAttribute('aria-label', M(el.dataset.ml)); });
+
+async function call(method, path, body) {
+  $('error').textContent = '';
+  const res = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined, credentials: 'same-origin' });
+  const out = await res.json().catch(() => ({}));
+  if (!res.ok) { $('error').textContent = M('err_generic', { message: out.error || res.status }); throw new Error(out.error); }
+  return out;
+}
+const when = (t) => t ? new Date(t).toLocaleString() : '';
+const size = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+function cell(tr, text) { const td = document.createElement('td'); td.textContent = text; tr.appendChild(td); return td; }
+function rows(tbody, list, fill) {
+  tbody.replaceChildren();
+  if (!list.length) { const tr = document.createElement('tr'); const td = cell(tr, M('empty')); td.colSpan = 4; td.className = 'muted'; tbody.appendChild(tr); return; }
+  for (const item of list) { const tr = document.createElement('tr'); fill(tr, item); tbody.appendChild(tr); }
+}
+function noticeText(n) {
+  let code = n.Text, params = {};
+  try { const j = JSON.parse(n.Text); code = j.code; params = j.params || {}; } catch (e) { return n.Text; }
+  return M('notice_' + code, Object.assign({ path: n.Path }, params));
+}
+
+let status = {};
+async function loadStatus() {
+  status = await call('GET', '/api/status');
+  const st = (status.signed_out ? 'signed-out' : status.state).replace('-', '_');
+  $('state').textContent = M('status_state_' + st);
+  $('detail').textContent = status.detail || (status.last_sync && status.last_sync[0] !== '0' ? M('now_last', { time: when(status.last_sync) }) : '');
+  $('pause').textContent = M(status.state === 'paused' ? 'btn_resume' : 'btn_pause');
+  const tr = $('transfers'); tr.replaceChildren();
+  if (!status.transfers.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = M('now_idle'); tr.appendChild(p); }
+  for (const t of status.transfers) {
+    const d = document.createElement('div');
+    d.textContent = M('status_transfer', { kind: M('kind_' + t.kind), path: t.path, done: size(t.done), total: size(t.total) });
+    const bar = document.createElement('div'); bar.className = 'bar'; const i = document.createElement('i');
+    i.style.width = (t.total ? Math.min(100, 100 * t.done / t.total) : 0) + '%'; bar.appendChild(i); d.appendChild(bar); tr.appendChild(d);
+  }
+  $('queue').textContent = status.waiting ? M('now_waiting', { count: status.waiting, failing: status.failing }) : '';
+  $('set-folder').textContent = status.folder;
+  $('set-updates').checked = status.updates;
+  $('set-version').textContent = status.version;
+  $('set-server').textContent = status.server;
+  $('set-key').textContent = status.key_store === 'system' ? M('key_where_system') : M('key_where_file', { file: status.key_file || '' });
+}
+async function loadNotices() {
+  const list = await call('GET', '/api/notices?limit=20');
+  const box = $('notices'); box.replaceChildren();
+  if (!list.length) { const p = document.createElement('p'); p.className = 'muted'; p.textContent = M('empty'); box.appendChild(p); }
+  for (const n of list) { const d = document.createElement('div'); d.className = 'notice ' + n.Level; d.textContent = when(n.At) + ' — ' + noticeText(n); box.appendChild(d); }
+}
+async function loadActivity() {
+  const list = await call('GET', '/api/activity?limit=100');
+  rows($('activity-rows'), list, (tr, a) => { cell(tr, when(a.At)); cell(tr, M('act_' + a.Kind)); cell(tr, a.Detail && a.Kind === 'moved' ? a.Detail + ' → ' + a.Path : a.Path); });
+}
+let historyBefore = 0, historyList = [];
+async function loadHistory(more) {
+  if (!more) { historyBefore = 0; historyList = []; }
+  const page = await call('GET', '/api/history?limit=50' + (historyBefore ? '&before=' + historyBefore : ''));
+  historyList = historyList.concat(page.events || []); historyBefore = page.next_before || 0;
+  $('history-more').style.display = historyBefore ? '' : 'none';
+  rows($('history-rows'), historyList, (tr, e) => { cell(tr, when(e.at)); cell(tr, e.kind); cell(tr, e.path || ''); cell(tr, e.device_name || e.user_name || ''); });
+}
+async function loadFolders() {
+  const list = await call('GET', '/api/folders');
+  rows($('folder-rows'), list, (tr, f) => {
+    cell(tr, f.name || f.path); cell(tr, M('level_' + f.level));
+    const td = cell(tr, ''); const box = document.createElement('input'); box.type = 'checkbox'; box.checked = f.sync;
+    box.setAttribute('aria-label', M('col_sync'));
+    box.onchange = () => call('POST', '/api/folders', { root: f.root_id, path: f.path, sync: box.checked }).then(loadFolders, loadFolders);
+    td.appendChild(box);
+  });
+}
+async function loadLocks() {
+  const list = await call('GET', '/api/locks');
+  rows($('lock-rows'), list, (tr, l) => {
+    cell(tr, l.local || l.path);
+    cell(tr, l.mine ? M('locked_by_you', { time: when(l.expires_at) }) : M('locked_by', { name: l.holder_name, time: when(l.expires_at) }));
+    const td = cell(tr, '');
+    if (l.mine) {
+      for (const [key, path] of [['extend_btn', '/api/extend'], ['unlock_btn', '/api/unlock']]) {
+        const b = document.createElement('button'); b.className = 'act'; b.textContent = M(key);
+        b.onclick = () => call('POST', path, { path: l.local, minutes: Number($('lock-minutes').value) || 60 }).then(loadLocks);
+        td.appendChild(b);
+      }
+    }
+  });
+}
+const loaders = { now: () => Promise.all([loadStatus(), loadNotices()]), activity: loadActivity, history: () => loadHistory(false), folders: loadFolders, locks: loadLocks, settings: loadStatus };
+let tab = 'now';
+document.querySelectorAll('nav button').forEach((b) => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('nav button').forEach((x) => x.classList.toggle('on', x === b));
+  document.querySelectorAll('section').forEach((s) => s.classList.toggle('on', s.id === tab));
+  loaders[tab]().catch(() => {});
+});
+$('pause').onclick = () => call('POST', status.state === 'paused' ? '/api/resume' : '/api/pause').then(loadStatus);
+$('open').onclick = () => call('POST', '/api/open-folder');
+$('signout').onclick = () => { if (confirm(M('confirm_signout'))) call('POST', '/api/signout').then(loadStatus); };
+$('quit').onclick = () => { if (confirm(M('confirm_quit'))) call('POST', '/api/quit').then(() => window.close()); };
+$('history-more').onclick = () => loadHistory(true).catch(() => {});
+$('lock-add').onclick = () => call('POST', '/api/lock', { path: $('lock-path').value.trim(), minutes: Number($('lock-minutes').value) || 60 }).then(() => { $('lock-path').value = ''; loadLocks(); });
+$('set-updates').onchange = () => call('POST', '/api/settings', { updates: $('set-updates').checked }).then(loadStatus);
+$('move').onclick = () => { const to = prompt(M('settings_move_prompt'), status.folder); if (to && to !== status.folder) call('POST', '/api/settings', { folder: to }).then(loadStatus); };
+$('check').onclick = () => call('POST', '/api/update', { install: true }).then((u) => {
+  $('update-result').textContent = u.installed ? M('update_installed', { version: u.available }) : u.available ? M('update_available', { version: u.available }) : M('update_none', { version: u.current });
+});
+loaders.now().catch(() => {});
+setInterval(() => { if (tab === 'now') loaders.now().catch(() => {}); else if (tab === 'activity') loadActivity().catch(() => {}); }, 2000);
+</script>
+</body>
+</html>

@@ -365,6 +365,28 @@ func RegisterRoutes(e *echo.Echo) error {
 		SyncData: cloudfiles.SQLSyncStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
 		Hub:      &cloudfiles.SyncHub{},
 		Logger:   filesLogger,
+		// Terminal sign-in of the Cloud File driver (openspec cloud-file-driver): Kratos checks
+		// the password; its session is only needed to learn the identity and is ended at once.
+		PasswordCheck: func(ctx context.Context, identifier, password string) (string, bool, error) {
+			k := auth.GetKratosClient()
+			token, err := k.LoginNativePassword(ctx, identifier, password)
+			if errors.Is(err, auth.ErrNativeSession) {
+				return "", false, nil
+			}
+			if err != nil {
+				return "", false, err
+			}
+			defer func() {
+				if lerr := k.LogoutNativeSession(context.WithoutCancel(ctx), token); lerr != nil {
+					filesLogger.Warn("Kratos session of a password sign-in not ended", "error", lerr, "loc", "MID-20261207-80")
+				}
+			}()
+			id, err := k.ValidateNativeSession(ctx, token)
+			if errors.Is(err, auth.ErrNativeSession) {
+				return "", false, nil
+			}
+			return id, err == nil, err
+		},
 	}
 	for _, problem := range appconfig.CheckCloudFilesConfig() {
 		filesLogger.Error("[cloud_files] setting replaced by its default", "problem", problem)

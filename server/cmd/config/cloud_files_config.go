@@ -3,6 +3,8 @@ package config
 import (
 	"runtime"
 	"strings"
+
+	"github.com/chendingplano/deepdoc/server/api/cloudfiles/syncrules"
 )
 
 // ExplorerConfigSection holds the Chat Explorer's settings, from [explorer] in
@@ -59,6 +61,10 @@ type CloudFilesConfigSection struct {
 	// Ignore lists name patterns (path.Match syntax) that are never synced, on top of names
 	// that start with a dot.
 	Ignore []string `mapstructure:"ignore"`
+	// DriverDir holds the Cloud File driver's release files and their signed SHA256SUMS, which
+	// the server offers for download and the drivers update from (openspec cloud-file-driver).
+	// Empty: the driver is not published on this server.
+	DriverDir string `mapstructure:"driver_dir"`
 }
 
 // Values of [cloud_files].shared_sync_default.
@@ -68,7 +74,7 @@ const (
 )
 
 // DefaultSyncIgnore is the ignore list used when [cloud_files].ignore is unset.
-var DefaultSyncIgnore = []string{"~$*", ".~lock.*#", "*.tmp", "*.swp", ".DS_Store", "Thumbs.db", "desktop.ini"}
+var DefaultSyncIgnore = syncrules.DefaultIgnore
 
 // DefaultExplorerHide is the hide list used when [explorer].hide is unset.
 var DefaultExplorerHide = []string{"*.local.toml", "*.pem", "*.key", "node_modules"}
@@ -124,6 +130,7 @@ func GetCloudFilesConfig() CloudFilesConfigSection {
 	if c.Ignore == nil {
 		c.Ignore = DefaultSyncIgnore
 	}
+	c.DriverDir = strings.TrimSpace(c.DriverDir)
 	return c
 }
 

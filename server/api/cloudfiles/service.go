@@ -55,13 +55,18 @@ type Service struct {
 	SyncData SyncStore
 	Hub      *SyncHub
 	Logger   ApiTypes.JimoLogger
+	// PasswordCheck checks an email and password with the identity service for a terminal
+	// sign-in (openspec cloud-file-driver). ok is false for wrong credentials; err is for the
+	// identity service not answering. Nil switches password sign-in off.
+	PasswordCheck func(ctx context.Context, identifier, password string) (userID string, ok bool, err error)
 
-	locks      [64]sync.Mutex
-	seenViews  sync.Map  // user, root and path → when a view was last logged
-	turns      chatTurns // Chat turns, for saying which session made a change the watch found
-	viewSweep  atomic.Int64
-	convertSem chan struct{}
-	once       sync.Once
+	locks       [64]sync.Mutex
+	signInFails failLimiter // failed password sign-ins, per email and per address
+	seenViews   sync.Map    // user, root and path → when a view was last logged
+	turns       chatTurns   // Chat turns, for saying which session made a change the watch found
+	viewSweep   atomic.Int64
+	convertSem  chan struct{}
+	once        sync.Once
 }
 
 func (s *Service) now() time.Time {

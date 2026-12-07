@@ -174,6 +174,18 @@ export type WorkspaceList = { workspaces: Workspace[]; max_per_user: number; rea
 /** A computer signed in to sync Cloud Files (openspec cloud-file-sync-service). */
 export type Device = { id: number; name: string; os: string; created_at: string; last_seen_at: string };
 
+/** One Cloud File driver download (openspec cloud-file-driver). */
+export type DriverFile = {
+	name: string;
+	version: string;
+	os: 'darwin' | 'linux' | 'windows';
+	arch: 'amd64' | 'arm64';
+	size: number;
+	sha256: string;
+	url: string;
+};
+export type DriverReleases = { published: boolean; files: DriverFile[] };
+
 export type FileRoot = {
 	id: number;
 	name: string;
@@ -301,8 +313,10 @@ export const filesApi = {
 	devices: () => call<Device[]>('GET', `${BASE}/devices`),
 	removeDevice: (id: number) => call<{ ok: boolean }>('DELETE', `${BASE}/devices/${id}`),
 	/** Approves a sync program's sign-in; returns the address on this computer to send the browser to. */
+	driverReleases: () => call<DriverReleases>('GET', '/api/v1/sync/driver/releases'),
+	/** port 0 and state '' = code mode: the answer carries the code instead of a redirect. */
 	approveDevice: (port: number, state: string, challenge: string) =>
-		call<{ redirect: string }>('POST', `${BASE}/devices/approve`, { port, state, challenge }),
+		call<{ redirect?: string; code?: string }>('POST', `${BASE}/devices/approve`, { port, state, challenge }),
 	sharedFolders: () => call<SharedFolder[]>('GET', `${BASE}/shared-folders`),
 	setSharedFolder: (root: number, path: string, sync: boolean) =>
 		call<SharedFolder>('PUT', `${BASE}/shared-folders`, { root, path, sync }),

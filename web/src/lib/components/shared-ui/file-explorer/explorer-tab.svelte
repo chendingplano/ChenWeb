@@ -62,6 +62,7 @@
 	import ShareDialog from './share-dialog.svelte';
 	import VersionsDialog from './versions-dialog.svelte';
 	import HistoryDialog from './history-dialog.svelte';
+	import DriverDownloadsDialog from './driver-downloads-dialog.svelte';
 	import TrashPreview from './trash-preview.svelte';
 
 	let {
@@ -104,6 +105,7 @@
 	let share = $state<{ loc: Loc; name: string; isFolder: boolean; anchor?: DOMRect } | null>(null);
 	let versions = $state<{ loc: Loc; name: string; canEdit: boolean; anchor?: DOMRect } | null>(null);
 	let historyOf = $state<{ loc: Loc; name: string; anchor?: DOMRect } | null>(null);
+	let downloadsAnchor = $state<DOMRect | null>(null);
 	let trashPreview = $state<TrashItem | null>(null);
 	let devices = $state<Device[]>([]);
 	/** The shared folders' sync choices, by `root:path`; empty when sync is off on the server. */
@@ -719,6 +721,9 @@
 			{/each}
 		{:else if place.view === 'devices'}
 			<div data-cid="r-24">
+				<div class="row static">
+					<button type="button" class="small" onclick={(e) => (downloadsAnchor = anchorOf(e) ?? new DOMRect())}>{m.fexp_drv_get()}</button>
+				</div>
 				{#each devices as d (d.id)}
 					<div class="row static">
 						<LaptopIcon size={14} />
@@ -875,6 +880,9 @@
 	{/if}
 	{#if share}
 		<ShareDialog loc={share.loc} name={share.name} isFolder={share.isFolder} anchor={share.anchor} {darkMode} onclose={() => (share = null)} />
+	{/if}
+	{#if downloadsAnchor}
+		<DriverDownloadsDialog anchor={downloadsAnchor} {darkMode} onclose={() => (downloadsAnchor = null)} />
 	{/if}
 	{#if historyOf}
 		<HistoryDialog loc={historyOf.loc} name={historyOf.name} anchor={historyOf.anchor} {darkMode} onclose={() => (historyOf = null)} />
