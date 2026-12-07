@@ -360,6 +360,10 @@ func RegisterRoutes(e *echo.Echo) error {
 			return auth.KratosGetIdentityByID(filesLogger, id)
 		}),
 		PromptDir: promptDir,
+		// File sync to devices (openspec cloud-file-sync-service).
+		SyncData: cloudfiles.SQLSyncStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
+		Hub:      &cloudfiles.SyncHub{},
+		Logger:   filesLogger,
 	}
 	// Host workspaces come from this computer's [[workspaces.host]] (openspec chat-workspaces).
 	filesService.SyncHostWorkspaces(context.Background(), filesLogger)
@@ -368,6 +372,16 @@ func RegisterRoutes(e *echo.Echo) error {
 		ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) },
 	})
 	go filesService.RunCleanup(context.Background(), filesLogger, time.Hour)
+	go filesService.RunWatcher(context.Background(), filesLogger)
+	// Devices authenticate with their own key, not the browser's session, so the sync group is
+	// not under apiGroup's session middleware.
+	cloudfiles.RegisterSyncRoutes(e.Group("/api/v1/sync"), &cloudfiles.SyncHandler{
+		Service: filesService, Logger: filesLogger,
+		Users: func(id string) (*ApiTypes.UserInfo, error) {
+			return auth.KratosGetIdentityByID(filesLogger, id)
+		},
+		ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) },
+	})
 	docLogger := loggerutil.CreateDefaultLogger("20261110-801")
 	if docStore, err := docbuilder.NewStoreFromEnv(context.Background(), ApiTypes.ProjectDBHandle, ApiTypes.SharedDBHandle,
 		"chenweb-docgroups", func(f string, a ...any) { docLogger.Error(fmt.Sprintf(f, a...)) }); err != nil {
@@ -443,7 +457,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	// Walled-off sessions (openspec walled-off-sessions): Linux only; the setting is ignored elsewhere.
 	if appconfig.WalledSessionsRequested() && !appconfig.WalledSessionsOn() {
 		filesLogger.Error("[walled_sessions] enabled is set, but walled sessions need a Linux server; sessions run unwalled and Chat stays for administrators",
-			"loc", "MID-20261202-43", "os", runtime.GOOS)
+			"loc", "MID-20261202-62", "os", runtime.GOOS)
 	}
 	filesService.StopWalls = func(paths []string) { harnessFrontends.StopWalls(paths, filesLogger) }
 	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).

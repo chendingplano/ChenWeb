@@ -3,6 +3,7 @@ package cloudfiles
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/labstack/echo/v4"
@@ -13,15 +14,74 @@ import (
 type SyncHandler struct {
 	Service *Service
 	Logger  ApiTypes.JimoLogger
+	// Users reads a user's current account, and ValidRoles the configured roles, so a device's
+	// caller has its user's roles of now.
+	Users      func(id string) (*ApiTypes.UserInfo, error)
+	ValidRoles func() []string
 	// Auth identifies the caller of a device request and the device's ID. When it cannot, it has
-	// written the response itself and returns false.
+	// written the response itself and returns false. Nil means DeviceAuth; tests replace it.
 	Auth func(c echo.Context) (caller Caller, deviceID int64, ok bool)
 }
 
-// RegisterSyncRoutes adds the device routes to the /sync group.
+// RegisterSyncRoutes adds the device routes to the /sync group. The group must not use the
+// browser's session middleware: /token is open, and the others check the device key.
 func RegisterSyncRoutes(g *echo.Group, h *SyncHandler) {
+	if h.Auth == nil {
+		h.Auth = h.DeviceAuth
+	}
+	g.POST("/token", h.token)
 	g.GET("/changes", h.changes)
 	g.GET("/tree", h.tree)
+}
+
+// DeviceAuth identifies a device from "Authorization: Bearer sfk_…". A key is never read from the
+// URL. The caller is built from the user's current account.
+func (h *SyncHandler) DeviceAuth(c echo.Context) (Caller, int64, bool) {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	ctx := c.Request().Context()
+	key, _ := strings.CutPrefix(c.Request().Header.Get("Authorization"), "Bearer ")
+	d, err := h.Service.DeviceForKey(ctx, strings.TrimSpace(key))
+	if err != nil {
+		_ = h.refuse(c, Caller{}, "device-key", err)
+		return Caller{}, 0, false
+	}
+	var user *ApiTypes.UserInfo
+	if h.Users != nil {
+		u, lerr := h.Users(d.UserID)
+		if lerr != nil {
+			h.Logger.Warn("device user not read", "user", d.UserID, "device", d.ID, "error", lerr, "loc", "MID-20261207-52")
+		}
+		user = u
+	}
+	valid := []string{}
+	if h.ValidRoles != nil {
+		valid = h.ValidRoles()
+	}
+	caller, err := h.Service.CallerForDevice(ctx, d, user, valid)
+	if err != nil {
+		_ = h.refuse(c, Caller{UserID: d.UserID}, "device-key", err)
+		return Caller{}, 0, false
+	}
+	return caller, d.ID, true
+}
+
+// token answers POST /sync/token {code, verifier, device_name, os} with a new device key.
+func (h *SyncHandler) token(c echo.Context) error {
+	c.Response().Header().Set("Cache-Control", "no-store")
+	var req struct {
+		Code       string `json:"code"`
+		Verifier   string `json:"verifier"`
+		DeviceName string `json:"device_name"`
+		OS         string `json:"os"`
+	}
+	if err := readJSON(c, &req, 4096); err != nil {
+		return h.refuse(c, Caller{}, "token", err)
+	}
+	res, err := h.Service.ExchangeCode(c.Request().Context(), req.Code, req.Verifier, req.DeviceName, req.OS)
+	if err != nil {
+		return h.refuse(c, Caller{}, "token", err)
+	}
+	return c.JSON(http.StatusOK, res)
 }
 
 func (h *SyncHandler) refuse(c echo.Context, caller Caller, action string, e *apiError) error {
@@ -37,7 +97,7 @@ func intParam(c echo.Context, name string) (int64, *apiError) {
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
 	if err != nil || n < 0 {
-		return 0, badRequest("param_invalid", "The "+name+" is not valid", "MID-20261206-40", "param", name)
+		return 0, badRequest("param_invalid", "The "+name+" is not valid", "MID-20261206-00", "param", name)
 	}
 	return n, nil
 }

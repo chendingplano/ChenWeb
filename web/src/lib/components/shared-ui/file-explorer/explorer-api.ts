@@ -107,6 +107,8 @@ export type Workspace = {
 	created_at: string;
 };
 export type WorkspaceList = { workspaces: Workspace[]; max_per_user: number; ready: boolean };
+/** A computer signed in to sync Cloud Files (openspec cloud-file-sync-service). */
+export type Device = { id: number; name: string; os: string; created_at: string; last_seen_at: string };
 
 export type FileRoot = {
 	id: number;
@@ -222,6 +224,11 @@ export const filesApi = {
 	createWorkspace: (name: string) => call<Workspace>('POST', `${BASE}/workspaces`, { name }),
 	renameWorkspace: (id: number, name: string) => call<Workspace>('PUT', `${BASE}/workspaces/${id}`, { name }),
 	deleteWorkspace: (id: number) => call<{ ok: boolean }>('DELETE', `${BASE}/workspaces/${id}`),
+	devices: () => call<Device[]>('GET', `${BASE}/devices`),
+	removeDevice: (id: number) => call<{ ok: boolean }>('DELETE', `${BASE}/devices/${id}`),
+	/** Approves a sync program's sign-in; returns the address on this computer to send the browser to. */
+	approveDevice: (port: number, state: string, challenge: string) =>
+		call<{ redirect: string }>('POST', `${BASE}/devices/approve`, { port, state, challenge }),
 	/** workspaceId names the Chat tab's workspace, so a walled session also gets warnings for paths its assistant cannot reach. */
 	checkPaths: (paths: string[], workspaceId?: number) =>
 		call<{ problems: PathProblem[]; drafts: DraftRef[]; warnings?: PathProblem[] }>('POST', `${BASE}/check-paths`, { paths, workspace_id: workspaceId }),

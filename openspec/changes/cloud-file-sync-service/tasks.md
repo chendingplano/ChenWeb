@@ -19,9 +19,9 @@
 
 ## 4. Devices
 
-- [ ] 4.1 Authorize page and one-time code with PKCE challenge; token exchange; hashed key storage
-- [ ] 4.2 Device-key middleware building the existing `Caller` with current roles; removal ends keys and streams
-- [ ] 4.3 Devices list and remove endpoints; tests for reuse, expiry, wrong verifier, other user's device
+- [x] 4.1 Authorize page and one-time code with PKCE challenge; token exchange; hashed key storage
+- [x] 4.2 Device-key middleware building the existing `Caller` with current roles; removal ends keys and streams
+- [x] 4.3 Devices list and remove endpoints; tests for reuse, expiry, wrong verifier, other user's device
 
 ## 5. Sync API
 

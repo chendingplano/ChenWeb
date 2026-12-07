@@ -55,7 +55,12 @@ const byCode: Record<string, (p: P) => string> = {
 	workspaces_not_set_up: () => m.fexp_err_workspaces_not_set_up(),
 	workspace_too_large: (p) => m.fexp_err_workspace_too_large({ max: p.max ?? '' }),
 	host_workspace_fixed: () => m.fexp_err_host_workspace_fixed(),
-	root_from_config: () => m.fexp_err_root_from_config()
+	root_from_config: () => m.fexp_err_root_from_config(),
+	sync_off: () => m.fexp_err_sync_off(),
+	device_port_invalid: () => m.fexp_err_device_request_invalid(),
+	device_state_invalid: () => m.fexp_err_device_request_invalid(),
+	device_challenge_invalid: () => m.fexp_err_device_request_invalid(),
+	device_not_found: () => m.fexp_err_device_not_found()
 };
 
 /** A refusal from the file service as text for the user, ending with its message ID. */

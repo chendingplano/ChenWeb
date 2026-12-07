@@ -3,15 +3,21 @@ package cloudfiles
 import "sync"
 
 // Notice tells the sync event streams that something happened (openspec cloud-file-sync-service).
-// It carries no file content. Kind is "change", "lock", "settings" or "resync"; Cursor is the
-// newest change ID for a "change"; UserID, when set, limits a "lock" or "resync" to one user.
+// It carries no file content. Kind is "change", "lock", "settings", "resync" or
+// "device_removed"; Cursor is the newest change ID for a "change"; UserID, when set, limits a
+// "lock" or "resync" to one user; DeviceID names the device whose stream must close for
+// "device_removed".
 type Notice struct {
-	Kind   string
-	Cursor int64
-	RootID int64
-	UserID string
-	Path   string
+	Kind     string
+	Cursor   int64
+	RootID   int64
+	UserID   string
+	Path     string
+	DeviceID int64
 }
+
+// NoticeDeviceRemoved tells the removed device's open event stream to close.
+const NoticeDeviceRemoved = "device_removed"
 
 // SyncHub fans notices out to the open event streams. A stream that cannot keep up misses
 // notices, which is safe: every notice names only the newest state, and a device reads
