@@ -38,7 +38,37 @@ type CloudFilesConfigSection struct {
 	VersionWindowMinutes int    `mapstructure:"version_window_minutes"`
 	VersionDays          int    `mapstructure:"version_days"`
 	VersionMax           int    `mapstructure:"version_max"`
+
+	// Settings of the sync service (openspec cloud-file-sync-service). Devices fetch them
+	// from the server when they connect.
+
+	// SharedSyncDefault is whether a folder newly shared with someone syncs to their
+	// computers: "auto-sync" or "not-sync".
+	SharedSyncDefault string `mapstructure:"shared_sync_default"`
+	// StableSeconds is how long a file's size and modified time must stay the same before
+	// it is synced.
+	StableSeconds int `mapstructure:"stable_seconds"`
+	// FullScanMinutes is how often a driver compares its whole SemOS folder.
+	FullScanMinutes int `mapstructure:"full_scan_minutes"`
+	// ServerScanMinutes is how often the server compares the file roots on disk with its index.
+	ServerScanMinutes  int `mapstructure:"server_scan_minutes"`
+	LockDefaultMinutes int `mapstructure:"lock_default_minutes"`
+	LockMaxHours       int `mapstructure:"lock_max_hours"`
+	LockWarningMinutes int `mapstructure:"lock_warning_minutes"`
+	HistoryDays        int `mapstructure:"history_days"`
+	// Ignore lists name patterns (path.Match syntax) that are never synced, on top of names
+	// that start with a dot.
+	Ignore []string `mapstructure:"ignore"`
 }
+
+// Values of [cloud_files].shared_sync_default.
+const (
+	SharedSyncAuto = "auto-sync"
+	SharedSyncNot  = "not-sync"
+)
+
+// DefaultSyncIgnore is the ignore list used when [cloud_files].ignore is unset.
+var DefaultSyncIgnore = []string{"~$*", ".~lock.*#", "*.tmp", "*.swp", ".DS_Store", "Thumbs.db", "desktop.ini"}
 
 // DefaultExplorerHide is the hide list used when [explorer].hide is unset.
 var DefaultExplorerHide = []string{"*.local.toml", "*.pem", "*.key", "node_modules"}
@@ -79,7 +109,40 @@ func GetCloudFilesConfig() CloudFilesConfigSection {
 	c.VersionWindowMinutes = positiveOr(c.VersionWindowMinutes, 10)
 	c.VersionDays = positiveOr(c.VersionDays, 30)
 	c.VersionMax = positiveOr(c.VersionMax, 100)
+	c.SharedSyncDefault = strings.TrimSpace(c.SharedSyncDefault)
+	if c.SharedSyncDefault != SharedSyncNot {
+		// Unset or unknown: the documented default. CheckCloudFilesConfig reports unknown values.
+		c.SharedSyncDefault = SharedSyncAuto
+	}
+	c.StableSeconds = positiveOr(c.StableSeconds, 5)
+	c.FullScanMinutes = positiveOr(c.FullScanMinutes, 10)
+	c.ServerScanMinutes = positiveOr(c.ServerScanMinutes, 10)
+	c.LockDefaultMinutes = positiveOr(c.LockDefaultMinutes, 60)
+	c.LockMaxHours = positiveOr(c.LockMaxHours, 24)
+	c.LockWarningMinutes = positiveOr(c.LockWarningMinutes, 5)
+	c.HistoryDays = positiveOr(c.HistoryDays, 90)
+	if c.Ignore == nil {
+		c.Ignore = DefaultSyncIgnore
+	}
 	return c
+}
+
+// CheckCloudFilesConfig returns the problems in the raw [cloud_files] values, so the server can
+// log them at start; GetCloudFilesConfig has already replaced them by defaults. Each message
+// ends with its LOC.
+func CheckCloudFilesConfig() []string {
+	c := AppConfig.CloudFiles
+	var out []string
+	if v := strings.TrimSpace(c.SharedSyncDefault); v != "" && v != SharedSyncAuto && v != SharedSyncNot {
+		out = append(out, "[cloud_files] shared_sync_default must be auto-sync or not-sync; using auto-sync (MID-20261206-37)")
+	}
+	if c.LockDefaultMinutes > 0 && c.LockMaxHours > 0 && c.LockDefaultMinutes > c.LockMaxHours*60 {
+		out = append(out, "[cloud_files] lock_default_minutes is longer than lock_max_hours (MID-20261206-40)")
+	}
+	if c.LockWarningMinutes > 0 && c.LockDefaultMinutes > 0 && c.LockWarningMinutes >= c.LockDefaultMinutes {
+		out = append(out, "[cloud_files] lock_warning_minutes is not shorter than lock_default_minutes (MID-20261206-43)")
+	}
+	return out
 }
 
 // HostWorkspace is one [[workspaces.host]] entry: a folder on this computer that its one owner,

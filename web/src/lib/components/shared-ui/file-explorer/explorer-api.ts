@@ -21,6 +21,7 @@ export type Item = {
 	has_draft: boolean;
 	can_edit: boolean;
 	assistant_path: string;
+	not_synced?: string;
 };
 
 export type Listing = {

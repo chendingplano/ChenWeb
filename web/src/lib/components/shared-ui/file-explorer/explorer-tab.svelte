@@ -29,6 +29,7 @@
 	import UsersIcon from '@lucide/svelte/icons/users';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
+	import CloudOffIcon from '@lucide/svelte/icons/cloud-off';
 	import EllipsisIcon from '@lucide/svelte/icons/ellipsis';
 	import PaperclipIcon from '@lucide/svelte/icons/paperclip';
 	import XIcon from '@lucide/svelte/icons/x';
@@ -622,6 +623,7 @@
 					{#if item.is_folder}<FolderIcon size={14} />{:else}<FileIcon size={14} />{/if}
 					<span class="name" title={item.name}>{item.name}</span>
 					{#if item.has_draft}<span title={m.fexp_has_draft()}><PencilIcon size={11} /></span>{/if}
+					{#if item.not_synced}<span class="not-synced" title={m.fexp_not_synced({ reason: item.not_synced })}><CloudOffIcon size={11} /> {m.fexp_not_synced_badge()}</span>{/if}
 					<span class="col size">{item.is_folder ? '' : sizeText(item.size)}</span>
 					<span class="col date">{new Date(item.modified).toLocaleDateString()}</span>
 					<DropdownMenu.Root>
@@ -886,6 +888,14 @@
 	}
 	.meta {
 		opacity: 0.6;
+		white-space: nowrap;
+	}
+	.not-synced {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		font-size: 11px;
+		color: #b45309;
 		white-space: nowrap;
 	}
 	.head {

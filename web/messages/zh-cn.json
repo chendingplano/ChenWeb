@@ -9903,6 +9903,8 @@
 	"fexp_extension_warning": "更改扩展名会改变文件的打开方式。仍要重命名吗？",
 	"fexp_files": "文件",
 	"fexp_filter": "筛选此文件夹",
+	"fexp_not_synced": "未同步：名称不允许。{reason}",
+	"fexp_not_synced_badge": "未同步",
 	"fexp_has_draft": "你有未同步的更改",
 	"fexp_include_subfolders": "包括子文件夹",
 	"fexp_inherited": "来自上级文件夹",

@@ -49,6 +49,7 @@ func (s *Service) Cleanup(ctx context.Context, logger ApiTypes.JimoLogger) {
 		logger.Info("file trash item removed for good", "trash_id", item.ID, "root", item.RootID, "path", item.Path)
 	}
 	s.MeasureWorkspaces(ctx, logger)
+	s.pruneSync(ctx, logger, now, cfg.HistoryDays)
 	pruned, err := s.Store.PruneVersions(ctx, now.AddDate(0, 0, -cfg.VersionDays), cfg.VersionMax)
 	if err != nil {
 		logger.Error("file version pruning failed", "error", err, "loc", "MID-20261130-54")

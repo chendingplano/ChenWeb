@@ -191,6 +191,7 @@ func (s *Service) recordFileVersion(ctx context.Context, t *target, source, user
 	if err != nil {
 		return Version{}, fail(500, "internal", "The new version could not be kept", "MID-20261130-92")
 	}
+	s.recordPut(ctx, t.Root, t.RootPath, false, t.Disk, userID, versionEventSource(source))
 	return v, nil
 }
 

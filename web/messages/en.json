@@ -9903,6 +9903,8 @@
 	"fexp_extension_warning": "Changing the extension changes how the file opens. Rename anyway?",
 	"fexp_files": "Files",
 	"fexp_filter": "Filter this folder",
+	"fexp_not_synced": "Not synced: name not allowed. {reason}",
+	"fexp_not_synced_badge": "Not synced",
 	"fexp_has_draft": "You have unsynced changes",
 	"fexp_include_subfolders": "Include subfolders",
 	"fexp_inherited": "from a folder above",
