@@ -35,6 +35,7 @@ type Watcher struct {
 	fsw     *fsnotify.Watcher
 	roots   map[int64]Root
 	pending map[string]*pendingPath
+	gone    map[string]*goneItem // indexed items gone from disk, waiting to be paired with a new one
 	// scanned is closed after the first reconcile scan; tests wait on it.
 	scanned chan struct{}
 }
@@ -51,7 +52,7 @@ type pendingPath struct {
 
 // NewWatcher makes a watcher for the service's user and shared roots.
 func (s *Service) NewWatcher(logger ApiTypes.JimoLogger) *Watcher {
-	return &Watcher{s: s, logger: logger, roots: map[int64]Root{}, pending: map[string]*pendingPath{}, scanned: make(chan struct{})}
+	return &Watcher{s: s, logger: logger, roots: map[int64]Root{}, pending: map[string]*pendingPath{}, gone: map[string]*goneItem{}, scanned: make(chan struct{})}
 }
 
 // RunWatcher watches the roots until ctx ends. It does nothing while the sync service is off.
@@ -88,7 +89,7 @@ func (w *Watcher) Run(ctx context.Context) {
 	}
 	fsw, err := fsnotify.NewWatcher()
 	if err != nil {
-		w.logger.Error("file root watcher could not start; only the reconcile scan will find disk changes", "error", err, "loc", "MID-20261207-91")
+		w.logger.Error("file root watcher could not start; only the reconcile scan will find disk changes", "error", err, "loc", "MID-20261207-92")
 		return
 	}
 	defer fsw.Close()
@@ -117,10 +118,10 @@ func (w *Watcher) Run(ctx context.Context) {
 				return
 			}
 			if errors.Is(err, fsnotify.ErrEventOverflow) {
-				w.logger.Error("file root watcher missed events; scanning the roots", "error", err, "loc", "MID-20261207-20")
+				w.logger.Error("file root watcher missed events; scanning the roots", "error", err, "loc", "MID-20261207-21")
 				w.reconcile(ctx)
 			} else {
-				w.logger.Error("file root watcher reported an error", "error", err, "loc", "MID-20261207-23")
+				w.logger.Error("file root watcher reported an error", "error", err, "loc", "MID-20261207-24")
 			}
 		case <-tick.C:
 			w.settle(ctx, time.Now())
@@ -136,7 +137,7 @@ func (w *Watcher) Run(ctx context.Context) {
 func (w *Watcher) refreshRoots(ctx context.Context) {
 	roots, err := w.s.Store.ListRoots(ctx)
 	if err != nil {
-		w.logger.Error("file roots could not be listed for the watcher", "error", err, "loc", "MID-20261207-39")
+		w.logger.Error("file roots could not be listed for the watcher", "error", err, "loc", "MID-20261207-40")
 		return
 	}
 	seen := map[int64]bool{}
@@ -203,7 +204,7 @@ func (w *Watcher) watchTree(r Root, dir string) {
 		return nil
 	})
 	if failed > 0 {
-		w.logger.Error("folders could not be watched; the reconcile scan covers them", "root", r.ID, "folder", dir, "count", failed, "error", firstErr, "loc", "MID-20261207-06")
+		w.logger.Error("folders could not be watched; the reconcile scan covers them", "root", r.ID, "folder", dir, "count", failed, "error", firstErr, "loc", "MID-20261207-07")
 	}
 }
 
@@ -259,7 +260,9 @@ func (w *Watcher) settle(ctx context.Context, now time.Time) {
 			w.pending[disk] = cur
 			continue
 		}
-		if now.Sub(pp.since) < stable {
+		// A gone path needs no wait of its own: it waits on the gone list, where a new path with
+		// the same content can still pair with it.
+		if cur.exists && now.Sub(pp.since) < stable {
 			continue
 		}
 		delete(w.pending, disk)
@@ -278,7 +281,7 @@ func (w *Watcher) settle(ctx context.Context, now time.Time) {
 				}
 				top = p
 			}
-			w.s.recordDelete(ctx, r, top, ownerOf(r, top), SourceWatcher)
+			w.noteGone(ctx, r, top, now, false)
 		case cur.isDir:
 			w.watchTree(r, disk)
 			w.syncTree(ctx, r, rp, disk, nil)
@@ -286,6 +289,7 @@ func (w *Watcher) settle(ctx context.Context, now time.Time) {
 			w.syncEntry(ctx, r, rp, disk, false, nil)
 		}
 	}
+	w.flushGone(ctx, now, false)
 }
 
 // ownerOf names the user a change in a root belongs to: in a user root, the owner of the folder;
@@ -316,9 +320,12 @@ func (w *Watcher) syncEntry(ctx context.Context, r Root, rp, disk string, isDir 
 	} else {
 		var err error
 		if rec, found, err = s.SyncData.GetFile(ctx, r.ID, rp); err != nil {
-			s.syncLogError("sync index could not be read", "MID-20261207-19", "root", r.ID, "path", rp, "error", err)
+			s.syncLogError("sync index could not be read", "MID-20261207-23", "root", r.ID, "path", rp, "error", err)
 			return
 		}
+	}
+	if !found && w.pairNew(ctx, r, rp, disk, isDir) {
+		return // a rename or move found on disk; recorded with its old path
 	}
 	reason := s.notAllowedReason(r, rp)
 	if found && rec.IsFolder == isDir && rec.NotAllowedReason == reason {
@@ -333,7 +340,7 @@ func (w *Watcher) syncEntry(ctx context.Context, r Root, rp, disk string, isDir 
 	defer unlock()
 	if !isDir {
 		if err := s.capture(ctx, &target{Root: r, RootPath: rp, Disk: disk}); err != nil {
-			s.syncLogError("the file's content could not be kept as a version before recording it", "MID-20261207-36", "root", r.ID, "path", rp, "error", err.Msg)
+			s.syncLogError("the file's content could not be kept as a version before recording it", "MID-20261207-43", "root", r.ID, "path", rp, "error", err.Msg)
 		}
 	}
 	s.recordPut(ctx, r, rp, isDir, disk, ownerOf(r, rp), SourceWatcher)
@@ -377,21 +384,22 @@ func (w *Watcher) reconcile(ctx context.Context) {
 	for _, r := range w.roots {
 		index, err := w.loadIndex(ctx, r.ID)
 		if err != nil {
-			w.logger.Error("sync index could not be read for the reconcile scan", "root", r.ID, "error", err, "loc", "MID-20261207-80")
+			w.logger.Error("sync index could not be read for the reconcile scan", "root", r.ID, "error", err, "loc", "MID-20261207-87")
 			continue
 		}
 		if _, serr := os.Stat(r.Folder); serr != nil {
-			w.logger.Error("file root folder cannot be read; scan skipped", "root", r.ID, "folder", r.Folder, "error", serr, "loc", "MID-20261207-84")
+			w.logger.Error("file root folder cannot be read; scan skipped", "root", r.ID, "folder", r.Folder, "error", serr, "loc", "MID-20261207-91")
 			continue
 		}
-		onDisk := w.syncTree(ctx, r, "", r.Folder, index)
+		// What the index holds that is gone from disk waits to be paired with what the walk finds
+		// new; a folder's entry covers everything below it.
+		now := time.Now()
 		gone := make([]string, 0)
 		for p := range index {
-			if !onDisk[p] {
+			if _, err := os.Lstat(diskPath(r.Folder, p)); errors.Is(err, fs.ErrNotExist) {
 				gone = append(gone, p)
 			}
 		}
-		// In path order a folder comes before its contents; its delete covers them.
 		sort.Strings(gone)
 		last := ""
 		for _, p := range gone {
@@ -399,8 +407,10 @@ func (w *Watcher) reconcile(ctx context.Context) {
 				continue
 			}
 			last = p
-			w.s.recordDelete(ctx, r, p, ownerOf(r, p), SourceWatcher)
+			w.noteGone(ctx, r, p, now, true)
 		}
+		w.syncTree(ctx, r, "", r.Folder, index)
+		w.flushGone(ctx, now, true)
 	}
 }
 

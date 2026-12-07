@@ -17,6 +17,9 @@ import (
 // SourceServer marks history events the server made by itself, such as an expired lock.
 const SourceServer = "server"
 
+// SourceAdmin marks history events an administrator made in that role, such as Force release.
+const SourceAdmin = "admin"
+
 const lockSweepEvery = time.Minute
 
 // LockView is a lock as a user or device sees it.
@@ -48,7 +51,7 @@ func (s *Service) holderName(ctx context.Context, userID string) string {
 func (s *Service) lockedError(ctx context.Context, l Lock) *apiError {
 	holder := s.holderName(ctx, l.UserID)
 	until := l.ExpiresAt.UTC().Format(time.RFC3339)
-	return fail(http.StatusLocked, "locked", "“"+baseRel(l.Path)+"” is locked by "+holder+" until "+until, "MID-20261207-51",
+	return fail(http.StatusLocked, "locked", "“"+baseRel(l.Path)+"” is locked by "+holder+" until "+until, "MID-20261207-54",
 		"name", baseRel(l.Path), "holder", holder, "until", until)
 }
 
@@ -61,7 +64,7 @@ func (s *Service) checkWritable(ctx context.Context, c Caller, t *target) *apiEr
 	if t.IsDir {
 		locks, err := s.SyncData.LocksInRoots(ctx, []int64{t.Root.ID}, s.now())
 		if err != nil {
-			return fail(500, "internal", "The folder's locks could not be read", "MID-20261207-64")
+			return fail(500, "internal", "The folder's locks could not be read", "MID-20261207-67")
 		}
 		for _, l := range locks {
 			if l.UserID != c.UserID && isWithin(l.Path, t.RootPath) {
@@ -72,7 +75,7 @@ func (s *Service) checkWritable(ctx context.Context, c Caller, t *target) *apiEr
 	}
 	l, found, err := s.SyncData.ActiveLock(ctx, t.Root.ID, t.RootPath, s.now())
 	if err != nil {
-		return fail(500, "internal", "The file's lock could not be read", "MID-20261207-75")
+		return fail(500, "internal", "The file's lock could not be read", "MID-20261207-78")
 	}
 	if found && l.UserID != c.UserID {
 		return s.lockedError(ctx, l)
@@ -86,7 +89,7 @@ func (s *Service) moveLocks(ctx context.Context, root Root, from, to string) {
 		return
 	}
 	if err := s.SyncData.MoveLock(ctx, root.ID, from, to); err != nil {
-		s.syncLogError("locks did not follow a move", "MID-20261207-89", "root", root.ID, "from", from, "to", to, "error", err)
+		s.syncLogError("locks did not follow a move", "MID-20261207-92", "root", root.ID, "from", from, "to", to, "error", err)
 	}
 }
 
@@ -98,7 +101,7 @@ func (s *Service) endLocks(ctx context.Context, root Root, rootPath, by string) 
 	now := s.now()
 	locks, err := s.SyncData.LocksInRoots(ctx, []int64{root.ID}, now)
 	if err != nil {
-		s.syncLogError("locks of a deleted item not read", "MID-20261207-01", "root", root.ID, "path", rootPath, "error", err)
+		s.syncLogError("locks of a deleted item not read", "MID-20261207-04", "root", root.ID, "path", rootPath, "error", err)
 		return
 	}
 	for _, l := range locks {
@@ -106,7 +109,7 @@ func (s *Service) endLocks(ctx context.Context, root Root, rootPath, by string) 
 			continue
 		}
 		if err := s.SyncData.ReleaseLock(ctx, l.ID, by, now); err != nil {
-			s.syncLogError("lock of a deleted item not released", "MID-20261207-09", "lock", l.ID, "error", err)
+			s.syncLogError("lock of a deleted item not released", "MID-20261207-12", "lock", l.ID, "error", err)
 			continue
 		}
 		s.event(ctx, origin{UserID: l.UserID, Source: SourceServer}, root, l.Path, EventUnlock, "The file was deleted")
@@ -120,7 +123,7 @@ func (s *Service) lockTarget(ctx context.Context, c Caller, loc Location) (*targ
 		return nil, err
 	}
 	if loc.Space != "shared" {
-		return nil, badRequest("lock_shared_only", "Only files in shared folders can be locked", "MID-20261207-23")
+		return nil, badRequest("lock_shared_only", "Only files in shared folders can be locked", "MID-20261207-26")
 	}
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
@@ -133,7 +136,7 @@ func (s *Service) lockTarget(ctx context.Context, c Caller, loc Location) (*targ
 		return nil, err
 	}
 	if t.IsDir {
-		return nil, badRequest("lock_file_only", "Only files can be locked, not folders", "MID-20261207-36")
+		return nil, badRequest("lock_file_only", "Only files can be locked, not folders", "MID-20261207-39")
 	}
 	return t, nil
 }
@@ -146,11 +149,11 @@ func (s *Service) lockDuration(minutes int) (time.Duration, *apiError) {
 		minutes = f.LockDefaultMinutes
 	}
 	if minutes <= 0 {
-		return 0, badRequest("lock_time_invalid", "The lock time is not valid", "MID-20261207-49")
+		return 0, badRequest("lock_time_invalid", "The lock time is not valid", "MID-20261207-52")
 	}
 	if minutes > f.LockMaxHours*60 {
 		h := strconv.Itoa(f.LockMaxHours)
-		return 0, badRequest("lock_too_long", "A lock lasts at most "+h+" hours", "MID-20261207-53", "max_hours", h)
+		return 0, badRequest("lock_too_long", "A lock lasts at most "+h+" hours", "MID-20261207-56", "max_hours", h)
 	}
 	return time.Duration(minutes) * time.Minute, nil
 }
@@ -159,7 +162,7 @@ func (s *Service) lockEvent(ctx context.Context, c Caller, t *target, kind, deta
 	s.event(ctx, s.originFor(ctx, c.UserID, SourceExplorer), t.Root, t.RootPath, kind, "")
 	s.Hub.Publish(Notice{Kind: NoticeLock, RootID: t.Root.ID, Path: t.RootPath, Detail: detail})
 	if s.Logger != nil {
-		s.Logger.Info("file lock change", "user", c.UserID, "root", t.Root.ID, "path", t.RootPath, "action", detail, "loc", "MID-20261207-62")
+		s.Logger.Info("file lock change", "user", c.UserID, "root", t.Root.ID, "path", t.RootPath, "action", detail, "loc", "MID-20261207-65")
 	}
 }
 
@@ -171,7 +174,7 @@ func (s *Service) LockFile(ctx context.Context, c Caller, loc Location, minutes 
 		return nil, err
 	}
 	if t.Level < LevelEdit {
-		return nil, fail(http.StatusForbidden, "not_allowed", "You may not lock this file: you may only view it", "MID-20261207-74")
+		return nil, fail(http.StatusForbidden, "not_allowed", "You may not lock this file: you may only view it", "MID-20261207-77")
 	}
 	d, err := s.lockDuration(minutes)
 	if err != nil {
@@ -182,7 +185,7 @@ func (s *Service) LockFile(ctx context.Context, c Caller, loc Location, minutes 
 	now := s.now()
 	current, found, rerr := s.SyncData.ActiveLock(ctx, t.Root.ID, t.RootPath, now)
 	if rerr != nil {
-		return nil, fail(500, "internal", "The file's lock could not be read", "MID-20261207-85")
+		return nil, fail(500, "internal", "The file's lock could not be read", "MID-20261207-88")
 	}
 	if found {
 		if current.UserID != c.UserID {
@@ -197,8 +200,8 @@ func (s *Service) LockFile(ctx context.Context, c Caller, loc Location, minutes 
 		l, ierr = s.SyncData.InsertLock(ctx, Lock{RootID: t.Root.ID, Path: t.RootPath, UserID: c.UserID, ExpiresAt: now.Add(d)})
 	}
 	if ierr != nil {
-		s.syncLogError("lock not saved", "MID-20261207-00", "root", t.Root.ID, "path", t.RootPath, "error", ierr)
-		return nil, fail(500, "internal", "The lock could not be saved", "MID-20261207-01")
+		s.syncLogError("lock not saved", "MID-20261207-03", "root", t.Root.ID, "path", t.RootPath, "error", ierr)
+		return nil, fail(500, "internal", "The lock could not be saved", "MID-20261207-04")
 	}
 	s.lockEvent(ctx, c, t, EventLock, "locked")
 	v := s.lockView(ctx, c, l, t.Loc.Space, t.Loc.RootID, t.Rel)
@@ -220,7 +223,7 @@ func (s *Service) releaseExpired(ctx context.Context, rootID int64, rootPath str
 func (s *Service) extend(ctx context.Context, c Caller, t *target, l Lock, d time.Duration) (*LockView, *apiError) {
 	l.ExpiresAt = s.now().Add(d)
 	if err := s.SyncData.ExtendLock(ctx, l.ID, l.ExpiresAt); err != nil {
-		return nil, fail(500, "internal", "The lock could not be extended", "MID-20261207-23")
+		return nil, fail(500, "internal", "The lock could not be extended", "MID-20261207-26")
 	}
 	s.lockEvent(ctx, c, t, EventExtend, "extended")
 	v := s.lockView(ctx, c, l, t.Loc.Space, t.Loc.RootID, t.Rel)
@@ -250,10 +253,10 @@ func (s *Service) ExtendLock(ctx context.Context, c Caller, loc Location, minute
 func (s *Service) heldLock(ctx context.Context, c Caller, t *target) (Lock, *apiError) {
 	l, found, err := s.SyncData.ActiveLock(ctx, t.Root.ID, t.RootPath, s.now())
 	if err != nil {
-		return Lock{}, fail(500, "internal", "The file's lock could not be read", "MID-20261207-53")
+		return Lock{}, fail(500, "internal", "The file's lock could not be read", "MID-20261207-56")
 	}
 	if !found {
-		return Lock{}, fail(http.StatusNotFound, "not_locked", "This file is not locked", "MID-20261207-56")
+		return Lock{}, fail(http.StatusNotFound, "not_locked", "This file is not locked", "MID-20261207-59")
 	}
 	if l.UserID != c.UserID {
 		return Lock{}, s.lockedError(ctx, l)
@@ -274,7 +277,7 @@ func (s *Service) UnlockFile(ctx context.Context, c Caller, loc Location) *apiEr
 		return err
 	}
 	if rerr := s.SyncData.ReleaseLock(ctx, l.ID, c.UserID, s.now()); rerr != nil {
-		return fail(500, "internal", "The lock could not be ended", "MID-20261207-77")
+		return fail(500, "internal", "The lock could not be ended", "MID-20261207-80")
 	}
 	s.lockEvent(ctx, c, t, EventUnlock, "unlocked")
 	return nil
@@ -288,7 +291,7 @@ func (s *Service) locksBelow(ctx context.Context, t *target) map[string]Lock {
 	}
 	locks, err := s.SyncData.LocksInRoots(ctx, []int64{t.Root.ID}, s.now())
 	if err != nil {
-		s.syncLogError("locks not read for a listing", "MID-20261207-91", "root", t.Root.ID, "error", err)
+		s.syncLogError("locks not read for a listing", "MID-20261207-94", "root", t.Root.ID, "error", err)
 		return out
 	}
 	for _, l := range locks {
@@ -311,7 +314,7 @@ func (s *Service) SyncLocks(ctx context.Context, c Caller) ([]LockView, *apiErro
 	}
 	locks, lerr := s.SyncData.LocksInRoots(ctx, v.rootIDs(), s.now())
 	if lerr != nil {
-		return nil, fail(500, "internal", "The locks could not be read", "MID-20261207-14")
+		return nil, fail(500, "internal", "The locks could not be read", "MID-20261207-17")
 	}
 	out := []LockView{}
 	for _, l := range locks {
@@ -331,12 +334,12 @@ func (s *Service) SweepLocks(ctx context.Context, logger ApiTypes.JimoLogger) {
 	warn := time.Duration(s.Settings().Files.LockWarningMinutes) * time.Minute
 	expired, warning, err := s.SyncData.DueLocks(ctx, now, warn)
 	if err != nil {
-		logger.Error("lock sweep: locks not read", "error", err, "loc", "MID-20261207-34")
+		logger.Error("lock sweep: locks not read", "error", err, "loc", "MID-20261207-37")
 		return
 	}
 	for _, l := range expired {
 		if err := s.SyncData.ReleaseLock(ctx, l.ID, "expired", now); err != nil {
-			logger.Error("lock sweep: lock not released", "lock", l.ID, "error", err, "loc", "MID-20261207-39")
+			logger.Error("lock sweep: lock not released", "lock", l.ID, "error", err, "loc", "MID-20261207-42")
 			continue
 		}
 		if root, ok, _ := s.Store.GetRoot(ctx, l.RootID); ok {
@@ -347,7 +350,7 @@ func (s *Service) SweepLocks(ctx context.Context, logger ApiTypes.JimoLogger) {
 	}
 	for _, l := range warning {
 		if err := s.SyncData.MarkLockWarned(ctx, l.ID); err != nil {
-			logger.Error("lock sweep: warning not marked", "lock", l.ID, "error", err, "loc", "MID-20261207-50")
+			logger.Error("lock sweep: warning not marked", "lock", l.ID, "error", err, "loc", "MID-20261207-53")
 			continue
 		}
 		s.Hub.Publish(Notice{Kind: NoticeLock, RootID: l.RootID, Path: l.Path, UserID: l.UserID, Detail: "ending"})
@@ -388,7 +391,7 @@ func (s *Service) AdminLocks(ctx context.Context) ([]AdminLock, *apiError) {
 	}
 	locks, err := s.SyncData.ListActiveLocks(ctx, s.now())
 	if err != nil {
-		return nil, fail(500, "internal", "The locks could not be read", "MID-20261207-91")
+		return nil, fail(500, "internal", "The locks could not be read", "MID-20261207-94")
 	}
 	ids := []string{}
 	for _, l := range locks {
@@ -416,28 +419,28 @@ func (s *Service) ForceRelease(ctx context.Context, admin Caller, id int64) *api
 		return err
 	}
 	if !admin.Admin {
-		return fail(http.StatusForbidden, "admin_only", "Only administrators may release someone's lock", "MID-20261207-19")
+		return fail(http.StatusForbidden, "admin_only", "Only administrators may release someone's lock", "MID-20261207-22")
 	}
 	locks, err := s.SyncData.ListActiveLocks(ctx, s.now())
 	if err != nil {
-		return fail(500, "internal", "The locks could not be read", "MID-20261207-23")
+		return fail(500, "internal", "The locks could not be read", "MID-20261207-26")
 	}
 	for _, l := range locks {
 		if l.ID != id {
 			continue
 		}
 		if rerr := s.SyncData.ReleaseLock(ctx, l.ID, admin.UserID, s.now()); rerr != nil {
-			return fail(500, "internal", "The lock could not be released", "MID-20261207-30")
+			return fail(500, "internal", "The lock could not be released", "MID-20261207-33")
 		}
 		if root, ok, _ := s.Store.GetRoot(ctx, l.RootID); ok {
-			s.event(ctx, origin{UserID: l.UserID, Source: SourceServer}, root, l.Path, EventForce,
+			s.event(ctx, origin{UserID: l.UserID, Source: SourceAdmin}, root, l.Path, EventForce,
 				"Released by an administrator, "+s.holderName(ctx, admin.UserID))
 		}
 		s.Hub.Publish(Notice{Kind: NoticeLock, RootID: l.RootID, Path: l.Path, Detail: "released"})
 		if s.Logger != nil {
-			s.Logger.Info("file lock force-released", "admin", admin.UserID, "lock", l.ID, "holder", l.UserID, "root", l.RootID, "path", l.Path, "loc", "MID-20261207-38")
+			s.Logger.Info("file lock force-released", "admin", admin.UserID, "lock", l.ID, "holder", l.UserID, "root", l.RootID, "path", l.Path, "loc", "MID-20261207-41")
 		}
 		return nil
 	}
-	return fail(http.StatusNotFound, "not_found", "This lock does not exist or has ended", "MID-20261207-42")
+	return fail(http.StatusNotFound, "not_found", "This lock does not exist or has ended", "MID-20261207-45")
 }

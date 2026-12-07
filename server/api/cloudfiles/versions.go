@@ -484,11 +484,12 @@ func (s *Service) versionTarget(ctx context.Context, c Caller, id int64, level L
 }
 
 // VersionFile returns the stored content of a version the caller may see.
-func (s *Service) VersionFile(ctx context.Context, c Caller, id int64) (string, string, *apiError) {
+func (s *Service) VersionFile(ctx context.Context, c Caller, id int64, download bool) (string, string, *apiError) {
 	v, t, err := s.versionTarget(ctx, c, id, LevelView)
 	if err != nil {
 		return "", "", err
 	}
+	s.logRead(ctx, c, t, download, "An older version, from "+v.CreatedAt.UTC().Format(time.RFC3339))
 	return s.blobPath(v.RootID, v.Fingerprint), baseRel(t.Rel), nil
 }
 
@@ -500,7 +501,7 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 	}
 	data, rerr := os.ReadFile(s.blobPath(v.RootID, v.Fingerprint))
 	if rerr != nil {
-		return nil, fail(500, "internal", "The version's content could not be read", "MID-20261130-03")
+		return nil, fail(500, "internal", "The version's content could not be read", "MID-20261130-04")
 	}
 	unlock := s.lock(t.Disk)
 	defer unlock()
@@ -511,7 +512,7 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 		return nil, err
 	}
 	if werr := atomicWrite(t.Disk, data); werr != nil {
-		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-14")
+		return nil, fail(500, "internal", "The file could not be written", "MID-20261130-15")
 	}
 	nv, verr := s.recordFileVersion(ctx, t, "restore", c.UserID)
 	if verr != nil {
@@ -522,11 +523,19 @@ func (s *Service) RestoreVersion(ctx context.Context, c Caller, id int64) (*Sync
 
 // KeepVersion marks or unmarks a version as kept.
 func (s *Service) KeepVersion(ctx context.Context, c Caller, id int64, kept bool) *apiError {
-	if _, _, err := s.versionTarget(ctx, c, id, LevelEdit); err != nil {
+	v, t, err := s.versionTarget(ctx, c, id, LevelEdit)
+	if err != nil {
 		return err
 	}
 	if err := s.Store.SetVersionKept(ctx, id, kept); err != nil {
-		return fail(500, "internal", "The version could not be changed", "MID-20261130-29")
+		return fail(500, "internal", "The version could not be changed", "MID-20261130-31")
+	}
+	if s.syncs(t.Root) {
+		kind := EventKeep
+		if !kept {
+			kind = EventUnkeep
+		}
+		s.event(ctx, s.originFor(ctx, c.UserID, SourceExplorer), t.Root, t.RootPath, kind, "The version from "+v.CreatedAt.UTC().Format(time.RFC3339))
 	}
 	return nil
 }

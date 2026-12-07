@@ -89,7 +89,8 @@ type Store interface {
 	ListVersions(ctx context.Context, rootID int64, path string) ([]Version, error)
 	GetVersion(ctx context.Context, id int64) (Version, bool, error)
 	SetVersionKept(ctx context.Context, id int64, kept bool) error
-	PruneVersions(ctx context.Context, before time.Time, max int) (int64, error)
+	// PruneVersions returns the versions it removed (root and path only).
+	PruneVersions(ctx context.Context, before time.Time, max int) ([]Version, error)
 	Fingerprints(ctx context.Context, rootID int64) (map[string]bool, error)
 	DeletePathRecords(ctx context.Context, rootID int64, path string) error
 
@@ -523,21 +524,31 @@ func (s SQLStore) SetVersionKept(ctx context.Context, id int64, kept bool) error
 
 // PruneVersions removes versions older than before, and the oldest beyond max per file, except
 // kept versions and each file's newest version.
-func (s SQLStore) PruneVersions(ctx context.Context, before time.Time, max int) (int64, error) {
+func (s SQLStore) PruneVersions(ctx context.Context, before time.Time, max int) ([]Version, error) {
 	db, err := s.db()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	res, err := db.ExecContext(ctx, `DELETE FROM kb.file_versions WHERE id IN (
+	rows, err := db.QueryContext(ctx, `DELETE FROM kb.file_versions WHERE id IN (
 		SELECT id FROM (
 			SELECT id, kept, created_at,
 				row_number() OVER (PARTITION BY file_root_dir_id, path ORDER BY created_at DESC, id DESC) AS rn
 			FROM kb.file_versions) v
-		WHERE NOT kept AND rn > 1 AND (created_at < $1 OR rn > $2))`, before, max)
+		WHERE NOT kept AND rn > 1 AND (created_at < $1 OR rn > $2))
+		RETURNING file_root_dir_id, path`, before, max)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return res.RowsAffected()
+	defer rows.Close()
+	out := []Version{}
+	for rows.Next() {
+		var v Version
+		if err := rows.Scan(&v.RootID, &v.Path); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }
 
 func (s SQLStore) Fingerprints(ctx context.Context, rootID int64) (map[string]bool, error) {

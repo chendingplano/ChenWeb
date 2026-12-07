@@ -272,7 +272,13 @@ func (m *memSyncStore) FileEvents(ctx context.Context, root int64, path string, 
 }
 
 func (m *memSyncStore) UserEvents(ctx context.Context, user string, before int64, limit int) ([]SyncEvent, error) {
-	return m.newestEvents(func(e SyncEvent) bool { return e.UserID == user }, before, limit), nil
+	return m.newestEvents(func(e SyncEvent) bool { return e.UserID == user || e.LockedBy == user }, before, limit), nil
+}
+
+func (m *memSyncStore) TrailEvents(ctx context.Context, root int64, path string, before int64, limit int) ([]SyncEvent, error) {
+	return m.newestEvents(func(e SyncEvent) bool {
+		return e.RootID == root && (e.Path == path || ((e.Kind == EventRename || e.Kind == EventMove) && strings.HasPrefix(path, e.Path+"/")))
+	}, before, limit), nil
 }
 
 func (m *memSyncStore) PruneEvents(ctx context.Context, before time.Time) (int64, error) {

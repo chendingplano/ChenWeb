@@ -98,6 +98,7 @@ func (s *Service) PDF(ctx context.Context, c Caller, loc Location) (*PDFResult, 
 	if t.IsDir {
 		return nil, nil, badRequest("not_file", "This item is a folder", "MID-20261130-99")
 	}
+	s.logRead(ctx, c, t, false, "")
 	switch kindFor(t.Rel) {
 	case "pdf":
 		return &PDFResult{Path: t.Disk}, nil, nil
@@ -107,11 +108,11 @@ func (s *Service) PDF(ctx context.Context, c Caller, loc Location) (*PDFResult, 
 	case "typst":
 		data, rerr := os.ReadFile(t.Disk)
 		if rerr != nil {
-			return nil, nil, fail(500, "internal", "The file could not be read", "MID-20261130-10")
+			return nil, nil, fail(500, "internal", "The file could not be read", "MID-20261130-11")
 		}
 		return s.typstPDF(ctx, c, t, data, false)
 	}
-	return nil, nil, badRequest("no_pdf", "This kind of file has no PDF preview", "MID-20261130-14")
+	return nil, nil, badRequest("no_pdf", "This kind of file has no PDF preview", "MID-20261130-15")
 }
 
 // TypstDraftPDF compiles unsynced text of a Typst file in the file's place.
@@ -121,7 +122,7 @@ func (s *Service) TypstDraftPDF(ctx context.Context, c Caller, loc Location, bod
 		return nil, nil, err
 	}
 	if kindFor(t.Rel) != "typst" {
-		return nil, nil, badRequest("not_typst", "This is not a Typst file", "MID-20261130-24")
+		return nil, nil, badRequest("not_typst", "This is not a Typst file", "MID-20261130-25")
 	}
 	if err := s.checkBodySize(body); err != nil {
 		return nil, nil, err
@@ -132,10 +133,10 @@ func (s *Service) TypstDraftPDF(ctx context.Context, c Caller, loc Location, bod
 func (s *Service) previewDir() (string, *apiError) {
 	dir := s.Settings().Explorer.PreviewDir
 	if dir == "" {
-		return "", fail(http.StatusUnprocessableEntity, "preview_off", "Previews of this kind are turned off: [explorer] preview_dir is not set", "MID-20261130-35")
+		return "", fail(http.StatusUnprocessableEntity, "preview_off", "Previews of this kind are turned off: [explorer] preview_dir is not set", "MID-20261130-36")
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return "", fail(500, "internal", "The preview folder could not be made", "MID-20261130-38")
+		return "", fail(500, "internal", "The preview folder could not be made", "MID-20261130-39")
 	}
 	return dir, nil
 }
@@ -147,7 +148,7 @@ func (s *Service) officePDF(ctx context.Context, t *target) (*PDFResult, *apiErr
 	}
 	fp, _, ferr := fingerprintFile(t.Disk)
 	if ferr != nil {
-		return nil, fail(500, "internal", "The file could not be read", "MID-20261130-50")
+		return nil, fail(500, "internal", "The file could not be read", "MID-20261130-51")
 	}
 	cached := filepath.Join(dir, "office-"+fp+".pdf")
 	if _, serr := os.Stat(cached); serr == nil {
@@ -158,39 +159,39 @@ func (s *Service) officePDF(ctx context.Context, t *target) (*PDFResult, *apiErr
 	case slots <- struct{}{}:
 		defer func() { <-slots }()
 	case <-ctx.Done():
-		return nil, fail(http.StatusServiceUnavailable, "busy", "The preview was cancelled", "MID-20261130-61")
+		return nil, fail(http.StatusServiceUnavailable, "busy", "The preview was cancelled", "MID-20261130-62")
 	}
 	work, werr := os.MkdirTemp("", "semos-office-")
 	if werr != nil {
-		return nil, fail(500, "internal", "The preview could not be made", "MID-20261130-65")
+		return nil, fail(500, "internal", "The preview could not be made", "MID-20261130-66")
 	}
 	defer os.RemoveAll(work)
 	name := baseRel(t.Rel)
 	in := filepath.Join(work, "in", name)
 	if err := os.MkdirAll(filepath.Dir(in), 0o755); err != nil {
-		return nil, fail(500, "internal", "The preview could not be made", "MID-20261130-71")
+		return nil, fail(500, "internal", "The preview could not be made", "MID-20261130-72")
 	}
 	if err := copyFile(t.Disk, in); err != nil {
-		return nil, fail(500, "internal", "The preview could not be made", "MID-20261130-74")
+		return nil, fail(500, "internal", "The preview could not be made", "MID-20261130-75")
 	}
 	out := filepath.Join(work, "out")
 	converter := s.Settings().Explorer.OfficeConverter
 	output, rerr := s.runTool(ctx, work, converter, "--headless", "--norestore", "--nolockcheck",
 		"-env:UserInstallation=file://"+filepath.ToSlash(filepath.Join(work, "profile")), "--convert-to", "pdf", "--outdir", out, in)
 	if errors.Is(rerr, exec.ErrNotFound) || errors.Is(rerr, os.ErrNotExist) {
-		return nil, fail(http.StatusUnprocessableEntity, "office_unavailable", "Office previews are not available: LibreOffice cannot be run on the server", "MID-20261130-81")
+		return nil, fail(http.StatusUnprocessableEntity, "office_unavailable", "Office previews are not available: LibreOffice cannot be run on the server", "MID-20261130-82")
 	}
 	if errors.Is(rerr, context.DeadlineExceeded) {
 		secs := strconv.Itoa(s.Settings().Explorer.ConvertTimeoutSeconds)
-		return nil, fail(http.StatusUnprocessableEntity, "convert_timeout", "The conversion took longer than "+secs+" seconds", "MID-20261130-85", "seconds", secs)
+		return nil, fail(http.StatusUnprocessableEntity, "convert_timeout", "The conversion took longer than "+secs+" seconds", "MID-20261130-86", "seconds", secs)
 	}
 	pdf := filepath.Join(out, strings.TrimSuffix(name, filepath.Ext(name))+".pdf")
 	if _, serr := os.Stat(pdf); rerr != nil || serr != nil {
 		_ = output
-		return nil, fail(http.StatusUnprocessableEntity, "convert_failed", "LibreOffice could not convert this file", "MID-20261130-90")
+		return nil, fail(http.StatusUnprocessableEntity, "convert_failed", "LibreOffice could not convert this file", "MID-20261130-91")
 	}
 	if err := moveAll(pdf, cached); err != nil {
-		return nil, fail(500, "internal", "The preview could not be stored", "MID-20261130-93")
+		return nil, fail(500, "internal", "The preview could not be stored", "MID-20261130-94")
 	}
 	return &PDFResult{Path: cached}, nil
 }
@@ -201,7 +202,7 @@ func (s *Service) officePDF(ctx context.Context, t *target) (*PDFResult, *apiErr
 func (s *Service) typstPDF(ctx context.Context, c Caller, t *target, source []byte, draft bool) (*PDFResult, *typstFailure, *apiError) {
 	work, werr := os.MkdirTemp("", "semos-typst-")
 	if werr != nil {
-		return nil, nil, fail(500, "internal", "The preview could not be made", "MID-20261130-04")
+		return nil, nil, fail(500, "internal", "The preview could not be made", "MID-20261130-05")
 	}
 	cleanup := func() { os.RemoveAll(work) }
 	limitDisk, prefix := t.Base, ""
@@ -219,14 +220,14 @@ func (s *Service) typstPDF(ctx context.Context, c Caller, t *target, source []by
 		input = filepath.Join(limitDisk, name)
 		if err := os.MkdirAll(limitDisk, 0o755); err != nil || os.WriteFile(input, source, 0o644) != nil {
 			cleanup()
-			return nil, nil, fail(500, "internal", "The preview could not be made", "MID-20261130-22")
+			return nil, nil, fail(500, "internal", "The preview could not be made", "MID-20261130-23")
 		}
 	} else if draft {
 		draftName = ".semos-preview-" + randomHex(6) + ".typ"
 		input = filepath.Join(filepath.Dir(t.Disk), draftName)
 		if err := os.WriteFile(input, source, 0o644); err != nil {
 			cleanup()
-			return nil, nil, fail(500, "internal", "The preview could not be made", "MID-20261130-29")
+			return nil, nil, fail(500, "internal", "The preview could not be made", "MID-20261130-30")
 		}
 		defer os.Remove(input)
 	}
@@ -234,12 +235,12 @@ func (s *Service) typstPDF(ctx context.Context, c Caller, t *target, source []by
 	output, rerr := s.runTool(ctx, limitDisk, "typst", "compile", "--root", limitDisk, "--diagnostic-format", "short", input, out)
 	if errors.Is(rerr, exec.ErrNotFound) {
 		cleanup()
-		return nil, nil, fail(http.StatusUnprocessableEntity, "typst_unavailable", "Typst previews are not available: typst cannot be run on the server", "MID-20261130-37")
+		return nil, nil, fail(http.StatusUnprocessableEntity, "typst_unavailable", "Typst previews are not available: typst cannot be run on the server", "MID-20261130-38")
 	}
 	if errors.Is(rerr, context.DeadlineExceeded) {
 		cleanup()
 		secs := strconv.Itoa(s.Settings().Explorer.ConvertTimeoutSeconds)
-		return nil, nil, fail(http.StatusUnprocessableEntity, "convert_timeout", "The compile took longer than "+secs+" seconds", "MID-20261130-42", "seconds", secs)
+		return nil, nil, fail(http.StatusUnprocessableEntity, "convert_timeout", "The compile took longer than "+secs+" seconds", "MID-20261130-43", "seconds", secs)
 	}
 	if rerr != nil {
 		cleanup()

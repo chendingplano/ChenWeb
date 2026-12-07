@@ -74,13 +74,19 @@ type SyncEvent struct {
 	DeviceID int64  `json:"device_id,omitempty"`
 	RootID   int64  `json:"root_id,omitempty"`
 	Path     string `json:"path,omitempty"`
+	OldPath  string `json:"old_path,omitempty"` // a rename's or move's old path
 	Kind     string `json:"kind"`
 	Source   string `json:"source"`
 	Reason   string `json:"reason,omitempty"`
 	// LockedBy is the lock holder when the server's file watch found the file changed while it was
-	// locked; empty otherwise.
-	LockedBy  string    `json:"locked_by,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
+	// locked by someone else; empty otherwise.
+	LockedBy string `json:"locked_by,omitempty"`
+	// Assistant and SessionID name the Chat session a change found by the file watch is attributed
+	// to; Attribution says how sure that is: exact, likely or unknown (empty when not from the watch).
+	Assistant   string    `json:"assistant,omitempty"`
+	SessionID   string    `json:"session_id,omitempty"`
+	Attribution string    `json:"attribution,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
 }
 
 // Lock is one row of kb.file_locks.
@@ -142,10 +148,14 @@ type SyncStore interface {
 
 	// History (kb.file_sync_events).
 	InsertEvent(ctx context.Context, e SyncEvent) (SyncEvent, error)
-	// FileEvents and UserEvents list events newest first, those with an ID below before (0 for the
+	// FileEvents and UserEvents (the user's own, and changes found on files they had locked) list events newest first, those with an ID below before (0 for the
 	// newest), at most limit.
 	FileEvents(ctx context.Context, rootID int64, path string, before int64, limit int) ([]SyncEvent, error)
 	UserEvents(ctx context.Context, userID string, before int64, limit int) ([]SyncEvent, error)
+	// TrailEvents lists, newest first, the events at path and the renames and moves of folders
+	// above it, with an ID below before (0 for the newest), at most limit; a file's history is
+	// walked from them.
+	TrailEvents(ctx context.Context, rootID int64, path string, before int64, limit int) ([]SyncEvent, error)
 	PruneEvents(ctx context.Context, before time.Time) (int64, error)
 
 	// Locks (kb.file_locks). An active lock is unreleased and not yet expired.
@@ -429,11 +439,11 @@ func (s SQLSyncStore) PruneCodes(ctx context.Context, before time.Time) (int64, 
 	return s.prune(ctx, `DELETE FROM kb.file_sync_codes WHERE expires_at < $1`, before)
 }
 
-const eventCols = `id, user_id, COALESCE(device_id,0), COALESCE(file_root_dir_id,0), path, kind, source, reason, locked_by, created_at`
+const eventCols = `id, user_id, COALESCE(device_id,0), COALESCE(file_root_dir_id,0), path, old_path, kind, source, reason, locked_by, assistant, session_id, attribution, created_at`
 
 func scanEvent(row interface{ Scan(...any) error }) (SyncEvent, error) {
 	var e SyncEvent
-	err := row.Scan(&e.ID, &e.UserID, &e.DeviceID, &e.RootID, &e.Path, &e.Kind, &e.Source, &e.Reason, &e.LockedBy, &e.CreatedAt)
+	err := row.Scan(&e.ID, &e.UserID, &e.DeviceID, &e.RootID, &e.Path, &e.OldPath, &e.Kind, &e.Source, &e.Reason, &e.LockedBy, &e.Assistant, &e.SessionID, &e.Attribution, &e.CreatedAt)
 	return e, err
 }
 
@@ -445,9 +455,9 @@ func (s SQLSyncStore) InsertEvent(ctx context.Context, e SyncEvent) (SyncEvent, 
 	if e.Source == "" {
 		e.Source = "device"
 	}
-	err = db.QueryRowContext(ctx, `INSERT INTO kb.file_sync_events (user_id, device_id, file_root_dir_id, path, kind, source, reason, locked_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id, created_at`,
-		e.UserID, nullID(e.DeviceID), nullID(e.RootID), e.Path, e.Kind, e.Source, e.Reason, e.LockedBy).Scan(&e.ID, &e.CreatedAt)
+	err = db.QueryRowContext(ctx, `INSERT INTO kb.file_sync_events (user_id, device_id, file_root_dir_id, path, old_path, kind, source, reason, locked_by, assistant, session_id, attribution)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id, created_at`,
+		e.UserID, nullID(e.DeviceID), nullID(e.RootID), e.Path, e.OldPath, e.Kind, e.Source, e.Reason, e.LockedBy, e.Assistant, e.SessionID, e.Attribution).Scan(&e.ID, &e.CreatedAt)
 	return e, err
 }
 
@@ -481,7 +491,12 @@ func (s SQLSyncStore) FileEvents(ctx context.Context, rootID int64, path string,
 }
 
 func (s SQLSyncStore) UserEvents(ctx context.Context, userID string, before int64, limit int) ([]SyncEvent, error) {
-	return s.events(ctx, `user_id=$1`, before, limit, userID)
+	return s.events(ctx, `(user_id=$1 OR locked_by=$1)`, before, limit, userID)
+}
+
+func (s SQLSyncStore) TrailEvents(ctx context.Context, rootID int64, path string, before int64, limit int) ([]SyncEvent, error) {
+	return s.events(ctx, `file_root_dir_id=$1 AND (path=$2 OR (kind IN ('rename','move') AND left($2, length(path)+1) = path || '/'))`,
+		before, limit, rootID, path)
 }
 
 func (s SQLSyncStore) PruneEvents(ctx context.Context, before time.Time) (int64, error) {

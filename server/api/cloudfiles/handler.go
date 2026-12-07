@@ -47,6 +47,7 @@ func RegisterRoutes(files, admin *echo.Group, h *Handler) {
 	files.POST("/delete", h.delete)
 	files.GET("/trash", h.trash)
 	files.POST("/trash/:id/restore", h.restore)
+	files.GET("/trash/:id/content", h.trashContent)
 	files.GET("/draft", h.getDraft)
 	files.PUT("/draft", h.saveDraft)
 	files.DELETE("/draft", h.discardDraft)
@@ -87,7 +88,7 @@ func (h *Handler) session(c echo.Context, loc string) (Caller, func(), bool) {
 	user := rc.IsAuthenticated()
 	if user == nil {
 		rc.Close()
-		_ = c.JSON(http.StatusUnauthorized, fail(http.StatusUnauthorized, "sign_in", "Please sign in", "MID-20261130-90"))
+		_ = c.JSON(http.StatusUnauthorized, fail(http.StatusUnauthorized, "sign_in", "Please sign in", "MID-20261130-91"))
 		return Caller{}, nil, false
 	}
 	c.Response().Header().Set("Cache-Control", "no-store")
@@ -130,9 +131,9 @@ func readJSON(c echo.Context, v any, max int64) *apiError {
 	if err := dec.Decode(v); err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
-			return fail(http.StatusRequestEntityTooLarge, "body_too_large", "The request is too large", "MID-20261130-33")
+			return fail(http.StatusRequestEntityTooLarge, "body_too_large", "The request is too large", "MID-20261130-34")
 		}
-		return badRequest("body_invalid", "The request could not be read", "MID-20261130-35")
+		return badRequest("body_invalid", "The request could not be read", "MID-20261130-36")
 	}
 	return nil
 }
@@ -140,7 +141,7 @@ func readJSON(c echo.Context, v any, max int64) *apiError {
 func pathID(c echo.Context) (int64, *apiError) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		return 0, badRequest("id_invalid", "The ID is not valid", "MID-20261130-43")
+		return 0, badRequest("id_invalid", "The ID is not valid", "MID-20261130-44")
 	}
 	return id, nil
 }
@@ -150,7 +151,7 @@ func (h *Handler) bodyLimit() int64 {
 }
 
 func (h *Handler) top(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-53")
+	caller, done, ok := h.session(c, "MID-20261130-54")
 	if !ok {
 		return nil
 	}
@@ -161,7 +162,7 @@ func (h *Handler) top(c echo.Context) error {
 	}
 	cloud := map[string]any{"ready": true}
 	if _, ok, err := h.Service.Store.CloudRoot(ctx, caller.UserID); err != nil || !ok {
-		e := fail(http.StatusServiceUnavailable, "cloud_not_set_up", "Cloud Files are not set up: there is no user file root", "MID-20261130-64")
+		e := fail(http.StatusServiceUnavailable, "cloud_not_set_up", "Cloud Files are not set up: there is no user file root", "MID-20261130-65")
 		cloud = map[string]any{"ready": false, "code": e.Code, "error": e.Msg, "loc": e.Loc}
 	}
 	shared, err := h.Service.SharedTop(ctx, caller)
@@ -180,7 +181,7 @@ func (h *Handler) top(c echo.Context) error {
 }
 
 func (h *Handler) list(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-83")
+	caller, done, ok := h.session(c, "MID-20261130-84")
 	if !ok {
 		return nil
 	}
@@ -193,7 +194,7 @@ func (h *Handler) list(c echo.Context) error {
 }
 
 func (h *Handler) text(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-96")
+	caller, done, ok := h.session(c, "MID-20261130-97")
 	if !ok {
 		return nil
 	}
@@ -209,13 +210,13 @@ func (h *Handler) text(c echo.Context) error {
 func serveFile(c echo.Context, disk, name string, download bool, contentType string) error {
 	f, err := os.Open(disk)
 	if err != nil {
-		e := fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261130-12")
+		e := fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261130-13")
 		return c.JSON(e.Status, e)
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		e := fail(500, "internal", "The file could not be read", "MID-20261130-18")
+		e := fail(500, "internal", "The file could not be read", "MID-20261130-19")
 		return c.JSON(e.Status, e)
 	}
 	if contentType == "" {
@@ -239,7 +240,7 @@ func serveFile(c echo.Context, disk, name string, download bool, contentType str
 }
 
 func (h *Handler) raw(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-42")
+	caller, done, ok := h.session(c, "MID-20261130-43")
 	if !ok {
 		return nil
 	}
@@ -247,10 +248,10 @@ func (h *Handler) raw(c echo.Context) error {
 	root, _ := strconv.ParseInt(c.Param("root"), 10, 64)
 	rel, uerr := url.PathUnescape(c.Param("*"))
 	if uerr != nil {
-		return h.refuse(c, caller, "raw", badRequest("path_invalid", "The path could not be read", "MID-20261130-50"))
+		return h.refuse(c, caller, "raw", badRequest("path_invalid", "The path could not be read", "MID-20261130-51"))
 	}
 	loc := Location{Space: c.Param("space"), RootID: root, Path: rel}
-	disk, _, err := h.Service.File(c.Request().Context(), caller, loc)
+	disk, _, err := h.Service.File(c.Request().Context(), caller, loc, c.QueryParam("download") == "1")
 	if err != nil {
 		return h.refuse(c, caller, "raw", err)
 	}
@@ -262,7 +263,7 @@ func (h *Handler) servePDF(c echo.Context, caller Caller, action string, res *PD
 		return h.refuse(c, caller, action, err)
 	}
 	if tf != nil {
-		e := fail(http.StatusUnprocessableEntity, "typst_failed", "The Typst document did not compile", "MID-20261130-65")
+		e := fail(http.StatusUnprocessableEntity, "typst_failed", "The Typst document did not compile", "MID-20261130-66")
 		return c.JSON(e.Status, map[string]any{"code": e.Code, "error": e.Msg, "loc": e.Loc, "errors": tf.Errors, "output": tf.Raw})
 	}
 	if res.Temporary {
@@ -272,7 +273,7 @@ func (h *Handler) servePDF(c echo.Context, caller Caller, action string, res *PD
 }
 
 func (h *Handler) pdf(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-75")
+	caller, done, ok := h.session(c, "MID-20261130-76")
 	if !ok {
 		return nil
 	}
@@ -299,7 +300,7 @@ func (r textRequest) body() string {
 }
 
 func (h *Handler) typstPreview(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-02")
+	caller, done, ok := h.session(c, "MID-20261130-03")
 	if !ok {
 		return nil
 	}
@@ -313,7 +314,7 @@ func (h *Handler) typstPreview(c echo.Context) error {
 }
 
 func (h *Handler) count(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-16")
+	caller, done, ok := h.session(c, "MID-20261130-17")
 	if !ok {
 		return nil
 	}
@@ -326,7 +327,7 @@ func (h *Handler) count(c echo.Context) error {
 }
 
 func (h *Handler) named(c echo.Context, action string, op func(context.Context, Caller, Location, string) (*Item, *apiError)) error {
-	caller, done, ok := h.session(c, "MID-20261130-29")
+	caller, done, ok := h.session(c, "MID-20261130-30")
 	if !ok {
 		return nil
 	}
@@ -350,7 +351,7 @@ func (h *Handler) makeFile(c echo.Context) error { return h.named(c, "new-file",
 func (h *Handler) rename(c echo.Context) error   { return h.named(c, "rename", h.Service.Rename) }
 
 func (h *Handler) upload(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-53")
+	caller, done, ok := h.session(c, "MID-20261130-54")
 	if !ok {
 		return nil
 	}
@@ -359,7 +360,7 @@ func (h *Handler) upload(c echo.Context) error {
 	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, max)
 	reader, rerr := c.Request().MultipartReader()
 	if rerr != nil {
-		return h.refuse(c, caller, "upload", badRequest("body_invalid", "The upload could not be read", "MID-20261130-62"))
+		return h.refuse(c, caller, "upload", badRequest("body_invalid", "The upload could not be read", "MID-20261130-63"))
 	}
 	fields := map[string]string{}
 	for {
@@ -371,9 +372,9 @@ func (h *Handler) upload(c echo.Context) error {
 			var tooBig *http.MaxBytesError
 			if errors.As(perr, &tooBig) {
 				mb := strconv.Itoa(h.Service.Settings().Explorer.UploadMaxMB)
-				return h.refuse(c, caller, "upload", fail(http.StatusRequestEntityTooLarge, "upload_too_large", "The file is larger than "+mb+" MB", "MID-20261130-74", "max", mb))
+				return h.refuse(c, caller, "upload", fail(http.StatusRequestEntityTooLarge, "upload_too_large", "The file is larger than "+mb+" MB", "MID-20261130-75", "max", mb))
 			}
-			return h.refuse(c, caller, "upload", badRequest("body_invalid", "The upload could not be read", "MID-20261130-76"))
+			return h.refuse(c, caller, "upload", badRequest("body_invalid", "The upload could not be read", "MID-20261130-77"))
 		}
 		if part.FormName() != "file" {
 			value, _ := io.ReadAll(io.LimitReader(part, 4096))
@@ -390,11 +391,11 @@ func (h *Handler) upload(c echo.Context) error {
 		h.changed(caller, "upload", loc, "name", name, "size", item.Size, "replace", fields["replace"] == "1")
 		return c.JSON(http.StatusOK, item)
 	}
-	return h.refuse(c, caller, "upload", badRequest("upload_missing", "No file was sent", "MID-20261130-93"))
+	return h.refuse(c, caller, "upload", badRequest("upload_missing", "No file was sent", "MID-20261130-94"))
 }
 
 func (h *Handler) delete(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-97")
+	caller, done, ok := h.session(c, "MID-20261130-98")
 	if !ok {
 		return nil
 	}
@@ -411,7 +412,7 @@ func (h *Handler) delete(c echo.Context) error {
 }
 
 func (h *Handler) trash(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-14")
+	caller, done, ok := h.session(c, "MID-20261130-15")
 	if !ok {
 		return nil
 	}
@@ -424,7 +425,7 @@ func (h *Handler) trash(c echo.Context) error {
 }
 
 func (h *Handler) restore(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-27")
+	caller, done, ok := h.session(c, "MID-20261130-28")
 	if !ok {
 		return nil
 	}
@@ -442,7 +443,7 @@ func (h *Handler) restore(c echo.Context) error {
 }
 
 func (h *Handler) getDraft(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-45")
+	caller, done, ok := h.session(c, "MID-20261130-46")
 	if !ok {
 		return nil
 	}
@@ -455,7 +456,7 @@ func (h *Handler) getDraft(c echo.Context) error {
 }
 
 func (h *Handler) saveDraft(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-58")
+	caller, done, ok := h.session(c, "MID-20261130-59")
 	if !ok {
 		return nil
 	}
@@ -472,7 +473,7 @@ func (h *Handler) saveDraft(c echo.Context) error {
 }
 
 func (h *Handler) discardDraft(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-75")
+	caller, done, ok := h.session(c, "MID-20261130-76")
 	if !ok {
 		return nil
 	}
@@ -486,7 +487,7 @@ func (h *Handler) discardDraft(c echo.Context) error {
 }
 
 func (h *Handler) beaconSync(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-89")
+	caller, done, ok := h.session(c, "MID-20261130-90")
 	if !ok {
 		return nil
 	}
@@ -503,7 +504,7 @@ func (h *Handler) beaconSync(c echo.Context) error {
 }
 
 func (h *Handler) sync(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-06")
+	caller, done, ok := h.session(c, "MID-20261130-07")
 	if !ok {
 		return nil
 	}
@@ -524,7 +525,7 @@ func (h *Handler) sync(c echo.Context) error {
 }
 
 func (h *Handler) versions(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-27")
+	caller, done, ok := h.session(c, "MID-20261130-28")
 	if !ok {
 		return nil
 	}
@@ -537,7 +538,7 @@ func (h *Handler) versions(c echo.Context) error {
 }
 
 func (h *Handler) versionContent(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-40")
+	caller, done, ok := h.session(c, "MID-20261130-41")
 	if !ok {
 		return nil
 	}
@@ -546,7 +547,7 @@ func (h *Handler) versionContent(c echo.Context) error {
 	if err != nil {
 		return h.refuse(c, caller, "version-content", err)
 	}
-	disk, name, err := h.Service.VersionFile(c.Request().Context(), caller, id)
+	disk, name, err := h.Service.VersionFile(c.Request().Context(), caller, id, c.QueryParam("download") == "1")
 	if err != nil {
 		return h.refuse(c, caller, "version-content", err)
 	}
@@ -554,7 +555,7 @@ func (h *Handler) versionContent(c echo.Context) error {
 }
 
 func (h *Handler) restoreVersion(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-57")
+	caller, done, ok := h.session(c, "MID-20261130-58")
 	if !ok {
 		return nil
 	}
@@ -572,7 +573,7 @@ func (h *Handler) restoreVersion(c echo.Context) error {
 }
 
 func (h *Handler) keepVersion(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-75")
+	caller, done, ok := h.session(c, "MID-20261130-76")
 	if !ok {
 		return nil
 	}
@@ -595,7 +596,7 @@ func (h *Handler) keepVersion(c echo.Context) error {
 }
 
 func (h *Handler) grants(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-98")
+	caller, done, ok := h.session(c, "MID-20261130-99")
 	if !ok {
 		return nil
 	}
@@ -608,7 +609,7 @@ func (h *Handler) grants(c echo.Context) error {
 }
 
 func (h *Handler) addGrant(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-11")
+	caller, done, ok := h.session(c, "MID-20261130-12")
 	if !ok {
 		return nil
 	}
@@ -633,7 +634,7 @@ func (h *Handler) addGrant(c echo.Context) error {
 }
 
 func (h *Handler) removeGrant(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-36")
+	caller, done, ok := h.session(c, "MID-20261130-37")
 	if !ok {
 		return nil
 	}
@@ -669,25 +670,25 @@ func displayName(u *ApiTypes.UserInfo) string {
 }
 
 func (h *Handler) people(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-72")
+	caller, done, ok := h.session(c, "MID-20261130-73")
 	if !ok {
 		return nil
 	}
 	defer done()
 	q := strings.ToLower(strings.TrimSpace(c.QueryParam("q")))
 	if len([]rune(q)) < 2 {
-		return h.refuse(c, caller, "people", badRequest("query_short", "Type at least two characters", "MID-20261130-79"))
+		return h.refuse(c, caller, "people", badRequest("query_short", "Type at least two characters", "MID-20261130-80"))
 	}
 	owns, err := h.Service.OwnsAny(c.Request().Context(), caller)
 	if err != nil {
 		return h.refuse(c, caller, "people", err)
 	}
 	if !owns {
-		return h.refuse(c, caller, "people", fail(http.StatusForbidden, "not_owner", "Only owners of shared folders can search users", "MID-20261130-86"))
+		return h.refuse(c, caller, "people", fail(http.StatusForbidden, "not_owner", "Only owners of shared folders can search users", "MID-20261130-87"))
 	}
 	users, uerr := h.Users(h.Logger)
 	if uerr != nil {
-		return h.refuse(c, caller, "people", fail(http.StatusBadGateway, "users_unavailable", "The user list could not be read", "MID-20261130-90"))
+		return h.refuse(c, caller, "people", fail(http.StatusBadGateway, "users_unavailable", "The user list could not be read", "MID-20261130-91"))
 	}
 	out := []Person{}
 	for _, u := range users {
@@ -704,7 +705,7 @@ func (h *Handler) people(c echo.Context) error {
 }
 
 func (h *Handler) roles(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-07")
+	caller, done, ok := h.session(c, "MID-20261130-08")
 	if !ok {
 		return nil
 	}
@@ -713,7 +714,7 @@ func (h *Handler) roles(c echo.Context) error {
 }
 
 func (h *Handler) checkPaths(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-16")
+	caller, done, ok := h.session(c, "MID-20261130-17")
 	if !ok {
 		return nil
 	}
@@ -753,7 +754,7 @@ func UserNamesFrom(lookup func(id string) (*ApiTypes.UserInfo, error)) func(cont
 }
 
 func (h *Handler) workspaces(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-56")
+	caller, done, ok := h.session(c, "MID-20261130-57")
 	if !ok {
 		return nil
 	}
@@ -766,7 +767,7 @@ func (h *Handler) workspaces(c echo.Context) error {
 }
 
 func (h *Handler) createWorkspace(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-69")
+	caller, done, ok := h.session(c, "MID-20261130-70")
 	if !ok {
 		return nil
 	}
@@ -786,7 +787,7 @@ func (h *Handler) createWorkspace(c echo.Context) error {
 }
 
 func (h *Handler) renameWorkspace(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-89")
+	caller, done, ok := h.session(c, "MID-20261130-90")
 	if !ok {
 		return nil
 	}
@@ -810,7 +811,7 @@ func (h *Handler) renameWorkspace(c echo.Context) error {
 }
 
 func (h *Handler) deleteWorkspace(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261130-13")
+	caller, done, ok := h.session(c, "MID-20261130-14")
 	if !ok {
 		return nil
 	}
@@ -853,7 +854,7 @@ func (r SessionResolver) ResolveWorkspace(ctx context.Context, user *ApiTypes.Us
 
 // devices answers GET /files/devices: the caller's sync devices.
 func (h *Handler) devices(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261207-56")
+	caller, done, ok := h.session(c, "MID-20261207-57")
 	if !ok {
 		return nil
 	}
@@ -867,7 +868,7 @@ func (h *Handler) devices(c echo.Context) error {
 
 // removeDevice answers DELETE /files/devices/:id.
 func (h *Handler) removeDevice(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261207-70")
+	caller, done, ok := h.session(c, "MID-20261207-71")
 	if !ok {
 		return nil
 	}
@@ -885,7 +886,7 @@ func (h *Handler) removeDevice(c echo.Context) error {
 // approveDevice answers POST /files/devices/approve {port, state, challenge} from the authorize
 // page: it returns the address on the user's computer to send the browser to, with the code.
 func (h *Handler) approveDevice(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261207-88")
+	caller, done, ok := h.session(c, "MID-20261207-89")
 	if !ok {
 		return nil
 	}
@@ -917,7 +918,7 @@ func (r lockRequest) loc() Location { return Location{Space: r.Space, RootID: r.
 
 // lockFile answers POST /files/lock {space, root, path, minutes}; minutes 0 means the default.
 func (h *Handler) lockFile(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261207-20")
+	caller, done, ok := h.session(c, "MID-20261207-21")
 	if !ok {
 		return nil
 	}
@@ -935,7 +936,7 @@ func (h *Handler) lockFile(c echo.Context) error {
 
 // extendLock answers POST /files/lock/extend {space, root, path, minutes}.
 func (h *Handler) extendLock(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261207-38")
+	caller, done, ok := h.session(c, "MID-20261207-39")
 	if !ok {
 		return nil
 	}
@@ -953,7 +954,7 @@ func (h *Handler) extendLock(c echo.Context) error {
 
 // unlockFile answers POST /files/unlock {space, root, path}.
 func (h *Handler) unlockFile(c echo.Context) error {
-	caller, done, ok := h.session(c, "MID-20261207-56")
+	caller, done, ok := h.session(c, "MID-20261207-57")
 	if !ok {
 		return nil
 	}
@@ -976,7 +977,7 @@ func RegisterLockAdminRoutes(g *echo.Group, h *Handler) {
 }
 
 func (h *Handler) adminLocks(c echo.Context) error {
-	caller, done, ok := h.adminSession(c, "MID-20261207-79")
+	caller, done, ok := h.adminSession(c, "MID-20261207-80")
 	if !ok {
 		return nil
 	}
@@ -989,7 +990,7 @@ func (h *Handler) adminLocks(c echo.Context) error {
 }
 
 func (h *Handler) forceRelease(c echo.Context) error {
-	caller, done, ok := h.adminSession(c, "MID-20261207-92")
+	caller, done, ok := h.adminSession(c, "MID-20261207-93")
 	if !ok {
 		return nil
 	}

@@ -217,16 +217,38 @@ func syncStoreContract(t *testing.T, st SyncStore, root int64, u1, u2 string, no
 		if older, _ := st.FileEvents(ctx, root, "doc.md", fe[1].ID, 10); len(older) != 2 || older[0].ID != fe[2].ID {
 			t.Fatalf("before cursor: %+v", older)
 		}
+		// The user's own events, and the change found on a file they had locked.
 		ue, _ := st.UserEvents(ctx, u1, 0, 10)
-		if len(ue) != 4 || ue[0].Kind != "sign_in" || ue[0].RootID != 0 {
+		if len(ue) != 5 || ue[0].Kind != "sign_in" || ue[0].RootID != 0 || ue[1].LockedBy != u1 {
 			t.Fatalf("user events: %+v", ue)
 		}
-		if older, _ := st.UserEvents(ctx, u1, ue[0].ID, 10); len(older) != 3 || older[0].Kind != "conflict" {
+		if older, _ := st.UserEvents(ctx, u1, ue[1].ID, 10); len(older) != 3 || older[0].Kind != "conflict" {
 			t.Fatalf("user events before cursor: %+v", older)
 		}
+		// The trail of d/x.md: its own entries and renames of the folders above it, not of look-alikes.
+		for _, e := range []SyncEvent{
+			{RootID: root, Path: "c/x.md", Kind: "create"},
+			{RootID: root, Path: "d", OldPath: "c", Kind: "rename"},
+			{RootID: root, Path: "dd/x.md", Kind: "create"},
+			{RootID: root, Path: "d_/x.md", Kind: "send"},
+			{RootID: root, Path: "dd", OldPath: "e", Kind: "move"},
+			{RootID: root, Path: "d/x.md", Kind: "send", Assistant: "codex", SessionID: "s-1", Attribution: "exact"},
+		} {
+			_, err := st.InsertEvent(ctx, e)
+			must(err)
+		}
+		trail, err := st.TrailEvents(ctx, root, "d/x.md", 0, 10)
+		must(err)
+		if len(trail) != 2 || trail[0].Kind != "send" || trail[0].Attribution != "exact" || trail[0].SessionID != "s-1" ||
+			trail[1].Kind != "rename" || trail[1].OldPath != "c" {
+			t.Fatalf("trail = %+v", trail)
+		}
+		if older, _ := st.TrailEvents(ctx, root, "c/x.md", trail[1].ID, 10); len(older) != 1 || older[0].Kind != "create" {
+			t.Fatalf("trail before the rename = %+v", older)
+		}
 		if global {
-			if n, _ := st.PruneEvents(ctx, now.Add(time.Hour)); n != 5 {
-				t.Fatalf("prune removed %d, want 5", n)
+			if n, _ := st.PruneEvents(ctx, now.Add(time.Hour)); n != 11 {
+				t.Fatalf("prune removed %d, want 11", n)
 			}
 		}
 	})

@@ -43,12 +43,12 @@
 
 - [x] 7.1 Record all event kinds (including watcher and changed-while-locked marks); daily pruning
 - [x] 7.2 Per-file and per-user history endpoints with grant filtering
-- [ ] 7.3 Migration `20261207000003`: `old_path`, `assistant`, `session_id`, `attribution` on `kb.file_sync_events`; kinds `create`, `rename` (same folder) vs `move`
-- [ ] 7.4 File history follows renames and moves (own and folders above), through delete and restore, ending at creation; paging over the walked list
-- [ ] 7.5 Log every remaining operation: Explorer view (once per 10 minutes) and download, share and unshare, version keep and unkeep, purge of trash items and pruned versions
-- [ ] 7.6 Relay → file service turn activity (turn start and end with writable folders, write tool calls with paths); attribution exact, likely or unknown in watcher entries; changed-while-locked only when not the holder's session
-- [ ] 7.7 Watcher: a file gone and the same content appearing in the same root within the stable wait (or one scan) is recorded as a rename or move
-- [ ] 7.8 Trash: read-only content and versions of a trash item for those who may restore it
+- [x] 7.3 Migration `20261207000003`: `old_path`, `assistant`, `session_id`, `attribution` on `kb.file_sync_events`; kinds `create`, `rename` (same folder) vs `move`
+- [x] 7.4 File history follows renames and moves (own and folders above), through delete and restore, ending at creation; paging over the walked list
+- [x] 7.5 Log every remaining operation: Explorer view (once per 10 minutes) and download, share and unshare, version keep and unkeep, purge of trash items and pruned versions
+- [x] 7.6 Relay → file service turn activity (turn start and end with writable folders, write tool calls with paths); attribution exact, likely or unknown in watcher entries; changed-while-locked only when not the holder's session
+- [x] 7.7 Watcher: a file gone and the same content appearing in the same root within the stable wait (or one scan) is recorded as a rename or move
+- [x] 7.8 Trash: read-only content and versions of a trash item for those who may restore it
 
 ## 8. Web
 

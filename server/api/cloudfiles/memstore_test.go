@@ -318,7 +318,7 @@ func (m *memStore) SetVersionKept(ctx context.Context, id int64, kept bool) erro
 	return nil
 }
 
-func (m *memStore) PruneVersions(ctx context.Context, before time.Time, max int) (int64, error) {
+func (m *memStore) PruneVersions(ctx context.Context, before time.Time, max int) ([]Version, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	files := map[string][]Version{}
@@ -326,17 +326,17 @@ func (m *memStore) PruneVersions(ctx context.Context, before time.Time, max int)
 		k := draftKey("", v.RootID, v.Path)
 		files[k] = append(files[k], v)
 	}
-	var n int64
+	out := []Version{}
 	for _, vs := range files {
 		vs = m.sortedVersions(vs[0].RootID, vs[0].Path)
 		for i, v := range vs {
 			if i > 0 && !v.Kept && (v.CreatedAt.Before(before) || i+1 > max) {
 				delete(m.versions, v.ID)
-				n++
+				out = append(out, Version{RootID: v.RootID, Path: v.Path})
 			}
 		}
 	}
-	return n, nil
+	return out, nil
 }
 
 func (m *memStore) Fingerprints(ctx context.Context, rootID int64) (map[string]bool, error) {

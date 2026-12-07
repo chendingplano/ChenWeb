@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
@@ -56,6 +57,9 @@ type Service struct {
 	Logger   ApiTypes.JimoLogger
 
 	locks      [64]sync.Mutex
+	seenViews  sync.Map  // user, root and path → when a view was last logged
+	turns      chatTurns // Chat turns, for saying which session made a change the watch found
+	viewSweep  atomic.Int64
 	convertSem chan struct{}
 	once       sync.Once
 }
@@ -116,7 +120,7 @@ func randomHex(n int) string {
 func (s *Service) ready() *apiError {
 	if s.Settings().Files.StoreDir == "" {
 		return fail(http.StatusServiceUnavailable, "not_set_up",
-			"Files are not set up: [cloud_files] store_dir is not set", "MID-20261130-19")
+			"Files are not set up: [cloud_files] store_dir is not set", "MID-20261130-23")
 	}
 	return nil
 }
@@ -135,52 +139,52 @@ func (s *Service) resolve(ctx context.Context, c Caller, loc Location) (*target,
 	case "cloud":
 		root, ok, err := s.Store.CloudRoot(ctx, c.UserID)
 		if err != nil {
-			return nil, fail(500, "internal", "Cloud Files could not be read", "MID-20261130-38")
+			return nil, fail(500, "internal", "Cloud Files could not be read", "MID-20261130-42")
 		}
 		if !ok {
-			return nil, fail(http.StatusServiceUnavailable, "cloud_not_set_up", "Cloud Files are not set up: there is no user file root", "MID-20261130-41")
+			return nil, fail(http.StatusServiceUnavailable, "cloud_not_set_up", "Cloud Files are not set up: there is no user file root", "MID-20261130-45")
 		}
 		t.Root, t.Loc.RootID = root, 0
 		t.Base = filepath.Join(root.Folder, c.UserID)
 		if err := os.MkdirAll(t.Base, 0o755); err != nil {
-			return nil, fail(500, "internal", "Your Cloud Files folder could not be made", "MID-20261130-46")
+			return nil, fail(500, "internal", "Your Cloud Files folder could not be made", "MID-20261130-50")
 		}
 		t.RootPath = joinRel(c.UserID, rel)
 		t.Level = LevelOwn
 	case "shared":
 		root, ok, err := s.Store.GetRoot(ctx, loc.RootID)
 		if err != nil {
-			return nil, fail(500, "internal", "The shared folder could not be read", "MID-20261130-53")
+			return nil, fail(500, "internal", "The shared folder could not be read", "MID-20261130-57")
 		}
 		if !ok || root.Kind != "shared" {
-			return nil, fail(http.StatusNotFound, "not_found", "This shared folder does not exist", "MID-20261130-56")
+			return nil, fail(http.StatusNotFound, "not_found", "This shared folder does not exist", "MID-20261130-60")
 		}
 		grants, err := s.Store.GrantsForRoot(ctx, root.ID)
 		if err != nil {
-			return nil, fail(500, "internal", "The shared folder could not be read", "MID-20261130-60")
+			return nil, fail(500, "internal", "The shared folder could not be read", "MID-20261130-64")
 		}
 		t.Root, t.Grants, t.Base, t.RootPath = root, grants, root.Folder, rel
 	case "workspace":
 		ws, ok, err := s.Store.GetWorkspace(ctx, loc.RootID)
 		if err != nil {
-			return nil, fail(500, "internal", "The workspace could not be read", "MID-20261130-66")
+			return nil, fail(500, "internal", "The workspace could not be read", "MID-20261130-70")
 		}
 		if !ok || ws.UserID != c.UserID || ws.DeletedAt != nil {
-			return nil, fail(http.StatusNotFound, "not_found", "This workspace does not exist", "MID-20261130-69")
+			return nil, fail(http.StatusNotFound, "not_found", "This workspace does not exist", "MID-20261130-73")
 		}
 		root, rok, rerr := s.Store.GetRoot(ctx, ws.RootID)
 		if rerr != nil || !rok {
-			return nil, fail(500, "internal", "The workspace's file root could not be read", "MID-20261130-73")
+			return nil, fail(500, "internal", "The workspace's file root could not be read", "MID-20261130-77")
 		}
 		t.Root, t.Workspace = root, &ws
 		t.Base = diskPath(root.Folder, ws.Path)
 		t.RootPath = joinRel(ws.Path, rel)
 		t.Level = LevelOwn
 	default:
-		return nil, badRequest("space_invalid", "The place must be cloud or shared", "MID-20261130-80")
+		return nil, badRequest("space_invalid", "The place must be cloud or shared", "MID-20261130-84")
 	}
 	if hiddenPath(rel, s.Settings().Explorer.Hide) {
-		return nil, fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261130-83")
+		return nil, fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261130-87")
 	}
 	t.Disk = diskPath(t.Base, rel)
 	if err := contained(t.Base, t.Disk); err != nil {
@@ -200,14 +204,14 @@ func need(t *target, level Level) *apiError {
 		return nil
 	}
 	if t.Level == LevelNone {
-		return fail(http.StatusNotFound, "not_found", "This item does not exist or is not shared with you", "MID-20261130-03")
+		return fail(http.StatusNotFound, "not_found", "This item does not exist or is not shared with you", "MID-20261130-07")
 	}
-	return fail(http.StatusForbidden, "not_allowed", "You may not change this item", "MID-20261130-05")
+	return fail(http.StatusForbidden, "not_allowed", "You may not change this item", "MID-20261130-09")
 }
 
 func needExisting(t *target) *apiError {
 	if !t.Exists {
-		return fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261130-10")
+		return fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261130-14")
 	}
 	return nil
 }
@@ -307,11 +311,11 @@ func (s *Service) List(ctx context.Context, c Caller, loc Location) (*Listing, *
 		return nil, err
 	}
 	if !t.IsDir {
-		return nil, badRequest("not_folder", "This item is not a folder", "MID-20261130-10")
+		return nil, badRequest("not_folder", "This item is not a folder", "MID-20261130-14")
 	}
 	entries, rerr := os.ReadDir(t.Disk)
 	if rerr != nil {
-		return nil, fail(500, "internal", "The folder could not be read", "MID-20261130-14")
+		return nil, fail(500, "internal", "The folder could not be read", "MID-20261130-18")
 	}
 	drafts, _ := s.Store.DraftPaths(ctx, c.UserID, t.Root.ID, t.RootPath)
 	locks := s.locksBelow(ctx, t)
@@ -414,15 +418,16 @@ func (s *Service) Text(ctx context.Context, c Caller, loc Location) (*TextResult
 		return nil, err
 	}
 	if t.IsDir {
-		return nil, badRequest("not_file", "This item is a folder", "MID-20261130-17")
+		return nil, badRequest("not_file", "This item is a folder", "MID-20261130-21")
 	}
+	s.logRead(ctx, c, t, false, "")
 	cfg := s.Settings().Explorer
 	limit := int64(cfg.PreviewMaxMB) << 20
 	size := t.Info.Size()
 	res := &TextResult{Size: size, Kind: kindFor(t.Rel)}
 	f, oerr := os.Open(t.Disk)
 	if oerr != nil {
-		return nil, fail(500, "internal", "The file could not be read", "MID-20261130-25")
+		return nil, fail(500, "internal", "The file could not be read", "MID-20261130-30")
 	}
 	defer f.Close()
 	readSize := size
@@ -431,7 +436,7 @@ func (s *Service) Text(ctx context.Context, c Caller, loc Location) (*TextResult
 		if extOf(t.Rel) == "log" {
 			res.FromEnd = true
 			if _, serr := f.Seek(size-limit, io.SeekStart); serr != nil {
-				return nil, fail(500, "internal", "The file could not be read", "MID-20261130-34")
+				return nil, fail(500, "internal", "The file could not be read", "MID-20261130-39")
 			}
 		}
 	}
@@ -462,7 +467,9 @@ func (s *Service) Text(ctx context.Context, c Caller, loc Location) (*TextResult
 }
 
 // File returns the disk path of a file the caller may view, for raw serving and downloads.
-func (s *Service) File(ctx context.Context, c Caller, loc Location) (string, os.FileInfo, *apiError) {
+// File returns a file the caller may view, for showing it or, with download, sending it as a
+// download; either is logged.
+func (s *Service) File(ctx context.Context, c Caller, loc Location, download bool) (string, os.FileInfo, *apiError) {
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
 		return "", nil, err
@@ -474,8 +481,9 @@ func (s *Service) File(ctx context.Context, c Caller, loc Location) (string, os.
 		return "", nil, err
 	}
 	if t.IsDir {
-		return "", nil, badRequest("not_file", "This item is a folder", "MID-20261130-77")
+		return "", nil, badRequest("not_file", "This item is a folder", "MID-20261130-84")
 	}
+	s.logRead(ctx, c, t, download, "")
 	return t.Disk, t.Info, nil
 }
 
@@ -498,11 +506,11 @@ func (s *Service) checkNewName(folder *target, name, except string) *apiError {
 	}
 	entries, err := os.ReadDir(folder.Disk)
 	if err != nil {
-		return fail(500, "internal", "The folder could not be read", "MID-20261130-01")
+		return fail(500, "internal", "The folder could not be read", "MID-20261130-09")
 	}
 	for _, e := range entries {
 		if e.Name() != except && sameName(e.Name(), name) {
-			return fail(http.StatusConflict, "name_taken", "“"+e.Name()+"” already exists in this folder", "MID-20261130-05", "name", e.Name())
+			return fail(http.StatusConflict, "name_taken", "“"+e.Name()+"” already exists in this folder", "MID-20261130-13", "name", e.Name())
 		}
 	}
 	return nil
@@ -520,7 +528,7 @@ func (s *Service) folderTarget(ctx context.Context, c Caller, loc Location) (*ta
 		return nil, err
 	}
 	if !folder.IsDir {
-		return nil, badRequest("not_folder", "This item is not a folder", "MID-20261130-23")
+		return nil, badRequest("not_folder", "This item is not a folder", "MID-20261130-31")
 	}
 	return folder, nil
 }
@@ -532,14 +540,14 @@ func (s *Service) MakeFolder(ctx context.Context, c Caller, loc Location, name s
 		return nil, err
 	}
 	if childLevel(c, folder, name, true) < LevelEdit {
-		return nil, fail(http.StatusForbidden, "not_allowed", "You may not make folders here", "MID-20261130-35")
+		return nil, fail(http.StatusForbidden, "not_allowed", "You may not make folders here", "MID-20261130-43")
 	}
 	if err := s.checkNewName(folder, name, ""); err != nil {
 		return nil, err
 	}
 	disk := filepath.Join(folder.Disk, name)
 	if mkErr := os.Mkdir(disk, 0o755); mkErr != nil {
-		return nil, fail(500, "internal", "The folder could not be made", "MID-20261130-42")
+		return nil, fail(500, "internal", "The folder could not be made", "MID-20261130-50")
 	}
 	s.recordPut(ctx, folder.Root, joinRel(folder.RootPath, name), true, disk, c.UserID, SourceExplorer)
 	return &Item{Name: name, Path: joinRel(folder.Rel, name), IsFolder: true, Modified: s.now(), CanEdit: true, AssistantPath: assistantPath(disk, true)}, nil
@@ -552,7 +560,7 @@ func (s *Service) MakeFile(ctx context.Context, c Caller, loc Location, name str
 		return nil, err
 	}
 	if childLevel(c, folder, name, false) < LevelEdit {
-		return nil, fail(http.StatusForbidden, "not_allowed", "You may not make files here", "MID-20261130-55")
+		return nil, fail(http.StatusForbidden, "not_allowed", "You may not make files here", "MID-20261130-63")
 	}
 	if err := s.checkNewName(folder, name, ""); err != nil {
 		return nil, err
@@ -560,7 +568,7 @@ func (s *Service) MakeFile(ctx context.Context, c Caller, loc Location, name str
 	disk := filepath.Join(folder.Disk, name)
 	f, ferr := os.OpenFile(disk, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if ferr != nil {
-		return nil, fail(500, "internal", "The file could not be made", "MID-20261130-63")
+		return nil, fail(500, "internal", "The file could not be made", "MID-20261130-71")
 	}
 	_ = f.Close()
 	s.recordPut(ctx, folder.Root, joinRel(folder.RootPath, name), false, disk, c.UserID, SourceExplorer)
@@ -575,15 +583,15 @@ func (s *Service) Upload(ctx context.Context, c Caller, loc Location, name strin
 		return nil, err
 	}
 	if childLevel(c, folder, name, false) < LevelEdit {
-		return nil, fail(http.StatusForbidden, "not_allowed", "You may not upload here", "MID-20261130-78")
+		return nil, fail(http.StatusForbidden, "not_allowed", "You may not upload here", "MID-20261130-86")
 	}
 	disk := filepath.Join(folder.Disk, name)
 	exists, isDir, _ := statItem(disk)
 	if exists && (isDir || !replace) {
 		if isDir {
-			return nil, fail(http.StatusConflict, "name_taken", "“"+name+"” already exists in this folder", "MID-20261130-84", "name", name)
+			return nil, fail(http.StatusConflict, "name_taken", "“"+name+"” already exists in this folder", "MID-20261130-92", "name", name)
 		}
-		return nil, fail(http.StatusConflict, "upload_exists", "“"+name+"” already exists; choose Replace to replace it", "MID-20261130-86", "name", name)
+		return nil, fail(http.StatusConflict, "upload_exists", "“"+name+"” already exists; choose Replace to replace it", "MID-20261130-94", "name", name)
 	}
 	except := ""
 	if exists {
@@ -596,17 +604,17 @@ func (s *Service) Upload(ctx context.Context, c Caller, loc Location, name strin
 	tmp := filepath.Join(folder.Disk, ".semos-upload-"+randomHex(8))
 	f, ferr := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if ferr != nil {
-		return nil, fail(500, "internal", "The upload could not be stored", "MID-20261130-99")
+		return nil, fail(500, "internal", "The upload could not be stored", "MID-20261130-07")
 	}
 	n, cerr := io.Copy(f, io.LimitReader(body, max+1))
 	closeErr := f.Close()
 	defer os.Remove(tmp)
 	if cerr != nil || closeErr != nil {
-		return nil, fail(500, "internal", "The upload could not be stored", "MID-20261130-05")
+		return nil, fail(500, "internal", "The upload could not be stored", "MID-20261130-13")
 	}
 	if n > max {
 		mb := strconv.Itoa(s.Settings().Explorer.UploadMaxMB)
-		return nil, fail(http.StatusRequestEntityTooLarge, "upload_too_large", "The file is larger than "+mb+" MB", "MID-20261130-09", "max", mb)
+		return nil, fail(http.StatusRequestEntityTooLarge, "upload_too_large", "The file is larger than "+mb+" MB", "MID-20261130-17", "max", mb)
 	}
 	t := &target{Loc: folder.Loc, Root: folder.Root, Rel: joinRel(folder.Rel, name), RootPath: joinRel(folder.RootPath, name),
 		Base: folder.Base, Disk: disk, Exists: exists}
@@ -621,7 +629,7 @@ func (s *Service) Upload(ctx context.Context, c Caller, loc Location, name strin
 		}
 	}
 	if rerr := os.Rename(tmp, disk); rerr != nil {
-		return nil, fail(500, "internal", "The upload could not be stored", "MID-20261130-24")
+		return nil, fail(500, "internal", "The upload could not be stored", "MID-20261130-32")
 	}
 	if _, err := s.recordFileVersion(ctx, t, "upload", c.UserID); err != nil {
 		return nil, err
@@ -668,10 +676,10 @@ func (s *Service) Rename(ctx context.Context, c Caller, loc Location, name strin
 		return nil, err
 	}
 	if t.Rel == "" {
-		return nil, badRequest("top_fixed", "The top folder cannot be renamed", "MID-20261130-71")
+		return nil, badRequest("top_fixed", "The top folder cannot be renamed", "MID-20261130-79")
 	}
 	if changeLevel(c, t) < LevelEdit {
-		return nil, fail(http.StatusForbidden, "not_allowed", "You may not rename this item", "MID-20261130-74")
+		return nil, fail(http.StatusForbidden, "not_allowed", "You may not rename this item", "MID-20261130-82")
 	}
 	parentLoc := Location{Space: t.Loc.Space, RootID: t.Loc.RootID, Path: parentRel(t.Rel)}
 	folder, err := s.resolve(ctx, c, parentLoc)
@@ -683,7 +691,7 @@ func (s *Service) Rename(ctx context.Context, c Caller, loc Location, name strin
 		return &Item{Name: name, Path: t.Rel, IsFolder: t.IsDir}, nil
 	}
 	if t.Loc.Space == "shared" && childLevel(c, folder, name, t.IsDir) < LevelEdit {
-		return nil, fail(http.StatusForbidden, "not_allowed", "You may not use this name here", "MID-20261130-86")
+		return nil, fail(http.StatusForbidden, "not_allowed", "You may not use this name here", "MID-20261130-94")
 	}
 	if err := s.checkNewName(folder, name, oldName); err != nil {
 		return nil, err
@@ -701,7 +709,7 @@ func (s *Service) Rename(ctx context.Context, c Caller, loc Location, name strin
 		return nil, err
 	}
 	if rerr := os.Rename(t.Disk, newDisk); rerr != nil {
-		return nil, fail(500, "internal", "The item could not be renamed", "MID-20261130-04")
+		return nil, fail(500, "internal", "The item could not be renamed", "MID-20261130-12")
 	}
 	if t.Loc.Space == "shared" && t.IsDir {
 		s.stopWalls(t.Disk)
@@ -709,7 +717,7 @@ func (s *Service) Rename(ctx context.Context, c Caller, loc Location, name strin
 	s.recordMove(ctx, t.Root, t.RootPath, joinRel(folder.RootPath, name), t.IsDir, newDisk, c.UserID, SourceExplorer)
 	s.moveLocks(ctx, t.Root, t.RootPath, joinRel(folder.RootPath, name))
 	if merr := s.Store.MovePaths(ctx, t.Root.ID, t.RootPath, joinRel(folder.RootPath, name)); merr != nil {
-		return nil, fail(500, "internal", "The item was renamed, but its history could not be moved", "MID-20261130-12")
+		return nil, fail(500, "internal", "The item was renamed, but its history could not be moved", "MID-20261130-20")
 	}
 	return &Item{Name: name, Path: newRel, IsFolder: t.IsDir, Kind: map[bool]string{true: "", false: kindFor(name)}[t.IsDir],
 		CanEdit: true, AssistantPath: assistantPath(newDisk, t.IsDir)}, nil
@@ -774,10 +782,10 @@ func (s *Service) deleteChecked(ctx context.Context, c Caller, loc Location, che
 		return err
 	}
 	if t.Rel == "" {
-		return badRequest("top_fixed", "The top folder cannot be deleted", "MID-20261130-77")
+		return badRequest("top_fixed", "The top folder cannot be deleted", "MID-20261130-85")
 	}
 	if changeLevel(c, t) < LevelEdit {
-		return fail(http.StatusForbidden, "not_allowed", "You may not delete this item", "MID-20261130-80")
+		return fail(http.StatusForbidden, "not_allowed", "You may not delete this item", "MID-20261130-88")
 	}
 	count, size := 1, int64(0)
 	if t.IsDir {
@@ -806,7 +814,7 @@ func (s *Service) deleteChecked(ctx context.Context, c Caller, loc Location, che
 	}
 	item, ierr := s.Store.InsertTrash(ctx, TrashItem{RootID: t.Root.ID, Path: t.RootPath, IsFolder: t.IsDir, FileCount: count, Size: size, DeletedBy: c.UserID})
 	if ierr != nil {
-		return fail(500, "internal", "The item could not be moved to the trash", "MID-20261130-09")
+		return fail(500, "internal", "The item could not be moved to the trash", "MID-20261130-17")
 	}
 	dir := s.trashDir(t.Root.ID, item.ID)
 	if merr := os.MkdirAll(dir, 0o755); merr == nil {
@@ -821,7 +829,7 @@ func (s *Service) deleteChecked(ctx context.Context, c Caller, loc Location, che
 	}
 	_ = s.Store.DeleteTrash(ctx, item.ID)
 	_ = os.RemoveAll(dir)
-	return fail(500, "internal", "The item could not be moved to the trash", "MID-20261130-24")
+	return fail(500, "internal", "The item could not be moved to the trash", "MID-20261130-32")
 }
 
 // CountFiles returns how many files a folder holds, for the delete question.
@@ -919,7 +927,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 	}
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-22")
+		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-30")
 	}
 	byRoot := map[int64][]Grant{}
 	for _, g := range grants {
@@ -935,7 +943,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 		if root.Kind == "shared" {
 			all, gerr := s.Store.GrantsForRoot(ctx, id)
 			if gerr != nil {
-				return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-38")
+				return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-46")
 			}
 			byRoot[id] = all
 		}
@@ -943,7 +951,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 	since := s.now().AddDate(0, 0, -s.Settings().Files.TrashDays)
 	items, err := s.Store.ListTrash(ctx, ids, since)
 	if err != nil {
-		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-46")
+		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-54")
 	}
 	views, raw, deleters := []TrashView{}, map[int64]TrashItem{}, []string{}
 	for _, it := range items {
@@ -980,6 +988,33 @@ func (s *Service) Trash(ctx context.Context, c Caller) ([]TrashView, *apiError) 
 	return views, err
 }
 
+// TrashFile returns a deleted file's content for viewing, read-only, to those who may restore it.
+// Its versions are read as any file's are, at its old location.
+func (s *Service) TrashFile(ctx context.Context, c Caller, id int64, download bool) (string, string, *apiError) {
+	views, raw, err := s.visibleTrash(ctx, c)
+	if err != nil {
+		return "", "", err
+	}
+	for _, v := range views {
+		if v.ID != id {
+			continue
+		}
+		if v.IsFolder {
+			return "", "", badRequest("not_file", "This item is a folder", "MID-20261207-03")
+		}
+		item := raw[id]
+		disk := filepath.Join(s.trashDir(item.RootID, item.ID), v.Name)
+		if exists, isDir, _ := statItem(disk); !exists || isDir {
+			return "", "", fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261207-08")
+		}
+		if root, ok, _ := s.Store.GetRoot(ctx, item.RootID); ok {
+			s.logRead(ctx, c, &target{Root: root, RootPath: item.Path}, download, "In the trash")
+		}
+		return disk, v.Name, nil
+	}
+	return "", "", fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261207-15")
+}
+
 // Restore puts a trash item back where it was, if that place is free.
 func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, *apiError) {
 	views, raw, err := s.visibleTrash(ctx, c)
@@ -993,7 +1028,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		}
 	}
 	if view == nil {
-		return nil, fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261130-96")
+		return nil, fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261130-31")
 	}
 	item := raw[id]
 	if view.Location.Space == "workspace" && view.Location.Path == "" {
@@ -1011,12 +1046,12 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		return nil, cerr
 	}
 	if merr := os.MkdirAll(parentDisk, 0o755); merr != nil {
-		return nil, fail(500, "internal", "The folder to restore into could not be made", "MID-20261130-14")
+		return nil, fail(500, "internal", "The folder to restore into could not be made", "MID-20261130-49")
 	}
 	if entries, derr := os.ReadDir(parentDisk); derr == nil {
 		for _, e := range entries {
 			if sameName(e.Name(), view.Name) {
-				return nil, fail(http.StatusConflict, "restore_taken", "“"+e.Name()+"” already exists where this item was; it stays in the trash", "MID-20261130-19", "name", e.Name())
+				return nil, fail(http.StatusConflict, "restore_taken", "“"+e.Name()+"” already exists where this item was; it stays in the trash", "MID-20261130-54", "name", e.Name())
 			}
 		}
 	}
@@ -1025,7 +1060,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 	defer unlock()
 	dir := s.trashDir(item.RootID, item.ID)
 	if merr := moveAll(filepath.Join(dir, view.Name), dest); merr != nil {
-		return nil, fail(500, "internal", "The item could not be restored", "MID-20261130-28")
+		return nil, fail(500, "internal", "The item could not be restored", "MID-20261130-63")
 	}
 	_ = os.RemoveAll(dir)
 	if item.IsFolder {
@@ -1034,7 +1069,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		s.recordPut(asRestore(ctx), base.Root, item.Path, false, dest, c.UserID, SourceExplorer)
 	}
 	if derr := s.Store.DeleteTrash(ctx, item.ID); derr != nil {
-		return nil, fail(500, "internal", "The item was restored, but the trash record could not be removed", "MID-20261130-37")
+		return nil, fail(500, "internal", "The item was restored, but the trash record could not be removed", "MID-20261130-72")
 	}
 	return view, nil
 }

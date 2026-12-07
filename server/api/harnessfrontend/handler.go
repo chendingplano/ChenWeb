@@ -35,6 +35,7 @@ type Handler struct {
 	registry   *Registry
 	turnEnd    func(harness, sessionID, model string, ws WorkspaceSession)
 	workspaces WorkspaceResolver
+	tracker    TurnTracker
 	accounts   *harnessaccounts.Service
 	spending   SpendGuard
 	walledOn   func() bool
@@ -58,12 +59,12 @@ func (h *Handler) turnAccount(c echo.Context, rc ApiTypes.RequestContext, assist
 		return account, true
 	}
 	status := http.StatusInternalServerError
-	body := map[string]string{"error": "the account for this turn could not be found (MID-20261201-61)"}
+	body := map[string]string{"error": "the account for this turn could not be found (MID-20261201-62)"}
 	var refusal *harnessaccounts.Refusal
 	if errors.As(err, &refusal) {
 		status, body = refusal.HTTPStatus(), map[string]string{"code": refusal.Code, "error": refusal.Message}
 	}
-	rc.GetLogger().Warn("harness turn refused: no usable account", "loc", "MID-20261201-66", "harness", assistant, "status", status, "error", err.Error())
+	rc.GetLogger().Warn("harness turn refused: no usable account", "loc", "MID-20261201-67", "harness", assistant, "status", status, "error", err.Error())
 	_ = c.JSON(status, body)
 	return nil, false
 }
@@ -79,6 +80,9 @@ type WorkspaceResolver interface {
 // WithWorkspaces lets the browser name a workspace with workspace_id on every call.
 func (h *Handler) WithWorkspaces(r WorkspaceResolver) *Handler {
 	h.workspaces = r
+	if t, ok := r.(TurnTracker); ok {
+		h.tracker = t
+	}
 	return h
 }
 
@@ -89,7 +93,7 @@ func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, ho
 	admin := isAdmin(rc.IsAuthenticated())
 	if id == 0 || h.workspaces == nil {
 		if !admin {
-			gateRefusal(c, rc, host, "choose one of your workspaces under Work in", "workspace_needed", "MID-20261202-92")
+			gateRefusal(c, rc, host, "choose one of your workspaces under Work in", "workspace_needed", "MID-20261202-96")
 			return WorkspaceSession{}, false
 		}
 		return WorkspaceSession{}, true
@@ -105,7 +109,7 @@ func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, ho
 		return WorkspaceSession{}, false
 	}
 	if !admin && (!session.Server || session.Wall == nil) {
-		gateRefusal(c, rc, host, "a host workspace is for its administrator only", "host_workspace", "MID-20261202-08")
+		gateRefusal(c, rc, host, "a host workspace is for its administrator only", "host_workspace", "MID-20261202-12")
 		return WorkspaceSession{}, false
 	}
 	return session, true
@@ -116,8 +120,8 @@ func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, ho
 func inWorkspace(c echo.Context, rc ApiTypes.RequestContext, ctx context.Context, session WorkspaceSession) (context.Context, bool) {
 	ctx, err := WithWall(ctx, session.Wall)
 	if err != nil {
-		rc.GetLogger().Error("walled session folder list not encoded", "loc", "MID-20261202-19", "error", err)
-		_ = c.JSON(http.StatusInternalServerError, map[string]string{"error": "the session's folder list could not be prepared (MID-20261202-20)"})
+		rc.GetLogger().Error("walled session folder list not encoded", "loc", "MID-20261202-23", "error", err)
+		_ = c.JSON(http.StatusInternalServerError, map[string]string{"error": "the session's folder list could not be prepared (MID-20261202-24)"})
 		return nil, false
 	}
 	return ctx, true
@@ -138,8 +142,8 @@ func (h *Handler) queryWorkspaceSession(c echo.Context, rc ApiTypes.RequestConte
 		var err error
 		id, err = strconv.ParseInt(raw, 10, 64)
 		if err != nil || id <= 0 {
-			rc.GetLogger().Warn("harness request rejected", "loc", "MID-20261130-41", "reason", "workspace_id is not a number", "workspace_id", raw)
-			_ = c.JSON(http.StatusBadRequest, map[string]string{"error": "workspace_id must be a workspace number (MID-20261130-42)"})
+			rc.GetLogger().Warn("harness request rejected", "loc", "MID-20261130-45", "reason", "workspace_id is not a number", "workspace_id", raw)
+			_ = c.JSON(http.StatusBadRequest, map[string]string{"error": "workspace_id must be a workspace number (MID-20261130-46)"})
 			return WorkspaceSession{}, nil, false
 		}
 	}
@@ -253,7 +257,7 @@ func (h *Handler) host(c echo.Context, loc string) (ApiTypes.RequestContext, *Ho
 		return nil, nil, false
 	}
 	if !admin && !host.Walled(c.Request().Context()) {
-		gateRefusal(c, rc, host, "its sessions are not walled off on this server yet", "gateway_not_walled", "MID-20261202-56")
+		gateRefusal(c, rc, host, "its sessions are not walled off on this server yet", "gateway_not_walled", "MID-20261202-60")
 		rc.Close()
 		return nil, nil, false
 	}
@@ -372,15 +376,15 @@ func (h *Handler) login(c echo.Context, path, loc string) error {
 	}
 	defer rc.Close()
 	if h.accounts == nil || !h.accounts.Has(host.Name()) {
-		return c.JSON(http.StatusNotFound, map[string]string{"error": "this assistant has no sign-in of its own (MID-20261201-75)"})
+		return c.JSON(http.StatusNotFound, map[string]string{"error": "this assistant has no sign-in of its own (MID-20261201-79)"})
 	}
 	account, err := h.accounts.EnsureSignInKey(c.Request().Context(), rc.IsAuthenticated().UserId, host.Name())
 	if err != nil {
-		status, message := http.StatusInternalServerError, "the sign-in could not be prepared (MID-20261201-79)"
+		status, message := http.StatusInternalServerError, "the sign-in could not be prepared (MID-20261201-83)"
 		if errors.Is(err, harnessaccounts.ErrNoKey) {
-			status, message = http.StatusServiceUnavailable, err.Error()+" (MID-20261201-81)"
+			status, message = http.StatusServiceUnavailable, err.Error()+" (MID-20261201-85)"
 		}
-		rc.GetLogger().Error("assistant sign-in not prepared", "loc", "MID-20261201-83", "harness", host.Name(), "error", err.Error())
+		rc.GetLogger().Error("assistant sign-in not prepared", "loc", "MID-20261201-87", "harness", host.Name(), "error", err.Error())
 		return c.JSON(status, map[string]string{"error": message})
 	}
 	extra := map[string]any{}
@@ -389,7 +393,7 @@ func (h *Handler) login(c echo.Context, path, loc string) error {
 			Code string `json:"code"`
 		}
 		if err := json.NewDecoder(io.LimitReader(c.Request().Body, 8192)).Decode(&body); err != nil || strings.TrimSpace(body.Code) == "" {
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "send the code from the sign-in page as {\"code\": \"...\"} (MID-20261201-92)"})
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "send the code from the sign-in page as {\"code\": \"...\"} (MID-20261201-96)"})
 		}
 		extra["code"] = strings.TrimSpace(body.Code)
 	}
@@ -503,19 +507,19 @@ func (h *Handler) Turn(c echo.Context) error {
 	decoder := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 512*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
-		return rejectTurn(c, logger, "MID-20261128-06", "request body is not valid JSON or has an unknown field", "error", err)
+		return rejectTurn(c, logger, "MID-20261128-10", "request body is not valid JSON or has an unknown field", "error", err)
 	}
 	if strings.TrimSpace(body.Message) == "" || len(body.Message) > 100_000 {
-		return rejectTurn(c, logger, "MID-20261128-09", "message is empty or longer than 100000 characters", "message_length", len(body.Message))
+		return rejectTurn(c, logger, "MID-20261128-13", "message is empty or longer than 100000 characters", "message_length", len(body.Message))
 	}
 	if body.SessionID != "" && !sessionIDPattern.MatchString(body.SessionID) {
-		return rejectTurn(c, logger, "MID-20261128-12", "session_id is not a UUID", "session_id", body.SessionID)
+		return rejectTurn(c, logger, "MID-20261128-16", "session_id is not a UUID", "session_id", body.SessionID)
 	}
 	if body.PermissionMode != "" && !slices.Contains(permissionModes, body.PermissionMode) {
-		return rejectTurn(c, logger, "MID-20261128-15", "permission_mode is not an allowed mode", "permission_mode", body.PermissionMode)
+		return rejectTurn(c, logger, "MID-20261128-19", "permission_mode is not an allowed mode", "permission_mode", body.PermissionMode)
 	}
 	if body.Model != "" && !modelPattern.MatchString(body.Model) {
-		return rejectTurn(c, logger, "MID-20261128-18", "model contains characters that are not allowed", "model", body.Model)
+		return rejectTurn(c, logger, "MID-20261128-22", "model contains characters that are not allowed", "model", body.Model)
 	}
 	session, ok := h.workspaceFolder(c, rc, host, body.WorkspaceID)
 	if !ok {
@@ -548,7 +552,13 @@ func (h *Handler) Turn(c echo.Context) error {
 	}
 	defer stream.Close()
 	logger.Info("harness turn started", "harness", host.Name(), "session_id", body.SessionID, "model", body.Model, "workspace_id", body.WorkspaceID)
-	return h.relay(c, logger, host, stream, body.SessionID, 0, h.spendTurnOf(rc.IsAuthenticated().UserId, host.Name(), account), session)
+	var track TrackedTurn = noTurn{}
+	if h.tracker != nil {
+		track = h.tracker.StartTurn(ctx, rc.IsAuthenticated(), host.Name(), session.Cwd)
+		track.SetSession(body.SessionID)
+	}
+	defer track.End()
+	return h.relay(c, logger, host, stream, body.SessionID, 0, h.spendTurnOf(rc.IsAuthenticated().UserId, host.Name(), account), session, track)
 }
 
 // Events follows the current or last turn of a session again, after the event
@@ -564,15 +574,15 @@ func (h *Handler) Events(c echo.Context) error {
 	logger := rc.GetLogger()
 	sessionID := c.Param("sessionId")
 	if !sessionIDPattern.MatchString(sessionID) {
-		logger.Warn("harness events request rejected", "loc", "MID-20261128-67", "reason", "session id is not a UUID", "session_id", sessionID)
-		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id (MID-20261128-68)"})
+		logger.Warn("harness events request rejected", "loc", "MID-20261128-77", "reason", "session id is not a UUID", "session_id", sessionID)
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid session id (MID-20261128-78)"})
 	}
 	after := -1
 	if raw := c.QueryParam("after"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < -1 {
-			logger.Warn("harness events request rejected", "loc", "MID-20261128-74", "reason", "after is not an event number", "after", raw)
-			return c.JSON(http.StatusBadRequest, map[string]string{"error": "after must be an event number or -1 (MID-20261128-75)"})
+			logger.Warn("harness events request rejected", "loc", "MID-20261128-84", "reason", "after is not an event number", "after", raw)
+			return c.JSON(http.StatusBadRequest, map[string]string{"error": "after must be an event number or -1 (MID-20261128-85)"})
 		}
 		after = n
 	}
@@ -582,15 +592,16 @@ func (h *Handler) Events(c echo.Context) error {
 	}
 	stream, refused, err := host.Events(ctx, session.Cwd, sessionID, after)
 	if err != nil {
-		logger.Error("harness events start failed", "loc", "MID-20261128-85", "harness", host.Name(), "session_id", sessionID, "error", err)
-		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable (MID-20261128-86)"})
+		logger.Error("harness events start failed", "loc", "MID-20261128-95", "harness", host.Name(), "session_id", sessionID, "error", err)
+		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable (MID-20261128-96)"})
 	}
 	if stream == nil {
 		return c.JSONBlob(refused.Status, refused.Body)
 	}
 	defer stream.Close()
 	logger.Info("harness turn re-attached", "harness", host.Name(), "session_id", sessionID, "after", after)
-	return h.relay(c, logger, host, stream, sessionID, after+1, nil, session)
+	// A re-attached stream shows a turn the Turn request is still reading and tracking.
+	return h.relay(c, logger, host, stream, sessionID, after+1, nil, session, noTurn{})
 }
 
 // relay writes a gateway's NDJSON events to the browser as SSE. Each event
@@ -598,7 +609,7 @@ func (h *Handler) Events(c echo.Context) error {
 // first line), so a browser that loses the stream can attach again after the
 // last id it saw. Events of types this version does not know are skipped but
 // still counted.
-func (h *Handler) relay(c echo.Context, logger ApiTypes.JimoLogger, host *Host, stream io.Reader, sessionID string, first int, spend *spendTurn, ws WorkspaceSession) error {
+func (h *Handler) relay(c echo.Context, logger ApiTypes.JimoLogger, host *Host, stream io.Reader, sessionID string, first int, spend *spendTurn, ws WorkspaceSession, track TrackedTurn) error {
 	c.Response().Header().Set(echo.HeaderContentType, "text/event-stream; charset=utf-8")
 	c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
 	c.Response().Header().Set("X-Accel-Buffering", "no")
@@ -625,11 +636,13 @@ func (h *Handler) relay(c echo.Context, logger ApiTypes.JimoLogger, host *Host, 
 		eventNumber := number
 		number++
 		var event struct {
-			Type      string  `json:"type"`
-			SessionID string  `json:"sessionId"`
-			Status    string  `json:"status"`
-			Model     string  `json:"model"`
-			CostUSD   float64 `json:"costUsd"`
+			Type      string          `json:"type"`
+			SessionID string          `json:"sessionId"`
+			Name      string          `json:"name"`
+			Input     json.RawMessage `json:"input"`
+			Status    string          `json:"status"`
+			Model     string          `json:"model"`
+			CostUSD   float64         `json:"costUsd"`
 			Usage     struct {
 				Input      int64 `json:"inputTokens"`
 				Output     int64 `json:"outputTokens"`
@@ -643,6 +656,12 @@ func (h *Handler) relay(c echo.Context, logger ApiTypes.JimoLogger, host *Host, 
 		}
 		if event.Type == "session" {
 			turnSession, turnModel = event.SessionID, event.Model
+			track.SetSession(event.SessionID)
+		}
+		if event.Type == "tool_use" {
+			if paths := writtenPaths(event.Name, event.Input, ws.Cwd); len(paths) > 0 {
+				track.Wrote(paths)
+			}
 		}
 		if event.Type == "result" {
 			if turnSession == "" {

@@ -129,6 +129,7 @@ func (s *Service) AddGrant(ctx context.Context, c Caller, loc Location, principa
 		}
 	}
 	s.accessChanged(saved)
+	s.logGrant(ctx, c, t, EventShare, saved)
 	views := s.grantViews(ctx, []Grant{saved}, func(Grant) bool { return false })
 	return &views[0], nil
 }
@@ -137,24 +138,41 @@ func (s *Service) AddGrant(ctx context.Context, c Caller, loc Location, principa
 func (s *Service) RemoveGrant(ctx context.Context, c Caller, id int64) (*Grant, *apiError) {
 	g, found, err := s.Store.GetGrant(ctx, id)
 	if err != nil {
-		return nil, fail(500, "internal", "The grant could not be read", "MID-20261130-40")
+		return nil, fail(500, "internal", "The grant could not be read", "MID-20261130-41")
 	}
 	if !found {
-		return nil, fail(http.StatusNotFound, "not_found", "This grant does not exist", "MID-20261130-43")
+		return nil, fail(http.StatusNotFound, "not_found", "This grant does not exist", "MID-20261130-44")
 	}
 	t, terr := s.ownTarget(ctx, c, Location{Space: "shared", RootID: g.RootID, Path: g.Path})
 	if terr != nil {
 		return nil, terr
 	}
 	if isLastOwner(t.Grants, g) {
-		return nil, fail(http.StatusConflict, "last_owner", "A shared root must keep at least one owner", "MID-20261130-50")
+		return nil, fail(http.StatusConflict, "last_owner", "A shared root must keep at least one owner", "MID-20261130-51")
 	}
 	if derr := s.Store.DeleteGrant(ctx, id); derr != nil {
-		return nil, fail(500, "internal", "The grant could not be removed", "MID-20261130-53")
+		return nil, fail(500, "internal", "The grant could not be removed", "MID-20261130-54")
 	}
 	s.stopWalls(t.Disk)
 	s.accessChanged(g)
+	s.logGrant(ctx, c, t, EventUnshare, g)
 	return &g, nil
+}
+
+// logGrant logs a grant added, changed or removed, naming whom it is for and its level.
+func (s *Service) logGrant(ctx context.Context, c Caller, t *target, kind string, g Grant) {
+	if !s.syncs(t.Root) {
+		return
+	}
+	who := "role " + g.Principal
+	if g.PrincipalType == "user" {
+		who = s.holderName(ctx, g.Principal)
+	}
+	detail := who + ", " + g.AccessLevel
+	if g.IncludeSubfolders {
+		detail += ", with subfolders"
+	}
+	s.event(ctx, s.originFor(ctx, c.UserID, SourceExplorer), t.Root, t.RootPath, kind, detail)
 }
 
 // accessChanged tells the sync event streams that who may see part of a root changed: the user of
@@ -172,7 +190,7 @@ func (s *Service) accessChanged(g Grant) {
 func (s *Service) OwnsAny(ctx context.Context, c Caller) (bool, *apiError) {
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return false, fail(500, "internal", "Your grants could not be read", "MID-20261130-75")
+		return false, fail(500, "internal", "Your grants could not be read", "MID-20261130-93")
 	}
 	for _, g := range grants {
 		if c.holds(g) && g.AccessLevel == "own" {
@@ -189,7 +207,7 @@ func (s *Service) SharedTop(ctx context.Context, c Caller) ([]Entry, *apiError) 
 	}
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return nil, fail(500, "internal", "Your shared folders could not be read", "MID-20261130-92")
+		return nil, fail(500, "internal", "Your shared folders could not be read", "MID-20261130-10")
 	}
 	roots := map[int64]Root{}
 	names := map[int64]string{}
@@ -243,7 +261,7 @@ type DraftRef struct {
 func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, workspaceID int64) ([]PathProblem, []DraftRef, []PathProblem, *apiError) {
 	roots, err := s.Store.ListRoots(ctx)
 	if err != nil {
-		return nil, nil, nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-46")
+		return nil, nil, nil, fail(500, "internal", "The file roots could not be read", "MID-20261130-64")
 	}
 	var wall *Wall
 	if workspaceID > 0 && s.Settings().Walled {
@@ -272,7 +290,7 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, work
 			}
 			loc, _, ok := pl.locate(root, rel)
 			if !ok {
-				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-75"))
+				add(p, fail(http.StatusForbidden, "not_allowed", "This file is not yours", "MID-20261130-93"))
 				break
 			}
 			t, terr := s.resolve(ctx, c, loc)
@@ -280,7 +298,7 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, work
 				terr = need(t, LevelView)
 			}
 			if terr == nil && !t.Exists {
-				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-83")
+				terr = fail(http.StatusNotFound, "not_found", "This file does not exist", "MID-20261130-01")
 			}
 			if terr != nil {
 				add(p, terr)
@@ -304,11 +322,11 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, work
 // folder, not inside or around another root, and not around or inside the storage folder.
 func rootFolderProblem(folder string, others []Root, storeDir string) *apiError {
 	if !filepath.IsAbs(folder) {
-		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-07")
+		return badRequest("folder_relative", "The folder must be an absolute path", "MID-20261130-25")
 	}
 	info, err := os.Stat(folder)
 	if err != nil || !info.IsDir() {
-		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-11")
+		return badRequest("folder_missing", "The folder does not exist on the server", "MID-20261130-29")
 	}
 	overlaps := func(a, b string) bool {
 		a, b = filepath.Clean(a), filepath.Clean(b)
@@ -316,11 +334,11 @@ func rootFolderProblem(folder string, others []Root, storeDir string) *apiError 
 	}
 	for _, r := range others {
 		if overlaps(folder, r.Folder) {
-			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-19", "name", r.Name)
+			return badRequest("folder_overlaps", "The folder overlaps the file root “"+r.Name+"”", "MID-20261130-37", "name", r.Name)
 		}
 	}
 	if storeDir != "" && overlaps(folder, storeDir) {
-		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-23")
+		return badRequest("folder_store", "The folder overlaps the storage folder for trash and versions", "MID-20261130-41")
 	}
 	return nil
 }
