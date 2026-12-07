@@ -353,6 +353,7 @@
 						{ id: 'sysadmin-role-management', label: m.nav_sysadmin_role_management() },
 						{ id: 'sysadmin-access-controls', label: m.nav_sysadmin_access_controls() },
 						{ id: 'sysadmin-file-roots', label: m.nav_sysadmin_file_roots() },
+						{ id: 'sysadmin-file-locks', label: m.nav_sysadmin_file_locks() },
 						{ id: 'sysadmin-assistant-spending', label: m.nav_sysadmin_assistant_spending() }
 					]
 				},

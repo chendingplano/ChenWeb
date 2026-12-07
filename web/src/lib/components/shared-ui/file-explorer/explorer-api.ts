@@ -22,7 +22,61 @@ export type Item = {
 	can_edit: boolean;
 	assistant_path: string;
 	not_synced?: string;
+	lock?: LockView;
 };
+
+/** A lock on a shared file (openspec cloud-file-sync-service, file-locks). */
+export type LockView = {
+	id: number;
+	space: Space;
+	root: number;
+	path: string;
+	holder: string;
+	holder_name: string;
+	mine: boolean;
+	expires_at: string;
+	created_at: string;
+};
+
+/** An active lock as the System Admin locks page sees it. */
+export type AdminLock = {
+	id: number;
+	root_id: number;
+	root_name: string;
+	path: string;
+	holder: string;
+	holder_name: string;
+	expires_at: string;
+	created_at: string;
+};
+
+/** One entry of the activity log (openspec cloud-file-sync-service, file-sync-history). */
+export type HistoryEvent = {
+	id: number;
+	kind: string;
+	source: 'explorer' | 'device' | 'assistant' | 'admin' | 'server' | 'watcher' | string;
+	reason?: string;
+	space?: Space;
+	root?: number;
+	root_name?: string;
+	path?: string;
+	old_path?: string;
+	user_id?: string;
+	user_name?: string;
+	mine: boolean;
+	device_id?: number;
+	device_name?: string;
+	locked_by?: string;
+	locked_by_name?: string;
+	assistant?: string;
+	session_id?: string;
+	attribution?: 'exact' | 'likely' | 'unknown' | string;
+	at: string;
+};
+export type HistoryPage = { events: HistoryEvent[]; next_before?: number };
+
+/** A shared folder at the Shared Files top level with whether it syncs to the user's computers. */
+export type SharedFolder = Entry & { sync: boolean; read_only: boolean };
 
 export type Listing = {
 	location: Loc;
@@ -39,7 +93,16 @@ export type Entry = { root_id: number; root_name: string; path: string; name: st
 export type Top = {
 	cloud: { ready: boolean; code?: string; error?: string; loc?: string };
 	shared: Entry[];
-	settings: { draft_seconds: number; edit_max_mb: number; upload_max_mb: number; trash_days: number; previews: boolean };
+	settings: {
+		draft_seconds: number;
+		edit_max_mb: number;
+		upload_max_mb: number;
+		trash_days: number;
+		previews: boolean;
+		sync?: boolean;
+		lock_default_minutes?: number;
+		lock_max_hours?: number;
+	};
 };
 
 export type TextResult = {
@@ -74,6 +137,7 @@ export type TrashItem = {
 	location: Loc;
 	root_name: string;
 	is_folder: boolean;
+	kind?: Kind;
 	file_count: number;
 	size: number;
 	deleted_by: string;
@@ -177,6 +241,16 @@ export function pdfUrl(loc: Loc, version = ''): string {
 	return `${BASE}/pdf?${query(loc, version ? { v: version } : {})}`;
 }
 
+/** The read-only content of a file in the trash. */
+export function trashUrl(id: number, download = false): string {
+	return `${BASE}/trash/${id}/content${download ? '?download=1' : ''}`;
+}
+
+/** A PDF of a deleted PDF or Office file. */
+export function trashPdfUrl(id: number): string {
+	return `${BASE}/trash/${id}/pdf`;
+}
+
 export function versionUrl(id: number, download = false): string {
 	return `${BASE}/versions/${id}/content${download ? '?download=1' : ''}`;
 }
@@ -229,6 +303,15 @@ export const filesApi = {
 	/** Approves a sync program's sign-in; returns the address on this computer to send the browser to. */
 	approveDevice: (port: number, state: string, challenge: string) =>
 		call<{ redirect: string }>('POST', `${BASE}/devices/approve`, { port, state, challenge }),
+	sharedFolders: () => call<SharedFolder[]>('GET', `${BASE}/shared-folders`),
+	setSharedFolder: (root: number, path: string, sync: boolean) =>
+		call<SharedFolder>('PUT', `${BASE}/shared-folders`, { root, path, sync }),
+	/** minutes 0 = the server's default lock length. */
+	lock: (loc: Loc, minutes = 0) => call<LockView>('POST', `${BASE}/lock`, { ...loc, minutes }),
+	extendLock: (loc: Loc, minutes = 0) => call<LockView>('POST', `${BASE}/lock/extend`, { ...loc, minutes }),
+	unlock: (loc: Loc) => call<{ ok: boolean }>('POST', `${BASE}/unlock`, loc),
+	fileHistory: (loc: Loc, before = 0) =>
+		call<HistoryPage>('GET', `${BASE}/history/file?${query(loc, before ? { before: String(before) } : {})}`),
 	/** workspaceId names the Chat tab's workspace, so a walled session also gets warnings for paths its assistant cannot reach. */
 	checkPaths: (paths: string[], workspaceId?: number) =>
 		call<{ problems: PathProblem[]; drafts: DraftRef[]; warnings?: PathProblem[] }>('POST', `${BASE}/check-paths`, { paths, workspace_id: workspaceId }),
@@ -260,6 +343,11 @@ export const filesApi = {
 		// server reads the body as JSON whatever the type says.
 		return navigator.sendBeacon(`${BASE}/draft/sync`, new Blob([JSON.stringify(payload)], { type: 'text/plain;charset=UTF-8' }));
 	}
+};
+
+export const fileLocksAdminApi = {
+	list: () => call<AdminLock[]>('GET', '/api/v1/system-admin/file-locks'),
+	release: (id: number) => call<{ ok: boolean }>('POST', `/api/v1/system-admin/file-locks/${id}/release`)
 };
 
 export const fileRootsApi = {

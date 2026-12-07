@@ -61,6 +61,12 @@ const byCode: Record<string, (p: P) => string> = {
 	device_state_invalid: () => m.fexp_err_device_request_invalid(),
 	device_challenge_invalid: () => m.fexp_err_device_request_invalid(),
 	device_not_found: () => m.fexp_err_device_not_found(),
+	lock_shared_only: () => m.fexp_err_lock_shared_only(),
+	lock_file_only: () => m.fexp_err_lock_file_only(),
+	lock_time_invalid: () => m.fexp_err_lock_time_invalid(),
+	lock_too_long: (p) => m.fexp_err_lock_too_long({ max: p.max_hours ?? '' }),
+	not_locked: () => m.fexp_err_not_locked(),
+	no_pdf: () => m.fexp_err_no_pdf(),
 	locked: (p) =>
 		m.fexp_err_locked({ name: p.name ?? '', holder: p.holder ?? '', until: p.until ? new Date(p.until).toLocaleString() : '' })
 };

@@ -858,6 +858,7 @@ type TrashView struct {
 	Location      Location  `json:"location"`
 	RootName      string    `json:"root_name"`
 	IsFolder      bool      `json:"is_folder"`
+	Kind          string    `json:"kind,omitempty"`
 	FileCount     int       `json:"file_count"`
 	Size          int64     `json:"size"`
 	DeletedBy     string    `json:"deleted_by"`
@@ -927,7 +928,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 	}
 	grants, err := s.Store.GrantsForCaller(ctx, c.UserID, c.Roles)
 	if err != nil {
-		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-30")
+		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-31")
 	}
 	byRoot := map[int64][]Grant{}
 	for _, g := range grants {
@@ -943,7 +944,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 		if root.Kind == "shared" {
 			all, gerr := s.Store.GrantsForRoot(ctx, id)
 			if gerr != nil {
-				return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-46")
+				return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-47")
 			}
 			byRoot[id] = all
 		}
@@ -951,7 +952,7 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 	since := s.now().AddDate(0, 0, -s.Settings().Files.TrashDays)
 	items, err := s.Store.ListTrash(ctx, ids, since)
 	if err != nil {
-		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-54")
+		return nil, nil, fail(500, "internal", "The trash could not be read", "MID-20261130-55")
 	}
 	views, raw, deleters := []TrashView{}, map[int64]TrashItem{}, []string{}
 	for _, it := range items {
@@ -970,7 +971,11 @@ func (s *Service) visibleTrash(ctx context.Context, c Caller) ([]TrashView, map[
 		if root.Kind == "shared" && LevelFor(c, byRoot[root.ID], it.Path, it.IsFolder) < LevelEdit {
 			continue
 		}
-		views = append(views, TrashView{ID: it.ID, Name: name, Location: loc, RootName: root.Name, IsFolder: it.IsFolder,
+		kind := ""
+		if !it.IsFolder {
+			kind = kindFor(name)
+		}
+		views = append(views, TrashView{ID: it.ID, Name: name, Location: loc, RootName: root.Name, IsFolder: it.IsFolder, Kind: kind,
 			FileCount: it.FileCount, Size: it.Size, DeletedBy: it.DeletedBy, DeletedAt: it.DeletedAt})
 		raw[it.ID] = it
 		deleters = append(deleters, it.DeletedBy)
@@ -1000,19 +1005,19 @@ func (s *Service) TrashFile(ctx context.Context, c Caller, id int64, download bo
 			continue
 		}
 		if v.IsFolder {
-			return "", "", badRequest("not_file", "This item is a folder", "MID-20261207-03")
+			return "", "", badRequest("not_file", "This item is a folder", "MID-20261207-08")
 		}
 		item := raw[id]
 		disk := filepath.Join(s.trashDir(item.RootID, item.ID), v.Name)
 		if exists, isDir, _ := statItem(disk); !exists || isDir {
-			return "", "", fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261207-08")
+			return "", "", fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261207-13")
 		}
 		if root, ok, _ := s.Store.GetRoot(ctx, item.RootID); ok {
 			s.logRead(ctx, c, &target{Root: root, RootPath: item.Path}, download, "In the trash")
 		}
 		return disk, v.Name, nil
 	}
-	return "", "", fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261207-15")
+	return "", "", fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261207-20")
 }
 
 // Restore puts a trash item back where it was, if that place is free.
@@ -1028,7 +1033,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		}
 	}
 	if view == nil {
-		return nil, fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261130-31")
+		return nil, fail(http.StatusNotFound, "not_found", "This item is not in your trash", "MID-20261130-36")
 	}
 	item := raw[id]
 	if view.Location.Space == "workspace" && view.Location.Path == "" {
@@ -1046,12 +1051,12 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		return nil, cerr
 	}
 	if merr := os.MkdirAll(parentDisk, 0o755); merr != nil {
-		return nil, fail(500, "internal", "The folder to restore into could not be made", "MID-20261130-49")
+		return nil, fail(500, "internal", "The folder to restore into could not be made", "MID-20261130-54")
 	}
 	if entries, derr := os.ReadDir(parentDisk); derr == nil {
 		for _, e := range entries {
 			if sameName(e.Name(), view.Name) {
-				return nil, fail(http.StatusConflict, "restore_taken", "“"+e.Name()+"” already exists where this item was; it stays in the trash", "MID-20261130-54", "name", e.Name())
+				return nil, fail(http.StatusConflict, "restore_taken", "“"+e.Name()+"” already exists where this item was; it stays in the trash", "MID-20261130-59", "name", e.Name())
 			}
 		}
 	}
@@ -1060,7 +1065,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 	defer unlock()
 	dir := s.trashDir(item.RootID, item.ID)
 	if merr := moveAll(filepath.Join(dir, view.Name), dest); merr != nil {
-		return nil, fail(500, "internal", "The item could not be restored", "MID-20261130-63")
+		return nil, fail(500, "internal", "The item could not be restored", "MID-20261130-68")
 	}
 	_ = os.RemoveAll(dir)
 	if item.IsFolder {
@@ -1069,7 +1074,7 @@ func (s *Service) Restore(ctx context.Context, c Caller, id int64) (*TrashView, 
 		s.recordPut(asRestore(ctx), base.Root, item.Path, false, dest, c.UserID, SourceExplorer)
 	}
 	if derr := s.Store.DeleteTrash(ctx, item.ID); derr != nil {
-		return nil, fail(500, "internal", "The item was restored, but the trash record could not be removed", "MID-20261130-72")
+		return nil, fail(500, "internal", "The item was restored, but the trash record could not be removed", "MID-20261130-77")
 	}
 	return view, nil
 }

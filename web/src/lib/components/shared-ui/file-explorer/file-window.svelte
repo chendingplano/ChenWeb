@@ -4,7 +4,8 @@
 	import { onMount } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
-	import { rawUrl, type Item, type Loc } from './explorer-api';
+	import { filesApi, rawUrl, type Item, type LockView, type Loc } from './explorer-api';
+	import { fileErrorText } from './explorer-messages';
 	import FileEditor from './file-editor.svelte';
 	import FilePreview from './file-preview.svelte';
 
@@ -16,7 +17,8 @@
 		draftSeconds = 2,
 		onclose,
 		onchanged,
-		onversions
+		onversions,
+		lockable = false
 	}: {
 		loc: Loc;
 		item: Item;
@@ -26,6 +28,8 @@
 		onclose: () => void;
 		onchanged?: () => void;
 		onversions?: (loc: Loc, item: Item, anchor?: DOMRect) => void;
+		/** A shared file on a server with sync: the header offers Lock, Extend and Unlock. */
+		lockable?: boolean;
 	} = $props();
 
 	let dialog = $state<HTMLDialogElement | undefined>();
@@ -35,6 +39,26 @@
 	let current = $state<Loc>(openedAt());
 	let closing = false;
 	const titleID = `fexp-window-${Math.random().toString(36).slice(2)}`;
+	const openedLock = () => item.lock ?? null;
+	let lock = $state<LockView | null>(openedLock());
+	let lockError = $state('');
+
+	// Lock and Extend use the server's default length; the Explorer's file menu asks for a length.
+	async function setLock(action: 'lock' | 'extend' | 'unlock') {
+		try {
+			if (action === 'unlock') {
+				await filesApi.unlock(current);
+				lock = null;
+			} else {
+				lock = action === 'lock' ? await filesApi.lock(current) : await filesApi.extendLock(current);
+			}
+			lockError = '';
+			onchanged?.();
+		} catch (e) {
+			lockError = fileErrorText(e);
+		}
+	}
+
 	const editing = $derived(item.can_edit && (item.kind === 'text' || item.kind === 'markdown' || item.kind === 'typst'));
 
 	/** Closes the window, syncing the editor first. Resolves to false when the editor must stay open. */
@@ -68,6 +92,20 @@
 	<header use:movableDialog={anchor}>
 		<h2 id={titleID} title={current.path}>{item.name}</h2>
 		<a class="action" href={rawUrl(current, true)}>{m.fexp_download()}</a>
+		{#if lockable}
+			<span class="lock" data-cid="r-26">
+				{#if lock?.mine}
+					<span class="lock-text">{m.fexp_locked_by_you({ until: new Date(lock.expires_at).toLocaleString() })}</span>
+					<button type="button" class="action" onclick={() => setLock('extend')}>{m.fexp_extend_lock()}</button>
+					<button type="button" class="action" onclick={() => setLock('unlock')}>{m.fexp_unlock()}</button>
+				{:else if lock}
+					<span class="lock-text">{m.fexp_locked_by({ holder: lock.holder_name || lock.holder, until: new Date(lock.expires_at).toLocaleString() })}</span>
+				{:else if item.can_edit}
+					<button type="button" class="action" title={m.fexp_lock_hint()} onclick={() => setLock('lock')}>{m.fexp_lock()}</button>
+				{/if}
+				{#if lockError}<span class="lock-error" title={lockError}>{lockError}</span>{/if}
+			</span>
+		{/if}
 		{#if onversions}
 			<button type="button" class="action" onclick={(e) => onversions?.(current, item, (e.currentTarget as HTMLElement).getBoundingClientRect())}>{m.fexp_versions()}</button>
 		{/if}
@@ -142,6 +180,24 @@
 		border-radius: 6px;
 		cursor: pointer;
 		text-decoration: none;
+	}
+	.lock {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-width: 0;
+		font-size: 12px;
+	}
+	.lock-text {
+		white-space: nowrap;
+		opacity: 0.8;
+	}
+	.lock-error {
+		max-width: 220px;
+		overflow: hidden;
+		color: #e5484d;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.close {
 		width: 24px;

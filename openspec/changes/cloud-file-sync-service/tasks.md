@@ -52,11 +52,11 @@
 
 ## 8. Web
 
-- [ ] 8.1 Explorer: lock badge, Lock/Extend/Unlock in the file menu, Lock button in the editor, Not-synced notice
-- [ ] 8.2 Explorer: File History dialog (names, devices, assistants, renames, "changed while locked") and Cloud Files → Devices list with Remove; read-only preview of trash items
-- [ ] 8.3 Explorer: shared-folder sync switch per folder
-- [ ] 8.4 System Admin locks page with Force release
-- [ ] 8.5 English and Chinese messages, component IDs, `check-i18n`, svelte compiler sweep, unit tests
+- [x] 8.1 Explorer: lock badge, Lock/Extend/Unlock in the file menu, Lock button in the editor, Not-synced notice
+- [x] 8.2 Explorer: File History dialog (names, devices, assistants, renames, "changed while locked") and Cloud Files → Devices list with Remove; read-only preview of trash items
+- [x] 8.3 Explorer: shared-folder sync switch per folder
+- [x] 8.4 System Admin locks page with Force release
+- [x] 8.5 English and Chinese messages, component IDs, `check-i18n`, svelte compiler sweep, unit tests
 
 ## 9. Wrap-up
 

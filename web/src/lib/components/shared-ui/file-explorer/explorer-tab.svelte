@@ -3,7 +3,7 @@
 
 	/** What the Explorer remembers per browser tab. */
 	export type ExplorerSaved = {
-		view: 'top' | 'folder' | 'trash';
+		view: 'top' | 'folder' | 'trash' | 'devices';
 		loc?: Loc;
 		entry?: { root: number; path: string; name: string } | null;
 		previewHeight?: number;
@@ -35,16 +35,21 @@
 	import XIcon from '@lucide/svelte/icons/x';
 	import BriefcaseIcon from '@lucide/svelte/icons/briefcase';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import LockIcon from '@lucide/svelte/icons/lock';
+	import LaptopIcon from '@lucide/svelte/icons/laptop';
 	import {
 		filesApi,
 		rawUrl,
+		trashUrl,
 		FileApiError,
 		joinPath,
 		locKey,
 		parentPath,
+		type Device,
 		type Entry,
 		type Item,
 		type Listing,
+		type SharedFolder,
 		type Top,
 		type TrashItem,
 		type Workspace,
@@ -56,6 +61,8 @@
 	import FileWindow from './file-window.svelte';
 	import ShareDialog from './share-dialog.svelte';
 	import VersionsDialog from './versions-dialog.svelte';
+	import HistoryDialog from './history-dialog.svelte';
+	import TrashPreview from './trash-preview.svelte';
 
 	let {
 		darkMode = false,
@@ -96,6 +103,11 @@
 	let fileWindow = $state<FileWindow | undefined>();
 	let share = $state<{ loc: Loc; name: string; isFolder: boolean; anchor?: DOMRect } | null>(null);
 	let versions = $state<{ loc: Loc; name: string; canEdit: boolean; anchor?: DOMRect } | null>(null);
+	let historyOf = $state<{ loc: Loc; name: string; anchor?: DOMRect } | null>(null);
+	let trashPreview = $state<TrashItem | null>(null);
+	let devices = $state<Device[]>([]);
+	/** The shared folders' sync choices, by `root:path`; empty when sync is off on the server. */
+	let sharedSync = $state<Record<string, SharedFolder>>({});
 	let ask = $state<ExplorerAsk | undefined>();
 	let uploadInput = $state<HTMLInputElement | undefined>();
 	let listEl = $state<HTMLDivElement | undefined>();
@@ -118,6 +130,11 @@
 		const out: { label: string; target: Place | null }[] = [{ label: m.fexp_top(), target: null }];
 		if (place.view === 'trash') {
 			out.push({ label: m.fexp_trash(), target: place });
+			return out;
+		}
+		if (place.view === 'devices') {
+			out.push({ label: m.fexp_cloud_files(), target: { view: 'folder', loc: { space: 'cloud', root: 0, path: '' }, entry: null } });
+			out.push({ label: m.fexp_devices(), target: place });
 			return out;
 		}
 		if (place.view !== 'folder') return out;
@@ -152,6 +169,32 @@
 			return;
 		}
 		workspaceList = await filesApi.workspaces().catch(() => null);
+		if (top.settings.sync) {
+			const list = await filesApi.sharedFolders().catch(() => [] as SharedFolder[]);
+			sharedSync = Object.fromEntries(list.map((f) => [`${f.root_id}:${f.path}`, f]));
+		} else {
+			sharedSync = {};
+		}
+	}
+
+	async function toggleSync(f: SharedFolder) {
+		try {
+			const next = await filesApi.setSharedFolder(f.root_id, f.path, !f.sync);
+			sharedSync = { ...sharedSync, [`${f.root_id}:${f.path}`]: next };
+		} catch (e) {
+			notice = fileErrorText(e);
+		}
+	}
+
+	async function removeDevice(d: Device, event: Event) {
+		const anchor = anchorOf(event);
+		if (!(await ask?.confirm(anchor, m.fexp_remove_device(), m.fexp_remove_device_question({ name: d.name }), m.fexp_remove_device()))) return;
+		try {
+			await filesApi.removeDevice(d.id);
+			await refresh();
+		} catch (e) {
+			notice = fileErrorText(e);
+		}
 	}
 
 	function openWorkspace(ws: Workspace) {
@@ -195,9 +238,19 @@
 	async function refresh() {
 		notice = '';
 		if (place.view === 'top') return loadTop();
+		if (place.view === 'devices') {
+			try {
+				devices = await filesApi.devices();
+				error = '';
+			} catch (e) {
+				error = fileErrorText(e);
+			}
+			return;
+		}
 		if (place.view === 'trash') {
 			try {
 				trash = (await filesApi.trash()).items;
+				if (trashPreview && !trash.some((t) => t.id === trashPreview?.id)) trashPreview = null;
 				error = '';
 			} catch (e) {
 				error = fileErrorText(e);
@@ -218,6 +271,7 @@
 		if (remember) history = [...history, place];
 		place = next;
 		listing = null;
+		trashPreview = null;
 		filter = '';
 		focusIndex = -1;
 		rangeStart = -1;
@@ -233,6 +287,7 @@
 	}
 
 	function up() {
+		if (place.view === 'devices') return void go({ view: 'folder', loc: { space: 'cloud', root: 0, path: '' }, entry: null });
 		if (place.view !== 'folder') return void go({ ...place, view: 'top' });
 		const { loc, entry } = place;
 		if ((loc.space === 'cloud' && loc.path === '') || (loc.space !== 'cloud' && entry && loc.path === entry.path)) {
@@ -393,7 +448,7 @@
 	async function uploadFiles(files: FileList | File[]) {
 		const anchor = listEl?.getBoundingClientRect();
 		for (const file of Array.from(files)) {
-			notice = `${m.fexp_uploading({ name: file.name })} (MID-20261130-95)`;
+			notice = `${m.fexp_uploading({ name: file.name })} (MID-20261130-51)`;
 			try {
 				await filesApi.upload(place.loc, file);
 			} catch (e) {
@@ -431,6 +486,51 @@
 		} catch (e) {
 			notice = fileErrorText(e);
 		}
+	}
+
+	// --- locks (shared files only) ------------------------------------------------------------------
+
+	/** Asks how long to lock for, in minutes; null when cancelled or not a whole number. */
+	async function askMinutes(item: Item, anchor: DOMRect | undefined, action: string): Promise<number | null> {
+		const initial = String(top?.settings.lock_default_minutes ?? 60);
+		const max = String(top?.settings.lock_max_hours ?? '');
+		const answer = await ask?.prompt(anchor, m.fexp_lock_minutes_title({ action, name: item.name, max }), initial, action);
+		if (answer == null) return null;
+		const minutes = Number(answer.trim());
+		if (!Number.isInteger(minutes) || minutes <= 0) {
+			notice = `${m.fexp_lock_minutes_invalid()} (MID-20261207-01)`;
+			return null;
+		}
+		return minutes;
+	}
+
+	async function lockItem(item: Item, extend: boolean) {
+		const anchor = listEl?.getBoundingClientRect();
+		const minutes = await askMinutes(item, anchor, extend ? m.fexp_extend_lock() : m.fexp_lock());
+		if (minutes === null) return;
+		try {
+			if (extend) await filesApi.extendLock(itemLoc(item), minutes);
+			else await filesApi.lock(itemLoc(item), minutes);
+			await refresh();
+		} catch (e) {
+			notice = fileErrorText(e);
+		}
+	}
+
+	async function unlockItem(item: Item) {
+		try {
+			await filesApi.unlock(itemLoc(item));
+			await refresh();
+		} catch (e) {
+			notice = fileErrorText(e);
+		}
+	}
+
+	function lockText(item: Item): string {
+		const lock = item.lock;
+		if (!lock) return '';
+		const until = new Date(lock.expires_at).toLocaleString();
+		return lock.mine ? m.fexp_locked_by_you({ until }) : m.fexp_locked_by({ holder: lock.holder_name || lock.holder, until });
 	}
 
 	function startResize(event: PointerEvent) {
@@ -545,6 +645,11 @@
 					<button type="button" class="row" onclick={() => go({ view: 'folder', loc: { space: 'cloud', root: 0, path: '' }, entry: null })}>
 						<CloudIcon size={14} /><span class="name">{m.fexp_cloud_files()}</span>
 					</button>
+					{#if top.settings.sync}
+						<button type="button" class="row indent" onclick={() => go({ view: 'devices', loc: { space: 'cloud', root: 0, path: '' }, entry: null })}>
+							<LaptopIcon size={14} /><span class="name">{m.fexp_devices()}</span>
+						</button>
+					{/if}
 				{:else}
 					<p class="message">{top.cloud.error}</p>
 				{/if}
@@ -578,9 +683,18 @@
 				{/if}
 				<div class="group">{m.fexp_shared_files()}</div>
 				{#each top.shared as e (`${e.root_id}:${e.path}`)}
-					<button type="button" class="row indent" onclick={() => openEntry(e)} title={`${e.root_name} · ${e.path || '/'}`}>
-						<UsersIcon size={14} /><span class="name">{e.name}</span><span class="meta">{e.root_name}</span>
-					</button>
+					{@const choice = sharedSync[`${e.root_id}:${e.path}`]}
+					<div class="row indent ws-row">
+						<button type="button" class="ws-open" onclick={() => openEntry(e)} title={`${e.root_name} · ${e.path || '/'}`}>
+							<UsersIcon size={14} /><span class="name">{e.name}</span><span class="meta">{e.root_name}</span>
+						</button>
+						{#if choice}
+							<label class="sync-switch select-none" data-cid="r-23" title={choice.read_only ? m.fexp_sync_switch_read_only() : m.fexp_sync_switch_hint()}>
+								<input type="checkbox" checked={choice.sync} onchange={() => toggleSync(choice)} />
+								{m.fexp_sync_switch()}
+							</label>
+						{/if}
+					</div>
 				{:else}
 					<p class="message muted">{m.fexp_nothing_shared()}</p>
 				{/each}
@@ -590,15 +704,34 @@
 			{/if}
 		{:else if place.view === 'trash'}
 			{#each trash as t (t.id)}
-				<div class="row static">
+				<div class="row static" class:selected={trashPreview?.id === t.id}>
 					{#if t.is_folder}<FolderIcon size={14} />{:else}<FileIcon size={14} />{/if}
-					<span class="name" title={t.location.path}>{t.name}</span>
+					{#if t.is_folder}
+						<span class="name" title={t.location.path}>{t.name}</span>
+					{:else}
+						<button type="button" class="name link" title={t.location.path} onclick={() => (trashPreview = t)}>{t.name}</button>
+					{/if}
 					<span class="meta">{t.location.space === 'cloud' ? m.fexp_cloud_files() : t.location.space === 'workspace' ? m.fexp_workspaces() : t.root_name} · {new Date(t.deleted_at).toLocaleDateString()}{t.deleted_by_name ? ` · ${t.deleted_by_name}` : ''}</span>
 					<button type="button" class="small" onclick={() => restore(t)}>{m.fexp_restore()}</button>
 				</div>
 			{:else}
 				<p class="message muted">{m.fexp_trash_empty({ days: String(top?.settings.trash_days ?? 30) })}</p>
 			{/each}
+		{:else if place.view === 'devices'}
+			<div data-cid="r-24">
+				{#each devices as d (d.id)}
+					<div class="row static">
+						<LaptopIcon size={14} />
+						<span class="name" title={d.name}>{d.name}</span>
+						<span class="meta" title={m.fexp_device_signed_in({ time: new Date(d.created_at).toLocaleString() })}>
+							{d.os} · {m.fexp_device_last_seen({ time: new Date(d.last_seen_at).toLocaleString() })}
+						</span>
+						<button type="button" class="small" onclick={(e) => removeDevice(d, e)}>{m.fexp_remove_device()}</button>
+					</div>
+				{:else}
+					<p class="message muted">{m.fexp_no_devices()}</p>
+				{/each}
+			</div>
 		{:else if listing}
 			<div class="head">
 				<button type="button" class="col name" onclick={() => sortBy('name')}>{m.fexp_col_name()}</button>
@@ -623,6 +756,7 @@
 					{#if item.is_folder}<FolderIcon size={14} />{:else}<FileIcon size={14} />{/if}
 					<span class="name" title={item.name}>{item.name}</span>
 					{#if item.has_draft}<span title={m.fexp_has_draft()}><PencilIcon size={11} /></span>{/if}
+					{#if item.lock}<span class="lock" class:mine={item.lock.mine} title={lockText(item)}><LockIcon size={11} /> {item.lock.mine ? m.fexp_lock_badge_mine() : item.lock.holder_name || item.lock.holder}</span>{/if}
 					{#if item.not_synced}<span class="not-synced" title={m.fexp_not_synced({ reason: item.not_synced })}><CloudOffIcon size={11} /> {m.fexp_not_synced_badge()}</span>{/if}
 					<span class="col size">{item.is_folder ? '' : sizeText(item.size)}</span>
 					<span class="col date">{new Date(item.modified).toLocaleDateString()}</span>
@@ -637,6 +771,19 @@
 								<DropdownMenu.Item onclick={() => openWindow(itemLoc(item), item, listEl?.getBoundingClientRect())}>{m.fexp_open_window()}</DropdownMenu.Item>
 								<DropdownMenu.Item onclick={() => window.open(rawUrl(itemLoc(item), true), '_self')}>{m.fexp_download()}</DropdownMenu.Item>
 								<DropdownMenu.Item onclick={() => (versions = { loc: itemLoc(item), name: item.name, canEdit: item.can_edit, anchor: listEl?.getBoundingClientRect() })}>{m.fexp_versions()}</DropdownMenu.Item>
+								{#if place.loc.space !== 'workspace'}
+									<DropdownMenu.Item onclick={() => (historyOf = { loc: itemLoc(item), name: item.name, anchor: listEl?.getBoundingClientRect() })}>{m.fexp_history()}</DropdownMenu.Item>
+								{/if}
+								{#if place.loc.space === 'shared' && top?.settings.sync}
+									{#if item.lock?.mine}
+										<DropdownMenu.Item onclick={() => lockItem(item, true)}>{m.fexp_extend_lock()}</DropdownMenu.Item>
+										<DropdownMenu.Item onclick={() => unlockItem(item)}>{m.fexp_unlock()}</DropdownMenu.Item>
+									{:else if item.lock}
+										<DropdownMenu.Item disabled>{lockText(item)}</DropdownMenu.Item>
+									{:else if item.can_edit}
+										<DropdownMenu.Item onclick={() => lockItem(item, false)}>{m.fexp_lock()}</DropdownMenu.Item>
+									{/if}
+								{/if}
 							{/if}
 							{#if item.can_edit}
 								<DropdownMenu.Item onclick={() => rename(item)}>{m.fexp_rename()}</DropdownMenu.Item>
@@ -687,6 +834,28 @@
 		</div>
 	{/if}
 
+	{#if trashPreview && place.view === 'trash'}
+		<!-- svelte-ignore a11y_no_static_element_interactions -->
+		<div class="splitter select-none" onpointerdown={startResize}></div>
+		<div class="preview-area" style="height:{previewHeight}px" data-cid="r-25">
+			<div class="preview-head">
+				<span class="name" title={trashPreview.location.path}>{trashPreview.name}</span>
+				<button type="button" class="small" onclick={() => trashPreview && restore(trashPreview)}>{m.fexp_restore()}</button>
+				{#if trashPreview.location.space !== 'workspace'}
+					<button type="button" class="small" onclick={(e) => trashPreview && (historyOf = { loc: trashPreview.location, name: trashPreview.name, anchor: anchorOf(e) })}>{m.fexp_history()}</button>
+				{/if}
+				<button type="button" class="small" onclick={(e) => trashPreview && (versions = { loc: trashPreview.location, name: trashPreview.name, canEdit: false, anchor: anchorOf(e) })}>{m.fexp_versions()}</button>
+				<a class="small" href={trashUrl(trashPreview.id, true)}>{m.fexp_download()}</a>
+				<button type="button" class="icon" aria-label={m.fexp_close()} title={m.fexp_close()} onclick={() => (trashPreview = null)}><XIcon size={12} /></button>
+			</div>
+			<div class="preview-body">
+				{#key trashPreview.id}
+					<TrashPreview item={trashPreview} {darkMode} />
+				{/key}
+			</div>
+		</div>
+	{/if}
+
 	{#if windowOpen}
 		<FileWindow
 			bind:this={fileWindow}
@@ -701,10 +870,14 @@
 			}}
 			onchanged={refresh}
 			onversions={(loc, item, anchor) => (versions = { loc, name: item.name, canEdit: item.can_edit, anchor })}
+			lockable={place.loc.space === 'shared' && !!top?.settings.sync}
 		/>
 	{/if}
 	{#if share}
 		<ShareDialog loc={share.loc} name={share.name} isFolder={share.isFolder} anchor={share.anchor} {darkMode} onclose={() => (share = null)} />
+	{/if}
+	{#if historyOf}
+		<HistoryDialog loc={historyOf.loc} name={historyOf.name} anchor={historyOf.anchor} {darkMode} onclose={() => (historyOf = null)} />
 	{/if}
 	{#if versions}
 		<VersionsDialog
@@ -889,6 +1062,40 @@
 	.meta {
 		opacity: 0.6;
 		white-space: nowrap;
+	}
+	.lock {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		max-width: 120px;
+		overflow: hidden;
+		font-size: 11px;
+		color: #b45309;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.lock.mine {
+		color: #2f6fde;
+	}
+	.sync-switch {
+		display: inline-flex;
+		align-items: center;
+		gap: 3px;
+		font-size: 11px;
+		white-space: nowrap;
+		opacity: 0.8;
+		cursor: pointer;
+	}
+	.link {
+		padding: 0;
+		color: inherit;
+		text-align: left;
+		background: none;
+		border: none;
+		cursor: pointer;
+	}
+	.link:hover {
+		text-decoration: underline;
 	}
 	.not-synced {
 		display: inline-flex;
