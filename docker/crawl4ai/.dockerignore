@@ -6,3 +6,5 @@
 !service/**
 service/**/__pycache__/
 service/tests/
+!Dockerfile.tunnel
+!start-tunnel.sh

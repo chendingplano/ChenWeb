@@ -30,11 +30,13 @@ Decision D1 (requirements 2026120501, WC-25 to WC-27) requires a China deploymen
 
 The service's guarded downloader already performs pinned DNS, private-address rejection, robots checks on every hop, redirect checks and byte budgets. The `/crawl` request now first downloads the seed URL through that downloader, following redirects within it. By content (magic bytes first, then MIME):
 
-- **PDF, Word (`.docx`), Markdown or plain text:** returned as a native document. The response carries base64 bytes, the detected type, the final URL, the content type and the status. The browser is not used.
+- **Not HTML:** returned as a document result. The response carries base64 bytes, the final URL, the declared content type and the status. The browser is not used. The service only decides HTML or not: a PDF or Office signature is never HTML, whatever the declared type, and HTML is recognised by its type, or by its first bytes when the type is missing or generic.
 - **HTML:** rendered as today. The first response is served to Chromium from the existing one-use final-response cache, so the page is not downloaded twice.
-- **Anything else:** reported as `unsupported`.
+- **Which document type:** decided by SemOS, not the service. SemOS's existing magic-byte classification (`crawlNativeFile`) accepts PDF, Word, Markdown and plain text and records anything else as failed with the unsupported-type reason. One classifier, in one place, keeps the two sides from disagreeing.
 
-SemOS removes `nativeRequest`, its robots checker and its post-fetch robots re-check. It keeps the magic-byte classification (`crawlNativeFile`) as a second check on the bytes it receives, and the URL normalization and limits.
+SemOS removes `nativeRequest`, its robots checker and its post-fetch robots re-check. It keeps the magic-byte classification (`crawlNativeFile`) for the bytes it receives, and the URL normalization and limits.
+
+SemOS no longer resolves target-site names either. On a China deployment the lookup itself is target-site traffic: a blocked name can fail or return a wrong answer before the service is asked. SemOS normalizes the URL and rejects a nonpublic IP literal without DNS; the service's pinned resolver checks every name and hop against private and host addresses, as it already does for browser requests. The pinned dialer and host-address check in SemOS, used only by the removed native requests, are removed with them.
 
 - *Why not only in China mode:* two code paths would need two acceptance suites. The single path also puts native downloads under the namespace firewall, which closes the deployment notes' known limitation that native connections had no independent network enforcement. And it removes the double download of every HTML page.
 - *Alternative considered:* a generic forward proxy on the US crawler host for SemOS's native client. Rejected: it would duplicate the downloader's checks and widen the service's API into an open proxy.
@@ -53,13 +55,13 @@ The service's existing `SiteRate` and page semaphore are process-wide, so they a
 
 ### 4. Reverse SSH tunnel from the crawler host, in a supervised container
 
-Compose gains an optional `tunnel` service under the profile `remote-<label>`. It is built from a small pinned image with only the OpenSSH client, and runs `ssh -N` with:
+Compose gains an optional `tunnel` service under the profile `remote`. Its target (host, SSH port, account, remote port) comes from the untracked `.env`, and its key and pinned host key from the untracked `secrets/tunnel/` directory, so no deployment detail is committed. A second remote deployment would add a second service of the same shape. It is built from a small pinned image with only the OpenSSH client, and runs `ssh -N` with:
 
-- `-R 127.0.0.1:<remote_port>:127.0.0.1:<crawler_port>`, `ExitOnForwardFailure=yes`, `ServerAliveInterval=20`, `ServerAliveCountMax=3`
+- `-R 127.0.0.1:<remote_port>:127.0.0.1:<crawler_port>`, `ExitOnForwardFailure=yes`, `ServerAliveInterval=15`, `ServerAliveCountMax=3`, `BatchMode=yes`
 - `StrictHostKeyChecking=yes` against a pinned `known_hosts` entry
 - a dedicated private key mounted read-only
 
-It uses host networking only to reach the crawler's loopback-published port. It runs read-only, as a non-root user, with all capabilities dropped and `restart: unless-stopped`. Docker's restart policy reconnects it after network loss. the US crawler host has `Linger=no`, and enabling linger needs root, so a user systemd unit would stop at logout.
+It uses host networking only to reach the crawler's loopback-published port. It runs read-only, as a non-root user built with the key owner's UID and GID (the OpenSSH client needs a passwd entry, and the dropped capabilities leave no other way to read a mode-600 key), with all capabilities dropped and `restart: unless-stopped`. Docker's restart policy reconnects it after network loss. the US crawler host has `Linger=no`, and enabling linger needs root, so a user systemd unit would stop at logout.
 
 On the China host, the operator creates once:
 

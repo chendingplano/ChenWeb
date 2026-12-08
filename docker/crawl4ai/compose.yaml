@@ -67,6 +67,39 @@ services:
       start_period: 30s
       retries: 3
 
+  # Only on a US crawler host that serves a remote deployment: docker compose
+  # --profile remote up -d tunnel. Settings come from the untracked .env; the key
+  # and pinned host key live in the untracked secrets/tunnel/ directory.
+  tunnel:
+    build:
+      context: .
+      dockerfile: Dockerfile.tunnel
+      args:
+        TUNNEL_UID: ${TUNNEL_UID:-}
+        TUNNEL_GID: ${TUNNEL_GID:-}
+    image: semos-crawl-tunnel:1
+    profiles: [remote]
+    init: true
+    # Host networking reaches the crawler's loopback-published port; the tunnel
+    # opens no listening port on this host.
+    network_mode: host
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    read_only: true
+    mem_limit: 64m
+    cpus: 0.25
+    pids_limit: 16
+    environment:
+      TUNNEL_HOST: ${TUNNEL_HOST:-}
+      TUNNEL_SSH_PORT: ${TUNNEL_SSH_PORT:-}
+      TUNNEL_USER: ${TUNNEL_USER:-}
+      TUNNEL_REMOTE_PORT: ${TUNNEL_REMOTE_PORT:-}
+      CRAWL4AI_HOST_PORT: ${CRAWL4AI_HOST_PORT:-11235}
+    volumes:
+      - ./secrets/tunnel/id_ed25519:/etc/tunnel/id_ed25519:ro
+      - ./secrets/tunnel/known_hosts:/etc/tunnel/known_hosts:ro
+
 secrets:
   api_token:
     file: ./secrets/api_token

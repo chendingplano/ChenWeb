@@ -26,10 +26,11 @@ type crawlConfig struct {
 	Timeout      time.Duration
 	MaxBytes     int64
 	SiteInterval time.Duration
+	Transfer     time.Duration
 }
 
 func loadCrawlConfig() (crawlConfig, error) {
-	cfg := crawlConfig{MaxURLs: 200, Concurrency: 2, Retries: 2, Timeout: 60 * time.Second, MaxBytes: 20 * 1024 * 1024, SiteInterval: time.Second}
+	cfg := crawlConfig{MaxURLs: 200, Concurrency: 2, Retries: 2, Timeout: 60 * time.Second, MaxBytes: 20 * 1024 * 1024, SiteInterval: time.Second, Transfer: 120 * time.Second}
 	values := []struct {
 		key      string
 		min, max int
@@ -53,7 +54,7 @@ func loadCrawlConfig() (crawlConfig, error) {
 	for _, v := range []struct {
 		key  string
 		dest *time.Duration
-	}{{"CRAWLER_PAGE_TIMEOUT", &cfg.Timeout}, {"CRAWLER_SITE_INTERVAL", &cfg.SiteInterval}} {
+	}{{"CRAWLER_PAGE_TIMEOUT", &cfg.Timeout}, {"CRAWLER_SITE_INTERVAL", &cfg.SiteInterval}, {"CRAWLER_TRANSFER_TIMEOUT", &cfg.Transfer}} {
 		raw := strings.TrimSpace(os.Getenv(v.key))
 		if raw == "" {
 			continue
@@ -123,11 +124,11 @@ func StartCrawlWorkers(ctx context.Context) (func(), error) {
 			return stopNothing, fmt.Errorf("crawler storage directory is unavailable (MID-20261207-23)")
 		}
 	}
-	client, err := newCrawl4AIClient(strings.TrimSpace(os.Getenv("CRAWLER_SERVICE_URL")), strings.TrimSpace(os.Getenv("CRAWLER_SERVICE_TOKEN")), crawlFetchLimits{Timeout: cfg.Timeout, MaxBytes: cfg.MaxBytes})
+	client, err := newCrawl4AIClient(strings.TrimSpace(os.Getenv("CRAWLER_SERVICE_URL")), strings.TrimSpace(os.Getenv("CRAWLER_SERVICE_TOKEN")), crawlFetchLimits{Timeout: cfg.Timeout, MaxBytes: cfg.MaxBytes, Transfer: cfg.Transfer})
 	if err != nil {
 		return stopNothing, err
 	}
-	checkCtx, cancelCheck := context.WithTimeout(ctx, cfg.Timeout)
+	checkCtx, cancelCheck := context.WithTimeout(ctx, cfg.Timeout+cfg.Transfer)
 	err = client.checkVersion(checkCtx)
 	cancelCheck()
 	if err != nil {

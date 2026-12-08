@@ -10,8 +10,8 @@ def ready(path=Path("/tmp/semos-crawl4ai-ready.json")):
         data = json.loads(path.read_text())
         return (0 <= time.time() - data["checked_at"] < 15 and data["status"] == "ok"
                 and data["version"] == "0.9.6" and data["service"] == "semos-crawl4ai"
-                and data["service_version"] == "1.0.0" and all(data["capabilities"].get(key) is True
-                    for key in ("request_guard", "robots_guard", "download_budget", "no_loopback_dependency", "browser_network_denied")))
+                and data["service_version"] == "1.1.0" and all(data["capabilities"].get(key) is True
+                    for key in ("request_guard", "robots_guard", "download_budget", "no_loopback_dependency", "browser_network_denied", "native_documents")))
     except (OSError, ValueError, KeyError, TypeError):
         return False
 

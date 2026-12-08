@@ -8,8 +8,12 @@ import time
 import unittest
 
 from starlette.requests import Request
-from service.app import (AGENT, Failure, HTTPGuard, PinnedResolver, SiteRate, app, close_websocket,
-                         convert_html, crawl, health, launch_browser, public_address, validate_payload)
+import base64
+import logging
+from unittest.mock import patch
+from service.app import (AGENT, DEPLOYMENT, DeploymentFilter, Failure, HTTPGuard, PinnedResolver, SiteRate, app,
+                         authenticate, close_websocket, convert_html, crawl, fetch_page, health, is_html,
+                         launch_browser, load_tokens, public_address, validate_payload)
 from service.healthcheck import ready
 
 
@@ -203,7 +207,7 @@ class ContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("--no-sandbox", launched["args"])
 
     async def test_auth_checked_before_body_and_chunked_size_is_bounded(self):
-        app.state.settings = dict(token="fixture-secret", timeout=60, maximum=2048)
+        app.state.settings = dict(tokens=[("default", "fixture-secret")], timeout=60, maximum=2048, slot_wait=1)
         calls = []
 
         async def receive():
@@ -237,12 +241,156 @@ class ContractTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(link["href"] == "https://example.com/detail" for link in result["links"]["internal"]))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class AuthenticationEdgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_non_ascii_authorization_returns_unauthorized(self):
-        app.state.settings = dict(token="fixture-secret", timeout=60, maximum=2048)
+        app.state.settings = dict(tokens=[("default", "fixture-secret")], timeout=60, maximum=2048, slot_wait=1)
         request = Request(dict(type="http", headers=[(b"authorization", b"Bearer \xff")]))
         self.assertEqual((await crawl(request)).status_code, 401)
+
+
+class NoBrowser:
+    # A document result must never open a browser context.
+    async def new_context(self, **_):
+        raise AssertionError("browser opened")
+
+
+def fetch_settings():
+    return dict(hosts=set(), timeout=5, maximum=2048)
+
+
+class DocumentTests(unittest.IsolatedAsyncioTestCase):
+    async def fetch(self, response=None, error=None):
+        calls = []
+
+        async def get(self, url, **options):
+            calls.append((url, options))
+            if error:
+                raise error
+            return response
+
+        async def validate(self, url):
+            return None
+
+        with patch.object(HTTPGuard, "get", get), patch.object(HTTPGuard, "validate", validate):
+            result = await fetch_page(NoBrowser(), "https://example.com/report", fetch_settings(), SiteRate(0))
+        return result, calls
+
+    async def test_pdf_returns_document_bytes_without_browser(self):
+        body = b"%PDF-1.7 fixture"
+        result, calls = await self.fetch((200, {"content-type": "application/pdf"}, body, "https://example.com/files/report.pdf"))
+        self.assertEqual(base64.b64decode(result["document"]["data"]), body)
+        self.assertEqual(result["document"]["content_type"], "application/pdf")
+        self.assertEqual(result["redirected_url"], "https://example.com/files/report.pdf")
+        self.assertEqual(calls, [("https://example.com/report", dict(redirects=True))])
+
+    async def test_misleading_html_type_on_document_bytes_is_a_document(self):
+        for body in (b"%PDF-1.4", b"PK\x03\x04word", b"\xd0\xcf\x11\xe0doc"):
+            result, _ = await self.fetch((200, {"content-type": "text/html"}, body, "https://example.com/report"))
+            self.assertEqual(base64.b64decode(result["document"]["data"]), body)
+
+    async def test_text_and_markdown_are_documents(self):
+        for media in ("text/plain", "text/markdown; charset=utf-8"):
+            result, _ = await self.fetch((200, {"content-type": media}, b"# Title", "https://example.com/a.md"))
+            self.assertIn("document", result)
+
+    async def test_html_is_downloaded_once_then_rendered(self):
+        with self.assertRaisesRegex(AssertionError, "browser opened"):
+            await self.fetch((200, {"content-type": "application/octet-stream"}, b"<!DOCTYPE html><html></html>", "https://example.com/"))
+        self.assertTrue(is_html({"content-type": "text/html; charset=utf-8"}, b"<p>x</p>"))
+        self.assertFalse(is_html({}, b"plain words"))
+
+    async def test_guard_failures_and_http_errors_stop_documents(self):
+        for code in ("rejected", "robots_blocked", "too_large"):
+            with self.assertRaises(Failure) as caught:
+                await self.fetch(error=Failure(code, "fixture"))
+            self.assertEqual(caught.exception.code, code)
+        for status, code in ((403, "refused"), (404, "http_error")):
+            with self.assertRaises(Failure) as caught:
+                await self.fetch((status, {"content-type": "application/pdf"}, b"%PDF-", "https://example.com/report"))
+            self.assertEqual(caught.exception.code, code)
+
+    async def test_document_redirect_to_private_address_is_rejected_before_request(self):
+        subject, session = guard({
+            "https://example.com/robots.txt": Response(404),
+            "https://example.com/report": Response(302, headers={"Location": "http://127.0.0.1/report.pdf"}),
+        })
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://example.com/report", redirects=True)
+        self.assertEqual(caught.exception.code, "rejected")
+        self.assertNotIn("http://127.0.0.1/report.pdf", session.calls)
+
+    async def test_robots_blocked_and_oversized_documents(self):
+        subject, session = guard({"https://example.com/robots.txt": Response(body=b"User-agent: *\nDisallow: /files\n")})
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://example.com/files/report.pdf", redirects=True)
+        self.assertEqual(caught.exception.code, "robots_blocked")
+        self.assertEqual(session.calls, ["https://example.com/robots.txt"])
+        response = Response(body=b"%PDF-" + b"0" * 100, headers={"Content-Type": "application/pdf"})
+        subject, _ = guard({"https://example.com/report.pdf": response}, maximum=50)
+        subject.robots["https://example.com"] = None
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://example.com/report.pdf", redirects=True)
+        self.assertEqual(caught.exception.code, "too_large")
+
+
+class TokenTests(unittest.IsolatedAsyncioTestCase):
+    def test_token_file_entries(self):
+        self.assertEqual(load_tokens("abcdefghijklmnopq\n"), [("default", "abcdefghijklmnopq")])
+        self.assertEqual(load_tokens("# deployments\nus-dev abcdefghijklmnopq\ncn-prod qrstuvwxyz0123456\n"),
+                         [("us-dev", "abcdefghijklmnopq"), ("cn-prod", "qrstuvwxyz0123456")])
+        for text in ("", "# only a comment\n", "a abcdefghijklmnopq\na qrstuvwxyz0123456", "a abcdefghijklmnopq\nb abcdefghijklmnopq",
+                     "Bad! abcdefghijklmnopq", "short abc", "x abcdefghijklmnopq extra", "abcdefghijklmnopq\nqrstuvwxyz0123456"):
+            with self.assertRaises(RuntimeError) as caught:
+                load_tokens(text)
+            self.assertNotIn("abcdefghijklmnopq", str(caught.exception))
+
+    def test_authentication_names_the_deployment(self):
+        tokens = [("us-dev", "abcdefghijklmnopq"), ("cn-prod", "qrstuvwxyz0123456")]
+        self.assertEqual(authenticate("Bearer qrstuvwxyz0123456", tokens), "cn-prod")
+        self.assertEqual(authenticate("Bearer abcdefghijklmnopq", tokens), "us-dev")
+        self.assertIsNone(authenticate("Bearer revoked-token-000000", tokens))
+        self.assertIsNone(authenticate("", tokens))
+
+    def test_log_lines_carry_the_deployment_label(self):
+        record = logging.LogRecord("semos.crawler", logging.INFO, __file__, 1, "fetched", None, None)
+        token = DEPLOYMENT.set("cn-prod")
+        try:
+            DeploymentFilter().filter(record)
+        finally:
+            DEPLOYMENT.reset(token)
+        self.assertEqual(record.deployment, "cn-prod")
+
+    async def test_site_interval_is_shared_by_every_deployment(self):
+        # One SiteRate serves the whole process, so two deployments' requests to one site are spaced.
+        rate, labels = SiteRate(0.2), []
+
+        async def request(label):
+            DEPLOYMENT.set(label)
+            await rate.wait("example.com", 0)
+            labels.append((label, time.monotonic()))
+
+        await asyncio.gather(request("us-dev"), request("cn-prod"))
+        self.assertGreaterEqual(abs(labels[1][1] - labels[0][1]), 0.18)
+
+    async def test_busy_when_page_slots_stay_taken(self):
+        app.state.settings = dict(tokens=[("cn-prod", "qrstuvwxyz0123456")], timeout=60, maximum=2048, slot_wait=0.05)
+        app.state.pages = asyncio.Semaphore(1)
+        await app.state.pages.acquire()
+        payload = json.dumps(dict(urls=["https://example.com/"], browser_config=dict(user_agent=AGENT), crawler_config=dict(
+            check_robots_txt=True, page_timeout=60000, max_page_bytes=2048, cache_mode=dict(type="CacheMode", params="bypass"),
+            max_retries=0, stream=False))).encode()
+
+        async def receive():
+            return dict(type="http.request", body=payload, more_body=False)
+
+        request = Request(dict(type="http", headers=[(b"authorization", b"Bearer qrstuvwxyz0123456")]), receive)
+        response = await crawl(request)
+        result = json.loads(response.body)["results"][0]
+        self.assertEqual(result["error_code"], "busy")
+        self.assertFalse(result["success"])
+        app.state.pages.release()
+
+
+if __name__ == "__main__":
+    unittest.main()

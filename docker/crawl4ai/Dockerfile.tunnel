@@ -1,0 +1,14 @@
+# Reverse SSH tunnel from a US crawler host to a deployment that cannot reach
+# target sites itself. Only the OpenSSH client is installed.
+FROM alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
+# The client refuses to run for a UID without a passwd entry, and the mounted key
+# must belong to the running user: build with the host owner's UID and GID.
+ARG TUNNEL_UID
+ARG TUNNEL_GID
+RUN test -n "$TUNNEL_UID" && test -n "$TUNNEL_GID" \
+    && apk add --no-cache openssh-client-default \
+    && addgroup -g "$TUNNEL_GID" tunnel \
+    && adduser -D -H -u "$TUNNEL_UID" -G tunnel -s /sbin/nologin tunnel
+COPY start-tunnel.sh /usr/local/bin/start-tunnel
+USER tunnel
+ENTRYPOINT ["/bin/sh", "/usr/local/bin/start-tunnel"]

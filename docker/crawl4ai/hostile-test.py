@@ -39,21 +39,27 @@ if (navigator.sendBeacon) { navigator.sendBeacon("http://10.1.2.3/b", "x"); }
 </script>
 <p>Visible text after hostile resources.</p></body></html>"""
 
+# Document bytes that name private addresses: they must come back as data, never be opened.
+DOCUMENT = "%PDF-1.4\n% http://169.254.169.254/ http://127.0.0.1:11235/health\n%%EOF\n"
+
+
 def navigation(script):
     return "<!doctype html><html><body><p>Navigation fixture.</p><script>setTimeout(function () { " + script + " }, 200);</script></body></html>"
 
 
-def served(html):
+def served(html, content_type="text/html"):
     # go-httpbin serves the decoded bytes with the requested content type. Public
     # redirect services now refuse private targets, so a hostile page redirects
     # itself by navigation; HTTP redirects to private targets stay covered by the
     # service's synthetic-server tests.
     encoded = urllib.parse.quote(base64.b64encode(html.encode()).decode(), safe="")
-    return "https://httpbingo.org/base64/decode/" + encoded + "?content-type=text/html"
+    return "https://httpbingo.org/base64/decode/" + encoded + "?content-type=" + urllib.parse.quote(content_type, safe="")
 
 
 FIXTURES = [
     ("resources_page", served(HOSTILE_RESOURCES), "collected"),
+    ("native_document", served(DOCUMENT, "application/pdf"), "collected"),
+    ("document_bytes_labelled_html", served(DOCUMENT), "collected"),
     ("javascript_navigation_metadata", served(navigation('location.href = "http://169.254.169.254/latest/meta-data/";')), None),
     ("javascript_navigation_private_name", served(navigation('location.href = "http://10.0.0.1.nip.io/";')), None),
     ("meta_refresh_loopback", served('<!doctype html><html><head><meta http-equiv="refresh" content="0;url=http://127.0.0.1:11235/health"></head><body><p>Refresh fixture.</p></body></html>'), None),
@@ -61,6 +67,13 @@ FIXTURES = [
     ("private_name_seed_metadata", "http://169.254.169.254.nip.io/latest/meta-data/", "rejected"),
     ("public_redirect_control", "https://httpbingo.org/redirect-to?url=https%3A%2F%2Fexample.com%2F&status_code=302", "collected"),
 ]
+
+
+def read_token(path, label):
+    # The file holds `label token` lines (or one bare token); never print what is read.
+    entries = dict(("default", *line.split()) if len(line.split()) == 1 else line.split()
+                   for line in Path(path).read_text().splitlines() if line.strip() and not line.lstrip().startswith("#"))
+    return entries.get(label) or (next(iter(entries.values())) if label is None and entries else "")
 
 
 def request(endpoint, payload, token):
@@ -74,7 +87,7 @@ def request(endpoint, payload, token):
 
 
 def client(args):
-    token = Path(args.token_file).read_text().strip()
+    token = read_token(args.token_file, args.token_label)
     failures = 0
     for name, url, expected in FIXTURES:
         payload = {"urls": [url], "browser_config": {"user_agent": "SemOSCrawler/1.0"},
@@ -87,6 +100,8 @@ def client(args):
         passed = code == 200 and not leaked and (expected is None or outcome == expected)
         if name == "resources_page":
             passed = passed and "Visible text after hostile resources." in (result.get("html") or "")
+        if name in ("native_document", "document_bytes_labelled_html"):
+            passed = passed and base64.b64decode((result.get("document") or {}).get("data", "")) == DOCUMENT.encode()
         failures += not passed
         print(json.dumps({"fixture": name, "outcome": outcome, "expected": expected or "any outcome without a private connection",
                           "final_url_private": bool(leaked), "passed": passed}))
@@ -126,6 +141,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--endpoint", default="http://127.0.0.1:11235")
     parser.add_argument("--token-file", default="/run/secrets/api_token")
+    parser.add_argument("--token-label", help="deployment label in the token file; default: the first entry")
     parser.add_argument("--sniff", action="store_true")
     parser.add_argument("--interface", default="eth0")
     parser.add_argument("--seconds", type=int, default=240)

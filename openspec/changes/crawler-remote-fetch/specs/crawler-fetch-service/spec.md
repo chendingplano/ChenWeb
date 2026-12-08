@@ -8,12 +8,12 @@ A SemOS deployment SHALL NOT connect to a target site itself. The guarded crawle
 - **THEN** the service downloads it through its guarded downloader, renders it in the browser from that same response, and returns HTML and Markdown
 
 #### Scenario: Native document is returned without the browser
-- **WHEN** SemOS asks the service for a URL whose response is a PDF, Word, Markdown or plain-text document, judged by its bytes before its declared type
-- **THEN** the service returns the document's bytes, detected type, final URL and content type, without opening the browser
+- **WHEN** SemOS asks the service for a URL whose response is not HTML, judged by its bytes before its declared type (a PDF or Office signature is never HTML, whatever the declared type)
+- **THEN** the service returns the response's bytes, final URL, declared content type and status as a document result, without opening the browser
 
 #### Scenario: Unsupported content is reported
-- **WHEN** the response is neither HTML nor a supported document type
-- **THEN** the service returns the outcome `unsupported` and SemOS records the URL as failed with that reason
+- **WHEN** a document result is neither a PDF, Word, Markdown nor plain-text file by SemOS's file-type checks
+- **THEN** SemOS records the URL as failed with the unsupported-type reason, and stores nothing from it
 
 #### Scenario: SemOS host makes no connection to the site
 - **WHEN** a deployment collects a page or document

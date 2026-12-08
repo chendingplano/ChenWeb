@@ -48,9 +48,7 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 )
 
-require github.com/temoto/robotstxt v1.1.2
 
-require github.com/jimsmart/grobotstxt v1.0.3
 
 require (
 	cloud.google.com/go/compute/metadata v0.9.0 // indirect

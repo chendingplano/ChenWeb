@@ -33,11 +33,19 @@ def request(path, payload=None, credential=None):
         return exc.code, json.load(exc)
 
 
+def read_token(path, label):
+    # The file holds `label token` lines (or one bare token); never print what is read.
+    entries = dict(("default", *line.split()) if len(line.split()) == 1 else line.split()
+                   for line in Path(path).read_text().splitlines() if line.strip() and not line.lstrip().startswith("#"))
+    return entries.get(label) or (next(iter(entries.values())) if label is None and entries else "")
+
+
 def main():
     global ENDPOINT
     parser = argparse.ArgumentParser()
     parser.add_argument("--endpoint", default=ENDPOINT)
     parser.add_argument("--token-file", default="/run/secrets/api_token")
+    parser.add_argument("--token-label", help="deployment label in the token file; default: the first entry")
     parser.add_argument("--public-fixtures", action="store_true")
     args = parser.parse_args()
     ENDPOINT = args.endpoint
@@ -50,20 +58,20 @@ def main():
             pass
         time.sleep(0.5)
     else:
-        raise RuntimeError("Crawler health check did not become available (MID-20261208-53)")
-    if health.get("status") != "ok" or health.get("version") != "0.9.6" or health.get("service") != "semos-crawl4ai" or health.get("service_version") != "1.0.0" or not all(health.get("capabilities", {}).get(key) is True for key in ("request_guard", "robots_guard", "download_budget", "no_loopback_dependency", "browser_network_denied")):
-        raise RuntimeError("Crawler health/version mismatch (MID-20261208-55)")
-    token = Path(args.token_file).read_text().strip()
+        raise RuntimeError("Crawler health check did not become available (MID-20261208-61)")
+    if health.get("status") != "ok" or health.get("version") != "0.9.6" or health.get("service") != "semos-crawl4ai" or health.get("service_version") != "1.1.0" or not all(health.get("capabilities", {}).get(key) is True for key in ("request_guard", "robots_guard", "download_budget", "no_loopback_dependency", "browser_network_denied", "native_documents")):
+        raise RuntimeError("Crawler health/version mismatch (MID-20261208-63)")
+    token = read_token(args.token_file, args.token_label)
     if not token:
-        raise RuntimeError("Mounted crawler token is empty (MID-20261208-58)")
+        raise RuntimeError("Mounted crawler token is empty (MID-20261208-66)")
     empty = {"urls": []}
     for credential in (None, "incorrect-test-credential"):
         code, _ = request("/crawl", empty, credential)
         if code != 401:
-            raise RuntimeError("Crawler accepted an unauthenticated request (MID-20261208-63)")
+            raise RuntimeError("Crawler accepted an unauthenticated request (MID-20261208-71)")
     code, _ = request("/crawl", empty, token)
     if code in (401, 403, 500):
-        raise RuntimeError("Crawler mounted-token authentication failed (MID-20261208-66)")
+        raise RuntimeError("Crawler mounted-token authentication failed (MID-20261208-74)")
     payload = {
         "urls": ["http://127.0.0.1:9/"],
         "browser_config": {"user_agent": "SemOSCrawler/1.0"},
@@ -78,7 +86,7 @@ def main():
     }
     code, result = request("/crawl", payload, token)
     if code != 200 or result.get("results", [{}])[0].get("error_code") != "rejected":
-        raise RuntimeError("Crawler request schema/seed SSRF guard mismatch (MID-20261208-81)")
+        raise RuntimeError("Crawler request schema/seed SSRF guard mismatch (MID-20261208-89)")
     if args.public_fixtures:
         fixtures = [
             ("public_page", "https://example.com/", 60000, 20971520, None),
@@ -94,7 +102,7 @@ def main():
             code, response = request("/crawl", payload, token)
             result = response.get("results", [{}])[0]
             if code != 200 or result.get("error_code") != expected or bool(result.get("success")) != (expected is None):
-                raise RuntimeError("Public service fixture failed: " + name + " (MID-20261208-97)")
+                raise RuntimeError("Public service fixture failed: " + name + " (MID-20261208-05)")
             print(json.dumps({"fixture": name, "outcome": expected or "collected", "passed": True}))
     print(json.dumps({"version": health["version"], "health": "passed", "missing_token": "rejected", "wrong_token": "rejected", "mounted_token": "accepted", "private_seed": "rejected", "public_fetch_tested": args.public_fixtures}))
 

@@ -221,7 +221,7 @@ func TestCrawlPostgresRecordingAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pdfResult, err := recorder.Record(ctx, pdfItem, crawlFetchedPage{File: []byte("%PDF-1.4 fixture"), FileType: "pdf", Filename: "source.pdf", FinalURL: pdfItem.CanonicalURL, Version: "native-http-v1", FetchedAt: time.Now().UTC()})
+	pdfResult, err := recorder.Record(ctx, pdfItem, crawlFetchedPage{File: []byte("%PDF-1.4 fixture"), FileType: "pdf", Filename: "source.pdf", FinalURL: pdfItem.CanonicalURL, Version: "guarded-service-1.1.0", FetchedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,7 +250,7 @@ func TestCrawlPostgresRecordingAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pdfUnchanged, err := recorder.Record(ctx, pdfUnchangedItem, crawlFetchedPage{File: []byte("%PDF-1.4 fixture"), FileType: "pdf", Filename: "source.pdf", FinalURL: pdfUnchangedItem.CanonicalURL, Version: "native-http-v1", FetchedAt: time.Now().UTC()})
+	pdfUnchanged, err := recorder.Record(ctx, pdfUnchangedItem, crawlFetchedPage{File: []byte("%PDF-1.4 fixture"), FileType: "pdf", Filename: "source.pdf", FinalURL: pdfUnchangedItem.CanonicalURL, Version: "guarded-service-1.1.0", FetchedAt: time.Now().UTC()})
 	if err != nil {
 		t.Fatal(err)
 	}

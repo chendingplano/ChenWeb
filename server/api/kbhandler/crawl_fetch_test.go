@@ -4,13 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
-	"errors"
-	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -20,7 +17,7 @@ func testCrawlFetcher(t *testing.T, handler http.HandlerFunc) *crawl4AIClient {
 	t.Helper()
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
-			w.Write([]byte(`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.0.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true}}`))
+			w.Write([]byte(`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.1.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true,"native_documents":true}}`))
 			return
 		}
 		handler(w, r)
@@ -30,7 +27,6 @@ func testCrawlFetcher(t *testing.T, handler http.HandlerFunc) *crawl4AIClient {
 	if err != nil {
 		t.Fatal(err)
 	}
-	client.resolver = &crawlTestResolver{addresses: []netip.Addr{netip.MustParseAddr("93.184.216.34")}}
 	return client
 }
 
@@ -87,6 +83,10 @@ func TestCrawl4AIClassifiesFailures(t *testing.T) {
 		{"not found", `{"success":true,"results":[{"success":false,"status_code":404}]}`, "failed", false},
 		{"page timeout", `{"success":true,"results":[{"success":false,"status_code":0,"error_message":"Page load timed out"}]}`, "failed", true},
 		{"server error", `{"success":true,"results":[{"success":false,"status_code":503}]}`, "failed", true},
+		{"rate limited", `{"success":true,"results":[{"success":false,"error_code":"http_error","status_code":429}]}`, "failed", true},
+		{"service busy", `{"success":true,"results":[{"success":false,"error_code":"busy"}]}`, "failed", true},
+		{"unsupported document", `{"success":true,"results":[{"success":true,"status_code":200,"url":"https://example.com/a.bin","document":{"content_type":"image/png","data":"iVBORw0KGgo="}}]}`, "failed", false},
+		{"bad document encoding", `{"success":true,"results":[{"success":true,"status_code":200,"url":"https://example.com/a.pdf","document":{"content_type":"application/pdf","data":"%%%"}}]}`, "failed", false},
 		{"private redirect", `{"success":true,"results":[{"success":true,"status_code":200,"redirected_url":"http://127.0.0.1/","html":"secret","markdown":{"raw_markdown":"secret"}}]}`, "rejected", false},
 		{"missing final URL", `{"success":true,"results":[{"success":true,"status_code":200,"html":"x","markdown":{"raw_markdown":"x"}}]}`, "failed", false},
 		{"malformed", `{`, "failed", false},
@@ -167,205 +167,6 @@ func TestCrawl4AIRejectsInvalidConfiguration(t *testing.T) {
 	}
 }
 
-func TestCrawl4AIResolverFailureCanRetry(t *testing.T) {
-	client := testCrawlFetcher(t, func(http.ResponseWriter, *http.Request) { t.Error("service called after DNS failure") })
-	client.resolver = &crawlTestResolver{err: errors.New("temporary DNS outage")}
-	_, err := client.Fetch(context.Background(), "https://example.com/")
-	failure, ok := err.(*crawlFetchError)
-	if !ok || failure.State != "failed" || !failure.Retryable {
-		t.Fatalf("got %#v; want retryable failure", err)
-	}
-}
-
-func TestCrawl4AIFinalResolverFailureCanRetry(t *testing.T) {
-	client := testCrawlFetcher(t, func(w http.ResponseWriter, _ *http.Request) {
-		w.Write([]byte(`{"success":true,"results":[{"success":true,"url":"https://example.com/","redirected_url":"https://example.org/final","status_code":200,"html":"<p>text</p>","markdown":{"raw_markdown":"text"}}]}`))
-	})
-	client.resolver = &crawlTestResolver{addresses: []netip.Addr{netip.MustParseAddr("93.184.216.34")}, err: errors.New("temporary DNS outage"), failAfter: 1}
-	_, err := client.Fetch(context.Background(), "https://example.com/")
-	failure, ok := err.(*crawlFetchError)
-	if !ok || failure.State != "failed" || !failure.Retryable {
-		t.Fatalf("got %#v; want retryable failure", err)
-	}
-}
-
-type crawlRoundTripFunc func(*http.Request) (*http.Response, error)
-
-func (f crawlRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func selectedTestFetcher(t *testing.T, native func(*http.Request) (int, http.Header, string)) *crawlSelectedPageFetcher {
-	t.Helper()
-	client := testCrawlFetcher(t, func(http.ResponseWriter, *http.Request) { t.Error("native file sent to converter") })
-	fetcher := newSelectedPageFetcher(client)
-	fetcher.siteInterval = 0
-	fetcher.waitRequest = func(context.Context, string) error { return nil }
-	fetcher.http.Transport = crawlRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" || r.Header.Get("User-Agent") != crawlUserAgent {
-			t.Errorf("unexpected public-site credentials or identity: %v", r.Header)
-		}
-		status, headers, body := native(r)
-		return &http.Response{StatusCode: status, Header: headers, Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
-	})
-	return fetcher
-}
-
-func TestSelectedFetcherDownloadsDocumentWithoutConversion(t *testing.T) {
-	for _, tt := range []struct{ mime, body, kind, filename string }{
-		{"application/pdf", "%PDF-1.7\npublic document", "pdf", "page.pdf"},
-		{"application/msword", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1document", "doc", "page.doc"},
-		{"application/vnd.openxmlformats-officedocument.wordprocessingml.document", "PK\x03\x04document", "docx", "page.docx"},
-	} {
-		t.Run(tt.kind, func(t *testing.T) {
-			fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-				if r.URL.Path == "/robots.txt" {
-					return 200, http.Header{"Content-Type": {"text/plain"}}, "User-agent: *\nAllow: /\n"
-				}
-				return 200, http.Header{"Content-Type": {tt.mime}}, tt.body
-			})
-			page, err := fetcher.Fetch(context.Background(), "https://example.com/download")
-			if err != nil || string(page.File) != tt.body || page.FileType != tt.kind || page.Filename != tt.filename || page.HTML != "" {
-				t.Fatalf("page=%#v err=%v", page, err)
-			}
-		})
-	}
-}
-
-func TestSelectedFetcherRobotsDisallowPreventsPageRequest(t *testing.T) {
-	fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-		if r.URL.Path != "/robots.txt" {
-			t.Error("disallowed document requested")
-		}
-		return 200, http.Header{"Content-Type": {"text/plain"}}, "User-agent: SemOSCrawler\nDisallow: /private\nAllow: /private/public$\n"
-	})
-	_, err := fetcher.Fetch(context.Background(), "https://example.com/private/report.pdf")
-	if failure, ok := err.(*crawlFetchError); !ok || failure.State != "robots_blocked" || failure.Retryable {
-		t.Fatalf("unexpected error %#v", err)
-	}
-}
-
-func TestSelectedFetcherChecksRedirectRobotsAndPrivateBeforeRequest(t *testing.T) {
-	for _, target := range []string{"http://127.0.0.1/secret", "http://169.254.169.254/secret", "https://other.example/private"} {
-		t.Run(target, func(t *testing.T) {
-			fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-				if r.URL.Path == "/robots.txt" {
-					rules := "User-agent: *\nAllow: /\n"
-					if r.URL.Host == "other.example" {
-						rules = "User-agent: *\nDisallow: /private\n"
-					}
-					return 200, http.Header{"Content-Type": {"text/plain"}}, rules
-				}
-				if r.URL.Host != "example.com" {
-					t.Errorf("redirect target fetched: %s", r.URL)
-				}
-				return 302, http.Header{"Location": {target}}, ""
-			})
-			_, err := fetcher.Fetch(context.Background(), "https://example.com/document")
-			failure, ok := err.(*crawlFetchError)
-			if !ok || (failure.State != "rejected" && failure.State != "robots_blocked") {
-				t.Fatalf("unexpected error %#v", err)
-			}
-		})
-	}
-}
-
-func TestSelectedFetcherFailsClosedOnUnavailableRobots(t *testing.T) {
-	for _, status := range []int{401, 403, 429, 500} {
-		t.Run(fmt.Sprint(status), func(t *testing.T) {
-			fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-				if r.URL.Path != "/robots.txt" {
-					t.Error("page requested without robots permission")
-				}
-				return status, http.Header{}, ""
-			})
-			_, err := fetcher.Fetch(context.Background(), "https://example.com/report.pdf")
-			if err == nil {
-				t.Fatal("unavailable robots allowed page fetch")
-			}
-		})
-	}
-}
-
-func TestSelectedFetcherBoundsNativeDownloads(t *testing.T) {
-	fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-		if r.URL.Path == "/robots.txt" {
-			return 404, http.Header{}, ""
-		}
-		return 200, http.Header{"Content-Type": {"application/pdf"}}, "%PDF-" + strings.Repeat("x", 1024)
-	})
-	_, err := fetcher.Fetch(context.Background(), "https://example.com/report")
-	if failure, ok := err.(*crawlFetchError); !ok || failure.State != "failed" || failure.Retryable {
-		t.Fatalf("unexpected error %#v", err)
-	}
-}
-
-func TestSelectedFetcherRedirectLoopIsBounded(t *testing.T) {
-	requests := 0
-	fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-		requests++
-		if r.URL.Path == "/robots.txt" {
-			return 404, http.Header{}, ""
-		}
-		return 302, http.Header{"Location": {"/loop"}}, ""
-	})
-	if _, err := fetcher.Fetch(context.Background(), "https://example.com/loop"); err == nil || requests > 8 {
-		t.Fatalf("redirect loop err=%v requests=%d", err, requests)
-	}
-}
-
-func TestSelectedFetcherDetectsWordMagicDespiteHTMLType(t *testing.T) {
-	var archive bytes.Buffer
-	writer := zip.NewWriter(&archive)
-	document, _ := writer.Create("word/document.xml")
-	document.Write([]byte("<document/>"))
-	writer.Close()
-	for _, tt := range []struct{ raw, body, kind string }{
-		{"https://example.com/report.doc", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1document", "doc"},
-		{"https://example.com/download", archive.String(), "docx"},
-	} {
-		fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-			if r.URL.Path == "/robots.txt" {
-				return 404, http.Header{}, ""
-			}
-			return 200, http.Header{"Content-Type": {"text/html"}}, tt.body
-		})
-		page, err := fetcher.Fetch(context.Background(), tt.raw)
-		if err != nil || page.FileType != tt.kind {
-			t.Fatalf("native Word page=%#v err=%v", page, err)
-		}
-	}
-}
-
-func TestSelectedFetcherRejectsHTMLAndEncodedRobotsBody(t *testing.T) {
-	for _, tt := range []struct {
-		header http.Header
-		body   string
-	}{
-		{http.Header{}, "<!DOCTYPE html><html><body>Access refused</body></html>"},
-		{http.Header{"Content-Type": {"text/plain"}}, "<html><body>Challenge</body></html>"},
-		{http.Header{"Content-Encoding": {"gzip"}}, "\x1f\x8bcompressed rules"},
-	} {
-		fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-			if r.URL.Path != "/robots.txt" {
-				t.Error("page fetched without readable robots rules")
-			}
-			return 200, tt.header, tt.body
-		})
-		if _, err := fetcher.Fetch(context.Background(), "https://example.com/report"); err == nil {
-			t.Fatal("unreadable robots allowed page fetch")
-		}
-	}
-}
-
-func TestSelectedFetcherOwnTimeoutIsRetryable(t *testing.T) {
-	fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) { return 404, http.Header{}, "" })
-	fetcher.client.limits.Timeout = 5 * time.Millisecond
-	fetcher.http.Transport = crawlRoundTripFunc(func(r *http.Request) (*http.Response, error) { <-r.Context().Done(); return nil, r.Context().Err() })
-	_, err := fetcher.Fetch(context.Background(), "https://example.com/report")
-	if failure, ok := err.(*crawlFetchError); !ok || !failure.Retryable {
-		t.Fatalf("timeout not retryable: %#v", err)
-	}
-}
-
 func TestCrawl4AIRecognizesOnlyPinnedSeedGuardDiscriminator(t *testing.T) {
 	for _, tt := range []struct{ detail, state string }{
 		{"URL blocked (SSRF protection): URL blocked", "rejected"},
@@ -383,103 +184,99 @@ func TestCrawl4AIRecognizesOnlyPinnedSeedGuardDiscriminator(t *testing.T) {
 	}
 }
 
-func TestSelectedFetcherPassesOnlyPreflightFinalHTMLToConverter(t *testing.T) {
-	conversions := 0
+func crawlDocumentResponse(final, contentType string, body []byte) string {
+	data, _ := json.Marshal(map[string]any{"success": true, "results": []any{map[string]any{
+		"success": true, "url": "https://example.com/download", "redirected_url": final, "status_code": 200,
+		"document": map[string]string{"content_type": contentType, "data": base64.StdEncoding.EncodeToString(body)},
+	}}})
+	return string(data)
+}
+
+func TestCrawl4AIDocumentResultIsClassifiedBySemOS(t *testing.T) {
+	var archive bytes.Buffer
+	writer := zip.NewWriter(&archive)
+	entry, _ := writer.Create("word/document.xml")
+	entry.Write([]byte("<document/>"))
+	writer.Close()
+	for _, tt := range []struct{ final, mime, body, kind, filename string }{
+		{"https://example.com/files/report", "application/pdf", "%PDF-1.7\npublic document", "pdf", "page.pdf"},
+		{"https://example.com/report.doc", "text/html", "\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1document", "doc", "page.doc"},
+		{"https://example.com/download", "text/html", archive.String(), "docx", "page.docx"},
+		{"https://example.com/notes", "text/markdown; charset=utf-8", "# Notes", "markdown", "page.md"},
+		{"https://example.com/notes", "", "plain words", "text", "page.txt"},
+	} {
+		t.Run(tt.kind, func(t *testing.T) {
+			client := testCrawlFetcher(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Write([]byte(crawlDocumentResponse(tt.final, tt.mime, []byte(tt.body))))
+			})
+			page, err := client.Fetch(context.Background(), "https://example.com/download")
+			if err != nil || string(page.File) != tt.body || page.FileType != tt.kind || page.Filename != tt.filename || page.FinalURL != tt.final || page.HTML != "" || page.Version != "guarded-service-1.1.0" {
+				t.Fatalf("page=%#v err=%v", page, err)
+			}
+		})
+	}
+}
+
+func TestCrawl4AIDocumentBoundsAndFinalURL(t *testing.T) {
+	for name, response := range map[string]string{
+		"oversized":     crawlDocumentResponse("https://example.com/a.pdf", "application/pdf", []byte("%PDF-"+strings.Repeat("x", 1024))),
+		"private final": crawlDocumentResponse("http://127.0.0.1/a.pdf", "application/pdf", []byte("%PDF-1.4")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			client := testCrawlFetcher(t, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(response)) })
+			if page, err := client.Fetch(context.Background(), "https://example.com/download"); err == nil || page.File != nil {
+				t.Fatalf("accepted %s document: %#v", name, page)
+			}
+		})
+	}
+}
+
+func TestCrawlSelectedFetcherSendsEveryURLToService(t *testing.T) {
+	requests := 0
 	client := testCrawlFetcher(t, func(w http.ResponseWriter, r *http.Request) {
-		conversions++
+		requests++
 		var payload struct {
 			URLs []string `json:"urls"`
 		}
 		json.NewDecoder(r.Body).Decode(&payload)
-		if len(payload.URLs) != 1 || payload.URLs[0] != "https://example.com/final" {
-			t.Errorf("conversion URLs=%v", payload.URLs)
+		if len(payload.URLs) != 1 || payload.URLs[0] != "https://example.com/report.pdf" {
+			t.Errorf("service URLs=%v", payload.URLs)
 		}
-		w.Write([]byte(`{"success":true,"results":[{"success":true,"url":"https://example.com/final","status_code":200,"html":"<p>public content</p>","markdown":{"raw_markdown":"public content"}}]}`))
+		w.Write([]byte(crawlDocumentResponse("https://example.com/report.pdf", "application/pdf", []byte("%PDF-1.4"))))
 	})
 	fetcher := newSelectedPageFetcher(client)
 	fetcher.siteInterval = 0
-	requests := []string{}
-	fetcher.http.Transport = crawlRoundTripFunc(func(r *http.Request) (*http.Response, error) {
-		requests = append(requests, r.URL.Path)
-		response := &http.Response{StatusCode: 200, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader("<p>public content</p>")), Request: r}
-		switch r.URL.Path {
-		case "/robots.txt":
-			response.StatusCode = 404
-		case "/source":
-			response.StatusCode = 302
-			response.Header.Set("Location", "/final")
-		}
-		return response, nil
+	waited := ""
+	fetcher.waitRequest = func(_ context.Context, raw string) error { waited = raw; return nil }
+	page, err := fetcher.Fetch(context.Background(), "HTTPS://EXAMPLE.COM/report.pdf#top")
+	if err != nil || page.FileType != "pdf" || requests != 1 || waited != "https://example.com/report.pdf" {
+		t.Fatalf("page=%#v err=%v requests=%d waited=%q", page, err, requests, waited)
+	}
+}
+
+func TestCrawlSelectedFetcherRejectsPrivateLiteralWithoutService(t *testing.T) {
+	client := testCrawlFetcher(t, func(http.ResponseWriter, *http.Request) { t.Error("service called for private URL") })
+	fetcher := newSelectedPageFetcher(client)
+	fetcher.waitRequest = func(context.Context, string) error { t.Error("site wait for private URL"); return nil }
+	if _, err := fetcher.Fetch(context.Background(), "http://10.0.0.1/report.pdf"); err == nil {
+		t.Fatal("accepted private literal")
+	}
+}
+
+func TestCrawl4AITransferAllowanceExtendsServiceDeadline(t *testing.T) {
+	client := testCrawlFetcher(t, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(1200 * time.Millisecond) // past the one-second page timeout, within the transfer allowance
+		w.Write([]byte(crawlDocumentResponse("https://example.com/a.pdf", "application/pdf", []byte("%PDF-1.4"))))
 	})
-	page, err := fetcher.Fetch(context.Background(), "https://example.com/source")
-	if err != nil || page.FinalURL != "https://example.com/final" || conversions != 1 || strings.Join(requests, ",") != "/robots.txt,/source,/final" {
-		t.Fatalf("page=%#v err=%v conversions=%d requests=%v", page, err, conversions, requests)
+	client.limits.Transfer = 2 * time.Second
+	client.http.Timeout = client.limits.Timeout + client.limits.Transfer
+	if _, err := client.Fetch(context.Background(), "https://example.com/a.pdf"); err != nil {
+		t.Fatalf("slow transfer within allowance failed: %v", err)
 	}
-}
-
-func TestSelectedFetcherNormalizesRobotsPathOctets(t *testing.T) {
-	for _, tt := range []struct {
-		name, rules, target string
-		blocked             bool
-	}{
-		{"encoded target", "User-agent: *\nDisallow: /private\n", "https://example.com/%70rivate/report", true},
-		{"encoded rule", "User-agent: *\nDisallow: /%70rivate\n", "https://example.com/private/report", true},
-		{"encoded query", "User-agent: *\nDisallow: /report?kind=private\n", "https://example.com/report?kind=%70rivate", true},
-		{"reserved slash remains distinct", "User-agent: *\nDisallow: /private/\n", "https://example.com/private%2Freport", false},
-		{"reserved escape letter case", "User-agent: *\nDisallow: /private%2freport\n", "https://example.com/private%2Freport", true},
-		{"UTF8 rule", "User-agent: *\nDisallow: /秘密\n", "https://example.com/%e7%a7%98%e5%af%86/report", true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			pageRequested := false
-			fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-				if r.URL.Path == "/robots.txt" {
-					return 200, http.Header{"Content-Type": {"text/plain"}}, tt.rules
-				}
-				pageRequested = true
-				return 200, http.Header{"Content-Type": {"application/pdf"}}, "%PDF-public"
-			})
-			_, err := fetcher.Fetch(context.Background(), tt.target)
-			if tt.blocked {
-				failure, ok := err.(*crawlFetchError)
-				if !ok || failure.State != "robots_blocked" || pageRequested {
-					t.Fatalf("error=%#v pageRequested=%v", err, pageRequested)
-				}
-			} else if err != nil || !pageRequested {
-				t.Fatalf("reserved escape collapsed: err=%v pageRequested=%v", err, pageRequested)
-			}
-		})
-	}
-}
-
-func TestSelectedFetcherUsesAnchoredRobotsWildcardsAndAllowTies(t *testing.T) {
-	for _, tt := range []struct {
-		name, rules, target string
-		blocked             bool
-	}{
-		{"wildcard Allow cannot match later substring", "User-agent: *\nDisallow: /foo\nAllow: /bar*baz\n", "https://example.com/foo/barbaz", true},
-		{"equal-length Allow wins when listed second", "User-agent: *\nDisallow: /public\nAllow: /public\n", "https://example.com/public", false},
-		{"equal-length Allow wins when listed first", "User-agent: *\nAllow: /public\nDisallow: /public\n", "https://example.com/public", false},
-		{"specific product group matches versioned identity", "User-agent: SemOSCrawler\nDisallow: /private\nUser-agent: *\nAllow: /\n", "https://example.com/private", true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			pageRequested := false
-			fetcher := selectedTestFetcher(t, func(r *http.Request) (int, http.Header, string) {
-				if r.URL.Path == "/robots.txt" {
-					return 200, http.Header{"Content-Type": {"text/plain"}}, tt.rules
-				}
-				pageRequested = true
-				return 200, http.Header{"Content-Type": {"application/pdf"}}, "%PDF-public"
-			})
-			_, err := fetcher.Fetch(context.Background(), tt.target)
-			if tt.blocked {
-				failure, ok := err.(*crawlFetchError)
-				if !ok || failure.State != "robots_blocked" || pageRequested {
-					t.Fatalf("error=%#v pageRequested=%v", err, pageRequested)
-				}
-			} else if err != nil || !pageRequested {
-				t.Fatalf("Allow tie failed error=%v pageRequested=%v", err, pageRequested)
-			}
-		})
+	client.limits.Transfer, client.http.Timeout = time.Millisecond, client.limits.Timeout+time.Millisecond
+	_, err := client.Fetch(context.Background(), "https://example.com/a.pdf")
+	if failure, ok := err.(*crawlFetchError); !ok || !failure.Retryable {
+		t.Fatalf("missed transfer deadline not retryable: %#v", err)
 	}
 }
 
@@ -488,6 +285,8 @@ func TestCrawl4AIRequiresGuardedService(t *testing.T) {
 		`{"status":"ok","version":"0.9.6"}`,
 		`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.0.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true}}`,
 		`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.0.0","capabilities":{"request_guard":true,"robots_guard":false,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true}}`,
+		`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.0.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true}}`,
+		`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.1.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true}}`,
 	} {
 		service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != "/health" {
