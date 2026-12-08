@@ -19,7 +19,7 @@
 - [x] 3.2 Accept native-document results: decode, enforce the byte limit, keep `crawlNativeFile` magic-byte checks, fill `crawlFetchedPage` file fields
 - [x] 3.3 Require service version 1.1.0 and the `native_documents` marker; map non-HTML content that `crawlNativeFile` rejects to failed and `busy` to a retryable failure
 - [x] 3.4 Add `CRAWLER_TRANSFER_TIMEOUT` (default 120 s) on top of the page timeout for the service call
-- [ ] 3.5 Update unit tests (fetch, policy, worker, outbox) and the disposable PostgreSQL test for the new path; run the crawler tests with the race detector (unit tests updated and passing with `-race`; the disposable PostgreSQL run is done with group 5)
+- [x] 3.5 Update unit tests (fetch, policy, worker, outbox) and the disposable PostgreSQL test for the new path; run the crawler tests with the race detector
 
 ## 4. Tunnel
 
@@ -31,7 +31,7 @@
 
 - [x] 5.1 Rebuild the guarded image; run the service tests in the image with the real browser, under the seccomp profile
 - [x] 5.2 Rerun `smoke-test.py --public-fixtures` and `hostile-test.py` with the sniffer; add native-document hostile fixtures (public redirect services refuse private targets, so a document redirect to a private address is covered by the service unit test)
-- [ ] 5.3 Rerun native PDF/Word acceptance, the native unchanged refetch and the changed-source acceptance on the new path
+- [x] 5.3 Rerun native PDF/Word acceptance, the native unchanged refetch and the changed-source acceptance on the new path
 
 ## 6. China deployment (operator steps marked)
 
