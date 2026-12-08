@@ -35,10 +35,10 @@
 
 ## 6. China deployment (operator steps marked)
 
-- [ ] 6.1 Generate the tunnel key on the US crawler host; the operator installs the account and key on the China host (root)
-- [ ] 6.2 Start the tunnel container on the US crawler host; from the China host, `/health` answers through `127.0.0.1:<remote_port>`; the tunnel key cannot get a shell, run a command or open a local forward; the port is refused from another machine
-- [ ] 6.3 Interrupt and restore the tunnel; confirm automatic reconnection
-- [ ] 6.4 Acceptance check 9: from the China host, collect a page and a PDF from a site the box cannot reach directly; service log shows label `cn-prod`; the box's own attempt to reach the site fails
+- [x] 6.1 Generate the tunnel key on the US crawler host; the operator installs the account and key on the China host (root)
+- [x] 6.2 Start the tunnel container on the US crawler host; from the China host, `/health` answers through `127.0.0.1:<remote_port>`; the tunnel key cannot get a shell, run a command or open a local forward; the port is refused from another machine
+- [x] 6.3 Interrupt and restore the tunnel; confirm automatic reconnection
+- [x] 6.4 Acceptance check 9 (at the service, from the China host; SemOS on the box gets its token when its settings are saved): from the China host, collect a page and a PDF from a site the box cannot reach directly; service log shows label `cn-prod`; the box's own attempt to reach the site fails
 
 ## 7. Documentation and records
 
