@@ -267,10 +267,19 @@ func (s *ControlService) clearForcedProcessorOutputs(ctx context.Context, record
 		name := canonicalOperationName(p.Name())
 		if len(regenerateSource) > 0 && regenerateSource[0] && (name == "chunking" || name == "static_analyzer") {
 			// A fetched source has a new immutable input file. These preparatory
-			// steps replace their own artifacts and must precede extraction.
+			// steps must precede extraction. Chunking only inserts a new run row,
+			// so earlier runs, whose line ranges describe the replaced file, go first.
+			if name == "chunking" {
+				if db == nil {
+					return nil, fmt.Errorf("database unavailable (MID-20261208-74)")
+				}
+				if _, err := db.ExecContext(ctx, `DELETE FROM kb.chunks WHERE source_record_id = $1`, recordID); err != nil {
+					return nil, fmt.Errorf("force run: clear chunk runs for record %d: %w (MID-20261208-77)", recordID, err)
+				}
+			}
 			kept = append(kept, p)
 			if s.Logger != nil {
-				s.Logger.Info("retained source preparation for forced web processing (MID-20261208-73)", "loc", "MID-20261208-73", "record_id", recordID, "processor", name)
+				s.Logger.Info("retained source preparation for forced web processing (MID-20261208-82)", "loc", "MID-20261208-82", "record_id", recordID, "processor", name)
 			}
 			continue
 		}

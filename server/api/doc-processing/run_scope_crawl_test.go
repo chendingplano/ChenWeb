@@ -17,6 +17,8 @@ func TestForcedWebSourceRetainsPreparationProcessors(t *testing.T) {
 	original := ApiTypes.ProjectDBHandle
 	ApiTypes.ProjectDBHandle = db
 	t.Cleanup(func() { ApiTypes.ProjectDBHandle = original })
+	// The fresh source makes earlier chunk runs describe a file that is no longer current.
+	mock.ExpectExec(`DELETE FROM kb.chunks WHERE source_record_id = \$1`).WithArgs(int64(5)).WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(`DELETE FROM kb.topics WHERE input_record_id = \$1`).WithArgs(int64(5)).WillReturnResult(sqlmock.NewResult(0, 1))
 	var calls []string
 	processors := []Processor{fakeProcessor{name: "static_analyzer", calls: &calls}, fakeProcessor{name: "chunking", calls: &calls}, fakeProcessor{name: "generate_topics", calls: &calls}, fakeProcessor{name: "unknown_processor", calls: &calls}}
