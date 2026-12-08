@@ -44,6 +44,6 @@
 
 ## 7. Documentation and records
 
-- [ ] 7.1 Update the runtime and deployment devdocs, the handoff and the user manual's rollout status
-- [ ] 7.2 Add release items for the service contract change and the tunnel
-- [ ] 7.3 No catalogued module changes and no new reusable module (feature-specific code); confirm at completion and note it in the handoff
+- [x] 7.1 Update the runtime and deployment devdocs, the handoff and the user manual's rollout status
+- [x] 7.2 Add release items for the service contract change and the tunnel
+- [x] 7.3 No catalogued module changes and no new reusable module (feature-specific code); confirm at completion and note it in the handoff
