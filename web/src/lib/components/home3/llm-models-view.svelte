@@ -23,6 +23,33 @@
 	let showCreate = $state(false);
 	let editingKey = $state<string | null>(null);
 	let deletingKey = $state<string | null>(null);
+	let selectedKey = $state<string | null>(null);
+	type Column = 'key' | 'model_name' | 'host' | 'base_url' | 'timeout_sec' | 'max_inflight';
+	let filters = $state<Record<Column, string>>({ key: '', model_name: '', host: '', base_url: '', timeout_sec: '', max_inflight: '' });
+	let sortColumn = $state<Column>('key');
+	let sortDirection = $state<'asc' | 'desc'>('asc');
+	const columns = $derived([
+		{ key: 'key' as const, label: msg.llm_models_key() },
+		{ key: 'model_name' as const, label: msg.llm_models_model() },
+		{ key: 'host' as const, label: msg.llm_models_host() },
+		{ key: 'base_url' as const, label: msg.llm_models_base_url() },
+		{ key: 'timeout_sec' as const, label: msg.llm_models_timeout() },
+		{ key: 'max_inflight' as const, label: msg.llm_models_inflight() }
+	]);
+	let visibleModels = $derived.by(() => models.filter((model) =>
+		columns.every(({ key }) => String(model[key] ?? '').toLocaleLowerCase().includes(filters[key].trim().toLocaleLowerCase()))
+	).sort((a, b) => {
+		const left = a[sortColumn];
+		const right = b[sortColumn];
+		const comparison = typeof left === 'number' && typeof right === 'number'
+			? left - right
+			: String(left ?? '').localeCompare(String(right ?? ''), undefined, { sensitivity: 'base', numeric: true });
+		return sortDirection === 'asc' ? comparison : -comparison;
+	}));
+	function sortBy(column: Column) {
+		if (sortColumn === column) sortDirection = sortDirection === 'asc' ? 'desc' : 'asc';
+		else { sortColumn = column; sortDirection = 'asc'; }
+	}
 
 	type ModelDraft = Omit<LLMModelEntry, 'key'> & { key: string };
 
@@ -74,7 +101,7 @@
 	function closeEdit() { editingKey = null; }
 	$effect(() => {
 		if (!restored) return;
-		sessionStorage.setItem(stateKey, JSON.stringify({ editingKey, editDraft, showCreate, draft }));
+		sessionStorage.setItem(stateKey, JSON.stringify({ editingKey, editDraft, showCreate, draft, filters, sortColumn, sortDirection, selectedKey }));
 	});
 
 	onMount(() => {
@@ -85,6 +112,10 @@
 				editDraft = saved.editDraft ?? emptyDraft();
 				showCreate = saved.showCreate ?? false;
 				draft = saved.draft ?? emptyDraft();
+				selectedKey = saved.selectedKey ?? null;
+				filters = { ...filters, ...saved.filters };
+				if (columns.some((column) => column.key === saved.sortColumn)) sortColumn = saved.sortColumn;
+				if (saved.sortDirection === 'asc' || saved.sortDirection === 'desc') sortDirection = saved.sortDirection;
 				if (editingKey) openDialog();
 			}
 		} catch { sessionStorage.removeItem(stateKey); }
@@ -160,6 +191,7 @@
 		info = null;
 		try {
 			await deleteModelTOML(key);
+			if (selectedKey === key) selectedKey = null;
 			deletingKey = null;
 			info = `Model "${key}" removed from .models.toml.`;
 			await loadModels();
@@ -179,6 +211,9 @@
 	const danger = '#dc2626';
 	const inputBg = $derived(darkMode ? '#0F1320' : '#F7F8FA');
 	const panelBg = $derived(darkMode ? '#151A29' : '#FDFDFD');
+	const rowHover = $derived(darkMode ? '#262C40' : '#F1F5F9');
+	const rowSelected = $derived(darkMode ? '#1E3A5F' : '#DBEAFE');
+	const rowAccent = $derived(darkMode ? '#60A5FA' : '#2563EB');
 </script>
 
 <svelte:window onresize={() => { if (editDialog?.open) { const r = editDialog.getBoundingClientRect(); positionDialog(r.left, r.top); } }} />
@@ -194,6 +229,9 @@
 	style:--danger={danger}
 	style:--input-bg={inputBg}
 	style:--panel-bg={panelBg}
+	style:--row-hover={rowHover}
+	style:--row-selected={rowSelected}
+	style:--row-accent={rowAccent}
 >
 	<header class="toolbar">
 		<div>
@@ -341,17 +379,20 @@
 				<table>
 					<thead>
 						<tr>
-							<th>{msg.llm_models_key()}</th>
-							<th>{msg.llm_models_model()}</th>
-							<th>{msg.llm_models_base_url()}</th>
-							<th>{msg.llm_models_timeout()}</th>
-							<th>{msg.llm_models_inflight()}</th>
+							{#each columns as column (column.key)}
+								<th aria-sort={sortColumn === column.key ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none'}>
+									<button class="sort-button" onclick={() => sortBy(column.key)}>{column.label} <span aria-hidden="true">{sortColumn === column.key ? (sortDirection === 'asc' ? '▲' : '▼') : '↕'}</span></button>
+									<input class="column-filter" type="text" bind:value={filters[column.key]} aria-label={msg.kb_import_filter_column({ label: column.label })} />
+								</th>
+							{/each}
 							<th>{msg.llm_models_action()}</th>
 						</tr>
 					</thead>
 					<tbody>
-						{#each models as m (m.key)}
-							<tr>
+						{#each visibleModels as m (m.key)}
+							<tr class:selected={selectedKey === m.key} tabindex="0" aria-selected={selectedKey === m.key}
+								onclick={(event) => { if (!(event.target as Element).closest('button')) selectedKey = m.key; }}
+								onkeydown={(event) => { if (event.target === event.currentTarget && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); selectedKey = m.key; } }}>
 								<td>
 									<div class="cell-primary">{m.key}</div>
 									{#if m.model_type}
@@ -362,6 +403,7 @@
 									{/if}
 								</td>
 								<td>{m.model_name || '—'}</td>
+								<td>{m.host || '—'}</td>
 								<td class="url-cell">{m.base_url || '—'}</td>
 								<td>{m.timeout_sec || '—'}</td>
 								<td>{m.max_inflight || '—'}</td>
@@ -382,6 +424,8 @@
 								</td>
 							</tr>
 
+						{:else}
+							<tr><td colspan="7" class="empty">{msg.edit_tool_dialog_no_match_found()}</td></tr>
 						{/each}
 					</tbody>
 				</table>
@@ -586,6 +630,15 @@
 		border-top: none;
 		padding-top: 0;
 	}
+	.sort-button { display: flex; gap: 5px; align-items: center; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-transform: inherit; letter-spacing: inherit; cursor: pointer; }
+	tbody tr[tabindex] { cursor: pointer; }
+	tbody tr[tabindex] td { transition: background-color 120ms ease; }
+	tbody tr[tabindex]:hover td { background: var(--row-hover); }
+	tbody tr.selected td,
+	tbody tr.selected:hover td { background: var(--row-selected); }
+	tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--row-accent); }
+	tbody tr[tabindex]:focus-visible { outline: 2px solid var(--row-accent); outline-offset: -2px; }
+	.column-filter { display: block; width: 100%; min-width: 80px; margin-top: 8px; padding: 5px 6px; border: 1px solid var(--border); border-radius: 5px; background: var(--input-bg); color: var(--heading); font-size: 12px; }
 	.cell-primary { font-weight: 600; }
 	.cell-secondary { font-size: 12px; color: var(--sub); margin-top: 2px; }
 	.url-cell { font-size: 12px; max-width: 240px; word-break: break-all; }
