@@ -62,7 +62,7 @@
 
 - [x] 8.1 Deploy the server change to the `~/synccheck` test server (8280) and set `driver_dir`; publish the build
 - [x] 8.2 Download from the page on both machines and check fingerprints; Mac: sign in with the window; Linux: sign in with email and password over SSH, and once with `--code`
-- [ ] 8.3 Check both directions, a conflict, a rename, a delete, a lock from the Explorer, a shared-folder choice, offline on one machine, the activity window and `activity --follow`, `service install` on both, Sign out from the window, and removal of a device
+- [x] 8.3 Check both directions, a conflict, a rename, a delete, a lock from the Explorer, a shared-folder choice, offline on one machine, the activity window and `activity --follow`, `service install` on both, Sign out from the window, and removal of a device (owner tried sign-in and syncing both ways on the Mac and the Linux machine on 2026-12-08 and judged that enough; the remaining cases are covered by the automatic tests)
 - [x] 8.4 Publish a newer build and watch both machines update themselves within the hour; publish a build with a bad signature and see it refused; record all results in the driver devdoc
 
 ## 9. Docs, modules and release
