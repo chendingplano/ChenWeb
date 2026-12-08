@@ -126,6 +126,7 @@ type crawl4AIResponse struct {
 		Headers      map[string]string `json:"response_headers"`
 		StatusCode   int               `json:"status_code"`
 		ErrorMessage string            `json:"error_message"`
+		ErrorCode    string            `json:"error_code"`
 	} `json:"results"`
 }
 
@@ -136,7 +137,7 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 			loc := strings.TrimSuffix(resultErr.Error()[strings.LastIndex(resultErr.Error(), "(")+1:], ")")
 			crawlFetchLogger.Warn(resultErr.Error(), "loc", loc, "elapsed", time.Since(started))
 		} else {
-			crawlFetchLogger.Info("crawl page fetched (MID-20261207-39)", "loc", "MID-20261207-39", "status_code", page.StatusCode, "html_bytes", len(page.HTML), "elapsed", time.Since(started))
+			crawlFetchLogger.Info("crawl page fetched (MID-20261207-40)", "loc", "MID-20261207-40", "status_code", page.StatusCode, "html_bytes", len(page.HTML), "elapsed", time.Since(started))
 		}
 	}()
 	parent := ctx
@@ -160,22 +161,22 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 		"crawler_config": map[string]any{
 			"check_robots_txt": true, "page_timeout": client.limits.Timeout.Milliseconds(),
 			"cache_mode":  map[string]string{"type": "CacheMode", "params": "bypass"},
-			"max_retries": 0, "stream": false,
+			"max_retries": 0, "stream": false, "max_page_bytes": client.limits.MaxBytes,
 		},
 	})
 	if err != nil {
-		return page, &crawlFetchError{State: "failed", Reason: "could not encode crawler request (MID-20261207-67)"}
+		return page, &crawlFetchError{State: "failed", Reason: "could not encode crawler request (MID-20261207-68)"}
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.endpoint+"/crawl", bytes.NewReader(body))
 	if err != nil {
-		return page, &crawlFetchError{State: "failed", Reason: "could not create crawler request (MID-20261207-71)"}
+		return page, &crawlFetchError{State: "failed", Reason: "could not create crawler request (MID-20261207-72)"}
 	}
 	request.Header.Set("Content-Type", "application/json")
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	response, err := client.http.Do(request)
 	if err != nil {
 		// Never expose transport errors: they may include operator endpoint details.
-		return page, &crawlFetchError{State: "failed", Reason: "crawler service unavailable or page timed out (MID-20261207-78)", Retryable: parent.Err() == nil}
+		return page, &crawlFetchError{State: "failed", Reason: "crawler service unavailable or page timed out (MID-20261207-79)", Retryable: parent.Err() == nil}
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
@@ -187,46 +188,56 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 				Detail string `json:"detail"`
 			}
 			if readErr == nil && len(data) <= 4096 && json.Unmarshal(data, &refusal) == nil && refusal.Detail == "URL blocked (SSRF protection): URL blocked" {
-				return page, &crawlFetchError{State: "rejected", Reason: "crawler rejected destination under its network rules (MID-20261207-90)"}
+				return page, &crawlFetchError{State: "rejected", Reason: "crawler rejected destination under its network rules (MID-20261207-91)"}
 			}
 		}
-		return page, &crawlFetchError{State: "failed", Reason: fmt.Sprintf("crawler service returned HTTP %d (MID-20261207-93)", response.StatusCode), Retryable: response.StatusCode >= 500}
+		return page, &crawlFetchError{State: "failed", Reason: fmt.Sprintf("crawler service returned HTTP %d (MID-20261207-94)", response.StatusCode), Retryable: response.StatusCode >= 500}
 	}
 	// JSON can expand a byte to a six-byte escape. This bounds the wire response
 	// separately from the decoded raw HTML and Markdown limits below.
 	wireLimit := 6*client.limits.MaxBytes + 64*1024
 	data, err := io.ReadAll(io.LimitReader(response.Body, wireLimit+1))
 	if err != nil {
-		return page, &crawlFetchError{State: "failed", Reason: "could not read crawler response (MID-20261207-00)", Retryable: true}
+		return page, &crawlFetchError{State: "failed", Reason: "could not read crawler response (MID-20261207-01)", Retryable: true}
 	}
 	if int64(len(data)) > wireLimit {
-		return page, &crawlFetchError{State: "failed", Reason: "crawler response exceeds size limit (MID-20261207-03)"}
+		return page, &crawlFetchError{State: "failed", Reason: "crawler response exceeds size limit (MID-20261207-04)"}
 	}
 	var payload crawl4AIResponse
 	if err := json.Unmarshal(data, &payload); err != nil || !payload.Success || len(payload.Results) != 1 {
-		return page, &crawlFetchError{State: "failed", Reason: "invalid crawler response (MID-20261207-07)"}
+		return page, &crawlFetchError{State: "failed", Reason: "invalid crawler response (MID-20261207-08)"}
 	}
 	result := payload.Results[0]
+	if !result.Success {
+		switch result.ErrorCode {
+		case "rejected", "robots_blocked":
+			return page, &crawlFetchError{State: result.ErrorCode, Reason: "crawler request blocked by collection policy (MID-20261208-14)"}
+		case "timeout":
+			return page, &crawlFetchError{State: "failed", Reason: "page fetch timed out (MID-20261208-16)", Retryable: true}
+		case "too_large", "refused":
+			return page, &crawlFetchError{State: "failed", Reason: "page exceeds collection limits or refuses collection (MID-20261208-18)"}
+		}
+	}
 	for key, value := range result.Headers {
 		if strings.EqualFold(key, "X-Robots-Status") && value == "Blocked by robots.txt" {
-			return page, &crawlFetchError{State: "robots_blocked", Reason: "page blocked by robots.txt (MID-20261207-12)"}
+			return page, &crawlFetchError{State: "robots_blocked", Reason: "page blocked by robots.txt (MID-20261207-23)"}
 		}
 	}
 	if !result.Success && result.ErrorMessage == "URL blocked (SSRF protection): URL blocked" {
-		return page, &crawlFetchError{State: "rejected", Reason: "crawler rejected destination under its network rules (MID-20261207-16)"}
+		return page, &crawlFetchError{State: "rejected", Reason: "crawler rejected destination under its network rules (MID-20261207-27)"}
 	}
 	if !result.Success && result.StatusCode != http.StatusForbidden && (strings.Contains(strings.ToLower(result.ErrorMessage), "timed out") || strings.Contains(strings.ToLower(result.ErrorMessage), "timeout")) {
-		return page, &crawlFetchError{State: "failed", Reason: "page fetch timed out (MID-20261207-19)", Retryable: true}
+		return page, &crawlFetchError{State: "failed", Reason: "page fetch timed out (MID-20261207-30)", Retryable: true}
 	}
 	if !result.Success || result.StatusCode < 200 || result.StatusCode >= 300 {
-		return page, &crawlFetchError{State: "failed", Reason: fmt.Sprintf("page fetch failed with HTTP %d (MID-20261207-22)", result.StatusCode), Retryable: result.StatusCode >= 500}
+		return page, &crawlFetchError{State: "failed", Reason: fmt.Sprintf("page fetch failed with HTTP %d (MID-20261207-33)", result.StatusCode), Retryable: result.StatusCode >= 500}
 	}
 	final := result.RedirectedURL
 	if final == "" {
 		final = result.URL
 	}
 	if final == "" {
-		return page, &crawlFetchError{State: "failed", Reason: "crawler response omitted final URL (MID-20261207-29)"}
+		return page, &crawlFetchError{State: "failed", Reason: "crawler response omitted final URL (MID-20261207-40)"}
 	}
 	final, err = validatePublicCrawlURL(ctx, final, client.resolver)
 	if err != nil {
@@ -237,10 +248,10 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 		return page, &crawlFetchError{State: "rejected", Reason: err.Error()}
 	}
 	if int64(len(result.HTML)) > client.limits.MaxBytes || int64(len(result.Markdown.Raw)) > client.limits.MaxBytes {
-		return page, &crawlFetchError{State: "failed", Reason: "page exceeds size limit (MID-20261207-40)"}
+		return page, &crawlFetchError{State: "failed", Reason: "page exceeds size limit (MID-20261207-51)"}
 	}
 	if result.HTML == "" || strings.TrimSpace(result.Markdown.Raw) == "" {
-		return page, &crawlFetchError{State: "failed", Reason: "crawler returned no HTML or Markdown (MID-20261207-43)"}
+		return page, &crawlFetchError{State: "failed", Reason: "crawler returned no HTML or Markdown (MID-20261207-54)"}
 	}
 	links := make([]string, 0, len(result.Links.Internal)+len(result.Links.External))
 	for _, link := range result.Links.Internal {
@@ -253,26 +264,35 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 }
 
 // checkVersion prevents provenance from silently claiming a different converter
-// version. This is a compatibility check; /health itself is publicly readable
-// upstream and does not establish service authentication or network isolation.
+// version or using the upstream API without the SemOS request guards.
+// Health capabilities do not establish independent network isolation.
 func (client *crawl4AIClient) checkVersion(ctx context.Context) error {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, client.endpoint+"/health", nil)
 	if err != nil {
-		return &crawlFetchError{State: "failed", Reason: "could not create crawler health request (MID-20261207-61)"}
+		return &crawlFetchError{State: "failed", Reason: "could not create crawler health request (MID-20261207-72)"}
 	}
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	response, err := client.http.Do(request)
 	if err != nil {
-		return &crawlFetchError{State: "failed", Reason: "crawler health check unavailable (MID-20261207-66)", Retryable: true}
+		return &crawlFetchError{State: "failed", Reason: "crawler health check unavailable (MID-20261207-77)", Retryable: true}
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 4097))
 	var health struct {
-		Status  string `json:"status"`
-		Version string `json:"version"`
+		Status         string `json:"status"`
+		Version        string `json:"version"`
+		Service        string `json:"service"`
+		ServiceVersion string `json:"service_version"`
+		Capabilities   struct {
+			RequestGuard         bool `json:"request_guard"`
+			RobotsGuard          bool `json:"robots_guard"`
+			DownloadBudget       bool `json:"download_budget"`
+			NoLoopbackDependency bool `json:"no_loopback_dependency"`
+			BrowserNetworkDenied bool `json:"browser_network_denied"`
+		} `json:"capabilities"`
 	}
-	if err != nil || len(data) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(data, &health) != nil || health.Status != "ok" || health.Version != crawl4AIVersion {
-		return &crawlFetchError{State: "failed", Reason: "crawler service does not match the pinned healthy version (MID-20261207-75)"}
+	if err != nil || len(data) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(data, &health) != nil || health.Status != "ok" || health.Version != crawl4AIVersion || health.Service != "semos-crawl4ai" || health.ServiceVersion != "1.0.0" || !health.Capabilities.RequestGuard || !health.Capabilities.RobotsGuard || !health.Capabilities.DownloadBudget || !health.Capabilities.NoLoopbackDependency || !health.Capabilities.BrowserNetworkDenied {
+		return &crawlFetchError{State: "failed", Reason: "crawler service requires the pinned version and SemOS collection guards (MID-20261208-95)"}
 	}
 	return nil
 }
@@ -348,7 +368,7 @@ func (fetcher *crawlSelectedPageFetcher) Fetch(ctx context.Context, raw string) 
 			loc := strings.TrimSuffix(resultErr.Error()[strings.LastIndex(resultErr.Error(), "(")+1:], ")")
 			crawlFetchLogger.Warn(resultErr.Error(), "loc", loc, "elapsed", time.Since(started))
 		} else {
-			crawlFetchLogger.Info("selected page fetched (MID-20261207-51)", "loc", "MID-20261207-51", "file_type", page.FileType, "elapsed", time.Since(started))
+			crawlFetchLogger.Info("selected page fetched (MID-20261207-71)", "loc", "MID-20261207-71", "file_type", page.FileType, "elapsed", time.Since(started))
 		}
 	}()
 	ctx, cancel := context.WithTimeout(ctx, fetcher.client.limits.Timeout)
@@ -360,20 +380,20 @@ func (fetcher *crawlSelectedPageFetcher) Fetch(ctx context.Context, raw string) 
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return page, &crawlFetchError{State: "failed", Reason: fmt.Sprintf("page download returned HTTP %d (MID-20261207-63)", response.StatusCode), Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+		return page, &crawlFetchError{State: "failed", Reason: fmt.Sprintf("page download returned HTTP %d (MID-20261207-83)", response.StatusCode), Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
 	}
 	if response.ContentLength > fetcher.client.limits.MaxBytes {
-		return page, &crawlFetchError{State: "failed", Reason: "page download exceeds size limit (MID-20261207-66)"}
+		return page, &crawlFetchError{State: "failed", Reason: "page download exceeds size limit (MID-20261207-86)"}
 	}
 	if encoding := response.Header.Get("Content-Encoding"); encoding != "" && !strings.EqualFold(encoding, "identity") {
-		return page, &crawlFetchError{State: "failed", Reason: "unsupported page content encoding (MID-20261207-69)"}
+		return page, &crawlFetchError{State: "failed", Reason: "unsupported page content encoding (MID-20261207-89)"}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, fetcher.client.limits.MaxBytes+1))
 	if err != nil {
-		return page, &crawlFetchError{State: "failed", Reason: "page download interrupted or timed out (MID-20261207-73)", Retryable: !errors.Is(ctx.Err(), context.Canceled)}
+		return page, &crawlFetchError{State: "failed", Reason: "page download interrupted or timed out (MID-20261207-93)", Retryable: !errors.Is(ctx.Err(), context.Canceled)}
 	}
 	if int64(len(body)) > fetcher.client.limits.MaxBytes {
-		return page, &crawlFetchError{State: "failed", Reason: "page download exceeds size limit (MID-20261207-76)"}
+		return page, &crawlFetchError{State: "failed", Reason: "page download exceeds size limit (MID-20261207-96)"}
 	}
 	contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 	if contentType == "" || contentType == "application/octet-stream" {
@@ -384,10 +404,10 @@ func (fetcher *crawlSelectedPageFetcher) Fetch(ctx context.Context, raw string) 
 		return crawlFetchedPage{File: body, FileType: kind, Filename: filename, ContentType: contentType, FinalURL: final, StatusCode: response.StatusCode, Version: "native-http-v1", Settings: fetcher.client.settings(), FetchedAt: time.Now().UTC()}, nil
 	}
 	if contentType != "text/html" && contentType != "application/xhtml+xml" {
-		return page, &crawlFetchError{State: "failed", Reason: "URL is not a supported web page or document (MID-20261207-87)"}
+		return page, &crawlFetchError{State: "failed", Reason: "URL is not a supported web page or document (MID-20261207-07)"}
 	}
 	if err := fetcher.wait(ctx, final, 0); err != nil {
-		return page, &crawlFetchError{State: "failed", Retryable: !errors.Is(ctx.Err(), context.Canceled), Reason: "page fetch canceled while waiting for site limit (MID-20261207-90)"}
+		return page, &crawlFetchError{State: "failed", Retryable: !errors.Is(ctx.Err(), context.Canceled), Reason: "page fetch canceled while waiting for site limit (MID-20261207-10)"}
 	}
 	page, err = fetcher.client.Fetch(ctx, final)
 	if err != nil {
@@ -421,11 +441,11 @@ func (fetcher *crawlSelectedPageFetcher) nativeRequest(ctx context.Context, raw 
 			}
 		}
 		if err = fetcher.wait(ctx, canonical, delay); err != nil {
-			return nil, "", &crawlFetchError{State: "failed", Retryable: !errors.Is(ctx.Err(), context.Canceled), Reason: "page request canceled while waiting for site limit (MID-20261207-24)"}
+			return nil, "", &crawlFetchError{State: "failed", Retryable: !errors.Is(ctx.Err(), context.Canceled), Reason: "page request canceled while waiting for site limit (MID-20261207-44)"}
 		}
 		request, err := http.NewRequestWithContext(ctx, http.MethodGet, canonical, nil)
 		if err != nil {
-			return nil, "", &crawlFetchError{State: "rejected", Reason: "invalid public page request (MID-20261207-28)"}
+			return nil, "", &crawlFetchError{State: "rejected", Reason: "invalid public page request (MID-20261207-48)"}
 		}
 		request.Header.Set("User-Agent", crawlUserAgent)
 		request.Header.Set("Accept-Encoding", "identity")
@@ -435,27 +455,27 @@ func (fetcher *crawlSelectedPageFetcher) nativeRequest(ctx context.Context, raw 
 			if errors.As(err, &failure) {
 				return nil, "", failure
 			}
-			return nil, "", &crawlFetchError{State: "failed", Reason: "public page unavailable or timed out (MID-20261207-38)", Retryable: !errors.Is(ctx.Err(), context.Canceled)}
+			return nil, "", &crawlFetchError{State: "failed", Reason: "public page unavailable or timed out (MID-20261207-58)", Retryable: !errors.Is(ctx.Err(), context.Canceled)}
 		}
 		switch response.StatusCode {
 		case 301, 302, 303, 307, 308:
 			destination, locationErr := response.Location()
 			response.Body.Close()
 			if locationErr != nil || redirects == 5 {
-				return nil, "", &crawlFetchError{State: "rejected", Reason: "invalid or excessive page redirects (MID-20261207-45)"}
+				return nil, "", &crawlFetchError{State: "rejected", Reason: "invalid or excessive page redirects (MID-20261207-65)"}
 			}
 			raw = destination.String()
 		default:
 			return response, canonical, nil
 		}
 	}
-	return nil, "", &crawlFetchError{State: "rejected", Reason: "page redirect limit exceeded (MID-20261207-52)"}
+	return nil, "", &crawlFetchError{State: "rejected", Reason: "page redirect limit exceeded (MID-20261207-72)"}
 }
 
 func (fetcher *crawlSelectedPageFetcher) robotsPermission(ctx context.Context, raw string, cache map[string]*crawlRobotsRules) (time.Duration, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return 0, &crawlFetchError{State: "rejected", Reason: "invalid robots page URL (MID-20261207-58)"}
+		return 0, &crawlFetchError{State: "rejected", Reason: "invalid robots page URL (MID-20261207-78)"}
 	}
 	origin := u.Scheme + "://" + u.Host
 	group, found := cache[origin]
@@ -470,27 +490,27 @@ func (fetcher *crawlSelectedPageFetcher) robotsPermission(ctx context.Context, r
 			return 0, nil
 		}
 		if response.StatusCode == 401 || response.StatusCode == 403 {
-			return 0, &crawlFetchError{State: "robots_blocked", Reason: "robots rules are not publicly accessible (MID-20261207-73)"}
+			return 0, &crawlFetchError{State: "robots_blocked", Reason: "robots rules are not publicly accessible (MID-20261207-93)"}
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			return 0, &crawlFetchError{State: "failed", Reason: fmt.Sprintf("robots request returned HTTP %d (MID-20261207-76)", response.StatusCode), Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+			return 0, &crawlFetchError{State: "failed", Reason: fmt.Sprintf("robots request returned HTTP %d (MID-20261207-96)", response.StatusCode), Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
 		}
 		if encoding := response.Header.Get("Content-Encoding"); encoding != "" && !strings.EqualFold(encoding, "identity") {
-			return 0, &crawlFetchError{State: "failed", Reason: "robots response uses unsupported content encoding (MID-20261207-79)"}
+			return 0, &crawlFetchError{State: "failed", Reason: "robots response uses unsupported content encoding (MID-20261207-99)"}
 		}
 		// RFC 9309 requires support for at least 500 KiB; larger files are rejected.
 		const robotsMaxBytes = 512 * 1024
 		content, err := io.ReadAll(io.LimitReader(response.Body, robotsMaxBytes+1))
 		if err != nil || len(content) > robotsMaxBytes {
-			return 0, &crawlFetchError{State: "failed", Reason: "robots rules unavailable or exceed size limit (MID-20261207-85)", Retryable: err != nil && !errors.Is(ctx.Err(), context.Canceled)}
+			return 0, &crawlFetchError{State: "failed", Reason: "robots rules unavailable or exceed size limit (MID-20261207-05)", Retryable: err != nil && !errors.Is(ctx.Err(), context.Canceled)}
 		}
 		contentType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
 		if sniffed := http.DetectContentType(content); contentType == "text/html" || contentType == "application/xhtml+xml" || strings.HasPrefix(sniffed, "text/html") {
-			return 0, &crawlFetchError{State: "failed", Reason: "robots response is a web page instead of rules (MID-20261207-89)"}
+			return 0, &crawlFetchError{State: "failed", Reason: "robots response is a web page instead of rules (MID-20261207-09)"}
 		}
 		rules, err := robotstxt.FromBytes(normalizeCrawlRobotsDirectives(content))
 		if err != nil {
-			return 0, &crawlFetchError{State: "failed", Reason: "robots rules could not be parsed (MID-20261207-93)"}
+			return 0, &crawlFetchError{State: "failed", Reason: "robots rules could not be parsed (MID-20261207-13)"}
 		}
 		group = &crawlRobotsRules{body: string(normalizeCrawlRobotsDirectives(content)), delay: rules.FindGroup(crawlUserAgent).CrawlDelay}
 		cache[origin] = group
@@ -506,7 +526,7 @@ func (fetcher *crawlSelectedPageFetcher) robotsPermission(ctx context.Context, r
 		target += "?" + u.RawQuery
 	}
 	if !grobotstxt.AgentAllowed(group.body, crawlRobotsAgent, origin+normalizeCrawlRobotsPath(target)) {
-		return 0, &crawlFetchError{State: "robots_blocked", Reason: "page blocked by robots.txt (MID-20261207-09)"}
+		return 0, &crawlFetchError{State: "robots_blocked", Reason: "page blocked by robots.txt (MID-20261207-29)"}
 	}
 	return group.delay, nil
 }
@@ -596,7 +616,7 @@ func crawlNativeFile(contentType string, body []byte, raw string) (kind, filenam
 }
 
 func (client *crawl4AIClient) settings() map[string]any {
-	return map[string]any{"timeout_ms": client.limits.Timeout.Milliseconds(), "max_bytes": client.limits.MaxBytes, "check_robots_txt": true, "cache_mode": "bypass", "service_retries": 0}
+	return map[string]any{"timeout_ms": client.limits.Timeout.Milliseconds(), "max_bytes": client.limits.MaxBytes, "check_robots_txt": true, "cache_mode": "bypass", "service_retries": 0, "guard_service_version": "1.0.0"}
 }
 
 // crawlOOXMLKind inspects archive entry names only. It never decompresses data.

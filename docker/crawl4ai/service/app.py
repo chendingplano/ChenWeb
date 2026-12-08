@@ -1,0 +1,461 @@
+"""A selected-page fetcher: guarded HTTP, isolated browser contexts, local conversion."""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import hmac
+from html import escape
+import importlib.metadata
+import ipaddress
+import json
+import logging
+import multiprocessing
+import os
+from pathlib import Path
+import socket
+import time
+from urllib.parse import urljoin, urlsplit
+
+import aiohttp
+from aiohttp.abc import AbstractResolver
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
+from protego import Protego
+from yarl import URL
+
+VERSION, SERVICE, SERVICE_VERSION = "0.9.6", "semos-crawl4ai", "1.0.0"
+BROWSER_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update", "--disable-quic", "--disable-sync", "--no-first-run", "--host-resolver-rules=MAP * ~NOTFOUND"]
+AGENT = "SemOSCrawler/1.0"
+READY = Path("/tmp/semos-crawl4ai-ready.json")
+CAPABILITIES = dict(request_guard=True, robots_guard=True, download_budget=True, no_loopback_dependency=True, browser_network_denied=True)
+LOG = logging.getLogger("semos.crawler")
+DENIED = tuple(ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
+    "198.18.0.0/15", "198.51.100.0/24", "203.0.113.0/24", "2001::/23", "2001:db8::/32", "2002::/16", "3fff::/20",
+))
+
+
+class Failure(Exception):
+    def __init__(self, code: str, message: str, status: int = 0):
+        super().__init__(message)
+        self.code, self.status = code, status
+
+
+def public_address(value: str, host_ips: set[str]) -> str:
+    address = ipaddress.ip_address(value)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    if (not address.is_global or address.is_multicast or str(address) in host_ips
+            or any(address in network for network in DENIED if address.version == network.version)
+            or (address.version == 6 and address not in ipaddress.ip_network("2000::/3"))):
+        raise Failure("rejected", "Destination is forbidden by network rules (MID-20261208-51)")
+    return str(address)
+
+
+class PinnedResolver(AbstractResolver):
+    def __init__(self, host_ips: set[str], lookup=None):
+        self.host_ips, self.lookup = host_ips, lookup
+
+    async def addresses(self, host: str) -> list[str]:
+        try:
+            return [public_address(host, self.host_ips)]
+        except ValueError:
+            pass
+        try:
+            records = await (self.lookup(host) if self.lookup else asyncio.get_running_loop().getaddrinfo(host, 0, type=socket.SOCK_STREAM))
+            addresses = list(dict.fromkeys(record[4][0] for record in records))
+            if not addresses:
+                raise OSError()
+            return [public_address(address, self.host_ips) for address in addresses]
+        except Failure:
+            raise
+        except (OSError, ValueError):
+            raise Failure("failed", "Destination DNS lookup failed (MID-20261208-73)") from None
+
+    async def resolve(self, host, port=0, family=socket.AF_UNSPEC):
+        # aiohttp connects to these exact checked IPs; it never re-resolves them.
+        return [dict(hostname=host, host=address, port=port,
+                     family=socket.AF_INET6 if ":" in address else socket.AF_INET,
+                     proto=socket.IPPROTO_TCP, flags=socket.AI_NUMERICHOST)
+                for address in await self.addresses(host)]
+
+    async def close(self):
+        pass
+
+
+class SiteRate:
+    def __init__(self, interval: float = 1):
+        self.interval, self.last, self.lock = interval, {}, asyncio.Lock()
+
+    async def wait(self, host: str, delay: float):
+        async with self.lock:
+            now = time.monotonic()
+            start = max(now, self.last.get(host, -1e30) + max(delay, self.interval))
+            self.last[host] = start
+            if len(self.last) > 2048:
+                self.last = {host: when for host, when in self.last.items() if when > now - 60}
+        await asyncio.sleep(max(0, start - time.monotonic()))
+
+
+class HTTPGuard:
+    def __init__(self, session, resolver: PinnedResolver, maximum: int, rate: SiteRate):
+        self.session, self.resolver, self.maximum, self.rate = session, resolver, maximum, rate
+        self.used, self.robots, self.robot_locks = 0, {}, {}
+        self.transfer_lock = asyncio.Lock()
+        self.deadline = time.monotonic() + 60
+        self.failure: Failure | None = None
+
+    async def validate(self, url: str):
+        try:
+            parsed = urlsplit(url)
+            if (len(url) > 8192 or parsed.scheme not in ("http", "https") or not parsed.hostname
+                    or parsed.username is not None or parsed.password is not None or "%" in parsed.hostname
+                    or parsed.port not in (None, 80, 443)):
+                raise ValueError()
+        except ValueError:
+            raise Failure("rejected", "Invalid public HTTP address (MID-20261208-16)") from None
+        await self.resolver.addresses(parsed.hostname)
+        return parsed
+
+    async def permission(self, url: str) -> float:
+        parsed = await self.validate(url)
+        origin = f"{parsed.scheme}://{parsed.netloc}"
+        async with self.robot_locks.setdefault(origin, asyncio.Lock()):
+            if origin not in self.robots:
+                status, headers, body, _ = await self.get(origin + "/robots.txt", robots=False, redirects=True, maximum=512 * 1024)
+                if status in (404, 410):
+                    self.robots[origin] = None
+                elif status in (401, 403):
+                    raise Failure("robots_blocked", "Robots rules are not publicly accessible (MID-20261208-29)", status)
+                elif status != 200:
+                    raise Failure("http_error", "Robots rules could not be retrieved (MID-20261208-31)", status)
+                else:
+                    try:
+                        if "html" in headers.get("content-type", "").lower() or body.removeprefix(b"\xef\xbb\xbf").lstrip().startswith(b"<"):
+                            raise ValueError()
+                        self.robots[origin] = Protego.parse(body.decode("utf-8-sig"))
+                    except (ValueError, UnicodeError):
+                        raise Failure("failed", "Robots response is not readable rules (MID-20261208-38)") from None
+        rules = self.robots[origin]
+        if rules and not rules.can_fetch(url, "SemOSCrawler"):
+            raise Failure("robots_blocked", "Page is blocked by robots.txt (MID-20261208-41)", 403)
+        return (rules.crawl_delay("SemOSCrawler") or 0) if rules else 0
+
+    async def transfer(self, url, method, maximum, host, delay):
+        async with self.transfer_lock:
+            await self.rate.wait(host, delay)
+            if method not in ("GET", "HEAD"):
+                raise Failure("rejected", "Only public read requests are supported (MID-20261208-48)")
+            remaining = min(self.maximum - self.used, maximum if maximum is not None else self.maximum)
+            if remaining <= 0:
+                raise Failure("too_large", "Page exceeded its aggregate download budget (MID-20261208-51)")
+            async with self.session.request(method, url, allow_redirects=False,
+                                            headers={"User-Agent": AGENT, "Accept-Encoding": "identity"}) as response:
+                headers = {key.lower(): value for key, value in response.headers.items()}
+                if headers.get("content-encoding", "identity").lower() != "identity":
+                    raise Failure("failed", "Encoded responses are unsupported by the bounded downloader (MID-20261208-56)")
+                if method != "HEAD" and response.content_length is not None and response.content_length > remaining:
+                    raise Failure("too_large", "Response exceeds the remaining download budget (MID-20261208-58)")
+                parts, count = [], 0
+                while method != "HEAD":
+                    if count == remaining:
+                        if not response.content.at_eof():
+                            raise Failure("too_large", "Response reached the download limit before its end (MID-20261208-63)")
+                        break
+                    chunk = await response.content.read(min(65536, remaining - count))
+                    if not chunk:
+                        break
+                    count += len(chunk)
+                    self.used += len(chunk)
+                    parts.append(chunk)
+                body, status = b"".join(parts), response.status
+            return status, headers, body
+
+    async def get(self, url: str, **options):
+        async with asyncio.timeout_at(self.deadline):
+            return await self._get(url, **options)
+
+    async def _get(self, url: str, *, robots=True, redirects=False, maximum=None, method="GET"):
+        for hop in range(6):
+            parsed = await self.validate(url)
+            normalized = URL(url)
+            url = str(normalized.origin()) + normalized.raw_path_qs
+            delay = await self.permission(url) if robots else 0
+            status, headers, body = await self.transfer(url, method, maximum, parsed.hostname, delay)
+            if status in (301, 302, 303, 307, 308):
+                target = urljoin(url, headers.get("location", ""))
+                if not headers.get("location") or hop == 5:
+                    raise Failure("rejected", "Invalid or excessive redirects (MID-20261208-88)")
+                await self.validate(target)
+                if robots:
+                    await self.permission(target)
+                if redirects:
+                    url = target
+                    continue
+            return status, headers, body, url
+        raise Failure("rejected", "Redirect limit exceeded (MID-20261208-96)")
+
+
+async def close_websocket(route):
+    # Do not call connect_to_server: no handshake or network connection is made.
+    await route.close(code=1008, reason="WebSockets are disabled (MID-20261208-01)")
+
+
+def convert_html(url: str, html: str, maximum: int) -> dict:
+    from crawl4ai.content_scraping_strategy import LXMLWebScrapingStrategy
+    from crawl4ai.markdown_generation_strategy import DefaultMarkdownGenerator
+    from lxml import html as lhtml
+    result = LXMLWebScrapingStrategy().scrap(url, html, word_count_threshold=1, excluded_tags=["nav", "script", "style"])
+    markdown = DefaultMarkdownGenerator().generate_markdown(result.cleaned_html, base_url=url)
+    if not result.success or not markdown.raw_markdown.strip():
+        raise Failure("failed", "HTML conversion returned no document text (MID-20261208-11)")
+    if len(html.encode()) > maximum or len(markdown.raw_markdown.encode()) > maximum:
+        raise Failure("too_large", "Rendered document exceeds the size limit (MID-20261208-13)")
+    metadata = result.metadata or {}
+    metadata["language"] = lhtml.fromstring(html).get("lang") or metadata.get("language", "")
+    return dict(success=True, url=url, redirected_url=url, html=html, markdown=dict(raw_markdown=markdown.raw_markdown),
+                metadata=metadata, links=result.links.model_dump(), status_code=200, response_headers={})
+
+
+def _convert_child(pipe, url, html, maximum):
+    try:
+        data = json.dumps(convert_html(url, html, maximum)).encode()
+        if len(data) > 6 * maximum + 65536:
+            raise Failure("too_large", "Converted response exceeds the size limit (MID-20261208-24)")
+        pipe.send_bytes(data)
+    except Exception as error:
+        LOG.exception("Local HTML conversion raised an error (MID-20261208-27)", extra={"loc": "MID-20261208-27"})
+        pipe.send_bytes(json.dumps(dict(error_code=getattr(error, "code", "failed"), error_message=str(error) if isinstance(error, Failure) else "Local HTML conversion failed (MID-20261208-28)")).encode())
+    finally:
+        pipe.close()
+
+
+async def convert_bounded(url, html, maximum):
+    context = multiprocessing.get_context("spawn")
+    parent, child = context.Pipe(duplex=False)
+    process = context.Process(target=_convert_child, args=(child, url, html, maximum))
+    process.start()
+    child.close()
+    try:
+        while not parent.poll():
+            if not process.is_alive():
+                raise Failure("failed", "HTML converter exited without a result (MID-20261208-42)")
+            await asyncio.sleep(0.01)
+        result = json.loads(await asyncio.to_thread(parent.recv_bytes, 6 * maximum + 65536))
+        if "error_code" in result:
+            raise Failure(result["error_code"], result["error_message"])
+        return result
+    finally:
+        if process.is_alive():
+            process.terminate()
+        await asyncio.to_thread(process.join, 2)
+        if process.is_alive():
+            process.kill()
+            await asyncio.to_thread(process.join, 2)
+        parent.close()
+
+
+async def fetch_page(browser, raw, settings, rate):
+    resolver = PinnedResolver(settings["hosts"])
+    connector = aiohttp.TCPConnector(resolver=resolver, use_dns_cache=False, force_close=True, limit=2)
+    context = None
+    try:
+        async with asyncio.timeout(settings["timeout"]):
+            async with aiohttp.ClientSession(connector=connector, trust_env=False, auto_decompress=False, cookie_jar=aiohttp.DummyCookieJar()) as session:
+                guard = HTTPGuard(session, resolver, settings["maximum"], rate)
+                guard.deadline = time.monotonic() + settings["timeout"]
+                await guard.validate(raw)
+                context = await browser.new_context(service_workers="block", user_agent=AGENT, accept_downloads=False)
+                await context.route_web_socket("**/*", close_websocket)
+                navigation_cache, pending_navigation = {}, None
+
+                async def route_request(route):
+                    nonlocal pending_navigation
+                    try:
+                        request = route.request
+                        previous, hops = request.redirected_from, 0
+                        while previous:
+                            hops, previous = hops + 1, previous.redirected_from
+                        if hops > 5:
+                            raise Failure("rejected", "Browser redirect limit exceeded (MID-20261208-80)")
+                        cached = navigation_cache.pop(request.url, None)
+                        if cached is None:
+                            status, headers, body, final_url = await guard.get(request.url, method=request.method, redirects=True)
+                        else:
+                            await guard.validate(request.url)
+                            await guard.permission(request.url)
+                            status, headers, body = cached
+                            final_url = request.url
+                        # Never give Chromium an HTTP redirect: Playwright does
+                        # not intercept its subsequent redirect hops reliably.
+                        if 300 <= status < 400:
+                            raise Failure("rejected", "Unresolved guarded redirect (MID-20261208-92)")
+                        if request.is_navigation_request() and final_url != request.url:
+                            navigation_cache[final_url] = status, headers, body
+                            if request.frame == page.main_frame:
+                                pending_navigation = final_url
+                            target = escape(final_url, quote=True)
+                            await route.fulfill(status=200, content_type="text/html", body=f'<!doctype html><html><head><meta http-equiv="refresh" content="0;url={target}"></head><body></body></html>')
+                            return
+                        if request.is_navigation_request():
+                            if status in (401, 403):
+                                raise Failure("refused", "Site refused public automated access (MID-20261208-02)", status)
+                            if status >= 400:
+                                raise Failure("http_error", "Page returned an HTTP error (MID-20261208-04)", status)
+                            media = headers.get("content-type", "").split(";")[0].lower()
+                            if media not in ("text/html", "application/xhtml+xml") or body.startswith((b"%PDF-", b"PK\x03\x04", b"\xd0\xcf\x11\xe0")):
+                                raise Failure("failed", "Document response requires native document processing (MID-20261208-07)", status)
+                        filtered = {key: value for key, value in headers.items() if key not in ("content-length", "content-encoding", "transfer-encoding", "connection", "keep-alive", "upgrade")}
+                        await route.fulfill(status=status, headers=filtered, body=body)
+                    except Failure as error:
+                        guard.failure = guard.failure or error
+                        await route.abort()
+                    except TimeoutError:
+                        guard.failure = guard.failure or Failure("timeout", "Guarded HTTP request timed out (MID-20261208-14)")
+                        await route.abort()
+                    except (aiohttp.ClientError, OSError):
+                        guard.failure = guard.failure or Failure("failed", "Guarded HTTP connection failed (MID-20261208-17)")
+                        await route.abort()
+
+                await context.route("**/*", route_request)
+                page = await context.new_page()
+                try:
+                    await page.goto(raw, wait_until="networkidle", timeout=settings["timeout"] * 1000)
+                    if guard.failure:
+                        raise guard.failure
+                    if pending_navigation:
+                        await page.wait_for_url(pending_navigation, wait_until="networkidle", timeout=settings["timeout"] * 1000)
+                    final, html = page.url, await page.content()
+                    await guard.permission(final)
+                    if guard.failure:
+                        raise guard.failure
+                except Exception:
+                    if guard.failure:
+                        raise guard.failure
+                    raise
+                finally:
+                    await context.close()
+                    context = None
+            return await convert_bounded(final, html, settings["maximum"])
+    except TimeoutError:
+        raise Failure("timeout", "Page exceeded its time limit (MID-20261208-41)") from None
+    finally:
+        if context is not None:
+            await context.close()
+
+
+def health():
+    return dict(status="ok", version=VERSION, service=SERVICE, service_version=SERVICE_VERSION, capabilities=CAPABILITIES)
+
+
+def load_settings():
+    if importlib.metadata.version("crawl4ai") != VERSION or importlib.metadata.version("Protego") != "0.7.0":
+        raise RuntimeError("Crawler dependencies do not match pinned versions (MID-20261208-53)")
+    token = Path(os.getenv("CRAWL4AI_API_TOKEN_FILE", "/run/secrets/api_token")).read_text().strip()
+    hosts = {str(ipaddress.ip_address(line.strip())) for line in Path(os.getenv("CRAWL4AI_HOST_ADDRESSES_FILE", "/etc/crawl/host-addresses.txt")).read_text().splitlines() if line.strip() and not line.lstrip().startswith("#")}
+    hosts = {str(ipaddress.ip_address(address).ipv4_mapped or ipaddress.ip_address(address)) if ":" in address else address for address in hosts}
+    timeout = float(os.getenv("CRAWL4AI_PAGE_TIMEOUT_SECONDS", "60"))
+    maximum = int(os.getenv("CRAWL4AI_MAX_PAGE_BYTES", str(20 * 1024 * 1024)))
+    interval = float(os.getenv("CRAWL4AI_SITE_INTERVAL_SECONDS", "1"))
+    if not token or "\n" in token or "\r" in token or not hosts or not (0 < timeout <= 600 and 1 <= maximum <= 100 * 1024 * 1024 and 0 < interval <= 600):
+        raise RuntimeError("Crawler operator settings are invalid (MID-20261208-61)")
+    return dict(token=token, hosts=hosts, timeout=timeout, maximum=maximum, interval=interval)
+
+
+def validate_payload(payload, settings):
+    if (not isinstance(payload, dict) or set(payload) != {"urls", "browser_config", "crawler_config"}
+            or not isinstance(payload["urls"], list) or len(payload["urls"]) != 1 or not isinstance(payload["urls"][0], str)
+            or payload["browser_config"] != dict(user_agent=AGENT) or not isinstance(payload["crawler_config"], dict)):
+        raise Failure("rejected", "Only the fixed selected-page request is accepted (MID-20261208-69)")
+    config = payload["crawler_config"]
+    wanted = dict(check_robots_txt=True, cache_mode=dict(type="CacheMode", params="bypass"), max_retries=0, stream=False)
+    if (set(config) != set(wanted) | {"page_timeout", "max_page_bytes"}
+            or any(config.get(key) != value or type(config[key]) is not type(value) for key, value in wanted.items())
+            or type(config["page_timeout"]) is not int or type(config["max_page_bytes"]) is not int
+            or config["page_timeout"] <= 0 or config["max_page_bytes"] <= 0):
+        raise Failure("rejected", "Only bounded fixed crawl settings are accepted (MID-20261208-76)")
+    effective = dict(settings, timeout=min(settings["timeout"], config["page_timeout"] / 1000), maximum=min(settings["maximum"], config["max_page_bytes"]))
+    return payload["urls"][0], effective
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app):
+    from playwright.async_api import async_playwright
+    settings = load_settings()
+    async with async_playwright() as playwright:
+        # The driver was started as UID 998 by browser-node. Drop the API to
+        # UID 999 after its pipe exists; both processes lose startup capabilities.
+        if os.geteuid() != 0 or os.getenv("PLAYWRIGHT_NODEJS_PATH") != str(Path(__file__).with_name("browser-node")):
+            raise RuntimeError("Guarded service requires the isolated browser launcher (MID-20261208-89)")
+        os.setgroups([])
+        os.setgid(999)
+        os.setuid(999)
+        os.environ["HOME"] = "/home/appuser"
+        browser = await playwright.chromium.launch(headless=True, args=BROWSER_ARGS)
+        app.state.settings, app.state.browser = settings, browser
+        app.state.pages, app.state.rate = asyncio.Semaphore(2), SiteRate(settings["interval"])
+
+        async def heartbeat():
+            while browser.is_connected():
+                temporary = READY.with_suffix(".tmp")
+                temporary.write_text(json.dumps(dict(health(), checked_at=time.time())))
+                temporary.replace(READY)
+                await asyncio.sleep(5)
+            READY.unlink(missing_ok=True)
+
+        task = asyncio.create_task(heartbeat())
+        try:
+            yield
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+            READY.unlink(missing_ok=True)
+            await browser.close()
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.get("/health")
+async def health_endpoint():
+    return JSONResponse(health(), status_code=200 if app.state.browser.is_connected() else 503)
+
+
+@app.post("/crawl")
+async def crawl(request: Request):
+    settings = app.state.settings
+    credential = request.headers.get("authorization", "")
+    if not hmac.compare_digest(credential.encode("utf-8"), ("Bearer " + settings["token"]).encode("utf-8")):
+        return JSONResponse(dict(detail="Authentication required (MID-20261208-30)"), status_code=401)
+    try:
+        body = bytearray()
+        async for part in request.stream():
+            if len(body) + len(part) > 65536:
+                return JSONResponse(dict(detail="Request body exceeds 64 KiB (MID-20261208-35)"), status_code=413)
+            body.extend(part)
+        raw, page_settings = validate_payload(json.loads(body), settings)
+    except (Failure, ValueError) as error:
+        return JSONResponse(dict(detail=str(error) if isinstance(error, Failure) else "Invalid JSON request (MID-20261208-39)"), status_code=400)
+    try:
+        async with asyncio.timeout(page_settings["timeout"]):
+            if app.state.pages.locked():
+                return JSONResponse(dict(detail="Fetcher is at its page concurrency limit (MID-20261208-43)"), status_code=503)
+            async with app.state.pages:
+                result = await fetch_page(app.state.browser, raw, page_settings, app.state.rate)
+        LOG.info("Selected page fetched (MID-20261208-46)")
+    except Exception as error:
+        if not isinstance(error, Failure):
+            from playwright.async_api import TimeoutError as BrowserTimeout
+            error = Failure("timeout" if isinstance(error, (BrowserTimeout, TimeoutError)) else "failed", "Browser could not collect the page (MID-20261208-50)")
+        LOG.warning(str(error), extra={"loc": str(error).rsplit("(", 1)[-1].rstrip(")"), "error_code": error.code})
+        result = dict(success=False, url=raw, html="", status_code=error.status, error_code=error.code, error_message=str(error), response_headers={})
+        if error.code == "robots_blocked":
+            result["response_headers"]["X-Robots-Status"] = "Blocked by robots.txt"
+    return JSONResponse(dict(success=True, results=[result]))
+
+
+if __name__ == "__main__":
+    import uvicorn
+    logging.basicConfig(level=logging.INFO)
+    uvicorn.run(app, host="0.0.0.0", port=11235, workers=1, access_log=False, limit_concurrency=8, timeout_keep_alive=5)

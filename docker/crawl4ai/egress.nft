@@ -20,7 +20,6 @@ table inet crawl_egress {
         ct state invalid drop
         # IPv6 is disabled at the network boundary, including transition forms.
         meta nfproto ipv6 counter drop
-        iifname "lo" accept
         ct state established,related accept
         tcp dport 11235 ct state new accept
     }
@@ -28,10 +27,12 @@ table inet crawl_egress {
     chain output {
         type filter hook output priority filter; policy drop;
         ct state invalid drop
+        # The Playwright driver and every browser descendant use UID 998.
+        # They communicate over pipes; all network fetches belong to API UID 999.
+        meta skuid 998 jump denied
         meta nfproto ipv6 counter drop
-        # Required for Redis and Crawl4AI's ephemeral local pinning proxy.
-        # This is an explicit WC-16 gap; see the private deployment notes.
-        oifname "lo" accept
+        # The narrow service uses browser pipes and has no local TCP dependencies.
+        # New loopback/host/private connections are denied independently of Python.
         ct state established,related accept
         ip daddr $host_ipv4 jump denied
         ip daddr @forbidden_ipv4 jump denied

@@ -221,6 +221,11 @@ func setRecordParserName(ctx context.Context, db *sql.DB, recordID int64, parser
 // HTML tables, and image OCR that only the PDF pipeline provides) and image-only
 // .docx files. Returns an error the caller should record as a parse failure.
 func rerouteToPDFPipeline(ctx context.Context, logger ApiTypes.JimoLogger, db *sql.DB, publisher *stageEventPublisher, job docParseJob, rawStatus string, start time.Time, note, parserName string) error {
+	event, identityErr := withCrawlStageIdentity(ctx, db, stageEvent{RecordID: job.recordID, Type: "pdf", Status: "success", Force: true, FileFormat: "pdf"})
+	if identityErr != nil {
+		return identityErr
+	}
+	logger.Info("resolved Word document processing identity (MID-20261208-28)", "loc", "MID-20261208-28", "record_id", job.recordID, "crawl_fetch_id", event.CrawlFetchID)
 	convCtx, convCancel := context.WithTimeout(ctx, 2*time.Minute)
 	logger.Info("docx worker: running soffice pdf conversion",
 		"record_id", job.recordID,
@@ -263,18 +268,15 @@ func rerouteToPDFPipeline(ctx context.Context, logger ApiTypes.JimoLogger, db *s
 	}
 
 	if publisher == nil {
+		if event.CrawlFetchID > 0 {
+			return fmt.Errorf("crawler Word conversion requires a durable stage publisher (MID-20261208-72)")
+		}
 		logger.Warn("docx worker: publisher is nil, skipping pdf stage event",
 			"record_id", job.recordID, "pdf", pdfPath)
 		return nil
 	}
-	if err := publisher.Publish(stageEvent{
-		RecordID:   job.recordID,
-		Type:       "pdf",
-		Status:     "success",
-		Force:      true,
-		FileFormat: "pdf",
-		FileName:   pdfPath,
-	}); err != nil {
+	event.FileName = pdfPath
+	if err := publisher.Publish(event); err != nil {
 		return fmt.Errorf("publish pdf stage event: %w", err)
 	}
 	logger.Info("docx worker: pdf stage event published",

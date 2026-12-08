@@ -1,0 +1,8 @@
+**
+!Dockerfile.egress
+!Dockerfile.service
+!start-egress.sh
+!service/
+!service/**
+service/**/__pycache__/
+service/tests/

@@ -1,0 +1,2 @@
+# The base image pins Crawl4AI and its runtime dependencies.
+Protego==0.7.0

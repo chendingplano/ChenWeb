@@ -1,0 +1,15 @@
+FROM unclecode/crawl4ai:0.9.6@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68
+USER root
+WORKDIR /opt/semos-crawl4ai
+COPY service/requirements.txt /opt/semos-crawl4ai/requirements.txt
+RUN python3 -m pip install --no-cache-dir -r requirements.txt
+COPY --chown=appuser:appuser service /opt/semos-crawl4ai/service
+RUN chmod -R a+rX /opt/semos-crawl4ai/service \
+    && chmod 755 /opt/semos-crawl4ai/service/browser-node
+ENV PLAYWRIGHT_NODEJS_PATH=/opt/semos-crawl4ai/service/browser-node \
+    PLAYWRIGHT_BROWSERS_PATH=/home/appuser/.cache/ms-playwright
+# SETUID/SETGID permit startup identity separation; KILL lets the init process
+# forward termination after the API drops identity. Driver/API retain no capabilities.
+USER root
+# Bypass the upstream entrypoint and supervisor: no Redis or local proxy.
+ENTRYPOINT ["python3", "-m", "service.app"]

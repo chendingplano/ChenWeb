@@ -20,7 +20,7 @@ func testCrawlFetcher(t *testing.T, handler http.HandlerFunc) *crawl4AIClient {
 	t.Helper()
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
-			w.Write([]byte(`{"status":"ok","version":"0.9.6"}`))
+			w.Write([]byte(`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.0.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true}}`))
 			return
 		}
 		handler(w, r)
@@ -48,7 +48,7 @@ func TestCrawl4AIRequestAndResult(t *testing.T) {
 			t.Errorf("unexpected URLs: %v", urls)
 		}
 		config := body["crawler_config"].(map[string]any)
-		if config["check_robots_txt"] != true || config["max_retries"] != float64(0) || config["page_timeout"] != float64(1000) || config["stream"] != false {
+		if config["check_robots_txt"] != true || config["max_retries"] != float64(0) || config["page_timeout"] != float64(1000) || config["stream"] != false || config["max_page_bytes"] != float64(1024) {
 			t.Errorf("unsafe config: %v", config)
 		}
 		cache := config["cache_mode"].(map[string]any)
@@ -77,6 +77,11 @@ func TestCrawl4AIClassifiesFailures(t *testing.T) {
 		name, response, state string
 		retry                 bool
 	}{
+		{"guard private", `{"success":true,"results":[{"success":false,"error_code":"rejected"}]}`, "rejected", false},
+		{"guard robots", `{"success":true,"results":[{"success":false,"error_code":"robots_blocked"}]}`, "robots_blocked", false},
+		{"guard budget", `{"success":true,"results":[{"success":false,"error_code":"too_large"}]}`, "failed", false},
+		{"guard refused", `{"success":true,"results":[{"success":false,"error_code":"refused"}]}`, "failed", false},
+		{"guard timeout", `{"success":true,"results":[{"success":false,"error_code":"timeout"}]}`, "failed", true},
 		{"robots", `{"success":true,"results":[{"success":false,"status_code":403,"response_headers":{"X-Robots-Status":"Blocked by robots.txt"}}]}`, "robots_blocked", false},
 		{"forbidden", `{"success":true,"results":[{"success":false,"status_code":403}]}`, "failed", false},
 		{"not found", `{"success":true,"results":[{"success":false,"status_code":404}]}`, "failed", false},
@@ -475,5 +480,28 @@ func TestSelectedFetcherUsesAnchoredRobotsWildcardsAndAllowTies(t *testing.T) {
 				t.Fatalf("Allow tie failed error=%v pageRequested=%v", err, pageRequested)
 			}
 		})
+	}
+}
+
+func TestCrawl4AIRequiresGuardedService(t *testing.T) {
+	for _, response := range []string{
+		`{"status":"ok","version":"0.9.6"}`,
+		`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.0.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true}}`,
+		`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.0.0","capabilities":{"request_guard":true,"robots_guard":false,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true}}`,
+	} {
+		service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/health" {
+				t.Error("unguarded service received a crawl request")
+			}
+			w.Write([]byte(response))
+		}))
+		client, err := newCrawl4AIClient(service.URL, "test-secret", crawlFetchLimits{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := client.checkVersion(context.Background()); err == nil {
+			t.Error("accepted missing request guard")
+		}
+		service.Close()
 	}
 }

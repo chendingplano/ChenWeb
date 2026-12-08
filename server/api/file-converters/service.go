@@ -2,6 +2,7 @@ package fileconverters
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -689,6 +690,9 @@ func preferredOpenDataJSONName(path string) string {
 
 func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64, lineFilePath string, userID string, operations []string, runScope string, startReason string, documentType string, execution ...ConvertRequest) error {
 	if s.Publisher == nil {
+		if len(execution) > 0 && execution[0].CrawlFetchID > 0 && shouldPublishLineFileGeneratedEvent() {
+			return fmt.Errorf("crawler conversion requires a durable processing publisher (MID-20261208-94)")
+		}
 		return nil
 	}
 	if !shouldPublishLineFileGeneratedEvent() {
@@ -745,7 +749,19 @@ func (s *Service) emitLineFileGeneratedEvent(ctx context.Context, recordID int64
 	if err != nil {
 		return fmt.Errorf("stamp processing execution: %w", err)
 	}
-	if err := s.Publisher.Publish(ctx, subject, payload); err != nil {
+	if ev.CrawlFetchID > 0 {
+		durable, ok := s.Publisher.(interface {
+			PublishDurableWithID(context.Context, string, []byte, string) error
+		})
+		if !ok || strings.TrimSpace(ev.LLMExecutionKey) == "" {
+			return fmt.Errorf("crawler conversion requires durable publication and execution identity (MID-20261208-57)")
+		}
+		// A replay uses the same ID; distinct generated files retain distinct IDs.
+		messageID := fmt.Sprintf("crawl-converted/%d/%s/%x", ev.CrawlFetchID, ev.LLMExecutionKey, sha256.Sum256([]byte(lineFilePath)))
+		if err := durable.PublishDurableWithID(ctx, subject, payload, messageID); err != nil {
+			return fmt.Errorf("could not acknowledge crawler processing event: %w (MID-20261208-62)", err)
+		}
+	} else if err := s.Publisher.Publish(ctx, subject, payload); err != nil {
 		return fmt.Errorf("(MID_26041113) publish event subject=%s: %w", subject, err)
 	}
 	s.Logger.Info("published line-file-generated event",

@@ -1243,7 +1243,7 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 	}
 	if evt.RunScope == RunScopeForce && len(processors) > 0 {
 		// A forced run clears each selected processor's rows before it runs.
-		cleared, err := s.clearForcedProcessorOutputs(ctx, evt.RecordID, processors)
+		cleared, err := s.clearForcedProcessorOutputs(ctx, evt.RecordID, processors, strings.EqualFold(strings.TrimSpace(inputRecord.InputDocOrigin), "web"))
 		if err != nil {
 			return err
 		}

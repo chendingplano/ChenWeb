@@ -11,12 +11,17 @@ import (
 )
 
 type stageEvent struct {
-	RecordID   int64  `json:"record_id"`
-	Type       string `json:"type"`
-	Status     string `json:"status"`
-	Force      bool   `json:"force,omitempty"`
-	FileFormat string `json:"file_format"`
-	FileName   string `json:"file_name"`
+	UserID          string `json:"user_id,omitempty"`
+	CrawlFetchID    int64  `json:"crawl_fetch_id,omitempty"`
+	LLMExecutionKey string `json:"llm_execution_key,omitempty"`
+	RunScope        string `json:"run_scope,omitempty"`
+	StartReason     string `json:"start_reason,omitempty"`
+	RecordID        int64  `json:"record_id"`
+	Type            string `json:"type"`
+	Status          string `json:"status"`
+	Force           bool   `json:"force,omitempty"`
+	FileFormat      string `json:"file_format"`
+	FileName        string `json:"file_name"`
 }
 
 type stageEventPublisher struct {
@@ -118,7 +123,14 @@ func (p *stageEventPublisher) Publish(evt stageEvent) error {
 	if err != nil {
 		return fmt.Errorf("(MID_26042706) marshal stage event: %w", err)
 	}
-	if _, err := p.js.Publish(p.subject, payload); err != nil {
+	options := []nats.PubOpt{}
+	if evt.CrawlFetchID > 0 {
+		if strings.TrimSpace(evt.LLMExecutionKey) == "" {
+			return fmt.Errorf("crawler stage event is missing execution identity (MID-20261208-29)")
+		}
+		options = append(options, nats.MsgId(fmt.Sprintf("crawl-stage/%d/%s", evt.CrawlFetchID, evt.LLMExecutionKey)))
+	}
+	if _, err := p.js.Publish(p.subject, payload, options...); err != nil {
 		return fmt.Errorf("(MID_26042707) publish stage event: %w", err)
 	}
 	return nil

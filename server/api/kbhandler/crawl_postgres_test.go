@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
 
 	_ "github.com/lib/pq"
 )
@@ -120,6 +123,26 @@ func TestCrawlPostgresRecordingAndRecovery(t *testing.T) {
 	if publisher.calls != 20 {
 		t.Fatalf("events=%d", publisher.calls)
 	}
+	var allPending bool
+	if err := db.QueryRowContext(ctx, `SELECT bool_and(pipeline_state='pending') FROM kb.inputs`).Scan(&allPending); err != nil || !allPending {
+		t.Fatal("published documents must stay pending until processing finishes", err)
+	}
+	// Broker acknowledgement does not complete document processing. A changed
+	// source must remain blocked until the processor clears the pending state.
+	if err := createCrawlJob(ctx, db, 90, 10, "alice", pages[:1]); err != nil {
+		t.Fatal(err)
+	}
+	pendingItem, _, err := service.claim(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = recorder.Record(ctx, pendingItem, crawlFetchedPage{HTML: "<p>new</p>", Markdown: "Changed before processing", FinalURL: pendingItem.CanonicalURL, Version: "test-fetcher", FetchedAt: time.Now().UTC()})
+	if !errors.Is(err, docprocessing.ErrDocumentBusy) {
+		t.Fatalf("changed pending source was accepted: %v", err)
+	}
+	if err := service.finish(ctx, pendingItem, 0, crawlRecordResult{State: "failed"}, "processing still pending"); err != nil {
+		t.Fatal(err)
+	}
 	recordJob(101, false)
 	var processingOwner, latestFetch int64
 	if err := db.QueryRowContext(ctx, `SELECT (doc_metadata #>> '{web_fetch,processing_fetch_id}')::bigint,(doc_metadata #>> '{web_fetch,crawl_fetch_id}')::bigint FROM kb.inputs WHERE source=$1`, urls[0]).Scan(&processingOwner, &latestFetch); err != nil {
@@ -136,6 +159,10 @@ func TestCrawlPostgresRecordingAndRecovery(t *testing.T) {
 	db.QueryRowContext(ctx, `SELECT count(*) FROM kb.crawl_processing_events`).Scan(&events)
 	if unchanged != 20 || documents != 20 || events != 20 {
 		t.Fatalf("unchanged=%d documents=%d events=%d", unchanged, documents, events)
+	}
+	// The fake publisher is not a processor; explicitly simulate completion.
+	if _, err := db.ExecContext(ctx, `UPDATE kb.inputs SET pipeline_state='success'`); err != nil {
+		t.Fatal(err)
 	}
 	var oldHTML string
 	db.QueryRowContext(ctx, `SELECT html_filename FROM kb.crawl_fetches ORDER BY id LIMIT 1`).Scan(&oldHTML)

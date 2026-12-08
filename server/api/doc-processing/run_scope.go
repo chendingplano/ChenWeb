@@ -257,7 +257,7 @@ func clearForcedOutputs(ctx context.Context, db *sql.DB, recordID int64, process
 // clearForcedProcessorOutputs clears the rows of every processor that a forced
 // run will execute, then returns the processors that have a clear rule. A
 // processor without a rule is dropped from the run and logged.
-func (s *ControlService) clearForcedProcessorOutputs(ctx context.Context, recordID int64, processors []Processor) ([]Processor, error) {
+func (s *ControlService) clearForcedProcessorOutputs(ctx context.Context, recordID int64, processors []Processor, regenerateSource ...bool) ([]Processor, error) {
 	db := ApiTypes.ProjectDBHandle
 	kept := make([]Processor, 0, len(processors))
 	for _, p := range processors {
@@ -265,6 +265,15 @@ func (s *ControlService) clearForcedProcessorOutputs(ctx context.Context, record
 			continue
 		}
 		name := canonicalOperationName(p.Name())
+		if len(regenerateSource) > 0 && regenerateSource[0] && (name == "chunking" || name == "static_analyzer") {
+			// A fetched source has a new immutable input file. These preparatory
+			// steps replace their own artifacts and must precede extraction.
+			kept = append(kept, p)
+			if s.Logger != nil {
+				s.Logger.Info("retained source preparation for forced web processing (MID-20261208-73)", "loc", "MID-20261208-73", "record_id", recordID, "processor", name)
+			}
+			continue
+		}
 		cleared, err := clearForcedOutputs(ctx, db, recordID, name)
 		if err != nil {
 			return nil, fmt.Errorf("force run: clear %s rows for record %d: %w (MID-20261128-03)", name, recordID, err)

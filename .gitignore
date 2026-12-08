@@ -63,3 +63,8 @@ doc-pipeline-defaults.json
 
 # Air restart signal from System Monitor
 server/api/systemmonitor/restart-trigger.tpl
+
+# Source additions in this command must not match the binary-name ignore above.
+!server/cmd/doc-service/
+!server/cmd/doc-service/crawl_stage_event.go
+!server/cmd/doc-service/crawl_stage_event_test.go
