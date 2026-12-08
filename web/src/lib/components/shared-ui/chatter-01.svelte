@@ -152,7 +152,7 @@
 			: settings.models.map((model) => ({ value: model, label: model }))
 	);
 
-	let infoWidth = $state(360);
+	let infoWidth = $state(410);
 	const infoMin = 280;
 	const infoMax = 560;
 	// Detached mode: the panel floats over the page; null means docked on the right.
@@ -1720,8 +1720,10 @@
 			role={infoFloat ? 'toolbar' : undefined}
 			onpointerdown={startFloatDrag}
 		>
+			<!-- The tabs wrap when the panel is narrow, so none is cut off. -->
+			<div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
 			<button
-				class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
+				class="shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold"
 				style="background:{infoTab === 'dialog' ? accentTint : 'transparent'}; color:{infoTab ===
 				'dialog'
 					? accent
@@ -1731,7 +1733,7 @@
 				{m.chatter_01_dialog()}
 			</button>
 			<button
-				class="ml-2 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
+				class="shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold"
 				style="background:{infoTab === 'context' ? accentTint : 'transparent'}; color:{infoTab ===
 				'context'
 					? accent
@@ -1741,7 +1743,7 @@
 				{m.chatter_01_context()}
 			</button>
 			<button
-				class="ml-2 cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
+				class="shrink-0 cursor-pointer whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold"
 				style="background:{infoTab === 'settings' ? accentTint : 'transparent'}; color:{infoTab ===
 				'settings'
 					? accent
@@ -1751,17 +1753,17 @@
 				{m.chatter_01_settings()}
 			</button>
 			<button
-				class="ml-2 inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold"
+				class="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs font-semibold"
 				style="background:{infoTab === 'explorer' ? accentTint : 'transparent'}; color:{infoTab === 'explorer' ? accent : textSecondary};"
 				onclick={() => (infoTab = 'explorer')}
 			>
 				<FolderOpenIcon class="h-3.5 w-3.5" />
 				{m.chatter_01_explorer()}
 			</button>
-			<div class="ml-auto"></div>
+			</div>
 			{#if infoFloat}
 				<button
-					class="cursor-pointer select-none rounded-lg px-2 py-1 text-xs font-semibold"
+					class="ml-1 shrink-0 cursor-pointer select-none self-start rounded-lg px-2 py-1 text-xs font-semibold"
 					style="color:{textSecondary};"
 					title={m.chatter_01_dock_panel()}
 					aria-label={m.chatter_01_dock_panel()}
@@ -1769,7 +1771,7 @@
 				>⇥</button>
 			{:else}
 				<button
-					class="cursor-pointer select-none rounded-lg px-2 py-1 text-xs font-semibold"
+					class="ml-1 shrink-0 cursor-pointer select-none self-start rounded-lg px-2 py-1 text-xs font-semibold"
 					style="color:{textSecondary};"
 					title={m.chatter_01_detach_panel()}
 					aria-label={m.chatter_01_detach_panel()}
