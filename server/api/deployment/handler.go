@@ -31,6 +31,8 @@ const (
 	codeRelayFailed    = "relay_failed"
 	codeStartFailed    = "start_failed"
 	codeRestartFailed  = "restart_failed"
+	codeCancelFailed   = "cancel_failed"
+	codeCancelInactive = "cancel_inactive"
 	codeNotFound       = "not_found"
 	codeInternal       = "internal"
 )
@@ -166,26 +168,26 @@ func AbortBuild(c echo.Context) error {
 	}
 	logger := rc.GetLogger()
 	if role() != RoleBuild {
-		return fail(c, http.StatusBadRequest, codeWrongRole, "build abort is available only where [deployment] role = \"build\" (MID-20261203-69)")
+		return fail(c, http.StatusBadRequest, codeWrongRole, "build abort is available only where [deployment] role = \"build\" (MID-20261203-71)")
 	}
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil || id <= 0 {
-		return fail(c, http.StatusBadRequest, codeNotFound, "invalid build id (MID-20261203-73)")
+		return fail(c, http.StatusBadRequest, codeNotFound, "invalid build id (MID-20261203-75)")
 	}
 	run, err := GetRun(c.Request().Context(), ApiTypes.ProjectDBHandle, KindBuild, id)
 	if err != nil {
 		logger.Error("deployment: get build to abort failed", "build_id", id, "error", err)
-		return fail(c, http.StatusInternalServerError, codeInternal, "could not read build status (MID-20261203-78)")
+		return fail(c, http.StatusInternalServerError, codeInternal, "could not read build status (MID-20261203-80)")
 	}
 	if run == nil {
-		return fail(c, http.StatusNotFound, codeNotFound, "build not found (MID-20261203-81)")
+		return fail(c, http.StatusNotFound, codeNotFound, "build not found (MID-20261203-83)")
 	}
 	if run.Status != StatusRunning || run.RunnerPID <= 0 || (run.RunnerHost != "" && run.RunnerHost != hostname()) {
-		return fail(c, http.StatusConflict, codeActiveRun, "build is no longer running (MID-20261203-84)")
+		return fail(c, http.StatusConflict, codeActiveRun, "build is no longer running (MID-20261203-86)")
 	}
 	if err := syscall.Kill(-run.RunnerPID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 		logger.Error("deployment: abort build failed", "build_id", id, "pid", run.RunnerPID, "user", requester(user), "error", err)
-		return fail(c, http.StatusInternalServerError, codeInternal, "could not stop the build (MID-20261203-88)")
+		return fail(c, http.StatusInternalServerError, codeInternal, "could not stop the build (MID-20261203-90)")
 	}
 	logger.Info("deployment: build abort requested", "build_id", id, "pid", run.RunnerPID, "user", requester(user))
 	return c.JSON(http.StatusAccepted, map[string]any{"status": true})
@@ -193,6 +195,60 @@ func AbortBuild(c echo.Context) error {
 
 // GetDeployment handles GET .../deployment/deployments/:id.
 func GetDeployment(c echo.Context) error { return getRun(c, KindDeploy, "20261116-743") }
+
+// CancelDeployment cancels a queued deployment or gracefully stops its active runner.
+func CancelDeployment(c echo.Context) error {
+	rc, user, err := requireAdmin(c, "20261203-802")
+	defer rc.Close()
+	if err != nil {
+		return err
+	}
+	if role() != RoleDeploy {
+		return fail(c, http.StatusBadRequest, codeWrongRole, "deployment cancellation is available only on the deploy machine (MID-20261203-07)")
+	}
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil || id <= 0 {
+		return fail(c, http.StatusBadRequest, codeNotFound, "invalid deployment id (MID-20261203-11)")
+	}
+	ctx := c.Request().Context()
+	run, err := GetRun(ctx, ApiTypes.ProjectDBHandle, KindDeploy, id)
+	if err != nil {
+		rc.GetLogger().Error("deployment: get run for cancellation failed", "deployment_id", id, "error", err, "loc", "MID-20261203-16")
+		return fail(c, http.StatusInternalServerError, codeInternal, "could not read deployment state (MID-20261203-17)")
+	}
+	if run == nil {
+		return fail(c, http.StatusNotFound, codeNotFound, "deployment not found (MID-20261203-20)")
+	}
+	if run.Status == StatusQueued {
+		cancelled, err := CancelQueuedDeployment(ctx, ApiTypes.ProjectDBHandle, id)
+		if err != nil {
+			rc.GetLogger().Error("deployment: cancel queued run failed", "deployment_id", id, "error", err, "loc", "MID-20261203-25")
+			return fail(c, http.StatusInternalServerError, codeCancelFailed, "could not cancel deployment (MID-20261203-26)")
+		}
+		if cancelled {
+			rc.GetLogger().Info("deployment: queued run cancelled", "deployment_id", id, "user", requester(user), "loc", "MID-20261203-29")
+			return c.JSON(http.StatusAccepted, map[string]any{"status": true, "id": id})
+		}
+		run, err = GetRun(ctx, ApiTypes.ProjectDBHandle, KindDeploy, id)
+		if err != nil {
+			rc.GetLogger().Error("deployment: reload run for cancellation failed", "deployment_id", id, "error", err, "loc", "MID-20261203-34")
+			return fail(c, http.StatusInternalServerError, codeInternal, "could not read deployment state (MID-20261203-35)")
+		}
+	}
+	if run == nil || run.Status != StatusRunning {
+		return fail(c, http.StatusConflict, codeCancelInactive, "deployment is no longer active (MID-20261203-39)")
+	}
+	pid, err := DeployUnitPID(ctx)
+	if err != nil || pid != run.RunnerPID {
+		return fail(c, http.StatusConflict, codeCancelInactive, "deployment runner is no longer active (MID-20261203-43)")
+	}
+	if err := SignalDeployRunner(pid); err != nil {
+		rc.GetLogger().Error("deployment: signal runner for cancellation failed", "deployment_id", id, "pid", pid, "error", err, "loc", "MID-20261203-46")
+		return fail(c, http.StatusInternalServerError, codeCancelFailed, "could not stop deployment runner (MID-20261203-47)")
+	}
+	rc.GetLogger().Info("deployment: cancellation requested", "deployment_id", id, "pid", pid, "user", requester(user), "loc", "MID-20261203-49")
+	return c.JSON(http.StatusAccepted, map[string]any{"status": true, "id": id})
+}
 
 // startBuildRunner starts deploy-runner in its own session, so air restarting chenweb
 // (the build rewrites server/api/webbuild) does not stop it. Tests replace it.

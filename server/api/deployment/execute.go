@@ -25,12 +25,20 @@ func Execute(cmd *exec.Cmd, tr *Tracker, save func([]Step), flushEvery time.Dura
 	go func() {
 		defer close(readDone)
 		r := bufio.NewReader(pr)
+		var line []byte
 		for {
-			line, err := r.ReadString('\n')
-			if line != "" {
-				tr.Line(line)
+			b, err := r.ReadByte()
+			if len(line) > 0 && (b == '\n' || b == '\r') {
+				tr.Line(string(line))
+				line = line[:0]
+			}
+			if err == nil && b != '\n' && b != '\r' {
+				line = append(line, b)
 			}
 			if err != nil {
+				if len(line) > 0 {
+					tr.Line(string(line))
+				}
 				return
 			}
 		}

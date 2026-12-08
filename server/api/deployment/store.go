@@ -145,6 +145,29 @@ func CreateDeployment(ctx context.Context, db *sql.DB, r Run) (int64, error) {
 	return id, tx.Commit()
 }
 
+// CancelQueuedDeployment cancels a deployment that has not yet been claimed by its runner.
+func CancelQueuedDeployment(ctx context.Context, db *sql.DB, id int64) (bool, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `UPDATE kb.deployments SET status = 'cancelled', finished_at = NOW()
+		WHERE id = $1 AND status = 'queued'`, id)
+	if err != nil {
+		return false, err
+	}
+	changed, err := res.RowsAffected()
+	if err != nil || changed == 0 {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE kb.deployment_steps SET status = 'skipped', finished_at = NOW()
+		WHERE deployment_id = $1 AND status = 'pending'`, id); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
 // SetBuildRunner records the process that runs a build.
 func SetBuildRunner(ctx context.Context, db *sql.DB, id int64, pid int) error {
 	_, err := db.ExecContext(ctx, `UPDATE kb.deployment_builds SET runner_pid = $2 WHERE id = $1`, id, pid)

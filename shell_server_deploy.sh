@@ -104,7 +104,10 @@ else
     [ -n "$latest" ] || die "No deploy archive found on $RELAY_USER@$RELAY_HOST:$RELAY_DIR"
   fi
   echo "Pulling $latest from $RELAY_USER@$RELAY_HOST:$RELAY_PORT ..."
-  scp -P "$RELAY_PORT" "$RELAY_USER@$RELAY_HOST:$latest" "$STAGING_DIR/"
+  remote_size=$(ssh -p "$RELAY_PORT" "$RELAY_USER@$RELAY_HOST" \
+    bash -c "'stat -c %s $latest'")
+  echo "::download-total::$remote_size"
+  rsync --progress -e "ssh -p $RELAY_PORT" "$RELAY_USER@$RELAY_HOST:$latest" "$STAGING_DIR/"
   archive="$STAGING_DIR/$(basename "$latest")"
 fi
 [ -f "$archive" ] || die "Archive not found: $archive"

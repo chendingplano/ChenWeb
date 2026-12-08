@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/chendingplano/deepdoc/server/buildinfo"
@@ -171,3 +172,25 @@ func DeployUnitActive() bool {
 	state := strings.TrimSpace(string(out))
 	return state == "active" || state == "activating"
 }
+
+// DeployUnitPID returns the runner PID currently owned by the deployment unit.
+func DeployUnitPID(ctx context.Context) (int, error) {
+	out, err := runCommand(ctx, "", "systemctl", "show", "-p", "MainPID", DeployUnit)
+	if err != nil {
+		return 0, err
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		key, value, _ := strings.Cut(strings.TrimSpace(line), "=")
+		if key == "MainPID" {
+			pid, err := strconv.Atoi(value)
+			if err != nil || pid <= 0 {
+				return 0, os.ErrProcessDone
+			}
+			return pid, nil
+		}
+	}
+	return 0, os.ErrProcessDone
+}
+
+// SignalDeployRunner requests graceful shutdown of the runner owned by the unit.
+func SignalDeployRunner(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) }

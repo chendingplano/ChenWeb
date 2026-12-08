@@ -18,6 +18,7 @@
 	import {
 		DeploymentError,
 		abortBuild,
+		cancelDeployment,
 		getDeploymentStatus,
 		getRun,
 		listArchives,
@@ -56,6 +57,7 @@
 	type Problem = { text: string; detail: string };
 	type Dialog =
 		| { type: 'deploy'; archives: Archive[]; running: string; selected: string }
+		| { type: 'cancel'; run: DeploymentRun }
 		| { type: 'restart'; process: DeploymentProcess };
 	// Notes shown for the archive selected in the deploy dialog.
 	type PickNotes = { key: string; rollback: boolean; text: string; pdf: string; error: string; loading: boolean };
@@ -72,6 +74,8 @@
 	let description = $state('');
 	let starting = $state(false);
 	let aborting = $state(false);
+	let cancellingId = $state<number | null>(null);
+	let cancellationRequestedId = $state<number | null>(null);
 	let checkingRelay = $state(false);
 	let actionProblem = $state<Problem | null>(null);
 	let loadProblem = $state<Problem | null>(null);
@@ -122,6 +126,8 @@
 				unknown_process: () => m.dep_err_unknown_process(),
 				relay_failed: () => m.dep_err_relay_failed(),
 				start_failed: () => m.dep_err_start_failed(),
+				cancel_failed: () => `${m.dep_err_cancel_failed()} (MID-20261203-21)`,
+				cancel_inactive: () => `${m.dep_err_cancel_inactive()} (MID-20261203-22)`,
 				restart_failed: () => m.dep_err_restart_failed(),
 				unreachable: () => m.dep_err_unreachable()
 			};
@@ -132,6 +138,22 @@
 
 	function isUnreachable(err: unknown) {
 		return err instanceof DeploymentError && err.status === 0;
+	}
+
+	function cancelButtonText(): string {
+		return `${m.dep_cancel_deployment()} (MID-20261203-36)`;
+	}
+
+	function cancelDialogTitle(): string {
+		return `${m.dep_confirm_cancel_title()} (MID-20261203-40)`;
+	}
+
+	function cancelDialogBody(): string {
+		return `${m.dep_confirm_cancel_body()} (MID-20261203-44)`;
+	}
+
+	function cancelDialogConfirmText(): string {
+		return `${m.dep_cancel_confirm()} (MID-20261203-48)`;
 	}
 
 	function setShown(run: DeploymentRun) {
@@ -153,7 +175,7 @@
 			setShown(active);
 			return;
 		}
-		const finished = shown?.status === 'succeeded' || shown?.status === 'failed';
+		const finished = shown?.status === 'succeeded' || shown?.status === 'failed' || shown?.status === 'cancelled';
 		if (shown && shown.id === targetId && finished) return;
 		setShown(await getRun(kind, targetId));
 	}
@@ -164,6 +186,7 @@
 			role = status.role;
 			kind = status.kind;
 			active = status.active;
+			if (!active || active.id !== cancellationRequestedId) cancellationRequestedId = null;
 			recent = status.recent;
 			unreachable = false;
 			loadProblem = null;
@@ -303,6 +326,26 @@
 		await refresh();
 	}
 
+	function openCancel(event: MouseEvent, run: DeploymentRun) {
+		placeDialog(event.currentTarget as HTMLElement);
+		dialog = { type: 'cancel', run };
+	}
+
+	async function confirmCancel(run: DeploymentRun) {
+		dialog = null;
+		cancellingId = run.id;
+		actionProblem = null;
+		try {
+			await cancelDeployment(run.id);
+			cancellationRequestedId = run.id;
+		} catch (err) {
+			actionProblem = problemOf(err);
+		} finally {
+			cancellingId = null;
+		}
+		await refresh();
+	}
+
 	function openRestart(event: MouseEvent, process: DeploymentProcess) {
 		placeDialog(event.currentTarget as HTMLElement);
 		dialog = { type: 'restart', process };
@@ -380,6 +423,7 @@
 			running: () => m.dep_status_running(),
 			succeeded: () => m.dep_status_succeeded(),
 			failed: () => m.dep_status_failed(),
+			cancelled: () => `${m.dep_status_cancelled()} (MID-20261203-61)`,
 			skipped: () => m.dep_status_skipped()
 		};
 		return (labels[status] ?? (() => status))();
@@ -439,8 +483,22 @@
 		return new Intl.NumberFormat(locale, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 1 }).format(bytes / 1e6);
 	}
 
+	function downloadProgress(step: DeploymentStep): { downloaded: number; total: number; speed: string } | null {
+		if (step.key !== 'fetch') return null;
+		const lines = step.output.split(/[\r\n]+/);
+		const totalLine = lines.find((line) => line.startsWith('::download-total::'));
+		const total = Number(totalLine?.slice('::download-total::'.length));
+		if (!Number.isFinite(total) || total <= 0) return null;
+		let progress: { downloaded: number; total: number; speed: string } = { downloaded: 0, total, speed: '' };
+		for (const line of lines) {
+			const match = line.match(/^\s*([\d,]+)\s+\d+%\s+([\d.]+\s*[kMGT]?B\/s)\b/);
+			if (match) progress = { downloaded: Number(match[1].replaceAll(',', '')), total, speed: match[2] };
+		}
+		return progress;
+	}
+
 	function isExpanded(step: DeploymentStep): boolean {
-		return expandedOverride[step.seq] ?? (step.status === 'running' || step.status === 'failed');
+		return expandedOverride[step.seq] ?? (step.status === 'running' || step.status === 'failed' || step.status === 'cancelled');
 	}
 
 	function toggle(step: DeploymentStep) {
@@ -570,10 +628,18 @@
 						{/if}
 					</div>
 				{:else}
-					<button data-cid="p-10" type="button" class="primary" onclick={openDeploy} disabled={busy || checkingRelay}>
-						{#if starting || checkingRelay}<LoaderCircleIcon size={15} class="dep-spin" />{:else}<RocketIcon size={15} />{/if}
-						{checkingRelay ? m.dep_checking_relay() : starting ? m.dep_starting() : m.dep_deploy_button()}
-					</button>
+					<div class="deploy-actions">
+						<button data-cid="p-10" type="button" class="primary" onclick={openDeploy} disabled={busy || checkingRelay}>
+							{#if starting || checkingRelay}<LoaderCircleIcon size={15} class="dep-spin" />{:else}<RocketIcon size={15} />{/if}
+							{checkingRelay ? m.dep_checking_relay() : starting ? m.dep_starting() : m.dep_deploy_button()}
+						</button>
+						{#if active?.kind === 'deploy'}
+							<button type="button" class="danger-action" onclick={(event) => openCancel(event, active!)} disabled={cancellingId === active.id || cancellationRequestedId === active.id}>
+								{#if cancellingId === active.id || cancellationRequestedId === active.id}<LoaderCircleIcon size={15} class="dep-spin" />{:else}<CircleXIcon size={15} />{/if}
+								{cancelButtonText()}
+							</button>
+						{/if}
+					</div>
 				{/if}
 			</div>
 
@@ -623,6 +689,7 @@
 									{#if step.status === 'running'}<LoaderCircleIcon size={17} class="dep-spin" />
 									{:else if step.status === 'succeeded'}<CircleCheckIcon size={17} />
 									{:else if step.status === 'failed'}<CircleXIcon size={17} />
+									{:else if step.status === 'cancelled'}<CircleMinusIcon size={17} />
 									{:else if step.status === 'skipped'}<CircleMinusIcon size={17} />
 									{:else}<CircleIcon size={17} />{/if}
 								</span>
@@ -632,7 +699,17 @@
 								<span class="chevron" class:open aria-hidden="true"><ChevronRightIcon size={15} /></span>
 							</button>
 							{#if open}
+								{@const download = downloadProgress(step)}
 								<div data-cid="p-16" class="step-output">
+									{#if download}
+										<div class="download-progress" role="status">
+											<div class="download-progress-label">
+												<span>{m.dep_download_progress({ downloaded: megabytes(download.downloaded), total: megabytes(download.total), speed: download.speed || '—' })}</span>
+												<span>{Math.min(100, Math.round((download.downloaded / download.total) * 100))}%</span>
+											</div>
+											<div class="download-progress-track"><div style={`width:${Math.min(100, (download.downloaded / download.total) * 100)}%`}></div></div>
+										</div>
+									{/if}
 									{#if step.output_truncated}<p class="truncated">{m.dep_output_truncated()}</p>{/if}
 									{#if step.output}
 										<pre use:follow={step.output}>{step.output}</pre>
@@ -736,7 +813,7 @@
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="dialog-head" onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)} title={m.dep_move_dialog()}>
 				<strong id="dep-dialog-title">
-					{d.type === 'deploy' ? m.dep_confirm_deploy_title() : m.dep_confirm_restart_title({ name: processNames[d.process.id] ?? d.process.id })}
+					{d.type === 'deploy' ? m.dep_confirm_deploy_title() : d.type === 'cancel' ? cancelDialogTitle() : m.dep_confirm_restart_title({ name: processNames[d.process.id] ?? d.process.id })}
 				</strong>
 				<button data-cid="p-25" type="button" class="icon-button" aria-label={m.dep_close()} onclick={() => (dialog = null)}><XIcon size={15} /></button>
 			</div>
@@ -777,6 +854,8 @@
 						<p class="muted">{m.dep_no_release_info()}</p>
 					{/if}
 					<p>{m.dep_confirm_deploy_body()}</p>
+				{:else if d.type === 'cancel'}
+					<p>{cancelDialogBody()}</p>
 				{:else}
 					<p>
 						{d.process.id === 'chenweb' ? m.dep_confirm_restart_self() : d.process.id === 'pdf-parser' ? m.dep_confirm_restart_pdf() : m.dep_confirm_restart_body()}
@@ -785,12 +864,16 @@
 			</div>
 			<div class="dialog-actions">
 				<button data-cid="p-29" type="button" class="ghost" onclick={() => (dialog = null)}>{m.dep_cancel()}</button>
-				<button data-cid="p-30" type="button" class="primary" disabled={d.type === 'deploy' && !d.selected}
-					onclick={() => {
-						if (d.type === 'restart') return confirmRestart(d.process);
-						const archive = d.archives.find((a) => a.archive_name === d.selected);
-						if (archive) void confirmDeploy(archive);
-					}}>{m.dep_confirm()}</button>
+				{#if d.type === 'cancel'}
+					<button type="button" class="danger-action" onclick={() => confirmCancel(d.run)}>{cancelDialogConfirmText()}</button>
+				{:else}
+					<button data-cid="p-30" type="button" class="primary" disabled={d.type === 'deploy' && !d.selected}
+						onclick={() => {
+							if (d.type === 'restart') return confirmRestart(d.process);
+							const archive = d.archives.find((a) => a.archive_name === d.selected);
+							if (archive) void confirmDeploy(archive);
+						}}>{m.dep_confirm()}</button>
+				{/if}
 			</div>
 		</div>
 	{/if}
@@ -813,12 +896,15 @@
 	button:disabled{opacity:.55;cursor:default}
 	.primary,.ghost{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:9px;font-size:12.5px;font-weight:650;white-space:nowrap}
 	.primary{border:1px solid var(--dep-accent);background:var(--dep-accent);color:var(--dep-bg)}
+	.danger-action{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border:1px solid color-mix(in srgb,var(--dep-danger) 45%,var(--dep-border));border-radius:9px;background:var(--dep-dangerTint);color:var(--dep-danger);font-size:12.5px;font-weight:650;white-space:nowrap}
+	.danger-action:disabled{opacity:.65;cursor:wait}
 	.ghost{border:1px solid var(--dep-border);background:var(--dep-card);color:var(--dep-text)}
 	.ghost.small{padding:5px 10px;font-size:11.5px}
 	.abort-build{color:var(--dep-danger)}
 	.icon-button{display:grid;place-items:center;padding:4px;border:0;border-radius:6px;background:transparent;color:var(--dep-muted)}
 	.card{margin-bottom:18px;border:1px solid var(--dep-border);border-radius:14px;background:var(--dep-card);overflow:hidden}
 	.card-head{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:16px 20px;border-bottom:1px solid var(--dep-border)}
+	.deploy-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 	.busy-note{margin:5px 0 0;color:var(--dep-muted);font-size:12px}
 	.build-form{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap}
 	.field{display:grid;gap:4px;color:var(--dep-muted);font-size:11px}
@@ -838,6 +924,7 @@
 	.pill{display:inline-flex;padding:3px 8px;border:1px solid var(--dep-border);border-radius:999px;background:var(--dep-raised);color:var(--dep-muted);font-size:10px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
 	.pill.succeeded,.pill.state-active{border-color:color-mix(in srgb,var(--dep-accent) 30%,transparent);background:var(--dep-accentTint);color:var(--dep-accent)}
 	.pill.failed,.pill.state-failed{border-color:color-mix(in srgb,var(--dep-danger) 35%,transparent);background:var(--dep-dangerTint);color:var(--dep-danger)}
+	.pill.cancelled{border-color:color-mix(in srgb,var(--dep-muted) 35%,transparent);color:var(--dep-muted)}
 	.pill.running,.pill.queued,.pill.state-activating,.pill.state-deactivating,.pill.state-reloading{border-color:color-mix(in srgb,var(--dep-running) 35%,transparent);color:var(--dep-running)}
 	.steps{list-style:none;margin:14px 0 0;padding:0 0 8px;border-top:1px solid var(--dep-border)}
 	.step{border-bottom:1px solid var(--dep-border)}
@@ -849,11 +936,16 @@
 	.step.succeeded .step-icon{color:var(--dep-accent)}
 	.step.failed .step-icon,.step.failed .step-status,.step.failed .step-label{color:var(--dep-danger)}
 	.step.pending .step-label,.step.skipped .step-label{color:var(--dep-muted)}
+	.step.cancelled .step-icon,.step.cancelled .step-label{color:var(--dep-muted)}
 	.step-status{color:var(--dep-muted);font-size:11px}
 	.step-time{color:var(--dep-muted);text-align:right}
 	.chevron{display:grid;place-items:center;color:var(--dep-muted);transition:transform .15s}
 	.chevron.open{transform:rotate(90deg)}
 	.step-output{padding:0 20px 12px 52px}
+	.download-progress{margin:0 0 10px;padding:10px 12px;border:1px solid var(--dep-border);border-radius:8px;background:var(--dep-raised);font-size:12px}
+	.download-progress-label{display:flex;justify-content:space-between;gap:12px;color:var(--dep-muted)}
+	.download-progress-track{height:5px;margin-top:8px;overflow:hidden;border-radius:999px;background:var(--dep-border)}
+	.download-progress-track div{height:100%;background:var(--dep-accent);transition:width .3s ease}
 	.step-output pre{margin:0;max-height:340px;overflow:auto;padding:10px 12px;border:1px solid var(--dep-border);border-radius:8px;background:var(--dep-bg);font:11.5px/1.5 'SFMono-Regular',Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 	.truncated,.no-output{margin:0 0 6px;color:var(--dep-muted);font-size:11px}
 	.empty{margin:0;padding:24px 20px;color:var(--dep-muted);font-size:13px}

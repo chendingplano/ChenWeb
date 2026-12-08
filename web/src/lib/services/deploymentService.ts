@@ -3,8 +3,8 @@ const BASE = '/api/v1/system-admin/deployment';
 
 export type DeploymentRole = 'build' | 'deploy' | '';
 export type RunKind = 'build' | 'deploy';
-export type StepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped';
-export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed';
+export type StepStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'skipped';
+export type RunStatus = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled';
 
 export type DeploymentStep = {
 	seq: number;
@@ -132,6 +132,9 @@ export const listArchives = () => request<ArchiveList>('/archives');
 
 export const startDeployment = (archiveName: string) =>
 	request<{ id: number }>('/deployments', jsonPost({ archive_name: archiveName }));
+
+export const cancelDeployment = (id: number) =>
+	request<{ id: number }>(`/deployments/${id}/cancel`, { method: 'POST' });
 
 export async function listProcesses(): Promise<DeploymentProcess[]> {
 	const body = await request<{ processes: DeploymentProcess[] }>('/processes');

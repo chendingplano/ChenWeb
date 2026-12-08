@@ -17,7 +17,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/chendingplano/deepdoc/server/api/deployment"
@@ -67,6 +69,8 @@ func main() {
 	}
 	defer databaseutil.CloseDatabase(ApiTypes.CommonConfig)
 	db := ApiTypes.ProjectDBHandle
+	runCtx, stopSignal := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stopSignal()
 
 	var run deployment.Run
 	var cmd *exec.Cmd
@@ -78,7 +82,7 @@ func main() {
 			os.Exit(1)
 		}
 		run = *r
-		cmd = exec.Command("bash", "./shell_server_build_rcp.sh", run.BuildName, run.TargetMachine, run.OSInfo, run.Description)
+		cmd = exec.CommandContext(runCtx, "bash", "./shell_server_build_rcp.sh", run.BuildName, run.TargetMachine, run.OSInfo, run.Description)
 	case deployment.KindDeploy:
 		r, ok, err := deployment.ClaimDeployment(ctx, db, os.Getpid())
 		if err != nil {
@@ -90,8 +94,19 @@ func main() {
 			return
 		}
 		run = r
-		cmd = exec.Command("bash", "./shell_server_deploy.sh")
+		cmd = exec.CommandContext(runCtx, "bash", "./shell_server_deploy.sh")
 		cmd.Env = append(os.Environ(), "RELAY_ARCHIVE="+run.ArchiveName)
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return os.ErrProcessDone
+		}
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+		if err == syscall.ESRCH {
+			return os.ErrProcessDone
+		}
+		return err
 	}
 	// Python buffers stdout in a pipe, which would attach its lines to a later step.
 	cmd.Env = append(cmd.Environ(), "PYTHONUNBUFFERED=1")
@@ -130,7 +145,13 @@ func main() {
 			cause = fmt.Errorf("build script did not report the uploaded archive")
 		}
 	}
-	status, errorMessage := tracker.Finish(exitCode, cause)
+	var status, errorMessage string
+	if runCtx.Err() != nil && kind == deployment.KindDeploy {
+		status = tracker.Cancel()
+		logger.Info("deploy-runner: cancelled", "kind", kind, "id", run.ID, "loc", "MID-20261203-51")
+	} else {
+		status, errorMessage = tracker.Finish(exitCode, cause)
+	}
 	save(tracker.TakeDirty())
 	finishErr := deployment.FinishRun(ctx, db, kind, run.ID, status, errorMessage, archive)
 	recordDeployFinished(status, errorMessage, exitCode)
@@ -148,7 +169,7 @@ func main() {
 	}
 	logger.Info("deploy-runner: finished", "kind", kind, "id", run.ID, "status", status,
 		"exit_code", strconv.Itoa(exitCode), "archive", archive, "release", tracker.ReleaseVersion())
-	if status != deployment.StatusSucceeded {
+	if status != deployment.StatusSucceeded && status != deployment.StatusCancelled {
 		os.Exit(1)
 	}
 }

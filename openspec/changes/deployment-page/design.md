@@ -56,7 +56,7 @@ archive on the relay.
 
 **Non-Goals:**
 
-- Cancelling a running build or deployment.
+- Cancelling a running build.
 - Choosing an older archive or rolling back a deployment from the page.
 - Building on the box or deploying from the Mac.
 - Restarting the Mac's processes.
@@ -121,6 +121,8 @@ stdout and stderr:
   `skipped`;
 - a non-zero exit marks the running step `failed` (the first step, if no marker was seen),
   later steps `skipped`, and the run `failed` with the last output lines as its error.
+- a confirmed deployment cancellation stops the runner's command process group, marks the
+  active step and run `cancelled`, and marks later steps `skipped`.
 
 The scripts already use `set -euo pipefail`, so they stop at the first failing command.
 A marker whose key is not in the plan is appended as an extra step, so a script change
@@ -227,12 +229,12 @@ Three tables in `kb` (goose migrations):
   `archive_name`, `error_message`, `requested_by`, `runner_host`, `runner_pid`,
   `started_at`, `finished_at`.
 - `kb.deployments`: `id BIGSERIAL PK`, `archive_name`, `build_number`,
-  `previous_build_number`, `status` (`queued|running|succeeded|failed`), `error_message`,
+  `previous_build_number`, `status` (`queued|running|succeeded|failed|cancelled`), `error_message`,
   `requested_by`, `runner_pid`, `requested_at`, `started_at`, `finished_at`.
 - `kb.deployment_steps`: `id BIGSERIAL PK`, `build_id` → `kb.deployment_builds`,
   `deployment_id` → `kb.deployments` (exactly one set, `CHECK (num_nonnulls(…) = 1)`,
   `ON DELETE CASCADE`), `seq`, `step_key`, `step_arg`, `status`
-  (`pending|running|succeeded|failed|skipped`), `started_at`, `finished_at`, `output`,
+  (`pending|running|succeeded|failed|cancelled|skipped`), `started_at`, `finished_at`, `output`,
   `output_truncated`; unique `(build_id, seq)` and `(deployment_id, seq)`.
 
 At most one active run per machine is enforced by the database: a unique index on a
@@ -262,6 +264,7 @@ check):
 | `POST /builds` `{description}` | start a build (role `build`); 409 if one is active |
 | `GET /next-archive` | newest relay archive (role `deploy`) |
 | `POST /deployments` `{archive_name}` | start a deployment (role `deploy`); 409 if active |
+| `POST /deployments/:id/cancel` | cancel a queued or running deployment (role `deploy`); 409 if inactive |
 | `GET /processes` | process list with state and build number |
 | `POST /processes/:name/restart` | restart one unit (role `deploy`) |
 
@@ -272,8 +275,9 @@ otherwise. Failed requests during a deploy show "server restarting" instead of a
 
 One page with three sections:
 
-1. **Build** (Mac) or **Deploy** (box): the action button (Deploy first shows the archive
-   to confirm), then the current or selected run as a vertical step list: status icon,
+1. **Build** (Mac) or **Deploy** (box): Build starts a build; Deploy first shows the archive
+   to confirm and shows Cancel while a deployment is queued or running. The current or selected
+   run appears as a vertical step list: status icon,
    translated label, duration, and expandable output. The failed step opens on its own and
    shows its output; the run's error is shown above the list.
 2. **History:** recent builds or deployments (build number, status, requested by, start,

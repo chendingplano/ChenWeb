@@ -671,6 +671,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.POST("/system-admin/deployment/builds/:id/abort", deployment.AbortBuild)
 	apiGroup.GET("/system-admin/deployment/archives", deployment.Archives)
 	apiGroup.GET("/system-admin/deployment/deployments/:id", deployment.GetDeployment)
+	apiGroup.POST("/system-admin/deployment/deployments/:id/cancel", deployment.CancelDeployment)
 	apiGroup.POST("/system-admin/deployment/deployments", deployment.StartDeployment)
 	apiGroup.GET("/system-admin/deployment/processes", deployment.Processes)
 	apiGroup.POST("/system-admin/deployment/processes/:id/restart", deployment.RestartProcess)

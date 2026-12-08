@@ -14,6 +14,7 @@ const (
 	StatusRunning   = "running"
 	StatusSucceeded = "succeeded"
 	StatusFailed    = "failed"
+	StatusCancelled = "cancelled"
 	StatusSkipped   = "skipped"
 
 	// MaxStepOutput is how much output a step keeps; older lines are dropped first.
@@ -184,6 +185,21 @@ func (t *Tracker) Finish(exitCode int, cause error) (status, errorMessage string
 		return status, reason
 	}
 	return status, reason + "\n" + lastLines(t.steps[t.current].Output, errorTailLines)
+}
+
+// Cancel marks the active step cancelled and all remaining steps skipped.
+func (t *Tracker) Cancel() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.current >= 0 {
+		t.end(t.current, StatusCancelled)
+	}
+	for i, s := range t.steps {
+		if s.Status == StatusPending {
+			t.end(i, StatusSkipped)
+		}
+	}
+	return StatusCancelled
 }
 
 // TakeDirty returns copies of the steps changed since the last call.

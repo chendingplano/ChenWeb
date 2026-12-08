@@ -83,3 +83,11 @@
 - [x] 10.3 Register `system-monitor-view.svelte` (embedded log window with `sourceId`) with the `create-reusable-module` skill; run the catalogue check
   (It was already catalogued as `20261115-01`; updated its row and doc to 1.2.0 instead.)
 - [x] 10.4 Answer the workspace "Coding Best Practice" questions in the final summary; commit ChenWeb and KnowledgeStore changes separately with `jj commit <paths>`
+
+## 11. Deployment cancellation
+
+- [x] 11.1 Add a migration allowing cancelled deployments and steps.
+- [x] 11.2 Add queued-run cancellation and graceful runner/process-group shutdown for active deployments.
+- [x] 11.3 Add an admin-only cancellation endpoint that verifies the systemd runner PID before signalling it.
+- [x] 11.4 Add the translated Cancel button, confirmation, and Cancelled status to the page.
+- [x] 11.5 Update the deployment devdoc and requirement spec.

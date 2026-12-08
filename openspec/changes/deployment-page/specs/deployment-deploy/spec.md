@@ -38,6 +38,26 @@ deployment SHALL be queued or running at a time.
 - **WHEN** `sudo -n systemctl start chenweb-deploy` fails
 - **THEN** the deployment row is marked `failed` with the command's error, and the page shows it
 
+### Requirement: An active deployment can be cancelled
+The page SHALL show a Cancel action for a queued or running deployment. After confirmation,
+the API SHALL cancel a queued row directly or signal the matching deployment runner. The
+runner SHALL stop its command process group, mark the run `cancelled`, mark its active step
+`cancelled`, and mark later steps `skipped`. The page and history SHALL show the terminal
+Cancelled status. A cancellation after installation begins may leave changes already made
+by completed steps.
+
+#### Scenario: Cancel a queued deployment
+- **WHEN** an admin confirms cancellation while the deployment is queued
+- **THEN** the deployment is `cancelled`, its pending steps are `skipped`, and its runner does not install it
+
+#### Scenario: Cancel a running deployment
+- **WHEN** an admin confirms cancellation while the deployment is running
+- **THEN** the matching runner and its command process group stop, the current step is `cancelled`, later steps are `skipped`, and the run is `cancelled`
+
+#### Scenario: Cancel a finished deployment
+- **WHEN** an admin requests cancellation after the deployment has finished
+- **THEN** the API reports that the deployment is no longer active and does not signal a process
+
 ### Requirement: Deploy steps and their status are shown while it runs
 The page SHALL show every planned deploy step from the start, in order: check, fetch,
 extract, documents, migrations, prompts, configs, each binary in the archive, pdf-parser.
