@@ -412,14 +412,14 @@ func (rt *Runtime) Update(ctx context.Context, install bool) (ui.UpdateView, err
 	}
 	f, err := u.Check(ctx)
 	if err != nil || f == nil {
-		return v, err
+		return v, rt.logRefusal(err)
 	}
 	v.Available = f.File.Version
 	if !install {
 		return v, nil
 	}
 	if err := u.Install(ctx, f); err != nil {
-		return v, err
+		return v, rt.logRefusal(err)
 	}
 	v.Installed = true
 	rt.mu.Lock()
@@ -427,6 +427,16 @@ func (rt *Runtime) Update(ctx context.Context, install bool) (ui.UpdateView, err
 	rt.mu.Unlock()
 	go func() { time.Sleep(500 * time.Millisecond); rt.Quit() }()
 	return v, nil
+}
+
+// logRefusal logs an update the checks refused (bad signature or fingerprint), whether the hourly
+// check or the update command asked, and returns err unchanged.
+func (rt *Runtime) logRefusal(err error) error {
+	var ref update.Refusal
+	if errors.As(err, &ref) {
+		rt.Log.Warn("update refused", "error", err, "loc", "MID-20261208-37")
+	}
+	return err
 }
 
 func (rt *Runtime) updater() (*update.Updater, error) {
@@ -468,7 +478,6 @@ func (rt *Runtime) updateLoop(ctx context.Context) {
 		var ref update.Refusal
 		switch {
 		case errors.As(err, &ref):
-			rt.Log.Warn("update refused", "error", err, "loc", "MID-20261207-71")
 			_ = rt.DB.AddNotice(ctx, "warn", noticeJSON("update_refused", "message", ref.Msg), "")
 		case err != nil:
 			rt.Log.Info("update check failed; trying again in an hour", "error", err, "loc", "MID-20261207-74")
