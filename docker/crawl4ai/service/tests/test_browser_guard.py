@@ -5,7 +5,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from service.app import BROWSER_ARGS, Failure, HTTPGuard, SiteRate, fetch_page
+from service.app import Failure, HTTPGuard, SiteRate, fetch_page, launch_browser
 
 ROOT = "http://93.184.216.34/fixture"
 
@@ -15,7 +15,7 @@ class ActualBrowserGuardTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         from playwright.async_api import async_playwright
         self.playwright = await async_playwright().start()
-        self.browser = await self.playwright.chromium.launch(headless=True, args=BROWSER_ARGS)
+        self.browser = await launch_browser(self.playwright)
         self.settings = dict(hosts={"127.0.0.1"}, timeout=20, maximum=1024 * 1024)
 
     async def asyncTearDown(self):

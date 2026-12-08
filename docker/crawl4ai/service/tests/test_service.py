@@ -9,7 +9,7 @@ import unittest
 
 from starlette.requests import Request
 from service.app import (AGENT, Failure, HTTPGuard, PinnedResolver, SiteRate, app, close_websocket,
-                         convert_html, crawl, health, public_address, validate_payload)
+                         convert_html, crawl, health, launch_browser, public_address, validate_payload)
 from service.healthcheck import ready
 
 
@@ -190,6 +190,17 @@ class ContractTests(unittest.IsolatedAsyncioTestCase):
         payload["browser_config"]["extra_args"] = ["--no-sandbox"]
         with self.assertRaises(Failure):
             validate_payload(payload, dict(timeout=60, maximum=2048))
+
+    def test_browser_launch_keeps_renderer_sandbox(self):
+        launched = {}
+
+        class Chromium:
+            def launch(self, **options):
+                launched.update(options)
+
+        launch_browser(type("Playwright", (), {"chromium": Chromium()})())
+        self.assertIs(launched["chromium_sandbox"], True)
+        self.assertNotIn("--no-sandbox", launched["args"])
 
     async def test_auth_checked_before_body_and_chunked_size_is_bounded(self):
         app.state.settings = dict(token="fixture-secret", timeout=60, maximum=2048)

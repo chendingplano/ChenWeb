@@ -24,9 +24,15 @@ from protego import Protego
 from yarl import URL
 
 VERSION, SERVICE, SERVICE_VERSION = "0.9.6", "semos-crawl4ai", "1.0.0"
-BROWSER_ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update", "--disable-quic", "--disable-sync", "--no-first-run", "--host-resolver-rules=MAP * ~NOTFOUND"]
+BROWSER_ARGS = ["--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update", "--disable-quic", "--disable-sync", "--no-first-run", "--host-resolver-rules=MAP * ~NOTFOUND"]
 AGENT = "SemOSCrawler/1.0"
 READY = Path("/tmp/semos-crawl4ai-ready.json")
+
+
+def launch_browser(playwright):
+    # Renderers run in Chromium's namespace and seccomp sandbox. It needs the
+    # container's seccomp-chromium.json; without it the launch fails closed.
+    return playwright.chromium.launch(headless=True, args=BROWSER_ARGS, chromium_sandbox=True)
 CAPABILITIES = dict(request_guard=True, robots_guard=True, download_budget=True, no_loopback_dependency=True, browser_network_denied=True)
 LOG = logging.getLogger("semos.crawler")
 DENIED = tuple(ipaddress.ip_network(n) for n in (
@@ -391,7 +397,7 @@ async def lifespan(app):
         os.setgid(999)
         os.setuid(999)
         os.environ["HOME"] = "/home/appuser"
-        browser = await playwright.chromium.launch(headless=True, args=BROWSER_ARGS)
+        browser = await launch_browser(playwright)
         app.state.settings, app.state.browser = settings, browser
         app.state.pages, app.state.rate = asyncio.Semaphore(2), SiteRate(settings["interval"])
 

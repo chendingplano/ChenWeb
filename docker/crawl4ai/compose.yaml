@@ -40,7 +40,9 @@ services:
         condition: service_healthy
     cap_drop: [ALL]
     cap_add: [SETUID, SETGID, KILL]
-    security_opt: [no-new-privileges:true]
+    # Docker 24.0.2's default seccomp profile plus clone/unshare/chroot, so
+    # Chromium can sandbox renderers in their own user, PID and network namespaces.
+    security_opt: [no-new-privileges:true, seccomp=./seccomp-chromium.json]
     read_only: true
     mem_limit: 4g
     cpus: 2
