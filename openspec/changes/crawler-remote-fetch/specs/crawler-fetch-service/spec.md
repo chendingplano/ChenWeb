@@ -23,6 +23,17 @@ A SemOS deployment SHALL NOT connect to a target site itself. The guarded crawle
 - **WHEN** a document URL redirects, or robots.txt disallows it or its redirect target
 - **THEN** the service checks each hop's address and robots rules before connecting, and returns `rejected` or `robots_blocked` without downloading the forbidden target
 
+### Requirement: A failing page resource is dropped and the page kept
+When a resource requested while rendering a page breaks a guard rule (private or forbidden destination, robots rules, a non-read method, a compressed response, the byte budget, a timeout or a connection error), the service SHALL abort that resource without fetching it and SHALL keep collecting the page. Only the page's own navigation in its main frame SHALL fail the page. The service SHALL log each dropped resource with its deployment label.
+
+#### Scenario: Blocked resources do not fail the page
+- **WHEN** a page includes an image on a private address, a script whose host disallows it in robots.txt and a script that sends a POST request
+- **THEN** none of the three is fetched, the page is collected without them, and the log records three dropped resources for the requesting deployment
+
+#### Scenario: The page itself moving to a forbidden destination fails it
+- **WHEN** a page's script navigates the main frame to a private address
+- **THEN** the destination is not fetched and the page fails with `rejected`
+
 ### Requirement: Service contract version is checked
 SemOS SHALL require the service's health response to report service version 1.1.0 or later and the `native_documents` marker, together with the existing guard markers. SemOS SHALL refuse to submit jobs to a service that lacks them.
 

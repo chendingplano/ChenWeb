@@ -360,6 +360,10 @@ class TokenTests(unittest.IsolatedAsyncioTestCase):
         finally:
             DEPLOYMENT.reset(token)
         self.assertEqual(record.deployment, "cn-prod")
+        explicit = logging.LogRecord("semos.crawler", logging.INFO, __file__, 1, "dropped", None, None)
+        explicit.deployment = "us-dev"
+        DeploymentFilter().filter(explicit)
+        self.assertEqual(explicit.deployment, "us-dev")
 
     async def test_site_interval_is_shared_by_every_deployment(self):
         # One SiteRate serves the whole process, so two deployments' requests to one site are spaced.

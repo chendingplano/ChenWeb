@@ -77,6 +77,12 @@ SemOS on the China host sets `CRAWLER_SERVICE_URL=http://127.0.0.1:<remote_port>
 
 The link between the box and the US crawler host has dropped to about 19 KB/s at times. The service's 60-second page deadline covers fetching from the site. The response then crosses the tunnel; base64 adds a third for native documents. SemOS's client deadline for the service call becomes the page timeout plus a transfer allowance (`CRAWLER_TRANSFER_TIMEOUT`, default 120 seconds). A response that misses it fails as retryable, and the byte limit stays 20 MB. A smaller limit for the China deployment is a configuration choice, not code.
 
+### 6. Drop a failing resource, keep the page (operator decision, 2026/12/09)
+
+The service used to fail the whole page when any one resource broke a guard rule. Real sites routinely include such resources: analytics POSTs, a script on a host whose robots.txt disallows us, a compressed asset. During acceptance check 9, google.com, blog.google, research.google, DW and VOA failed only because of one such resource. The operator chose to abort only the offending resource and keep the page. The resource is still never fetched, so isolation is unchanged; what changes is that the collected page may lack some of its resources. Only the page's own navigation in its main frame still fails the page, because then the page itself is what the rules refuse. Each drop is logged with the deployment label, and a summary line counts the drops per page.
+
+- *Not changed:* the main page's own download rules. A page whose main document is refused (robots, compression, size) still fails.
+
 ## Reused modules
 
 - **Canonical Markdown Converter (`20261207-02`):** unchanged. It converts native Markdown and text documents once SemOS receives them from the service.

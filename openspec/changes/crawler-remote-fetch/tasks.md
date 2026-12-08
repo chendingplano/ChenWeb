@@ -40,6 +40,8 @@
 - [x] 6.3 Interrupt and restore the tunnel; confirm automatic reconnection
 - [x] 6.4 Acceptance check 9 (at the service, from the China host; SemOS on the box gets its token when its settings are saved): from the China host, collect a page and a PDF from a site the box cannot reach directly; service log shows label `cn-prod`; the box's own attempt to reach the site fails
 
+- [x] 6.5 Drop a failing page resource and keep the page (operator decision); real-browser tests updated; hostile run with the sniffer repeated; previously failed sites retried
+
 ## 7. Documentation and records
 
 - [ ] 7.1 Update the runtime and deployment devdocs, the handoff and the user manual's rollout status

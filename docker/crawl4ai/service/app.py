@@ -45,7 +45,9 @@ LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 class DeploymentFilter(logging.Filter):
     # Every log line names the deployment whose request it belongs to.
     def filter(self, record):
-        record.deployment = DEPLOYMENT.get()
+        # Browser callbacks run outside the request's context and pass the label explicitly.
+        if not hasattr(record, "deployment"):
+            record.deployment = DEPLOYMENT.get()
         return True
 DENIED = tuple(ipaddress.ip_network(n) for n in (
     "0.0.0.0/8", "100.64.0.0/10", "192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24",
@@ -314,12 +316,23 @@ async def fetch_page(browser, raw, settings, rate):
                 context = await browser.new_context(service_workers="block", user_agent=AGENT, accept_downloads=False)
                 await context.route_web_socket("**/*", close_websocket)
                 # The browser receives the already downloaded page instead of fetching it again.
-                navigation_cache, pending_navigation = {final_url: (status, headers, body)}, None
+                navigation_cache, pending_navigation, dropped = {final_url: (status, headers, body)}, None, 0
+                label = DEPLOYMENT.get()
+
+                def keep_failure(request, error):
+                    # A failing resource is dropped and the page kept; only the page's own
+                    # navigation fails it. Nothing is fetched for a dropped resource.
+                    nonlocal dropped
+                    if request.is_navigation_request() and request.frame == page.main_frame:
+                        guard.failure = guard.failure or error
+                    else:
+                        dropped += 1
+                        LOG.info("Page resource dropped (MID-20261209-30)", extra={"loc": "MID-20261209-30", "deployment": label, "error_code": error.code, "resource_type": request.resource_type})
 
                 async def route_request(route):
                     nonlocal pending_navigation
+                    request = route.request
                     try:
-                        request = route.request
                         previous, hops = request.redirected_from, 0
                         while previous:
                             hops, previous = hops + 1, previous.redirected_from
@@ -355,13 +368,13 @@ async def fetch_page(browser, raw, settings, rate):
                         filtered = {key: value for key, value in headers.items() if key not in ("content-length", "content-encoding", "transfer-encoding", "connection", "keep-alive", "upgrade")}
                         await route.fulfill(status=status, headers=filtered, body=body)
                     except Failure as error:
-                        guard.failure = guard.failure or error
+                        keep_failure(request, error)
                         await route.abort()
                     except TimeoutError:
-                        guard.failure = guard.failure or Failure("timeout", "Guarded HTTP request timed out (MID-20261208-61)")
+                        keep_failure(request, Failure("timeout", "Guarded HTTP request timed out (MID-20261208-61)"))
                         await route.abort()
                     except (aiohttp.ClientError, OSError):
-                        guard.failure = guard.failure or Failure("failed", "Guarded HTTP connection failed (MID-20261208-64)")
+                        keep_failure(request, Failure("failed", "Guarded HTTP connection failed (MID-20261208-64)"))
                         await route.abort()
 
                 await context.route("**/*", route_request)
@@ -383,6 +396,8 @@ async def fetch_page(browser, raw, settings, rate):
                 finally:
                     await context.close()
                     context = None
+            if dropped:
+                LOG.info("Page kept without %d failing resources (MID-20261209-00)", dropped, extra={"loc": "MID-20261209-00"})
             return await convert_bounded(final, html, settings["maximum"])
     except TimeoutError:
         raise Failure("timeout", "Page exceeded its time limit (MID-20261208-88)") from None

