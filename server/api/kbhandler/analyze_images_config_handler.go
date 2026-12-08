@@ -42,8 +42,9 @@ func GetAnalyzeImagesConfig(c echo.Context) error {
 		})
 	}
 
-	docModels, _ := productConfigModels(resolveKbConfigFilePath())
-	models := mergeUniqueStrings(visionModels, docModels)
+	// The model picker offers only [image-processing].vision-models: text-only
+	// doc-processing models cannot analyze images.
+	models := mergeUniqueStrings(visionModels)
 	prompts := listAnalyzeImagesPrompts(filepath.Dir(resolveKbConfigFilePath()))
 
 	inherited := map[string]string{
