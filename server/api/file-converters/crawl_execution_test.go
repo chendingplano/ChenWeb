@@ -3,6 +3,7 @@ package fileconverters
 import (
 	"context"
 	"encoding/json"
+	"github.com/DATA-DOG/go-sqlmock"
 	"os"
 	"path/filepath"
 	"testing"
@@ -86,5 +87,21 @@ func TestCrawlPDFConversionRejectsIncompleteIdentity(t *testing.T) {
 		if _, err := ParseRequest([]byte(body)); err == nil {
 			t.Fatalf("accepted incomplete crawl identity: %s", body)
 		}
+	}
+}
+
+func TestCurrentCrawlFetchUsesProcessingOwnerRatherThanLatestFetch(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mock.ExpectQuery(`SELECT COALESCE\(NULLIF\(doc_metadata #>> '\{web_fetch,processing_fetch_id\}'`).WithArgs(int64(42)).WillReturnRows(sqlmock.NewRows([]string{"processing_fetch_id"}).AddRow(100))
+	id, err := (SQLStore{DB: db}).CurrentCrawlFetch(context.Background(), 42)
+	if err != nil || id != 100 {
+		t.Fatalf("processing owner=%d err=%v", id, err)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
 	}
 }

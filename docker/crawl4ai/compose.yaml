@@ -28,7 +28,7 @@ services:
       retries: 3
 
   crawler:
-    image: unclecode/crawl4ai:0.9.6
+    image: unclecode/crawl4ai:0.9.6@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68
     restart: "no"
     network_mode: service:egress
     depends_on:

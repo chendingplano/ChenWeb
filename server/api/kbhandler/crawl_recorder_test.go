@@ -46,6 +46,9 @@ func expectRecorderPage(mock sqlmock.Sqlmock, fingerprint string) {
 func expectRecorderFinish(mock sqlmock.Sqlmock, event bool) {
 	mock.ExpectQuery("INSERT INTO kb.crawl_fetches").WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(300))
 	mock.ExpectExec("UPDATE kb.crawl_fetches").WillReturnResult(sqlmock.NewResult(0, 1))
+	if !event {
+		mock.ExpectQuery("SELECT COALESCE").WithArgs(int64(100)).WillReturnRows(sqlmock.NewRows([]string{"processing_fetch_id"}).AddRow(299))
+	}
 	mock.ExpectExec("UPDATE kb.inputs").WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec("UPDATE kb.crawl_pages").WillReturnResult(sqlmock.NewResult(0, 1))
 	if event {

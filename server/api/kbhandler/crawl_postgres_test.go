@@ -121,6 +121,13 @@ func TestCrawlPostgresRecordingAndRecovery(t *testing.T) {
 		t.Fatalf("events=%d", publisher.calls)
 	}
 	recordJob(101, false)
+	var processingOwner, latestFetch int64
+	if err := db.QueryRowContext(ctx, `SELECT (doc_metadata #>> '{web_fetch,processing_fetch_id}')::bigint,(doc_metadata #>> '{web_fetch,crawl_fetch_id}')::bigint FROM kb.inputs WHERE source=$1`, urls[0]).Scan(&processingOwner, &latestFetch); err != nil {
+		t.Fatal(err)
+	}
+	if processingOwner <= 0 || latestFetch <= processingOwner {
+		t.Fatalf("unchanged fetch replaced processing owner: owner=%d latest=%d", processingOwner, latestFetch)
+	}
 	var unchanged, documents, events int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM kb.crawl_job_urls WHERE crawl_job_id=101 AND state='unchanged'`).Scan(&unchanged); err != nil {
 		t.Fatal(err)
@@ -205,6 +212,32 @@ func TestCrawlPostgresRecordingAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := service.finish(ctx, pdfItem, 0, pdfResult, ""); err != nil {
+		t.Fatal(err)
+	}
+	// An unchanged PDF refetch must not invalidate an in-flight conversion.
+	originalPDFOwner := int64(pdfEvent["crawl_fetch_id"].(float64))
+	if err := createCrawlJob(ctx, db, 105, 10, "alice", pdfPages); err != nil {
+		t.Fatal(err)
+	}
+	pdfUnchangedItem, _, err := service.claim(ctx, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdfUnchanged, err := recorder.Record(ctx, pdfUnchangedItem, crawlFetchedPage{File: []byte("%PDF-1.4 fixture"), FileType: "pdf", Filename: "source.pdf", FinalURL: pdfUnchangedItem.CanonicalURL, Version: "native-http-v1", FetchedAt: time.Now().UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pdfUnchanged.State != "unchanged" || pdfUnchanged.InputID != pdfResult.InputID {
+		t.Fatalf("PDF identity changed: %+v", pdfUnchanged)
+	}
+	var currentPDFOwner int64
+	if err := db.QueryRowContext(ctx, `SELECT (doc_metadata #>> '{web_fetch,processing_fetch_id}')::bigint FROM kb.inputs WHERE id=$1`, pdfResult.InputID).Scan(&currentPDFOwner); err != nil {
+		t.Fatal(err)
+	}
+	if currentPDFOwner != originalPDFOwner {
+		t.Fatalf("pending PDF processing invalidated: %d != %d", currentPDFOwner, originalPDFOwner)
+	}
+	if err := service.finish(ctx, pdfUnchangedItem, 0, pdfUnchanged, ""); err != nil {
 		t.Fatal(err)
 	}
 	// Rate reservations use one database row across independent server objects.

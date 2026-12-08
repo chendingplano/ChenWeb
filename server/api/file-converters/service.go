@@ -145,7 +145,7 @@ func ParseRequest(payload []byte) (ConvertRequest, error) {
 		return ConvertRequest{}, fmt.Errorf("(MID_26041102) invalid record_id: %s", raw.RecordID)
 	}
 	if raw.CrawlFetchID < 0 || (raw.CrawlFetchID > 0 && strings.TrimSpace(raw.LLMExecutionKey) == "") {
-		return ConvertRequest{}, fmt.Errorf("crawler conversion requires a valid fetch and execution identity (MID-20261207-00)")
+		return ConvertRequest{}, fmt.Errorf("crawler conversion requires a valid fetch and execution identity (MID-20261207-48)")
 	}
 	return ConvertRequest{
 		CrawlFetchID:    raw.CrawlFetchID,
@@ -269,14 +269,14 @@ func (s *Service) HandleRequest(ctx context.Context, req ConvertRequest) error {
 			CurrentCrawlFetch(context.Context, int64) (int64, error)
 		})
 		if !ok || rec.DocOrigin != "web" {
-			return fmt.Errorf("cannot verify crawler conversion ownership (MID-20261207-00)")
+			return fmt.Errorf("cannot verify crawler conversion ownership (MID-20261207-72)")
 		}
 		current, err := reader.CurrentCrawlFetch(ctx, req.RecordID)
 		if err != nil {
 			return err
 		}
 		if current != req.CrawlFetchID {
-			s.Logger.Info("stale crawler conversion skipped (MID-20261207-00)", "record_id", req.RecordID, "crawl_fetch_id", req.CrawlFetchID)
+			s.Logger.Info("stale crawler conversion skipped (MID-20261207-79)", "record_id", req.RecordID, "crawl_fetch_id", req.CrawlFetchID)
 			return nil
 		}
 	}
@@ -988,8 +988,10 @@ func (s SQLStore) UpdateTypstInput(ctx context.Context, id int64, statusJSON, so
 
 // CurrentCrawlFetch identifies the immutable web snapshot currently assigned to
 // this input. A delayed delivery for an earlier fetch must not convert new files.
+// CurrentCrawlFetch returns the fetch that owns processing for the current
+// content. An unchanged observation may have a newer provenance fetch ID.
 func (s SQLStore) CurrentCrawlFetch(ctx context.Context, recordID int64) (int64, error) {
 	var id int64
-	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(doc_metadata #>> '{web_fetch,crawl_fetch_id}','')::bigint,0) FROM kb.inputs WHERE id=$1`, recordID).Scan(&id)
+	err := s.DB.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(doc_metadata #>> '{web_fetch,processing_fetch_id}','')::bigint,NULLIF(doc_metadata #>> '{web_fetch,crawl_fetch_id}','')::bigint,0) FROM kb.inputs WHERE id=$1`, recordID).Scan(&id)
 	return id, err
 }

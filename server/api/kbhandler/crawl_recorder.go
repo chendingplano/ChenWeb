@@ -234,6 +234,14 @@ func (recorder *sqlCrawlRecorder) Record(ctx context.Context, item crawlWorkItem
 		return result, err
 	}
 	provenance["crawl_fetch_id"] = fetchID
+	processingFetchID := fetchID
+	if unchanged {
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(doc_metadata #>> '{web_fetch,processing_fetch_id}','')::bigint,NULLIF(doc_metadata #>> '{web_fetch,crawl_fetch_id}','')::bigint,0) FROM kb.inputs WHERE id=$1`, inputID).Scan(&processingFetchID)
+		if err != nil {
+			return result, err
+		}
+	}
+	provenance["processing_fetch_id"] = processingFetchID
 	provenance["html_filename"] = htmlPath
 	provenance["markdown_filename"] = markdownPath
 	provenance["document_filename"] = documentPath
@@ -314,5 +322,5 @@ func crawlFileExtension(kind string) (string, error) {
 	if extension, ok := extensions[kind]; ok {
 		return extension, nil
 	}
-	return "", fmt.Errorf("unsupported downloaded document type (MID-20261207-17)")
+	return "", fmt.Errorf("unsupported downloaded document type (MID-20261207-25)")
 }

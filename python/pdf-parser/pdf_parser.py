@@ -912,22 +912,29 @@ def process_crawl_stage_request(conn, rec: dict, request: dict, backend_cache: d
     if (type(fetch_id) is not int or fetch_id <= 0 or
             not isinstance(execution_key, str) or not execution_key.strip() or
             rec.get("doc_origin") != "web"):
-        raise ValueError("Invalid crawler PDF execution identity (MID-20261207-00)")
+        raise ValueError("Invalid crawler PDF execution identity (MID-20261207-15)")
     with conn.cursor() as cur:
         cur.execute(
-            "SELECT f.provenance->'pdf_parse_result', e.payload->>'llm_execution_key' "
+            "SELECT f.provenance->'pdf_parse_result', e.payload->>'llm_execution_key', "
+            "COALESCE(NULLIF(i.doc_metadata #>> '{web_fetch,processing_fetch_id}','')::bigint, "
+            "NULLIF(i.doc_metadata #>> '{web_fetch,crawl_fetch_id}','')::bigint,0) "
             "FROM kb.crawl_fetches f JOIN kb.crawl_pages p ON p.id=f.crawl_page_id "
             "JOIN kb.crawl_processing_events e ON e.crawl_fetch_id=f.id "
+            "JOIN kb.inputs i ON i.id=p.input_id "
             "WHERE f.id=%s AND p.input_id=%s",
             (fetch_id, rec["id"]),
         )
         stored = cur.fetchone()
     conn.commit()
     if stored is None or stored[1] != execution_key:
-        raise ValueError("Crawler PDF execution does not match its recorded fetch (MID-20261207-00)")
+        raise ValueError("Crawler PDF execution does not match its recorded fetch (MID-20261207-30)")
+    if stored[2] != fetch_id:
+        log.info("Skipped stale crawler PDF event record_id=%s crawl_fetch_id=%s (MID-20261208-32)",
+                 rec["id"], fetch_id, extra={"loc": "MID-20261208-32"})
+        return {"record_id": rec["id"], "status": "stopped", "error": ""}
     if stored[0] is not None:
-        log.info("Replaying completed crawler PDF parse (MID-20261207-00) record_id=%s crawl_fetch_id=%s",
-                 rec["id"], fetch_id)
+        log.info("Replaying completed crawler PDF parse record_id=%s crawl_fetch_id=%s (MID-20261207-36)",
+                 rec["id"], fetch_id, extra={"loc":"MID-20261207-36"})
         return stored[0]
     return _process_record(conn, rec, backend_cache, repo_dirs, backup_dir, staging_dir,
                            default_parser, force=request.get("force") is True,
@@ -1267,7 +1274,7 @@ async def run_jetstream() -> None:
                                 # Keep the durable stage message until its
                                 # handoff is acknowledged. The stored snapshot
                                 # prevents retries from invoking the parser.
-                                log.exception("Crawler parsed handoff deferred (MID-20261207-00) record_id=%s", rec_id)
+                                log.exception("Crawler parsed handoff deferred record_id=%s (MID-20261207-77)", rec_id, extra={"loc":"MID-20261207-77"})
                                 resend = True
                                 await msg.nak(delay=STAGE_EVENT_RESEND_DELAY_SECONDS)
                                 continue

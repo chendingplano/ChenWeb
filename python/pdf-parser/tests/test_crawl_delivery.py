@@ -9,6 +9,7 @@ from shared import record_parsed_success
 
 class CrawlConnection:
     def __init__(self):
+        self.current_fetch_id = 100
         self.fetches = {100: {"key": "execution-a", "result": None}, 101: {"key": "execution-b", "result": None}}
         self.pending = []
         self.inputs = {}
@@ -45,7 +46,7 @@ class CrawlCursor:
     def execute(self, sql, params=None):
         if "SELECT f.provenance" in sql:
             fetch = self.conn.fetches.get(params[0])
-            self.row = (deepcopy(fetch["result"]), fetch["key"]) if fetch else None
+            self.row = (deepcopy(fetch["result"]), fetch["key"], self.conn.current_fetch_id) if fetch else None
         elif "UPDATE kb.crawl_fetches" in sql:
             snapshot = json.loads(params[0])
             fetch_id = params[1]
@@ -83,6 +84,7 @@ def test_same_fetch_replays_completed_parse_and_new_fetch_still_parses(monkeypat
     replay = parser.process_crawl_stage_request(conn, rec, request(), {}, [], "", "", "opendata")
     assert replay == first
     assert calls == [100]
+    conn.current_fetch_id = 101
     parser.process_crawl_stage_request(conn, rec, request(101), {}, [], "", "", "opendata")
     assert calls == [100, 101]
 
@@ -161,3 +163,12 @@ def test_crawl_execution_mismatch_never_calls_parser(monkeypatch):
     with pytest.raises(ValueError, match="does not match"):
         parser.process_crawl_stage_request(conn, {"id": 42, "doc_origin": "web"}, event,
                                            {}, [], "", "", "opendata")
+
+
+def test_stale_crawl_fetch_is_acknowledgeable_without_parsing_newer_source(monkeypatch):
+    conn = CrawlConnection()
+    conn.current_fetch_id = 101
+    monkeypatch.setattr(parser, "_process_record", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("stale event parsed the newer source")))
+    result = parser.process_crawl_stage_request(conn, {"id": 42, "doc_origin": "web"},
+                                               request(100), {}, [], "", "", "opendata")
+    assert result["status"] == "stopped"
