@@ -13,3 +13,6 @@ ENV PLAYWRIGHT_NODEJS_PATH=/opt/semos-crawl4ai/service/browser-node \
 USER root
 # Bypass the upstream entrypoint and supervisor: no Redis or local proxy.
 ENTRYPOINT ["python3", "-m", "service.app"]
+# Replace the upstream check (redis-cli and a loopback curl) with the file heartbeat,
+# so containers started without compose do not probe loopback services either.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 CMD ["python3", "-m", "service.healthcheck"]
