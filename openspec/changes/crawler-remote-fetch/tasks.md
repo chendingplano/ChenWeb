@@ -42,6 +42,8 @@
 
 - [x] 6.5 Drop a failing page resource and keep the page (operator decision); real-browser tests updated; hostile run with the sniffer repeated; previously failed sites retried
 
+- [x] 6.6 Optional operator contact in the agent string (`CRAWL4AI_AGENT_CONTACT`); Wikipedia collected with it
+
 ## 7. Documentation and records
 
 - [x] 7.1 Update the runtime and deployment devdocs, the handoff and the user manual's rollout status

@@ -44,6 +44,9 @@ services:
     # Chromium can sandbox renderers in their own user, PID and network namespaces.
     security_opt: [no-new-privileges:true, seccomp=./seccomp-chromium.json]
     read_only: true
+    environment:
+      # Optional contact details added to the agent string sites see; set in the untracked .env.
+      CRAWL4AI_AGENT_CONTACT: ${CRAWL4AI_AGENT_CONTACT:-}
     mem_limit: 4g
     cpus: 2
     pids_limit: 512

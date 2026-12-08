@@ -29,6 +29,23 @@ from yarl import URL
 VERSION, SERVICE, SERVICE_VERSION = "0.9.6", "semos-crawl4ai", "1.1.0"
 BROWSER_ARGS = ["--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update", "--disable-quic", "--disable-sync", "--no-first-run", "--host-resolver-rules=MAP * ~NOTFOUND"]
 AGENT = "SemOSCrawler/1.0"
+
+
+def site_agent(contact):
+    """The agent sent to sites: SemOS's fixed name plus the operator's optional contact.
+
+    Some sites (Wikimedia, for one) refuse automated clients without contact details.
+    The contact comes from the untracked CRAWL4AI_AGENT_CONTACT setting, never from code.
+    """
+    contact = contact.strip()
+    if not contact:
+        return AGENT
+    if len(contact) > 200 or not all(32 <= ord(c) < 127 for c in contact) or any(c in contact for c in "()"):
+        raise RuntimeError("CRAWL4AI_AGENT_CONTACT must be printable ASCII without parentheses, at most 200 characters (MID-20261209-44)")
+    return f"{AGENT} ({contact})"
+
+
+SITE_AGENT = site_agent(os.getenv("CRAWL4AI_AGENT_CONTACT", ""))
 READY = Path("/tmp/semos-crawl4ai-ready.json")
 
 
@@ -170,7 +187,7 @@ class HTTPGuard:
             if remaining <= 0:
                 raise Failure("too_large", "Page exceeded its aggregate download budget (MID-20261208-69)")
             async with self.session.request(method, url, allow_redirects=False,
-                                            headers={"User-Agent": AGENT, "Accept-Encoding": "identity"}) as response:
+                                            headers={"User-Agent": SITE_AGENT, "Accept-Encoding": "identity"}) as response:
                 headers = {key.lower(): value for key, value in response.headers.items()}
                 if headers.get("content-encoding", "identity").lower() != "identity":
                     raise Failure("failed", "Encoded responses are unsupported by the bounded downloader (MID-20261208-74)")
@@ -313,7 +330,7 @@ async def fetch_page(browser, raw, settings, rate):
                     raise Failure("http_error", "Page returned an HTTP error (MID-20261208-11)", status)
                 if not is_html(headers, body):
                     return document_result(raw, final_url, status, headers, body)
-                context = await browser.new_context(service_workers="block", user_agent=AGENT, accept_downloads=False)
+                context = await browser.new_context(service_workers="block", user_agent=SITE_AGENT, accept_downloads=False)
                 await context.route_web_socket("**/*", close_websocket)
                 # The browser receives the already downloaded page instead of fetching it again.
                 navigation_cache, pending_navigation, dropped = {final_url: (status, headers, body)}, None, 0
@@ -327,7 +344,7 @@ async def fetch_page(browser, raw, settings, rate):
                         guard.failure = guard.failure or error
                     else:
                         dropped += 1
-                        LOG.info("Page resource dropped (MID-20261209-30)", extra={"loc": "MID-20261209-30", "deployment": label, "error_code": error.code, "resource_type": request.resource_type})
+                        LOG.info("Page resource dropped (MID-20261209-47)", extra={"loc": "MID-20261209-47", "deployment": label, "error_code": error.code, "resource_type": request.resource_type})
 
                 async def route_request(route):
                     nonlocal pending_navigation
@@ -397,7 +414,7 @@ async def fetch_page(browser, raw, settings, rate):
                     await context.close()
                     context = None
             if dropped:
-                LOG.info("Page kept without %d failing resources (MID-20261209-00)", dropped, extra={"loc": "MID-20261209-00"})
+                LOG.info("Page kept without %d failing resources (MID-20261209-17)", dropped, extra={"loc": "MID-20261209-17"})
             return await convert_bounded(final, html, settings["maximum"])
     except TimeoutError:
         raise Failure("timeout", "Page exceeded its time limit (MID-20261208-88)") from None
@@ -483,6 +500,7 @@ async def lifespan(app):
         app.state.settings, app.state.browser = settings, browser
         app.state.pages, app.state.rate = asyncio.Semaphore(2), SiteRate(settings["interval"])
         LOG.info("Crawler accepts %d deployment tokens (MID-20261208-70)", len(settings["tokens"]))
+        LOG.info("Site agent includes contact details: %s (MID-20261209-03)", SITE_AGENT != AGENT)
 
         async def heartbeat():
             while browser.is_connected():

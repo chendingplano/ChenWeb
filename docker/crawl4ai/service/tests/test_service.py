@@ -11,7 +11,7 @@ from starlette.requests import Request
 import base64
 import logging
 from unittest.mock import patch
-from service.app import (AGENT, DEPLOYMENT, DeploymentFilter, Failure, HTTPGuard, PinnedResolver, SiteRate, app,
+from service.app import (AGENT, SITE_AGENT, DEPLOYMENT, DeploymentFilter, Failure, HTTPGuard, PinnedResolver, SiteRate, app,
                          authenticate, close_websocket, convert_html, crawl, fetch_page, health, is_html,
                          launch_browser, load_tokens, public_address, validate_payload)
 from service.healthcheck import ready
@@ -56,7 +56,7 @@ class Session:
 
     def request(self, method, url, **options):
         assert options["allow_redirects"] is False
-        assert options["headers"] == {"User-Agent": AGENT, "Accept-Encoding": "identity"}
+        assert options["headers"] == {"User-Agent": SITE_AGENT, "Accept-Encoding": "identity"}
         self.calls.append(url)
         return self.routes[url]
 
@@ -332,6 +332,17 @@ class DocumentTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(Failure) as caught:
             await subject.get("https://example.com/report.pdf", redirects=True)
         self.assertEqual(caught.exception.code, "too_large")
+
+
+class AgentTests(unittest.TestCase):
+    def test_contact_is_appended_and_validated(self):
+        from service.app import site_agent
+        self.assertEqual(site_agent(""), AGENT)
+        self.assertEqual(site_agent("  "), AGENT)
+        self.assertEqual(site_agent("Operator; ops@example.org"), "SemOSCrawler/1.0 (Operator; ops@example.org)")
+        for bad in ("a\nb", "a(b)", "x" * 201, "caf\u00e9"):
+            with self.assertRaises(RuntimeError):
+                site_agent(bad)
 
 
 class TokenTests(unittest.IsolatedAsyncioTestCase):

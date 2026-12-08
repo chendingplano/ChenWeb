@@ -83,6 +83,10 @@ The service used to fail the whole page when any one resource broke a guard rule
 
 - *Not changed:* the main page's own download rules. A page whose main document is refused (robots, compression, size) still fails.
 
+### 7. Operator contact details in the agent string
+
+Wikimedia refuses automated clients whose agent string has no contact details. The service appends the optional `CRAWL4AI_AGENT_CONTACT` setting: sites see `SemOSCrawler/1.0 (<contact>)`, while robots rules are still matched on `SemOSCrawler` and SemOS's request to the service is unchanged. The value lives in the crawler host's untracked `.env`, never in code; a value with line breaks, parentheses or non-ASCII characters stops startup.
+
 ## Reused modules
 
 - **Canonical Markdown Converter (`20261207-02`):** unchanged. It converts native Markdown and text documents once SemOS receives them from the service.
