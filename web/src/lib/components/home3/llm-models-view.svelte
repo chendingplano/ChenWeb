@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { m as msg } from '$lib/paraglide/messages.js';
-	import { onMount, tick } from 'svelte';
+	import { onMount, tick, type Snippet } from 'svelte';
+	import LLMModelServer from './llm-model-server.svelte';
 	import {
 		getModelsTOML,
 		upsertModelTOML,
@@ -9,9 +10,11 @@
 	} from './llm-models-client';
 
 	let {
-		darkMode = true
+		darkMode = true,
+		onServerDetailsChange = (_details: Snippet | null) => {}
 	}: {
 		darkMode?: boolean;
+		onServerDetailsChange?: (details: Snippet | null) => void;
 	} = $props();
 
 	let models = $state<LLMModelEntry[]>([]);
@@ -24,6 +27,8 @@
 	let editingKey = $state<string | null>(null);
 	let deletingKey = $state<string | null>(null);
 	let selectedKey = $state<string | null>(null);
+	let serverModel = $state<LLMModelEntry | null>(null);
+	let serverKey = $state<string | null>(null);
 	type Column = 'key' | 'model_name' | 'host' | 'base_url' | 'timeout_sec' | 'max_inflight';
 	let filters = $state<Record<Column, string>>({ key: '', model_name: '', host: '', base_url: '', timeout_sec: '', max_inflight: '' });
 	let sortColumn = $state<Column>('key');
@@ -101,7 +106,7 @@
 	function closeEdit() { editingKey = null; }
 	$effect(() => {
 		if (!restored) return;
-		sessionStorage.setItem(stateKey, JSON.stringify({ editingKey, editDraft, showCreate, draft, filters, sortColumn, sortDirection, selectedKey }));
+		sessionStorage.setItem(stateKey, JSON.stringify({ editingKey, editDraft, showCreate, draft, filters, sortColumn, sortDirection, selectedKey, serverKey }));
 	});
 
 	onMount(() => {
@@ -113,6 +118,7 @@
 				showCreate = saved.showCreate ?? false;
 				draft = saved.draft ?? emptyDraft();
 				selectedKey = saved.selectedKey ?? null;
+				serverKey = saved.serverKey ?? null;
 				filters = { ...filters, ...saved.filters };
 				if (columns.some((column) => column.key === saved.sortColumn)) sortColumn = saved.sortColumn;
 				if (saved.sortDirection === 'asc' || saved.sortDirection === 'desc') sortDirection = saved.sortDirection;
@@ -120,7 +126,10 @@
 			}
 		} catch { sessionStorage.removeItem(stateKey); }
 		restored = true;
-		loadModels();
+		void loadModels().then(() => {
+			serverModel = models.find((model) => model.key === serverKey && model.host === 'llama.cpp') ?? null;
+			if (serverModel) onServerDetailsChange(serverDetails);
+		});
 	});
 
 	async function loadModels() {
@@ -409,6 +418,7 @@
 								<td>{m.max_inflight || '—'}</td>
 								<td>
 									<div class="row-actions">
+									{#if m.host === 'llama.cpp'}<button class="ghost compact-btn" onclick={() => { serverKey = m.key; serverModel = m; onServerDetailsChange(serverDetails); }}>{msg.llm_server_button()}</button>{/if}
 										{#if editingKey === m.key}
 											<button class="ghost compact-btn" onclick={() => (editingKey = null)} disabled={submitting}>{msg.llm_models_cancel()}</button>
 										{:else if deletingKey === m.key}
@@ -529,6 +539,10 @@
 		</dialog>
 	{/if}
 </div>
+
+{#snippet serverDetails()}
+	{#if serverModel}<LLMModelServer model={serverModel} />{/if}
+{/snippet}
 
 <style>
 	.wrap {

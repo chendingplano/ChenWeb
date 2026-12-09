@@ -587,7 +587,7 @@
 		{:else if activeMenu?.childId === 'sysadmin-llm-model-profiles'}
 			<LLMModelProfilesView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-models'}
-			<LLMModelsView {darkMode} />
+			<LLMModelsView {darkMode} onServerDetailsChange={onMetricDetailsChange} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-chat-sessions'}
 			<ChadSessionsView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-llm-harness-providers'}

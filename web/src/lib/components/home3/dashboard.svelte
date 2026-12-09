@@ -112,6 +112,7 @@
 	$effect(() => {
 		if (
 			activeMenu?.childId !== 'kb-metrics' &&
+			activeMenu?.childId !== 'sysadmin-llm-models' &&
 			activeMenu?.childId !== 'sysadmin-llm-metrics-gold' &&
 			activeMenu?.childId !== HYBRID_BENCH_RUN_CHILD
 		)

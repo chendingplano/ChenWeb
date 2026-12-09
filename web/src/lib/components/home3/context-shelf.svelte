@@ -367,6 +367,7 @@
 				{:else if imageViewerDetails}{msg.imgv_details_heading()}
 				{:else if provisionDetails}{msg.context_shelf_provision_details()}
 				{:else if productDetails}{msg.context_shelf_product_details()}
+				{:else if metricDetails && activeMenu?.childId === 'sysadmin-llm-models'}{msg.llm_server_button()}
 				{:else if metricDetails || selectedMetrics}{msg.context_shelf_metric_details()}
 				{:else if findingShelf.active}{msg.doc_review_report_document_review_report()}
 				{:else if rangeTypeMapShelf.active}{msg.context_shelf_value_range_type_map()}

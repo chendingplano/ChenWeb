@@ -3,6 +3,7 @@ package llmadminhandler
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -11,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/chendingplano/deepdoc/server/api/harnessfrontend"
 	"github.com/chendingplano/deepdoc/server/api/kbsearch"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
@@ -431,4 +433,102 @@ func cosineSimilarity(a, b []float64) float64 {
 		return 0
 	}
 	return dot / (math.Sqrt(aa) * math.Sqrt(bb))
+}
+
+type paragraphDistance struct {
+	First    int     `json:"first"`
+	Second   int     `json:"second"`
+	Distance float64 `json:"distance"`
+}
+
+func paragraphDistances(vectors [][]float64) ([]paragraphDistance, error) {
+	if len(vectors) < 2 {
+		return nil, fmt.Errorf("at least two paragraphs are required (MID-20261209-46)")
+	}
+	dimension := len(vectors[0])
+	for _, vector := range vectors {
+		if len(vector) != dimension || dimension == 0 {
+			return nil, fmt.Errorf("embedding dimensions do not match (MID-20261209-51)")
+		}
+		var norm float64
+		for _, value := range vector {
+			norm += value * value
+		}
+		if norm == 0 || math.IsNaN(norm) || math.IsInf(norm, 0) {
+			return nil, fmt.Errorf("embedding vector has an invalid magnitude (MID-20261209-58)")
+		}
+	}
+	pairs := make([]paragraphDistance, 0, len(vectors)*(len(vectors)-1)/2)
+	for i := range vectors {
+		for j := i + 1; j < len(vectors); j++ {
+			similarity := math.Max(-1, math.Min(1, cosineSimilarity(vectors[i], vectors[j])))
+			pairs = append(pairs, paragraphDistance{First: i + 1, Second: j + 1, Distance: 1 - similarity})
+		}
+	}
+	return pairs, nil
+}
+
+// StreamParagraphDistances calculates embeddings without saving the submitted text.
+func StreamParagraphDistances(c echo.Context) error {
+	rc, ok := harnessfrontend.AdminOnly(c, "20261209-416")
+	if !ok {
+		return nil
+	}
+	defer rc.Close()
+	var input struct {
+		ModelKey   string   `json:"model_key"`
+		Paragraphs []string `json:"paragraphs"`
+	}
+	if err := c.Bind(&input); err != nil || len(input.Paragraphs) < 2 || len(input.Paragraphs) > 20 {
+		return c.JSON(http.StatusBadRequest, map[string]string{"message": "Provide between 2 and 20 paragraphs (MID-20261209-83)"})
+	}
+	model, err := selectedEmbeddingModel(input.ModelKey)
+	if err != nil || model.cfg.Host != "llama.cpp" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"message": "Select a llama.cpp embedding model (MID-20261209-87)"})
+	}
+	for _, paragraph := range input.Paragraphs {
+		if strings.TrimSpace(paragraph) == "" || utf8.RuneCountInString(paragraph) > embeddingMaxChars(model) {
+			return c.JSON(http.StatusBadRequest, map[string]string{"message": "A paragraph is empty or exceeds the model's character limit (MID-20261209-91)"})
+		}
+	}
+	flusher, ok := c.Response().Writer.(http.Flusher)
+	if !ok {
+		return c.JSON(http.StatusInternalServerError, map[string]string{"message": "Streaming is unavailable (MID-20261209-96)"})
+	}
+	c.Response().Header().Set(echo.HeaderContentType, "application/x-ndjson")
+	c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+	c.Response().WriteHeader(http.StatusOK)
+	encoder := json.NewEncoder(c.Response())
+	vectors := make([][]float64, 0, len(input.Paragraphs))
+	rc.GetLogger().Info("paragraph comparison started", "model_key", input.ModelKey, "count", len(input.Paragraphs))
+	for _, paragraph := range input.Paragraphs {
+		result, err := embedText(c.Request().Context(), model, paragraph, rc.IsAuthenticated().UserId, "paragraph_comparison")
+		if err != nil {
+			rc.GetLogger().Error("paragraph embedding failed", "loc", "MID-20261209-08", "error", err)
+			_ = encoder.Encode(map[string]string{"error": "Embedding request failed (MID-20261209-08)"})
+			flusher.Flush()
+			return nil
+		}
+		vectors = append(vectors, result.vector)
+		if len(vectors) < 2 {
+			continue
+		}
+		pairs, err := paragraphDistances(vectors)
+		if err != nil {
+			rc.GetLogger().Error("invalid paragraph embeddings", "error", err)
+			_ = encoder.Encode(map[string]string{"error": err.Error()})
+			flusher.Flush()
+			return nil
+		}
+		for _, pair := range pairs {
+			if pair.Second == len(vectors) {
+				if err := encoder.Encode(pair); err != nil {
+					return nil
+				}
+				flusher.Flush()
+			}
+		}
+	}
+	rc.GetLogger().Info("paragraph comparison completed", "model_key", input.ModelKey)
+	return nil
 }
