@@ -1229,3 +1229,32 @@ func TestProductsV2ObligationCorrectionRequiresUnambiguousAcceptedRelation(t *te
 		}
 	}
 }
+
+func TestProductsV2ExplainsCorrectedCitations(t *testing.T) {
+	bad := wireMap(t, `{"p":[{"n":"sample device","t":"eq","r":"req","o":"m","s":[484]}]}`)
+	good := wireMap(t, `{"p":[{"n":"sample device","t":"eq","r":"req","o":"m","s":[483]}]}`)
+	got := describeProductCorrection(bad, good)
+	for _, want := range []string{"source citations", "484", "483"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q: %s", want, got)
+		}
+	}
+	if got := describeProductCorrection(bad, wireMap(t, `{"p":[]}`)); got != "" {
+		t.Errorf("claimed dropped product correction: %s", got)
+	}
+	if got := describeProductCorrection(bad, wireMap(t, `{"p":[{"n":"sample device","t":"eq","r":"req","o":"m","s":[483]},{"n":"sample device","t":"eq","r":"req","o":"m","s":[482]}]}`)); got != "" {
+		t.Errorf("claimed ambiguous correction: %s", got)
+	}
+}
+
+func TestProductsV2ExplainsCorrectionsWhenOtherFieldsAlsoChange(t *testing.T) {
+	for _, tc := range []struct{ bad, good, want string }{
+		{`{"p":[{"n":"sample device","t":"perf","o":"m","s":[10]}]}`, `{"p":[{"n":"sample device","t":"eq","r":"perf","o":"m","s":[10,11]}]}`, "omitted r"},
+		{`{"p":[{"n":"sample material","t":"eq","r":"r","o":"r","s":[10]}]}`, `{"p":[{"n":"sample material","t":"pc","r":"req","o":"r","s":[10]}]}`, `r="req"`},
+		{`{"p":[{"n":"sample part","t":"eq","r":"test","o":"m","s":["20#r1"]}]}`, `{"p":[{"n":"sample part","t":"cmp","r":"test","o":"m","s":["20#h0"]}]}`, "20#h0"},
+	} {
+		if got := describeProductCorrection(wireMap(t, tc.bad), wireMap(t, tc.good)); !strings.Contains(got, tc.want) {
+			t.Errorf("missing %q: %s", tc.want, got)
+		}
+	}
+}

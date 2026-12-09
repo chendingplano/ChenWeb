@@ -86,6 +86,41 @@ var compiledProvisionV2Schema = sync.OnceValues(func() (*jsonschema.Schema, erro
 	return compiler.Compile(uri)
 })
 
+// describeProvisionFlagFailure gives the field's meaning even when schema
+// validation fails before the provision decoder can run (ChenWeb#117).
+func describeProvisionFlagFailure(rejected map[string]any) string {
+	var details []string
+	for i, row := range objectItemsFromValue(rejected["p"]) {
+		if _, present := row["f"]; !present {
+			details = append(details, fmt.Sprintf("For provision %d %q, the required field f is missing. It records whether the statement is explicit in the source and whether it needs human verification. The model must supply 0 (neither), 1 (explicit), 2 (verification needed), or 3 (both).", i+1, asString(row["n"])))
+		}
+	}
+	return strings.Join(details, " ")
+}
+
+func describeProvisionFlagCorrection(rejected, accepted map[string]any) string {
+	var details []string
+	for _, row := range objectItemsFromValue(rejected["p"]) {
+		if _, present := row["f"]; present {
+			continue
+		}
+		var match map[string]any
+		count := 0
+		for _, candidate := range objectItemsFromValue(accepted["p"]) {
+			if asString(candidate["n"]) == asString(row["n"]) && asString(candidate["x"]) == asString(row["x"]) {
+				match = candidate
+				count++
+			}
+		}
+		if count == 1 {
+			if flags, ok := match["f"].(float64); ok && flags >= 0 && flags <= 3 && flags == float64(int(flags)) {
+				details = append(details, fmt.Sprintf("The accepted answer supplied f=%d for provision %q: explicit in source=%t; human verification needed=%t.", int(flags), asString(row["n"]), int(flags)&1 != 0, int(flags)&2 != 0))
+			}
+		}
+	}
+	return strings.Join(details, " ")
+}
+
 func decodeProvisionV2(payload map[string]any) (map[string]any, error) {
 	schema, err := compiledProvisionV2Schema()
 	if err != nil {

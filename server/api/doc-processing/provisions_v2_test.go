@@ -443,3 +443,57 @@ func TestProvisionsV2AcceptsOneExtraCitationWrapper(t *testing.T) {
 		}
 	}
 }
+
+func TestProvisionsV2OutcomeExplainsMissingFlags(t *testing.T) {
+	good := `{"v":2,"l":"en","p":[{"n":"Sample inspection","t":"m","x":"Inspect the device.","s":[10],"lt":"s","q":1,"f":0}]}`
+	bad := strings.Replace(good, `,"f":0`, "", 1)
+	for _, recover := range []bool{true, false} {
+		t.Run(strconv.FormatBool(recover), func(t *testing.T) {
+			var alerts []loggerutil.AlertRecord
+			loggerutil.SetAlertSink(func(r loggerutil.AlertRecord) {
+				if strings.Contains(r.Message, "ChenWeb#117") {
+					alerts = append(alerts, r)
+				}
+			})
+			defer loggerutil.SetAlertSink(nil)
+			calls := 0
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if len(alerts) > 0 {
+					t.Error("premature alert")
+				}
+				var request struct{ Messages []struct{ Content string } }
+				json.NewDecoder(r.Body).Decode(&request)
+				if calls > 0 && !strings.Contains(request.Messages[len(request.Messages)-1].Content, "missing property 'f'") {
+					t.Error("missing correction instructions")
+				}
+				answer := bad
+				if recover && calls > 0 {
+					answer = good
+				}
+				calls++
+				json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": answer}}}})
+			}))
+			defer srv.Close()
+			client := &llmclients.OpenAIJSONClient{BaseURL: srv.URL, HTTPClient: srv.Client()}
+			p := &ProvisionsProcessor{PromptRef: "prompt-extract-provisions-v8.md"}
+			_, err := p.extractProvisionPayloadFromText(withLLMUserID(context.Background(), "test-user"), "input", "extract", "primary-model", client)
+			if (err == nil) != recover {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(alerts) != 1 {
+				t.Fatalf("alerts=%d", len(alerts))
+			}
+			for _, want := range []string{`provision 1 "Sample inspection"`, "explicit in the source", "human verification", "required field f"} {
+				if !strings.Contains(alerts[0].Message, want) {
+					t.Errorf("missing %q: %s", want, alerts[0].Message)
+				}
+			}
+			if recover && (!strings.Contains(alerts[0].Message, "f=0") || calls != 2) {
+				t.Error("missing accepted flag or retry")
+			}
+			if !recover && (alerts[0].Level != "ERROR" || calls != 3) {
+				t.Error("missing exhausted error")
+			}
+		})
+	}
+}

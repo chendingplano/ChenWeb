@@ -127,12 +127,33 @@ func describeProductCorrection(rejected, accepted map[string]any) string {
 	var descriptions []string
 	for _, row := range objectItemsFromValue(rejected["p"]) {
 		typeCode, relationCode := asString(row["t"]), asString(row["r"])
+		if relationCode == "" && productV2Types[typeCode] == "" && productV2Relations[typeCode] != "" {
+			relationCode = typeCode
+		}
+		// Describe a citation replacement only when the accepted answer identifies
+		// one unchanged product relationship and one unambiguous citation list.
+		beforeSpans := fmt.Sprint(row["s"])
+		afterSpans := ""
+		ambiguousSpans := false
+		for _, candidate := range objectItemsFromValue(accepted["p"]) {
+			if asString(candidate["n"]) != asString(row["n"]) || asString(candidate["r"]) != relationCode || asString(candidate["o"]) != asString(row["o"]) {
+				continue
+			}
+			spans := fmt.Sprint(candidate["s"])
+			if afterSpans != "" && afterSpans != spans {
+				ambiguousSpans = true
+			}
+			afterSpans = spans
+		}
+		if !ambiguousSpans && afterSpans != "" && beforeSpans != afterSpans {
+			descriptions = append(descriptions, fmt.Sprintf("For product %q, source citations in s changed from %s to %s. These citations identify the supplied document lines or table rows supporting the product relationship.", asString(row["n"]), beforeSpans, afterSpans))
+		}
 		if (relationCode == "r" || relationCode == "p") && relationCode == asString(row["o"]) {
 			name := strings.TrimSpace(asString(row["n"]))
 			corrected := ""
 			ambiguous := false
 			for _, candidate := range objectItemsFromValue(accepted["p"]) {
-				if strings.TrimSpace(asString(candidate["n"])) != name || asString(candidate["t"]) != typeCode || asString(candidate["o"]) != relationCode {
+				if strings.TrimSpace(asString(candidate["n"])) != name || (asString(candidate["t"]) != typeCode && (row["s"] == nil || fmt.Sprint(candidate["s"]) != beforeSpans)) || asString(candidate["o"]) != relationCode {
 					continue
 				}
 				code := asString(candidate["r"])
@@ -172,7 +193,11 @@ func describeProductCorrection(rejected, accepted map[string]any) string {
 		}
 		description := fmt.Sprintf("For product %q, t=%q was a relationship code in the product-type field. The accepted answer uses t=%q (%s).", name, typeCode, corrected, productV2Types[corrected])
 		if productV2Relations[relationCode] != "" {
-			description += fmt.Sprintf(" r=%q (%s) is a valid relationship code and remained in the relationship field.", relationCode, productV2Relations[relationCode])
+			if _, supplied := row["r"]; supplied {
+				description += fmt.Sprintf(" r=%q (%s) is a valid relationship code and remained in the relationship field.", relationCode, productV2Relations[relationCode])
+			} else {
+				description += fmt.Sprintf(" The rejected answer omitted r; the accepted answer puts r=%q (%s) in the relationship field.", relationCode, productV2Relations[relationCode])
+			}
 		}
 		descriptions = append(descriptions, description)
 	}
