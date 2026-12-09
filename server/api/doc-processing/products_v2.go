@@ -121,6 +121,43 @@ var compiledProductMergedV2Schema = sync.OnceValues(func() (*jsonschema.Schema, 
 	return compiler.Compile(uri)
 })
 
+// describeProductTypeCorrection explains only replacements corroborated by the
+// accepted answer, matching by product name rather than a potentially moved row.
+func describeProductTypeCorrection(rejected, accepted map[string]any) string {
+	var descriptions []string
+	for _, row := range objectItemsFromValue(rejected["p"]) {
+		typeCode, relationCode := asString(row["t"]), asString(row["r"])
+		if productV2Types[typeCode] != "" || productV2Relations[typeCode] == "" {
+			continue
+		}
+		name := strings.TrimSpace(asString(row["n"]))
+		var corrected string
+		ambiguous := false
+		for _, candidate := range objectItemsFromValue(accepted["p"]) {
+			if strings.TrimSpace(asString(candidate["n"])) != name || asString(candidate["r"]) != relationCode {
+				continue
+			}
+			code := asString(candidate["t"])
+			if productV2Types[code] == "" {
+				continue
+			}
+			if corrected != "" && corrected != code {
+				ambiguous = true
+			}
+			corrected = code
+		}
+		if corrected == "" || ambiguous {
+			continue
+		}
+		description := fmt.Sprintf("For product %q, t=%q was a relationship code in the product-type field. The accepted answer uses t=%q (%s).", name, typeCode, corrected, productV2Types[corrected])
+		if productV2Relations[relationCode] != "" {
+			description += fmt.Sprintf(" r=%q (%s) is a valid relationship code and remained in the relationship field.", relationCode, productV2Relations[relationCode])
+		}
+		descriptions = append(descriptions, description)
+	}
+	return strings.Join(descriptions, " ")
+}
+
 // decodeProductMergedV2 validates a compact merged response against the lines
 // the call sent and expands it into fresh legacy-shaped rows for
 // normalizeProductList. evidence_quote is rebuilt from the cited lines.

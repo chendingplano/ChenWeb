@@ -984,6 +984,70 @@ func TestProductsV2RetryIdentifiesTypeAsSeparateFromRelation(t *testing.T) {
 	}
 }
 
+func TestProductsV2ExplainsCorrectedTypeWithoutConfusingRelation(t *testing.T) {
+	rejected := wireMap(t, `{"v":2,"p":[{"n":"sample device","t":"sc","r":"sc","d":"Device scope","s":[10],"o":"d","q":1}]}`)
+	accepted := wireMap(t, `{"v":2,"p":[{"n":"sample device","t":"sp","r":"sc","d":"Device scope","s":[10],"o":"d","q":1}]}`)
+	description := describeProductTypeCorrection(rejected, accepted)
+	for _, want := range []string{`"sample device"`, `t="sc"`, `r="sc"`, "valid relationship", `t="sp"`, "specific_product"} {
+		if !strings.Contains(description, want) {
+			t.Errorf("missing %q in explanation: %s", want, description)
+		}
+	}
+	if got := describeProductTypeCorrection(rejected, wireMap(t, `{"v":2,"p":[]}`)); got != "" {
+		t.Fatalf("invented a correction for a dropped product: %s", got)
+	}
+	ambiguous := wireMap(t, `{"v":2,"p":[{"n":"sample device","t":"sp","r":"sc"},{"n":"sample device","t":"eq","r":"sc"}]}`)
+	if got := describeProductTypeCorrection(rejected, ambiguous); got != "" {
+		t.Fatalf("claimed an ambiguous replacement: %s", got)
+	}
+}
+
+func TestProductsV2AlertExplainsAcceptedTypeCorrectionAfterRetry(t *testing.T) {
+	bad := `{"v":2,"p":[{"n":"sample device","t":"sc","r":"sc","d":"Device scope","s":[10],"o":"d","q":1}]}`
+	good := strings.Replace(bad, `"t":"sc"`, `"t":"sp"`, 1)
+	var alerts []loggerutil.AlertRecord
+	loggerutil.SetAlertSink(func(record loggerutil.AlertRecord) {
+		if strings.Contains(record.Message, "ChenWeb#117") {
+			alerts = append(alerts, record)
+		}
+	})
+	t.Cleanup(func() { loggerutil.SetAlertSink(nil) })
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(alerts) != 0 {
+			t.Error("alert raised before correction finished")
+		}
+		body, _ := io.ReadAll(r.Body)
+		answer := bad
+		if requests > 0 {
+			answer = good
+			if !strings.Contains(string(body), "Replace t=") {
+				t.Error("missing correction in retry")
+			}
+		}
+		requests++
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": answer}}}})
+	}))
+	defer srv.Close()
+	client := &llmclients.OpenAIJSONClient{BaseURL: srv.URL, HTTPClient: srv.Client()}
+	p := NewProductsProcessor(nil, nil, client, loggerutil.CreateDefaultLogger("20261209-117"))
+	_, err := p.extractProductPayload(context.Background(), client, "extract products merged", "input", "prompt", "test-prompt", "primary-model", productSourceLines{10: "sample device"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || len(alerts) != 1 {
+		t.Fatalf("requests=%d, alerts=%d", requests, len(alerts))
+	}
+	for _, want := range []string{`t="sc"`, `r="sc"`, `t="sp"`, "valid relationship", "same model", "Attempt 2 passed"} {
+		if !strings.Contains(alerts[0].Message, want) {
+			t.Errorf("alert missing %q: %s", want, alerts[0].Message)
+		}
+	}
+	if alerts[0].Level != "WARN" || alerts[0].Attrs["retry_outcome"] != "recovered" {
+		t.Fatalf("wrong outcome: %#v", alerts[0])
+	}
+}
+
 func TestProductsV2RecoversOmittedRelationFromMisplacedType(t *testing.T) {
 	wire := `{"v":2,"p":[{"n":"sample device","t":"eq","r":"sc","d":"Defines device","s":[10],"o":"d","q":1},{"n":"sample device","t":"perf","d":"Device must run quietly","s":[10],"o":"m","q":1}]}`
 	rows := decodeProductV2Test(t, wire, productSourceLines{10: "sample device must run quietly"})
