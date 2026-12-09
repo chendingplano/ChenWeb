@@ -6,6 +6,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.egress
+      args:
+        - CRAWL4AI_BASE
     restart: "no"
     cap_drop: [ALL]
     cap_add: [NET_ADMIN]
@@ -19,6 +21,9 @@ services:
     volumes:
       - ./egress.nft:/etc/crawl/egress.nft:ro
       - ./host-addresses.local.nft:/etc/crawl/host-addresses.nft:ro
+      # Name servers: the defaults, or the China files (dns-servers.cn.nft, resolv.cn.conf)
+      # chosen in the untracked .env. Both files must name the same servers.
+      - ${CRAWL_DNS_NFT:-./dns-servers.nft}:/etc/crawl/dns-servers.nft:ro
     tmpfs:
       - /run:size=1m,mode=0755
     healthcheck:
@@ -31,6 +36,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.service
+      args:
+        - CRAWL4AI_BASE
     image: semos-crawl4ai:0.9.6-guard1
     init: true
     restart: "no"
@@ -57,7 +64,7 @@ services:
     volumes:
       - ./host-addresses.local.txt:/etc/crawl/host-addresses.txt:ro
       # Do not use Docker's embedded DNS forwarder or the host's resolver.
-      - ./resolv.conf:/etc/resolv.conf:ro
+      - ${CRAWL_RESOLV_CONF:-./resolv.conf}:/etc/resolv.conf:ro
     tmpfs:
       - /tmp:size=256m,mode=1777
       - /home/appuser/.crawl4ai:size=256m,uid=${CRAWL4AI_UID:?Set the pinned image appuser UID},gid=${CRAWL4AI_GID:?Set the pinned image appuser GID},mode=0700

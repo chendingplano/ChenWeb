@@ -541,6 +541,8 @@
 	{/if}
 
 	<!-- Image list pane -->
+	<!-- The keydown delegates ArrowUp/ArrowDown bubbling from the focused item buttons; the section itself is not focusable. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<section
 		class="flex h-full w-80 shrink-0 flex-col border-r"
 		style="background:{panelBg}; border-color:{borderColor};"

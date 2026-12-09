@@ -1,0 +1,511 @@
+import { Extension, Mark, Node, type Extensions } from '@tiptap/core';
+import { baseKeymap } from '@tiptap/pm/commands';
+import { dropCursor } from '@tiptap/pm/dropcursor';
+import { history, redo, undo } from '@tiptap/pm/history';
+import { keymap } from '@tiptap/pm/keymap';
+import { liftListItem, sinkListItem, splitListItem } from '@tiptap/pm/schema-list';
+import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { m } from '../../../paraglide/messages.js';
+
+const DocNode = Node.create({
+	name: 'doc',
+	topNode: true,
+	content: 'block+'
+});
+
+const TextNode = Node.create({
+	name: 'text',
+	group: 'inline'
+});
+
+const ParagraphNode = Node.create({
+	name: 'paragraph',
+	group: 'block',
+	content: 'inline*',
+	parseHTML() {
+		return [{ tag: 'p' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['p', HTMLAttributes, 0];
+	}
+});
+
+const HeadingNode = Node.create({
+	name: 'heading',
+	group: 'block',
+	content: 'inline*',
+	defining: true,
+	addAttributes() {
+		return {
+			level: {
+				default: 2,
+				rendered: false
+			}
+		};
+	},
+	parseHTML() {
+		return [
+			{ tag: 'h1', attrs: { level: 1 } },
+			{ tag: 'h2', attrs: { level: 2 } },
+			{ tag: 'h3', attrs: { level: 3 } }
+		];
+	},
+	renderHTML({ node, HTMLAttributes }) {
+		const level = [1, 2, 3].includes(Number(node.attrs.level)) ? Number(node.attrs.level) : 2;
+		return [`h${level}`, HTMLAttributes, 0];
+	}
+});
+
+const BlockquoteNode = Node.create({
+	name: 'blockquote',
+	group: 'block',
+	content: 'block+',
+	defining: true,
+	parseHTML() {
+		return [{ tag: 'blockquote' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['blockquote', HTMLAttributes, 0];
+	}
+});
+
+const CodeBlockNode = Node.create({
+	name: 'codeBlock',
+	group: 'block',
+	content: 'text*',
+	marks: '',
+	code: true,
+	defining: true,
+	parseHTML() {
+		return [{ tag: 'pre', preserveWhitespace: 'full' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['pre', HTMLAttributes, ['code', 0]];
+	}
+});
+
+const HorizontalRuleNode = Node.create({
+	name: 'horizontalRule',
+	group: 'block',
+	parseHTML() {
+		return [{ tag: 'hr' }];
+	},
+	renderHTML() {
+		return ['hr'];
+	}
+});
+
+const HardBreakNode = Node.create({
+	name: 'hardBreak',
+	group: 'inline',
+	inline: true,
+	selectable: false,
+	parseHTML() {
+		return [{ tag: 'br' }];
+	},
+	renderHTML() {
+		return ['br'];
+	},
+	addKeyboardShortcuts() {
+		return {
+			'Shift-Enter': () => this.editor.commands.setHardBreak()
+		};
+	}
+});
+
+const ImageNode = Node.create({
+	name: 'image',
+	group: 'block',
+	atom: true,
+	selectable: true,
+	draggable: true,
+	addAttributes() {
+		return {
+			src: { default: null },
+			alt: { default: '' },
+			width: { default: null }
+		};
+	},
+	parseHTML() {
+		return [
+			{
+				tag: 'img[src]',
+				getAttrs: (el) => {
+					const src = (el as HTMLElement).getAttribute('src') ?? '';
+					if (!isSafeImageSrc(src)) return false;
+					const alt = (el as HTMLElement).getAttribute('alt') ?? '';
+					const rawWidth = (el as HTMLElement).getAttribute('width');
+					const width = rawWidth && /^\d+$/.test(rawWidth) ? Number(rawWidth) : null;
+					return { src, alt, width: width && width > 0 ? width : null };
+				}
+			}
+		];
+	},
+	renderHTML({ HTMLAttributes }) {
+		const src = typeof HTMLAttributes.src === 'string' && isSafeImageSrc(HTMLAttributes.src)
+			? HTMLAttributes.src
+			: '';
+		const width = Number(HTMLAttributes.width);
+		return ['img', { src, alt: HTMLAttributes.alt ?? '', ...(Number.isFinite(width) && width > 0 ? { width: Math.round(width) } : {}) }];
+	},
+	addNodeView() {
+		return ({ node, editor, getPos }) => {
+			const dom = document.createElement('div');
+			dom.className = 'rte-image-wrap';
+			dom.contentEditable = 'false';
+
+			const img = document.createElement('img');
+			const src = typeof node.attrs.src === 'string' && isSafeImageSrc(node.attrs.src)
+				? node.attrs.src
+				: '';
+			img.src = src;
+			img.alt = typeof node.attrs.alt === 'string' ? node.attrs.alt : '';
+			if (node.attrs.width) img.style.width = `${node.attrs.width}px`;
+			img.draggable = true;
+			img.addEventListener('error', () => {
+				img.dataset.broken = 'true';
+			});
+			dom.appendChild(img);
+
+			const delBtn = document.createElement('button');
+			delBtn.type = 'button';
+			delBtn.className = 'rte-image-del';
+			delBtn.textContent = '×';
+			delBtn.setAttribute('aria-label', 'Delete image');
+			delBtn.addEventListener('mousedown', (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+			});
+			delBtn.addEventListener('click', (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				if (!editor.isEditable) return;
+				const pos = typeof getPos === 'function' ? getPos() : undefined;
+				if (typeof pos === 'number') {
+					editor
+						.chain()
+						.focus()
+						.deleteRange({ from: pos, to: pos + node.nodeSize })
+						.run();
+				}
+			});
+			dom.appendChild(delBtn);
+
+			const resize = document.createElement('button');
+			resize.type = 'button';
+			resize.className = 'rte-image-resize';
+			resize.setAttribute('aria-label', m.rte_resize_image());
+			resize.title = m.rte_resize_image();
+			dom.appendChild(resize);
+			const setWidth = (width: number) => {
+				const pos = getPos();
+				if (typeof pos !== 'number' || !editor.isEditable) return;
+				const current = editor.state.doc.nodeAt(pos);
+				if (current?.type.name !== 'image') return;
+				const max = dom.parentElement?.clientWidth || width;
+				editor.view.dispatch(editor.state.tr.setNodeMarkup(pos, undefined, {
+					...current.attrs, width: Math.round(Math.max(32, Math.min(width, max)))
+				}));
+			};
+			resize.addEventListener('pointerdown', (event) => {
+				if (!editor.isEditable || event.button !== 0) return;
+				event.preventDefault();
+				event.stopPropagation();
+				const startX = event.clientX;
+				const startWidth = img.getBoundingClientRect().width;
+				const previousWidth = img.style.width;
+				const max = dom.parentElement?.clientWidth || startWidth;
+				let width = startWidth;
+				resize.setPointerCapture(event.pointerId);
+				const move = (e: PointerEvent) => {
+					width = Math.max(32, Math.min(max, startWidth + e.clientX - startX));
+					img.style.width = `${width}px`;
+				};
+				const finish = (e: PointerEvent) => {
+					resize.removeEventListener('pointermove', move);
+					resize.removeEventListener('pointerup', finish);
+					resize.removeEventListener('pointercancel', finish);
+					if (e.type === 'pointercancel') img.style.width = previousWidth;
+					else setWidth(width);
+				};
+				resize.addEventListener('pointermove', move);
+				resize.addEventListener('pointerup', finish);
+				resize.addEventListener('pointercancel', finish);
+			});
+			resize.addEventListener('keydown', (event) => {
+				if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+				event.preventDefault();
+				setWidth(img.getBoundingClientRect().width + (event.key === 'ArrowRight' ? 10 : -10));
+			});
+
+			return {
+				dom,
+				update(updatedNode) {
+					if (updatedNode.type.name !== 'image') return false;
+					const nextSrc =
+						typeof updatedNode.attrs.src === 'string' && isSafeImageSrc(updatedNode.attrs.src)
+							? updatedNode.attrs.src
+							: '';
+					if (img.src !== nextSrc) {
+						delete img.dataset.broken;
+						img.src = nextSrc;
+					}
+					img.alt = typeof updatedNode.attrs.alt === 'string' ? updatedNode.attrs.alt : '';
+					img.style.width = updatedNode.attrs.width ? `${updatedNode.attrs.width}px` : '';
+					return true;
+				}
+			};
+		};
+	}
+});
+
+const ListItemNode = Node.create({
+	name: 'listItem',
+	content: 'paragraph block*',
+	defining: true,
+	parseHTML() {
+		return [{ tag: 'li' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['li', HTMLAttributes, 0];
+	}
+});
+
+const BulletListNode = Node.create({
+	name: 'bulletList',
+	group: 'block',
+	content: 'listItem+',
+	parseHTML() {
+		return [{ tag: 'ul' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['ul', HTMLAttributes, 0];
+	}
+});
+
+const OrderedListNode = Node.create({
+	name: 'orderedList',
+	group: 'block',
+	content: 'listItem+',
+	parseHTML() {
+		return [{ tag: 'ol' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['ol', HTMLAttributes, 0];
+	}
+});
+
+const BoldMark = Mark.create({
+	name: 'bold',
+	parseHTML() {
+		return [
+			{ tag: 'strong' },
+			{ tag: 'b' },
+			{ style: 'font-weight', getAttrs: (v) => /^(bold|[5-9]00)$/.test(String(v)) && null }
+		];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['strong', HTMLAttributes, 0];
+	},
+	addKeyboardShortcuts() {
+		return {
+			'Mod-b': () => this.editor.commands.toggleMark(this.name)
+		};
+	}
+});
+
+const ItalicMark = Mark.create({
+	name: 'italic',
+	parseHTML() {
+		return [{ tag: 'em' }, { tag: 'i' }, { style: 'font-style=italic' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['em', HTMLAttributes, 0];
+	},
+	addKeyboardShortcuts() {
+		return {
+			'Mod-i': () => this.editor.commands.toggleMark(this.name)
+		};
+	}
+});
+
+const StrikeMark = Mark.create({
+	name: 'strike',
+	parseHTML() {
+		return [{ tag: 's' }, { tag: 'del' }, { tag: 'strike' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['s', HTMLAttributes, 0];
+	}
+});
+
+const CodeMark = Mark.create({
+	name: 'code',
+	excludes: '_',
+	code: true,
+	parseHTML() {
+		return [{ tag: 'code' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['code', HTMLAttributes, 0];
+	},
+	addKeyboardShortcuts() {
+		return {
+			'Mod-e': () => this.editor.commands.toggleMark(this.name)
+		};
+	}
+});
+
+export function isSafeHref(href: string): boolean {
+	const trimmed = href.trim();
+	if (!trimmed) return false;
+	if (trimmed.startsWith('#')) return true;
+	try {
+		const url = new URL(trimmed, 'https://example.invalid');
+		return url.protocol === 'http:' || url.protocol === 'https:' || url.protocol === 'mailto:';
+	} catch {
+		return false;
+	}
+}
+
+export function normalizeLinkHref(href: string): string | null {
+	const trimmed = href.trim();
+	const normalized = /^[\w-]+(?:\.[\w-]+)+(?:[/?#:]|$)/i.test(trimmed)
+		? `https://${trimmed}`
+		: trimmed;
+	return isSafeHref(normalized) ? normalized : null;
+}
+
+const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpe?g|gif|webp|avif);base64,[A-Za-z0-9+/=]+$/i;
+
+export function isSafeImageSrc(src: string): boolean {
+	const trimmed = src.trim();
+	if (!trimmed) return false;
+	if (SAFE_DATA_IMAGE_RE.test(trimmed)) return true;
+	try {
+		const url = new URL(trimmed);
+		return url.protocol === 'http:' || url.protocol === 'https:';
+	} catch {
+		return false;
+	}
+}
+
+const LinkMark = Mark.create({
+	name: 'link',
+	inclusive: false,
+	addAttributes() {
+		return {
+			href: { default: null }
+		};
+	},
+	parseHTML() {
+		return [
+			{
+				tag: 'a[href]',
+				getAttrs: (el) => {
+					const href = (el as HTMLElement).getAttribute('href') ?? '';
+					const normalized = normalizeLinkHref(href);
+					return normalized ? { href: normalized } : false;
+				}
+			}
+		];
+	},
+	renderHTML({ HTMLAttributes }) {
+		const href = typeof HTMLAttributes.href === 'string'
+			? normalizeLinkHref(HTMLAttributes.href) ?? '#'
+			: '#';
+		return ['a', { href, target: '_blank', rel: 'noopener noreferrer' }, 0];
+	}
+});
+
+const RichTextKeymap = Extension.create({
+	name: 'richTextKeymap',
+	addProseMirrorPlugins() {
+		const listItemType = this.editor.schema.nodes.listItem;
+		const imageDrops = new PluginKey<Map<object, number>>('imageDrops');
+		return [
+			new Plugin({
+				key: imageDrops,
+				state: {
+					init: () => new Map(),
+					apply(tr, pending: Map<object, number>) {
+						const next = new Map<object, number>();
+						for (const [id, pos] of pending) next.set(id, tr.mapping.map(pos));
+						const action = tr.getMeta(imageDrops);
+						if (action?.add) next.set(action.add, action.pos);
+						if (action?.remove) next.delete(action.remove);
+						return next;
+					}
+				},
+				props: {
+					handleDrop(view, event, _slice, moved) {
+						if (moved || !view.editable) return false;
+						const files = Array.from(event.dataTransfer?.files ?? []).filter((file) =>
+							/^image\/(png|jpe?g|gif|webp|avif)$/i.test(file.type)
+						);
+						if (!files.length) return false;
+						const drop = view.posAtCoords({ left: event.clientX, top: event.clientY });
+						if (!drop) return false;
+						event.preventDefault();
+						const id = {};
+						view.dispatch(view.state.tr.setMeta(imageDrops, { add: id, pos: drop.pos }));
+						Promise.all(files.map((file) => new Promise<{ src: string; alt: string } | null>((resolve) => {
+							const reader = new FileReader();
+							reader.onload = () => resolve(typeof reader.result === 'string' && isSafeImageSrc(reader.result)
+								? { src: reader.result, alt: file.name } : null);
+							reader.onerror = () => resolve(null);
+							reader.onabort = () => resolve(null);
+							reader.readAsDataURL(file);
+						}))).then((images) => {
+							if (view.isDestroyed) return;
+							const pos = imageDrops.getState(view.state)?.get(id);
+							if (pos === undefined) return;
+							let tr = view.state.tr.setMeta(imageDrops, { remove: id });
+							for (const image of images.filter((item) => item !== null).reverse()) {
+								tr = tr.replaceRangeWith(pos, pos, view.state.schema.nodes.image.create(image));
+							}
+							view.dispatch(tr);
+						});
+						return true;
+					}
+				}
+			}),
+			history(),
+			dropCursor({ color: '#818CF8', width: 2 }),
+			keymap({
+				'Mod-z': undo,
+				'Mod-Shift-z': redo,
+				'Mod-y': redo,
+				...(listItemType
+					? {
+							Enter: splitListItem(listItemType),
+							Tab: sinkListItem(listItemType),
+							'Shift-Tab': liftListItem(listItemType)
+						}
+					: {})
+			}),
+			keymap(baseKeymap)
+		];
+	}
+});
+
+export const RICH_TEXT_EXTENSIONS: Extensions = [
+	DocNode,
+	TextNode,
+	ParagraphNode,
+	HeadingNode,
+	BlockquoteNode,
+	CodeBlockNode,
+	HorizontalRuleNode,
+	HardBreakNode,
+	ImageNode,
+	ListItemNode,
+	BulletListNode,
+	OrderedListNode,
+	BoldMark,
+	ItalicMark,
+	StrikeMark,
+	CodeMark,
+	LinkMark,
+	RichTextKeymap
+];

@@ -115,11 +115,87 @@ export async function listCrawlJobs(): Promise<CrawlJob[]> {
 export function getCrawlJob(id: number): Promise<CrawlDetail> {
 	return request<CrawlDetail>(`crawl-jobs/${encodeURIComponent(String(id))}`);
 }
-export async function createCrawlJob(storeId: number, urls: string[]): Promise<number> {
-	const response = await request<{ job_id: number }>('crawl-jobs', {
+/** One submitted address whose site could not be collected before. */
+export type NotCollectableMatch = {
+	url: string;
+	host: string;
+	reason: string;
+	note: string;
+	update_time: string;
+};
+
+/** Thrown when the server asks the user to confirm not-collectable sites. */
+export class NotCollectableError extends Error {
+	constructor(
+		message: string,
+		readonly matches: NotCollectableMatch[]
+	) {
+		super(message);
+	}
+}
+
+export async function createCrawlJob(
+	storeId: number,
+	urls: string[],
+	confirmNotCollectable = false
+): Promise<number> {
+	const response = await fetch('/api/v1/kb/crawl-jobs', {
+		method: 'POST',
+		credentials: 'same-origin',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify({
+			knowledge_store_id: storeId,
+			urls,
+			...(confirmNotCollectable ? { confirm_not_collectable: true } : {})
+		})
+	});
+	const body = await response.json().catch(() => null);
+	if (response.status === 409 && Array.isArray(body?.not_collectable))
+		throw new NotCollectableError(String(body.error_msg ?? ''), body.not_collectable);
+	if (!response.ok || !body || body.status !== true)
+		throw new Error(typeof body?.error_msg === 'string' ? body.error_msg : '');
+	return body.job_id;
+}
+
+export type CrawlSiteRestriction = 'blocked_in_china' | 'not_collectable';
+
+/** One entry of the blocked-in-China or not-collectable list. */
+export type CrawlSite = {
+	id: number;
+	host: string;
+	restriction: CrawlSiteRestriction;
+	reason: string;
+	note: string;
+	origin: 'learned' | 'admin';
+	learned_by: string;
+	is_active: boolean;
+	update_time: string;
+};
+
+export async function listCrawlSites(): Promise<CrawlSite[]> {
+	return (await request<{ sites: CrawlSite[] }>('crawl-sites')).sites;
+}
+export async function addCrawlSite(
+	host: string,
+	restriction: CrawlSiteRestriction,
+	reason: 'legal' | 'admin',
+	note: string
+): Promise<CrawlSite> {
+	const response = await request<{ site: CrawlSite }>('crawl-sites', {
 		method: 'POST',
 		headers: { 'Content-Type': 'application/json' },
-		body: JSON.stringify({ knowledge_store_id: storeId, urls })
+		body: JSON.stringify({ host, restriction, reason, note })
 	});
-	return response.job_id;
+	return response.site;
+}
+export async function setCrawlSiteActive(id: number, active: boolean): Promise<CrawlSite> {
+	const response = await request<{ site: CrawlSite }>(
+		`crawl-sites/${encodeURIComponent(String(id))}`,
+		{
+			method: 'PUT',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ is_active: active })
+		}
+	);
+	return response.site;
 }

@@ -6,6 +6,7 @@ import socket
 import tempfile
 import time
 import unittest
+from urllib.parse import urlsplit
 
 from starlette.requests import Request
 import base64
@@ -146,6 +147,100 @@ class GuardTests(unittest.IsolatedAsyncioTestCase):
             await subject.get("https://example.com/")
         self.assertEqual(caught.exception.code, "too_large")
         self.assertEqual(response.content.read_bytes, 0)
+
+    async def test_no_response_from_site_is_unreachable(self):
+        import aiohttp
+
+        class Refused:
+            def __init__(self, error):
+                self.error = error
+
+            async def __aenter__(self):
+                raise self.error
+
+            async def __aexit__(self, *_):
+                pass
+
+        key = aiohttp.client_reqrep.ConnectionKey("example.com", 443, True, True, None, None, None)
+        for error in (aiohttp.ClientConnectorError(key, ConnectionResetError()), aiohttp.ServerDisconnectedError(),
+                      getattr(aiohttp, "ConnectionTimeoutError", aiohttp.ServerTimeoutError)(), aiohttp.ClientOSError()):
+            subject, _ = guard({"https://example.com/robots.txt": Refused(error)})
+            with self.assertRaises(Failure) as caught:
+                await subject.get("https://example.com/")
+            self.assertEqual(caught.exception.code, "unreachable", type(error).__name__)
+
+    async def test_failed_name_lookup_is_unreachable(self):
+        async def missing(host):
+            raise socket.gaierror()
+        subject = HTTPGuard(Session({}), PinnedResolver(set(), missing), 2048, SiteRate(0))
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://blocked.example/")
+        self.assertEqual(caught.exception.code, "unreachable")
+
+    async def test_forged_dns_answer_is_unreachable_and_never_contacted(self):
+        async def forged(host):
+            answers = {"blocked.example": ["69.171.235.22", "2001::1"], "loopback.example": ["127.0.0.1"]}[host]
+            return [(socket.AF_INET6 if ":" in a else socket.AF_INET, socket.SOCK_STREAM, 6, "", (a, 0)) for a in answers]
+        session = Session({})
+        subject = HTTPGuard(session, PinnedResolver(set(), forged), 2048, SiteRate(0))
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://blocked.example/")
+        self.assertEqual((caught.exception.code, caught.exception.host), ("unreachable", "blocked.example"))
+        self.assertEqual(subject.resolver.seen["blocked.example"], ["69.171.235.22", "2001::1"])
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://loopback.example/")
+        self.assertEqual(caught.exception.code, "rejected")
+        self.assertEqual(session.calls, [])
+
+    async def test_site_answer_is_never_unreachable(self):
+        subject, _ = guard({"https://example.com/robots.txt": Response(500)})
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://example.com/")
+        self.assertNotEqual(caught.exception.code, "unreachable")
+
+    async def test_disconnect_after_headers_is_not_unreachable(self):
+        import aiohttp
+
+        class Broken(Response):
+            async def __aenter__(self):
+                raise_later = self
+
+                async def read(_count):
+                    raise aiohttp.ServerDisconnectedError()
+                raise_later.content.read = read
+                return raise_later
+
+        subject, _ = guard({"https://example.com/": Broken(body=b"x")})
+        subject.robots["https://example.com"] = None
+        with self.assertRaises(aiohttp.ServerDisconnectedError):
+            await subject.get("https://example.com/")
+
+    async def test_unreachable_names_its_host_and_lookup_records_addresses(self):
+        async def missing(host):
+            raise socket.gaierror()
+        subject = HTTPGuard(Session({}), PinnedResolver(set(), missing), 2048, SiteRate(0))
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://blocked.example/")
+        self.assertEqual(caught.exception.host, "blocked.example")
+        resolver = PinnedResolver(set(), lookup)
+        await resolver.addresses("example.com")
+        self.assertEqual(resolver.seen["example.com"], ["93.184.216.34"])
+
+    async def test_robots_refusal_covers_the_site_only_when_root_is_forbidden(self):
+        for rules, path, site_wide in (("Disallow: /", "/a", True), ("Disallow: /private", "/private/a", False)):
+            subject, _ = guard({"https://example.com/robots.txt": Response(body=("User-agent: *\n" + rules).encode())})
+            with self.assertRaises(Failure) as caught:
+                await subject.get("https://example.com" + path)
+            self.assertEqual(caught.exception.code, "robots_blocked")
+            self.assertEqual(caught.exception.site_refusal, site_wide, rules)
+        subject, _ = guard({"https://example.com/robots.txt": Response(403)})
+        with self.assertRaises(Failure) as caught:
+            await subject.get("https://example.com/a")
+        self.assertTrue(caught.exception.site_refusal)
+
+    def test_health_reports_unreachable_outcome(self):
+        self.assertEqual(health()["service_version"], "1.2.0")
+        self.assertTrue(health()["capabilities"]["unreachable_outcome"])
 
     async def test_deadline_covers_asynchronous_route_tasks(self):
         subject, _ = guard({})
@@ -305,10 +400,28 @@ class DocumentTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(Failure) as caught:
                 await self.fetch(error=Failure(code, "fixture"))
             self.assertEqual(caught.exception.code, code)
-        for status, code in ((403, "refused"), (404, "http_error")):
+        for status, code, site_wide in ((403, "refused", True), (401, "refused", True), (451, "http_error", True), (404, "http_error", False)):
             with self.assertRaises(Failure) as caught:
                 await self.fetch((status, {"content-type": "application/pdf"}, b"%PDF-", "https://example.com/report"))
             self.assertEqual(caught.exception.code, code)
+            self.assertEqual(caught.exception.site_refusal, site_wide, status)
+            self.assertEqual(caught.exception.addresses, [])
+
+    async def test_result_reports_resolved_addresses(self):
+        async def addresses(self, host):
+            self.seen[host] = ["93.184.216.34"]
+            return ["93.184.216.34"]
+
+        async def validate(self, url):
+            await self.resolver.addresses(urlsplit(url).hostname)
+
+        async def get(self, url, **options):
+            return 200, {"content-type": "application/pdf"}, b"%PDF-1.4", url
+
+        with patch.object(HTTPGuard, "get", get), patch.object(HTTPGuard, "validate", validate), \
+                patch.object(PinnedResolver, "addresses", addresses):
+            result = await fetch_page(NoBrowser(), "https://example.com/report", fetch_settings(), SiteRate(0))
+        self.assertEqual(result["addresses"], ["93.184.216.34"])
 
     async def test_document_redirect_to_private_address_is_rejected_before_request(self):
         subject, session = guard({

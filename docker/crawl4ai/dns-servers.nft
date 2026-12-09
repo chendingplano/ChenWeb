@@ -1,0 +1,2 @@
+# Name servers the crawler may query (Cloudflare). Keep in step with resolv.conf.
+define dns_ipv4 = { 1.1.1.1, 1.0.0.1 }

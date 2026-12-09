@@ -23,9 +23,11 @@ import (
 
 const crawl4AIVersion = "0.9.6"
 
-// crawlServiceVersion is the guarded service contract: every target-site request,
-// native documents included, is made by the service (requirements WC-25 to WC-27).
-const crawlServiceVersion = "1.1.0"
+// crawlServiceVersions are the guarded service contracts SemOS accepts: every
+// target-site request, native documents included, is made by the service
+// (requirements WC-25 to WC-27). 1.2.0 adds the `unreachable` outcome a
+// deployment needs before it can send pages to a fallback crawler.
+var crawlServiceVersions = map[string]bool{"1.1.0": true, "1.2.0": true}
 
 var crawlFetchLogger = loggerutil.CreateDefaultLogger("20261207-816")
 
@@ -50,12 +52,24 @@ type crawlFetchedPage struct {
 	StatusCode  int
 	Version     string
 	FetchedAt   time.Time
+	// Addresses the crawler resolved for the requested host (in-China check).
+	Addresses []string
 }
 
 type crawlFetchError struct {
 	State     string
 	Reason    string
 	Retryable bool
+	// Unreachable: the crawler got no HTTP response from the site, so a
+	// fallback crawler elsewhere may still reach it.
+	Unreachable bool
+	// From the crawler's answer: the host the failure is about, the addresses
+	// resolved for the requested host, whether the site refused as a whole, and
+	// the site's HTTP status.
+	FailureHost string
+	Addresses   []string
+	SiteRefusal bool
+	Status      int
 }
 
 func (e *crawlFetchError) Error() string { return e.Reason }
@@ -73,6 +87,9 @@ type crawl4AIClient struct {
 	token    string
 	limits   crawlFetchLimits
 	http     *http.Client
+	// requireUnreachable is set on a deployment's own crawler when it has a
+	// fallback: without the `unreachable` outcome SemOS cannot tell when to use it.
+	requireUnreachable bool
 }
 
 // newCrawl4AIClient takes operator configuration only.
@@ -135,6 +152,9 @@ type crawl4AIResponse struct {
 		StatusCode   int               `json:"status_code"`
 		ErrorMessage string            `json:"error_message"`
 		ErrorCode    string            `json:"error_code"`
+		Addresses    []string          `json:"addresses"`
+		FailureHost  string            `json:"failure_host"`
+		SiteRefusal  bool              `json:"site_refusal"`
 	} `json:"results"`
 }
 
@@ -157,7 +177,8 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 	if err != nil {
 		return page, &crawlFetchError{State: "rejected", Reason: err.Error()}
 	}
-	if err := client.checkVersion(ctx); err != nil {
+	serviceVersion, err := client.checkVersion(ctx)
+	if err != nil {
 		return page, err
 	}
 	// Build a fixed request. No caller-provided configuration, code, hooks,
@@ -214,6 +235,14 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 		return page, &crawlFetchError{State: "failed", Reason: "invalid crawler response (MID-20261207-08)"}
 	}
 	result := payload.Results[0]
+	defer func() {
+		var failure *crawlFetchError
+		if errors.As(resultErr, &failure) {
+			failure.FailureHost, failure.Addresses, failure.SiteRefusal, failure.Status = result.FailureHost, result.Addresses, result.SiteRefusal, result.StatusCode
+		} else if resultErr == nil {
+			page.Addresses = result.Addresses
+		}
+	}()
 	if !result.Success {
 		switch result.ErrorCode {
 		case "rejected", "robots_blocked":
@@ -224,6 +253,8 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 			return page, &crawlFetchError{State: "failed", Reason: "page exceeds collection limits or refuses collection (MID-20261208-24)"}
 		case "busy":
 			return page, &crawlFetchError{State: "failed", Reason: "crawler service is busy (MID-20261208-26)", Retryable: true}
+		case "unreachable":
+			return page, &crawlFetchError{State: "failed", Reason: "site could not be reached from the crawler (MID-20261208-37)", Retryable: true, Unreachable: true}
 		}
 	}
 	for key, value := range result.Headers {
@@ -252,7 +283,7 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 		return page, &crawlFetchError{State: "rejected", Reason: err.Error()}
 	}
 	if result.Document != nil {
-		return client.document(final, result.StatusCode, result.Document.ContentType, result.Document.Data)
+		return client.document(final, result.StatusCode, result.Document.ContentType, result.Document.Data, serviceVersion)
 	}
 	if int64(len(result.HTML)) > client.limits.MaxBytes || int64(len(result.Markdown.Raw)) > client.limits.MaxBytes {
 		return page, &crawlFetchError{State: "failed", Reason: "page exceeds size limit (MID-20261207-51)"}
@@ -267,13 +298,13 @@ func (client *crawl4AIClient) Fetch(ctx context.Context, raw string) (page crawl
 	for _, link := range result.Links.External {
 		links = append(links, link.Href)
 	}
-	return crawlFetchedPage{FinalURL: final, HTML: result.HTML, Markdown: result.Markdown.Raw, Title: result.Metadata.Title, Language: result.Metadata.Language, Links: links, StatusCode: result.StatusCode, Version: crawl4AIVersion, Settings: client.settings(), FetchedAt: time.Now().UTC()}, nil
+	return crawlFetchedPage{FinalURL: final, HTML: result.HTML, Markdown: result.Markdown.Raw, Title: result.Metadata.Title, Language: result.Metadata.Language, Links: links, StatusCode: result.StatusCode, Version: crawl4AIVersion, Settings: client.settings(serviceVersion), FetchedAt: time.Now().UTC()}, nil
 }
 
 // document turns the service's non-HTML response into a native file. The
 // service only separates HTML from everything else; crawlNativeFile decides the
 // type here, and the recorder rejects types the pipeline cannot process.
-func (client *crawl4AIClient) document(final string, status int, declared, data string) (crawlFetchedPage, error) {
+func (client *crawl4AIClient) document(final string, status int, declared, data, serviceVersion string) (crawlFetchedPage, error) {
 	if int64(base64.StdEncoding.DecodedLen(len(data))) > client.limits.MaxBytes+2 {
 		return crawlFetchedPage{}, &crawlFetchError{State: "failed", Reason: "document exceeds size limit (MID-20261208-78)"}
 	}
@@ -292,21 +323,21 @@ func (client *crawl4AIClient) document(final string, status int, declared, data 
 	if kind == "" {
 		return crawlFetchedPage{}, &crawlFetchError{State: "failed", Reason: "URL is not a supported web page or document (MID-20261208-93)"}
 	}
-	return crawlFetchedPage{File: body, FileType: kind, Filename: filename, ContentType: contentType, FinalURL: final, StatusCode: status, Version: "guarded-service-" + crawlServiceVersion, Settings: client.settings(), FetchedAt: time.Now().UTC()}, nil
+	return crawlFetchedPage{File: body, FileType: kind, Filename: filename, ContentType: contentType, FinalURL: final, StatusCode: status, Version: "guarded-service-" + serviceVersion, Settings: client.settings(serviceVersion), FetchedAt: time.Now().UTC()}, nil
 }
 
 // checkVersion prevents provenance from silently claiming a different converter
 // version or using the upstream API without the SemOS request guards.
 // Health capabilities do not establish independent network isolation.
-func (client *crawl4AIClient) checkVersion(ctx context.Context) error {
+func (client *crawl4AIClient) checkVersion(ctx context.Context) (string, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, client.endpoint+"/health", nil)
 	if err != nil {
-		return &crawlFetchError{State: "failed", Reason: "could not create crawler health request (MID-20261207-72)"}
+		return "", &crawlFetchError{State: "failed", Reason: "could not create crawler health request (MID-20261207-72)"}
 	}
 	request.Header.Set("Authorization", "Bearer "+client.token)
 	response, err := client.http.Do(request)
 	if err != nil {
-		return &crawlFetchError{State: "failed", Reason: "crawler health check unavailable (MID-20261207-77)", Retryable: true}
+		return "", &crawlFetchError{State: "failed", Reason: "crawler health check unavailable (MID-20261207-77)", Retryable: true}
 	}
 	defer response.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(response.Body, 4097))
@@ -322,21 +353,29 @@ func (client *crawl4AIClient) checkVersion(ctx context.Context) error {
 			NoLoopbackDependency bool `json:"no_loopback_dependency"`
 			BrowserNetworkDenied bool `json:"browser_network_denied"`
 			NativeDocuments      bool `json:"native_documents"`
+			UnreachableOutcome   bool `json:"unreachable_outcome"`
 		} `json:"capabilities"`
 	}
-	if err != nil || len(data) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(data, &health) != nil || health.Status != "ok" || health.Version != crawl4AIVersion || health.Service != "semos-crawl4ai" || health.ServiceVersion != crawlServiceVersion || !health.Capabilities.NativeDocuments || !health.Capabilities.RequestGuard || !health.Capabilities.RobotsGuard || !health.Capabilities.DownloadBudget || !health.Capabilities.NoLoopbackDependency || !health.Capabilities.BrowserNetworkDenied {
-		return &crawlFetchError{State: "failed", Reason: "crawler service requires the pinned version and SemOS collection guards (MID-20261208-28)"}
+	if err != nil || len(data) > 4096 || response.StatusCode != http.StatusOK || json.Unmarshal(data, &health) != nil || health.Status != "ok" || health.Version != crawl4AIVersion || health.Service != "semos-crawl4ai" || !crawlServiceVersions[health.ServiceVersion] || !health.Capabilities.NativeDocuments || !health.Capabilities.RequestGuard || !health.Capabilities.RobotsGuard || !health.Capabilities.DownloadBudget || !health.Capabilities.NoLoopbackDependency || !health.Capabilities.BrowserNetworkDenied {
+		return "", &crawlFetchError{State: "failed", Reason: "crawler service requires the pinned version and SemOS collection guards (MID-20261208-28)"}
 	}
-	return nil
+	if client.requireUnreachable && !health.Capabilities.UnreachableOutcome {
+		return "", &crawlFetchError{State: "failed", Reason: "with a fallback crawler configured, this deployment's own crawler must be service version 1.2.0 or later, which reports unreachable sites (MID-20261208-43)"}
+	}
+	return health.ServiceVersion, nil
 }
 
 const crawlUserAgent = "SemOSCrawler/1.0"
 
 // crawlSelectedPageFetcher spaces requests to one site from this deployment,
 // then asks the guarded service for the URL. The service makes every request to
-// the site: robots, redirects, documents, the page and its resources.
+// the site: robots, redirects, documents, the page and its resources. A page
+// goes to the fallback crawler only when the deployment's own crawler could not
+// reach the site at all; every other outcome stands (see crawler-fetch-service).
 type crawlSelectedPageFetcher struct {
 	client       *crawl4AIClient
+	fallback     *crawl4AIClient
+	sites        crawlSiteStore
 	waitRequest  func(context.Context, string) error
 	siteInterval time.Duration
 	siteMu       sync.Mutex
@@ -397,7 +436,59 @@ func (fetcher *crawlSelectedPageFetcher) Fetch(ctx context.Context, raw string) 
 	if err := fetcher.wait(ctx, canonical, 0); err != nil {
 		return page, &crawlFetchError{State: "failed", Retryable: !errors.Is(ctx.Err(), context.Canceled), Reason: "page fetch canceled while waiting for site limit (MID-20261208-98)"}
 	}
-	return fetcher.client.Fetch(ctx, canonical)
+	host := crawlURLHost(canonical)
+	route := "own"
+	if fetcher.fallback != nil && fetcher.sites != nil && fetcher.sites.BlockedInChina(ctx, host) {
+		crawlFetchLogger.Info("site is on the blocked-in-China list; asking fallback crawler (MID-20261208-42)", "host", crawlSiteKey(host), "loc", "MID-20261208-42")
+		route = "fallback"
+		page, err = fetcher.fallback.Fetch(ctx, canonical)
+	} else {
+		page, err = fetcher.client.Fetch(ctx, canonical)
+		var failure *crawlFetchError
+		if fetcher.fallback != nil && errors.As(err, &failure) && failure.Unreachable {
+			// The site received no request from the own crawler, so no further site wait is owed.
+			crawlFetchLogger.Info("site unreachable from own crawler; asking fallback crawler (MID-20261208-23)", "loc", "MID-20261208-23")
+			route = "fallback"
+			own := failure
+			page, err = fetcher.fallback.Fetch(ctx, canonical)
+			// Learn only the requested host, from both crawlers' addresses.
+			if err == nil && fetcher.sites != nil && crawlSiteKey(own.FailureHost) == crawlSiteKey(host) {
+				fetcher.sites.LearnBlockedInChina(ctx, host, append(append([]string{}, own.Addresses...), page.Addresses...))
+			}
+		}
+	}
+	if fetcher.sites != nil {
+		var failure *crawlFetchError
+		if errors.As(err, &failure) && failure.SiteRefusal && crawlSiteKey(failure.FailureHost) == crawlSiteKey(host) {
+			fetcher.sites.LearnNotCollectable(ctx, host, crawlRefusalReason(failure))
+		} else if err == nil {
+			fetcher.sites.ClearNotCollectable(ctx, host)
+		}
+	}
+	if err != nil {
+		return page, err
+	}
+	page.Settings["crawler"] = route
+	return page, nil
+}
+
+func crawlURLHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+// crawlRefusalReason names why a site refused: legal (451), robots, or refused (401/403).
+func crawlRefusalReason(failure *crawlFetchError) string {
+	switch {
+	case failure.Status == http.StatusUnavailableForLegalReasons:
+		return "legal"
+	case failure.State == "robots_blocked":
+		return "robots"
+	}
+	return "refused"
 }
 
 func crawlNativeFile(contentType string, body []byte, raw string) (kind, filename string) {
@@ -484,8 +575,8 @@ func crawlNativeFile(contentType string, body []byte, raw string) (kind, filenam
 	return "", ""
 }
 
-func (client *crawl4AIClient) settings() map[string]any {
-	return map[string]any{"timeout_ms": client.limits.Timeout.Milliseconds(), "max_bytes": client.limits.MaxBytes, "check_robots_txt": true, "cache_mode": "bypass", "service_retries": 0, "guard_service_version": crawlServiceVersion}
+func (client *crawl4AIClient) settings(serviceVersion string) map[string]any {
+	return map[string]any{"timeout_ms": client.limits.Timeout.Milliseconds(), "max_bytes": client.limits.MaxBytes, "check_robots_txt": true, "cache_mode": "bypass", "service_retries": 0, "guard_service_version": serviceVersion}
 }
 
 // crawlOOXMLKind inspects archive entry names only. It never decompresses data.

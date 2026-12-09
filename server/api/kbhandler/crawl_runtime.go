@@ -75,6 +75,19 @@ func loadCrawlConfig() (crawlConfig, error) {
 	return cfg, nil
 }
 
+// newCrawlFallbackClient returns the optional fallback crawler, which fetches
+// only pages whose site the deployment's own crawler cannot reach; nil when unset.
+func newCrawlFallbackClient(cfg crawlConfig) (*crawl4AIClient, error) {
+	endpoint, token := strings.TrimSpace(os.Getenv("CRAWLER_FALLBACK_SERVICE_URL")), strings.TrimSpace(os.Getenv("CRAWLER_FALLBACK_SERVICE_TOKEN"))
+	if (endpoint == "") != (token == "") {
+		return nil, fmt.Errorf("set both CRAWLER_FALLBACK_SERVICE_URL and CRAWLER_FALLBACK_SERVICE_TOKEN, or neither (MID-20261208-83)")
+	}
+	if endpoint == "" {
+		return nil, nil
+	}
+	return newCrawl4AIClient(endpoint, token, crawlFetchLimits{Timeout: cfg.Timeout, MaxBytes: cfg.MaxBytes, Transfer: cfg.Transfer})
+}
+
 type crawlEventPublisher interface {
 	Publish(context.Context, int64, string, []byte) error
 	Ready() bool
@@ -128,11 +141,25 @@ func StartCrawlWorkers(ctx context.Context) (func(), error) {
 	if err != nil {
 		return stopNothing, err
 	}
+	fallback, err := newCrawlFallbackClient(cfg)
+	if err != nil {
+		return stopNothing, err
+	}
+	client.requireUnreachable = fallback != nil
 	checkCtx, cancelCheck := context.WithTimeout(ctx, cfg.Timeout+cfg.Transfer)
-	err = client.checkVersion(checkCtx)
+	_, err = client.checkVersion(checkCtx)
 	cancelCheck()
 	if err != nil {
 		return stopNothing, err
+	}
+	if fallback != nil {
+		// A fallback that is down (e.g. its tunnel) must not stop collection from reachable sites.
+		checkCtx, cancelCheck := context.WithTimeout(ctx, cfg.Timeout+cfg.Transfer)
+		_, fallbackErr := fallback.checkVersion(checkCtx)
+		cancelCheck()
+		if fallbackErr != nil {
+			crawlWorkerLogger.Warn("fallback crawler is not available now; pages sent to it will be retried (MID-20261208-61)", "error", fallbackErr.Error(), "loc", "MID-20261208-61")
+		}
 	}
 	publisher, err := newCrawlNATSPublisher()
 	if err != nil {
@@ -148,6 +175,8 @@ func StartCrawlWorkers(ctx context.Context) (func(), error) {
 		return stopNothing, err
 	}
 	fetcher := newSelectedPageFetcher(client)
+	fetcher.fallback = fallback
+	fetcher.sites = newSQLCrawlSites(ApiTypes.ProjectDBHandle)
 	fetcher.siteInterval = cfg.SiteInterval
 	service := &crawlService{db: ApiTypes.ProjectDBHandle, ids: ids, fetcher: fetcher, recorder: newSQLCrawlRecorder(ApiTypes.ProjectDBHandle, artifactDir, stagingDir), publisher: publisher, config: cfg}
 	fetcher.waitRequest = service.waitForSite
@@ -186,6 +215,14 @@ func StartCrawlWorkers(ctx context.Context) (func(), error) {
 	}
 	workers.Add(1)
 	go func() { defer workers.Done(); service.runOutbox(workCtx, stagingDir) }()
+	// Site lists: shared through the data-sync hub; the China networks are needed
+	// only where a fallback crawler can be chosen.
+	workers.Add(1)
+	go func() { defer workers.Done(); runCrawlSiteExchange(workCtx, service.db) }()
+	if fallback != nil {
+		workers.Add(1)
+		go func() { defer workers.Done(); runChinaNetworkRefresh(workCtx, service.db) }()
+	}
 	crawlWorkerLogger.Info("crawler workers started (MID-20261207-88)", "concurrency", cfg.Concurrency, "loc", "MID-20261207-88")
 	var stopOnce sync.Once
 	return func() {

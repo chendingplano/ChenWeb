@@ -110,7 +110,11 @@
 	let frameHeight = $derived(rotated ? imgWidth : imgHeight);
 	let fitScale = $derived(
 		frameWidth && frameHeight && viewportWidth && viewportHeight
-			? Math.min(1, Math.max(1, viewportWidth - 32) / frameWidth, Math.max(1, viewportHeight - 32) / frameHeight)
+			? Math.min(
+					1,
+					Math.max(1, viewportWidth - 32) / frameWidth,
+					Math.max(1, viewportHeight - 32) / frameHeight
+				)
 			: 1
 	);
 	let scale = $derived(fitScale * zoom);
@@ -120,8 +124,16 @@
 		const fields: NameValueInput[] = [
 			{ key: 'filename', label: m.imgv_detail_filename(), values: [selectedItem.image_filename] },
 			{ key: 'collection', label: m.imgv_detail_collection(), values: [selectedItem.collection] },
-			{ key: 'model', label: m.imgv_detail_model(), values: [{ text: selectedItem.model, mono: true }] },
-			{ key: 'source_type', label: m.imgv_detail_source_type(), values: [selectedItem.source_type] },
+			{
+				key: 'model',
+				label: m.imgv_detail_model(),
+				values: [{ text: selectedItem.model, mono: true }]
+			},
+			{
+				key: 'source_type',
+				label: m.imgv_detail_source_type(),
+				values: [selectedItem.source_type]
+			},
 			{
 				key: 'source_url',
 				label: m.imgv_detail_source_url(),
@@ -138,7 +150,8 @@
 			{
 				key: 'dimensions',
 				label: m.imgv_detail_dimensions(),
-				values: imgWidth > 0 && imgHeight > 0 ? [{ text: `${imgWidth} × ${imgHeight}`, mono: true }] : []
+				values:
+					imgWidth > 0 && imgHeight > 0 ? [{ text: `${imgWidth} × ${imgHeight}`, mono: true }] : []
 			},
 			{
 				key: 'object_count',
@@ -179,16 +192,18 @@
 			{
 				key: 'id',
 				label: m.imgv_obj_id(),
-				values: selectedObject.id !== undefined && selectedObject.id !== null
-					? [{ text: String(selectedObject.id), mono: true }]
-					: []
+				values:
+					selectedObject.id !== undefined && selectedObject.id !== null
+						? [{ text: String(selectedObject.id), mono: true }]
+						: []
 			},
 			{
 				key: 'score',
 				label: m.imgv_obj_score(),
-				values: typeof selectedObject.score === 'number'
-					? [{ text: `${Math.round(selectedObject.score * 100)}%`, mono: true }]
-					: []
+				values:
+					typeof selectedObject.score === 'number'
+						? [{ text: `${Math.round(selectedObject.score * 100)}%`, mono: true }]
+						: []
 			},
 			{ key: 'position', label: m.imgv_obj_position(), values: [selectedObject.position] }
 		];
@@ -317,11 +332,14 @@
 			if (!raw) return;
 			const saved = JSON.parse(raw);
 			if (typeof saved.selectedModel === 'string') selectedModel = saved.selectedModel;
-			if (typeof saved.selectedCollection === 'string') selectedCollection = saved.selectedCollection;
+			if (typeof saved.selectedCollection === 'string')
+				selectedCollection = saved.selectedCollection;
 			if (typeof saved.selectedItemId === 'string') selectedItemId = saved.selectedItemId;
 			if (typeof saved.imageUrl === 'string') imageUrl = saved.imageUrl;
-			if (typeof saved.viewerHeight === 'number' && saved.viewerHeight >= 220) viewerHeight = saved.viewerHeight;
-			if (typeof saved.pageWidth === 'number' && saved.pageWidth >= 480) pageWidth = saved.pageWidth;
+			if (typeof saved.viewerHeight === 'number' && saved.viewerHeight >= 220)
+				viewerHeight = saved.viewerHeight;
+			if (typeof saved.pageWidth === 'number' && saved.pageWidth >= 480)
+				pageWidth = saved.pageWidth;
 		} catch {
 			// Ignore malformed storage
 		}
@@ -389,7 +407,11 @@
 			}
 			const data = await res.json();
 			collections = Array.isArray(data.collections) ? data.collections : [];
-			if (preserveSelection && selectedCollection && collections.some((c) => c.name === selectedCollection)) {
+			if (
+				preserveSelection &&
+				selectedCollection &&
+				collections.some((c) => c.name === selectedCollection)
+			) {
 				await loadItems(selectedCollection);
 			} else if (collections.length > 0) {
 				selectedCollection = collections[0].name;
@@ -413,9 +435,12 @@
 			selectedItemId = '';
 			return;
 		}
-		const res = await fetch(`/api/v1/image-viewer/collections/${encodeURIComponent(colName)}/items`, {
-			credentials: 'include'
-		});
+		const res = await fetch(
+			`/api/v1/image-viewer/collections/${encodeURIComponent(colName)}/items`,
+			{
+				credentials: 'include'
+			}
+		);
 		if (!res.ok) {
 			items = [];
 			selectedItemId = '';
@@ -692,38 +717,60 @@
 
 		{#if detailsTab === 'image'}
 			{#if !selectedItem}
-				<p class={`rounded-lg border border-dashed px-3 py-4 text-center text-xs ${darkMode ? 'border-slate-700 text-slate-400' : 'border-stone-300 text-stone-500'}`}>
+				<p
+					class={`rounded-lg border border-dashed px-3 py-4 text-center text-xs ${darkMode ? 'border-slate-700 text-slate-400' : 'border-stone-300 text-stone-500'}`}
+				>
 					{m.imgv_detail_no_image_selected()}
 				</p>
 			{:else}
 				<div class="space-y-3">
-					<div class={`flex h-36 w-full items-center justify-center overflow-hidden rounded-lg border p-1.5 ${darkMode ? 'border-slate-700 bg-slate-950' : 'border-stone-200 bg-stone-100'}`}>
+					<div
+						class={`flex h-36 w-full items-center justify-center overflow-hidden rounded-lg border p-1.5 ${darkMode ? 'border-slate-700 bg-slate-950' : 'border-stone-200 bg-stone-100'}`}
+					>
 						<img
 							src={selectedImageSrc}
 							alt={m.imgv_image_alt({ name: selectedItem.image_filename })}
 							class="h-full w-full object-contain"
 						/>
 					</div>
-					<div class={`rounded-xl border p-3 ${darkMode ? 'border-[#2D3348] bg-[#252A3A]' : 'border-stone-200 bg-stone-50'}`}>
-						<NameValueVisualizer fields={imageDetailFields} labelWidth="8.5rem" ariaLabel={m.imgv_tab_image_details()} />
+					<div
+						class={`rounded-xl border p-3 ${darkMode ? 'border-[#2D3348] bg-[#252A3A]' : 'border-stone-200 bg-stone-50'}`}
+					>
+						<NameValueVisualizer
+							fields={imageDetailFields}
+							labelWidth="8.5rem"
+							ariaLabel={m.imgv_tab_image_details()}
+						/>
 					</div>
 				</div>
 			{/if}
 		{:else if !selectedObject}
-			<p class={`rounded-lg border border-dashed px-3 py-4 text-center text-xs ${darkMode ? 'border-slate-700 text-slate-400' : 'border-stone-300 text-stone-500'}`}>
+			<p
+				class={`rounded-lg border border-dashed px-3 py-4 text-center text-xs ${darkMode ? 'border-slate-700 text-slate-400' : 'border-stone-300 text-stone-500'}`}
+			>
 				{m.imgv_detail_no_object_selected()}
 			</p>
 		{:else}
 			{@const color = objectColor(scanIndex ?? 0)}
 			<div class="space-y-3">
-				<div class={`flex items-center gap-2 rounded-lg border px-3 py-2 ${darkMode ? 'border-[#2D3348] bg-[#252A3A]' : 'border-stone-200 bg-stone-50'}`}>
+				<div
+					class={`flex items-center gap-2 rounded-lg border px-3 py-2 ${darkMode ? 'border-[#2D3348] bg-[#252A3A]' : 'border-stone-200 bg-stone-50'}`}
+				>
 					<span class="h-3 w-3 shrink-0 rounded-full" style={`background: ${color};`}></span>
-					<span class={`truncate text-sm font-semibold ${darkMode ? 'text-slate-100' : 'text-stone-900'}`}>
+					<span
+						class={`truncate text-sm font-semibold ${darkMode ? 'text-slate-100' : 'text-stone-900'}`}
+					>
 						{selectedObject.name ?? `#${(scanIndex ?? 0) + 1}`}
 					</span>
 				</div>
-				<div class={`rounded-xl border p-3 ${darkMode ? 'border-[#2D3348] bg-[#252A3A]' : 'border-stone-200 bg-stone-50'}`}>
-					<NameValueVisualizer fields={objectDetailFields} labelWidth="8.5rem" ariaLabel={m.imgv_tab_object_details()} />
+				<div
+					class={`rounded-xl border p-3 ${darkMode ? 'border-[#2D3348] bg-[#252A3A]' : 'border-stone-200 bg-stone-50'}`}
+				>
+					<NameValueVisualizer
+						fields={objectDetailFields}
+						labelWidth="8.5rem"
+						ariaLabel={m.imgv_tab_object_details()}
+					/>
 				</div>
 			</div>
 		{/if}
@@ -736,20 +783,30 @@
 	style:max-width={pageWidth ? `${pageWidth}px` : '72rem'}
 >
 	{#if errorMsg}
-		<div class="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200" role="alert">
+		<div
+			class="mb-4 rounded-lg border border-red-300 bg-red-50 px-4 py-2.5 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200"
+			role="alert"
+		>
 			{errorMsg}
 		</div>
 	{/if}
 
 	<div class="space-y-6">
 		<!-- 1. Analyze Image -->
-		<section class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900/60">
+		<section
+			class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900/60"
+		>
 			<div class="mb-3 flex flex-wrap items-center justify-between gap-3">
-				<h2 class="text-sm font-semibold uppercase tracking-wide text-stone-600 dark:text-stone-400">
+				<h2
+					class="text-sm font-semibold tracking-wide text-stone-600 uppercase dark:text-stone-400"
+				>
 					{m.imgv_input_heading()}
 				</h2>
 				<div class="flex items-center gap-2">
-					<label for="imgv-model-select" class="text-xs font-medium text-stone-700 dark:text-stone-300">
+					<label
+						for="imgv-model-select"
+						class="text-xs font-medium text-stone-700 dark:text-stone-300"
+					>
 						{m.imgv_model_label()}
 					</label>
 					<select
@@ -771,7 +828,10 @@
 			</div>
 			<form onsubmit={handleAnalyze} class="grid grid-cols-1 gap-4 sm:grid-cols-2">
 				<div>
-					<label for="imgv-file-input" class="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400">
+					<label
+						for="imgv-file-input"
+						class="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400"
+					>
 						{m.imgv_upload_label()}
 					</label>
 					<input
@@ -789,7 +849,10 @@
 				</div>
 
 				<div>
-					<label for="imgv-url-input" class="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400">
+					<label
+						for="imgv-url-input"
+						class="mb-1 block text-xs font-medium text-stone-600 dark:text-stone-400"
+					>
 						{m.imgv_url_label()}
 					</label>
 					<input
@@ -803,7 +866,7 @@
 					/>
 				</div>
 
-				<div class="sm:col-span-2 flex items-center justify-end gap-3">
+				<div class="flex items-center justify-end gap-3 sm:col-span-2">
 					<button
 						type="submit"
 						disabled={analyzing}
@@ -816,19 +879,30 @@
 		</section>
 
 		<!-- 2. Analysis Result -->
-		<section class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900/60">
-			<h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-600 dark:text-stone-400">
+		<section
+			class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900/60"
+		>
+			<h2
+				class="mb-3 text-sm font-semibold tracking-wide text-stone-600 uppercase dark:text-stone-400"
+			>
 				{m.imgv_result_heading()}
 			</h2>
 
 			{#if !selectedItem}
-				<p class="py-8 text-center text-sm text-stone-500 dark:text-stone-400">{m.imgv_result_empty()}</p>
+				<p class="py-8 text-center text-sm text-stone-500 dark:text-stone-400">
+					{m.imgv_result_empty()}
+				</p>
 			{:else}
 				<div class="space-y-4">
 					<div class="flex flex-wrap items-center justify-end gap-2">
 						{#if scanIndex !== null && sortedObjects.length > 0}
-							<span class="mr-auto rounded-md bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700 dark:bg-stone-800 dark:text-stone-300">
-								{m.imgv_scan_indicator({ current: String(scanIndex + 1), total: String(sortedObjects.length) })}
+							<span
+								class="mr-auto rounded-md bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700 dark:bg-stone-800 dark:text-stone-300"
+							>
+								{m.imgv_scan_indicator({
+									current: String(scanIndex + 1),
+									total: String(sortedObjects.length)
+								})}
 							</span>
 						{/if}
 						<button
@@ -864,7 +938,9 @@
 						</button>
 					</div>
 
-					<div class="relative overflow-hidden rounded-lg border border-stone-200 bg-[#17191e] text-[#f5f5f5] dark:border-stone-800">
+					<div
+						class="relative overflow-hidden rounded-lg border border-stone-200 bg-[#17191e] text-[#f5f5f5] dark:border-stone-800"
+					>
 						<div class="flex flex-wrap items-center gap-2 bg-[#282b32] px-3 py-2 text-xs">
 							<button
 								type="button"
@@ -875,7 +951,9 @@
 							>
 								−
 							</button>
-							<span class="min-w-[3.2em] text-center" aria-live="polite">{Math.round(zoom * 100)}%</span>
+							<span class="min-w-[3.2em] text-center" aria-live="polite"
+								>{Math.round(zoom * 100)}%</span
+							>
 							<button
 								type="button"
 								onclick={() => (zoom = Math.min(8, zoom * 1.25))}
@@ -917,14 +995,16 @@
 							bind:clientWidth={viewportWidth}
 							bind:clientHeight={viewportHeight}
 						>
-							<div class="box-border flex min-h-full min-w-full w-max h-max items-center justify-center p-4">
+							<div
+								class="box-border flex h-max min-h-full w-max min-w-full items-center justify-center p-4"
+							>
 								<div
 									class="relative flex-none"
 									style:width={`${frameWidth * scale}px`}
 									style:height={`${frameHeight * scale}px`}
 								>
 									<div
-										class="absolute left-1/2 top-1/2"
+										class="absolute top-1/2 left-1/2"
 										style:width={`${imgWidth * scale}px`}
 										style:height={`${imgHeight * scale}px`}
 										style:transform={`translate(-50%, -50%) rotate(${rotation}deg)`}
@@ -984,7 +1064,9 @@
 													>
 														<span>{obj.name ?? ''}</span>
 														{#if typeof obj.score === 'number'}
-															<span style={`color: ${color}; border-left: 1px solid ${color}; padding-left: 5px;`}>
+															<span
+																style={`color: ${color}; border-left: 1px solid ${color}; padding-left: 5px;`}
+															>
 																{Math.round(obj.score * 100)}%
 															</span>
 														{/if}
@@ -1003,7 +1085,7 @@
 							aria-label={m.imgv_resize_width()}
 							title={m.imgv_resize_width()}
 							onpointerdown={startResizeWidth}
-							class="absolute top-0 right-0 bottom-2 z-20 w-2 cursor-ew-resize select-none transition-colors hover:bg-blue-400/40"
+							class="absolute top-0 right-0 bottom-2 z-20 w-2 cursor-ew-resize transition-colors select-none hover:bg-blue-400/40"
 						></div>
 						<div
 							role="separator"
@@ -1011,22 +1093,30 @@
 							aria-label={m.imgv_resize_height()}
 							title={m.imgv_resize_height()}
 							onpointerdown={startResizeHeight}
-							class="h-2 w-full cursor-ns-resize select-none bg-[#282b32] transition-colors hover:bg-blue-400/50"
+							class="h-2 w-full cursor-ns-resize bg-[#282b32] transition-colors select-none hover:bg-blue-400/50"
 						></div>
 					</div>
 
 					{#if formatResultText(selectedItem.result)}
-						<div class="rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm whitespace-pre-wrap dark:border-stone-800 dark:bg-stone-950">
+						<div
+							class="rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm whitespace-pre-wrap dark:border-stone-800 dark:bg-stone-950"
+						>
 							{formatResultText(selectedItem.result)}
 						</div>
 					{/if}
 
 					{#if sortedObjects.length > 0}
-						<div class="rounded-lg border border-stone-200 bg-stone-50 p-3 dark:border-stone-800 dark:bg-stone-950">
-							<h3 class="mb-2 text-xs font-semibold uppercase tracking-wide text-stone-600 dark:text-stone-400">
+						<div
+							class="rounded-lg border border-stone-200 bg-stone-50 p-3 dark:border-stone-800 dark:bg-stone-950"
+						>
+							<h3
+								class="mb-2 text-xs font-semibold tracking-wide text-stone-600 uppercase dark:text-stone-400"
+							>
 								{m.imgv_recognized_objects_heading({ count: String(sortedObjects.length) })}
 							</h3>
-							<ul class="grid max-h-64 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3">
+							<ul
+								class="grid max-h-64 grid-cols-1 gap-1.5 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3"
+							>
 								{#each sortedObjects as obj, idx (idx)}
 									{@const color = objectColor(idx)}
 									{@const isActive = showObjects && scanIndex === idx}
@@ -1071,8 +1161,14 @@
 					{/if}
 
 					{#if showJson}
-						<div class="rounded-lg border border-stone-200 bg-stone-50 p-3 dark:border-stone-800 dark:bg-stone-950">
-							<pre class="max-h-96 overflow-auto text-xs">{JSON.stringify(selectedItem.result, null, 2)}</pre>
+						<div
+							class="rounded-lg border border-stone-200 bg-stone-50 p-3 dark:border-stone-800 dark:bg-stone-950"
+						>
+							<pre class="max-h-96 overflow-auto text-xs">{JSON.stringify(
+									selectedItem.result,
+									null,
+									2
+								)}</pre>
 						</div>
 					{/if}
 				</div>
@@ -1080,8 +1176,12 @@
 		</section>
 
 		<!-- 3. Collections -->
-		<section class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900/60">
-			<h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-600 dark:text-stone-400">
+		<section
+			class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900/60"
+		>
+			<h2
+				class="mb-3 text-sm font-semibold tracking-wide text-stone-600 uppercase dark:text-stone-400"
+			>
 				{m.imgv_collections_heading()}
 			</h2>
 
@@ -1105,7 +1205,9 @@
 			</form>
 
 			{#if collections.length === 0}
-				<p class="rounded-lg border border-dashed border-stone-300 px-3 py-4 text-center text-sm text-stone-600 dark:border-stone-700 dark:text-stone-400">
+				<p
+					class="rounded-lg border border-dashed border-stone-300 px-3 py-4 text-center text-sm text-stone-600 dark:border-stone-700 dark:text-stone-400"
+				>
 					{m.imgv_collections_empty()}
 				</p>
 			{:else}
@@ -1181,16 +1283,24 @@
 		</section>
 
 		<!-- 4. Saved Items -->
-		<section class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900/60">
-			<h2 class="mb-3 text-sm font-semibold uppercase tracking-wide text-stone-600 dark:text-stone-400">
+		<section
+			class="rounded-xl border border-stone-200 bg-white p-4 shadow-sm dark:border-stone-800 dark:bg-stone-900/60"
+		>
+			<h2
+				class="mb-3 text-sm font-semibold tracking-wide text-stone-600 uppercase dark:text-stone-400"
+			>
 				{m.imgv_items_heading()}
 			</h2>
 			{#if !selectedCollection}
-				<p class="text-sm text-stone-500 dark:text-stone-400">{m.imgv_collection_select_prompt()}</p>
+				<p class="text-sm text-stone-500 dark:text-stone-400">
+					{m.imgv_collection_select_prompt()}
+				</p>
 			{:else if items.length === 0}
 				<p class="text-sm text-stone-500 dark:text-stone-400">{m.imgv_items_empty()}</p>
 			{:else}
-				<ul class="grid max-h-[32rem] grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3 overflow-y-auto p-0.5">
+				<ul
+					class="grid max-h-128 grid-cols-[repeat(auto-fill,minmax(180px,1fr))] gap-3 overflow-y-auto p-0.5"
+				>
 					{#each items as item (item.id)}
 						<li
 							class={`relative flex flex-col overflow-hidden rounded-lg border text-sm transition ${
@@ -1205,7 +1315,9 @@
 								aria-current={selectedItemId === item.id ? 'true' : undefined}
 								class="flex min-w-0 flex-1 cursor-pointer flex-col text-left"
 							>
-								<div class="flex h-32 w-full items-center justify-center overflow-hidden bg-stone-100 p-1.5 dark:bg-stone-950">
+								<div
+									class="flex h-32 w-full items-center justify-center overflow-hidden bg-stone-100 p-1.5 dark:bg-stone-950"
+								>
 									<img
 										src={itemImageSrc(selectedCollection, item.id)}
 										alt={m.imgv_image_alt({ name: item.image_filename })}

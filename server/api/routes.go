@@ -78,6 +78,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/promptoptimizerhandler"
 	"github.com/chendingplano/deepdoc/server/api/proxytracehandler"
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
+	"github.com/chendingplano/deepdoc/server/api/researchdiary"
 	"github.com/chendingplano/deepdoc/server/api/reusablemodules"
 	"github.com/chendingplano/deepdoc/server/api/sitehandler"
 	"github.com/chendingplano/deepdoc/server/api/systemeventhandler"
@@ -311,6 +312,8 @@ func RegisterRoutes(e *echo.Echo) error {
 	// only this source knows about (runtime-created, not compiled in).
 	e.GET("/api/internal/data-sync/items/:itemId/files", datasync.HandleGetItemFile)
 	e.GET("/api/internal/data-sync/items", datasync.HandleListSourceItems)
+	// Crawler site lists: deployments exchange changes with this hub (data-sync shared secret).
+	e.POST("/api/internal/crawl-sites/exchange", kbhandler.HandleCrawlSiteExchange)
 	promptDir := os.Getenv("PROMPT_DIR")
 	if promptDir == "" {
 		_, currentFile, _, _ := runtime.Caller(0)
@@ -895,6 +898,9 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/kb/crawl-jobs", kbhandler.ListCrawlJobs)
 	apiGroup.POST("/kb/crawl-jobs", kbhandler.SubmitCrawlJob)
 	apiGroup.GET("/kb/crawl-jobs/:id", kbhandler.GetCrawlJob)
+	apiGroup.GET("/kb/crawl-sites", kbhandler.ListCrawlSites)
+	apiGroup.POST("/kb/crawl-sites", kbhandler.AddCrawlSite)
+	apiGroup.PUT("/kb/crawl-sites/:id", kbhandler.SetCrawlSiteActive)
 	apiGroup.GET("/kb/stores", kbhandler.ListKnowledgeStores)
 	apiGroup.POST("/kb/stores", kbhandler.CreateKnowledgeStore)
 	apiGroup.PUT("/kb/stores/:id", kbhandler.UpdateKnowledgeStore)
@@ -1368,6 +1374,13 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/diary/:id", diaryhandler.Get)
 	apiGroup.PUT("/diary/:id", diaryhandler.Update)
 	apiGroup.DELETE("/diary/:id", diaryhandler.Delete)
+
+	// Research Diary endpoints — backed by research.research_diaries.
+	apiGroup.GET("/research/diaries", researchdiary.HandleList)
+	apiGroup.POST("/research/diaries", researchdiary.HandleCreate)
+	apiGroup.GET("/research/diaries/:id", researchdiary.HandleGet)
+	apiGroup.PUT("/research/diaries/:id", researchdiary.HandleUpdate)
+	apiGroup.DELETE("/research/diaries/:id", researchdiary.HandleDelete)
 
 	// WebSocket endpoint for the agent platform (M2). Upgrades via Gorilla
 	// WebSocket inside the handler; auth is enforced by the /ws group

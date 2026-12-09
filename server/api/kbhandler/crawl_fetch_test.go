@@ -13,11 +13,19 @@ import (
 	"time"
 )
 
+const crawlHealth110 = `{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.1.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true,"native_documents":true}}`
+const crawlHealth120 = `{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.2.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true,"native_documents":true,"unreachable_outcome":true}}`
+
 func testCrawlFetcher(t *testing.T, handler http.HandlerFunc) *crawl4AIClient {
+	t.Helper()
+	return testCrawlFetcherWithHealth(t, crawlHealth110, handler)
+}
+
+func testCrawlFetcherWithHealth(t *testing.T, health string, handler http.HandlerFunc) *crawl4AIClient {
 	t.Helper()
 	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/health" {
-			w.Write([]byte(`{"status":"ok","version":"0.9.6","service":"semos-crawl4ai","service_version":"1.1.0","capabilities":{"request_guard":true,"robots_guard":true,"download_budget":true,"no_loopback_dependency":true,"browser_network_denied":true,"native_documents":true}}`))
+			w.Write([]byte(health))
 			return
 		}
 		handler(w, r)
@@ -85,6 +93,7 @@ func TestCrawl4AIClassifiesFailures(t *testing.T) {
 		{"server error", `{"success":true,"results":[{"success":false,"status_code":503}]}`, "failed", true},
 		{"rate limited", `{"success":true,"results":[{"success":false,"error_code":"http_error","status_code":429}]}`, "failed", true},
 		{"service busy", `{"success":true,"results":[{"success":false,"error_code":"busy"}]}`, "failed", true},
+		{"site unreachable", `{"success":true,"results":[{"success":false,"error_code":"unreachable"}]}`, "failed", true},
 		{"unsupported document", `{"success":true,"results":[{"success":true,"status_code":200,"url":"https://example.com/a.bin","document":{"content_type":"image/png","data":"iVBORw0KGgo="}}]}`, "failed", false},
 		{"bad document encoding", `{"success":true,"results":[{"success":true,"status_code":200,"url":"https://example.com/a.pdf","document":{"content_type":"application/pdf","data":"%%%"}}]}`, "failed", false},
 		{"private redirect", `{"success":true,"results":[{"success":true,"status_code":200,"redirected_url":"http://127.0.0.1/","html":"secret","markdown":{"raw_markdown":"secret"}}]}`, "rejected", false},
@@ -298,9 +307,138 @@ func TestCrawl4AIRequiresGuardedService(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := client.checkVersion(context.Background()); err == nil {
+		if _, err := client.checkVersion(context.Background()); err == nil {
 			t.Error("accepted missing request guard")
 		}
 		service.Close()
+	}
+}
+
+func TestCrawl4AIReportsUnreachableOnlyForNoResponse(t *testing.T) {
+	for code, want := range map[string]bool{"unreachable": true, "timeout": false, "busy": false, "refused": false, "robots_blocked": false, "rejected": false} {
+		client := testCrawlFetcher(t, func(w http.ResponseWriter, _ *http.Request) {
+			w.Write([]byte(`{"success":true,"results":[{"success":false,"error_code":"` + code + `"}]}`))
+		})
+		_, err := client.Fetch(context.Background(), "https://example.com/")
+		failure, ok := err.(*crawlFetchError)
+		if !ok || failure.Unreachable != want {
+			t.Errorf("%s: got %#v, want unreachable=%v", code, err, want)
+		}
+	}
+}
+
+func TestCrawl4AIServiceVersions(t *testing.T) {
+	for _, tt := range []struct {
+		name, health       string
+		requireUnreachable bool
+		ok                 bool
+	}{
+		{"1.1.0 without fallback", crawlHealth110, false, true},
+		{"1.2.0 without fallback", crawlHealth120, false, true},
+		{"1.1.0 own crawler with fallback", crawlHealth110, true, false},
+		{"1.2.0 own crawler with fallback", crawlHealth120, true, true},
+		{"unknown version", strings.Replace(crawlHealth120, `"1.2.0"`, `"1.3.0"`, 1), false, false},
+	} {
+		client := testCrawlFetcherWithHealth(t, tt.health, func(http.ResponseWriter, *http.Request) {})
+		client.requireUnreachable = tt.requireUnreachable
+		version, err := client.checkVersion(context.Background())
+		if (err == nil) != tt.ok {
+			t.Errorf("%s: err=%v", tt.name, err)
+		}
+		if err == nil && version != strings.Split(strings.Split(tt.health, `"service_version":"`)[1], `"`)[0] {
+			t.Errorf("%s: version=%q", tt.name, version)
+		}
+	}
+}
+
+func TestCrawl4AIProvenanceRecordsServiceVersion(t *testing.T) {
+	client := testCrawlFetcherWithHealth(t, crawlHealth120, func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(crawlDocumentResponse("https://example.com/a.pdf", "application/pdf", []byte("%PDF-1.4"))))
+	})
+	page, err := client.Fetch(context.Background(), "https://example.com/a.pdf")
+	if err != nil || page.Version != "guarded-service-1.2.0" || page.Settings["guard_service_version"] != "1.2.0" {
+		t.Fatalf("page=%#v err=%v", page, err)
+	}
+}
+
+// testFallbackFetcher returns a fetcher whose own crawler answers ownResponse
+// and whose fallback answers a page; it counts the fallback's crawl requests.
+func testFallbackFetcher(t *testing.T, ownResponse string) (*crawlSelectedPageFetcher, *int) {
+	t.Helper()
+	own := testCrawlFetcherWithHealth(t, crawlHealth120, func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte(ownResponse)) })
+	own.requireUnreachable = true
+	calls := 0
+	fallback := testCrawlFetcher(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls++
+		w.Write([]byte(`{"success":true,"results":[{"success":true,"url":"https://example.com/","status_code":200,"html":"<p>far</p>","markdown":{"raw_markdown":"far"}}]}`))
+	})
+	fetcher := newSelectedPageFetcher(own)
+	fetcher.fallback = fallback
+	fetcher.siteInterval = 0
+	return fetcher, &calls
+}
+
+func TestCrawlFallbackOnlyWhenOwnCrawlerCannotReachSite(t *testing.T) {
+	fetcher, calls := testFallbackFetcher(t, `{"success":true,"results":[{"success":true,"url":"https://example.com/","status_code":200,"html":"<p>near</p>","markdown":{"raw_markdown":"near"}}]}`)
+	page, err := fetcher.Fetch(context.Background(), "https://example.com/")
+	if err != nil || page.Markdown != "near" || page.Settings["crawler"] != "own" || *calls != 0 {
+		t.Fatalf("reachable site: page=%#v err=%v fallback calls=%d", page, err, *calls)
+	}
+
+	fetcher, calls = testFallbackFetcher(t, `{"success":true,"results":[{"success":false,"error_code":"unreachable"}]}`)
+	waits := 0
+	fetcher.waitRequest = func(context.Context, string) error { waits++; return nil }
+	page, err = fetcher.Fetch(context.Background(), "https://example.com/")
+	if err != nil || page.Markdown != "far" || page.Settings["crawler"] != "fallback" || *calls != 1 || waits != 1 {
+		t.Fatalf("unreachable site: page=%#v err=%v fallback calls=%d waits=%d", page, err, *calls, waits)
+	}
+
+	for _, code := range []string{"robots_blocked", "refused", "busy", "rejected", "timeout", "too_large"} {
+		fetcher, calls = testFallbackFetcher(t, `{"success":true,"results":[{"success":false,"error_code":"`+code+`"}]}`)
+		if _, err := fetcher.Fetch(context.Background(), "https://example.com/"); err == nil || *calls != 0 {
+			t.Errorf("%s: err=%v fallback calls=%d", code, err, *calls)
+		}
+	}
+}
+
+func TestCrawlFallbackNotUsedWhenOwnCrawlerIsDown(t *testing.T) {
+	fetcher, calls := testFallbackFetcher(t, "")
+	fetcher.client.endpoint = "http://127.0.0.1:1"
+	_, err := fetcher.Fetch(context.Background(), "https://example.com/")
+	failure, ok := err.(*crawlFetchError)
+	if !ok || !failure.Retryable || failure.Unreachable || *calls != 0 {
+		t.Fatalf("err=%#v fallback calls=%d", err, *calls)
+	}
+}
+
+func TestCrawlUnreachableWithoutFallbackIsRetryable(t *testing.T) {
+	client := testCrawlFetcherWithHealth(t, crawlHealth120, func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`{"success":true,"results":[{"success":false,"error_code":"unreachable"}]}`))
+	})
+	fetcher := newSelectedPageFetcher(client)
+	fetcher.siteInterval = 0
+	_, err := fetcher.Fetch(context.Background(), "https://example.com/")
+	if failure, ok := err.(*crawlFetchError); !ok || !failure.Retryable || failure.State != "failed" {
+		t.Fatalf("err=%#v", err)
+	}
+}
+
+func TestCrawlFallbackSettings(t *testing.T) {
+	for _, tt := range []struct {
+		url, token string
+		client, ok bool
+	}{
+		{"", "", false, true},
+		{"http://127.0.0.1:11235", "fallback-secret", true, true},
+		{"http://127.0.0.1:11235", "", false, false},
+		{"", "fallback-secret", false, false},
+		{"ftp://127.0.0.1:11235", "fallback-secret", false, false},
+	} {
+		t.Setenv("CRAWLER_FALLBACK_SERVICE_URL", tt.url)
+		t.Setenv("CRAWLER_FALLBACK_SERVICE_TOKEN", tt.token)
+		client, err := newCrawlFallbackClient(crawlConfig{Timeout: time.Second, MaxBytes: 1024, Transfer: time.Second})
+		if (err == nil) != tt.ok || (client != nil) != tt.client {
+			t.Errorf("url=%q token=%q: client=%v err=%v", tt.url, tt.token, client != nil, err)
+		}
 	}
 }

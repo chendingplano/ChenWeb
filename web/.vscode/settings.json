@@ -55,5 +55,14 @@
     "**/build": true,
     "**/dist": true
   },
-  "css.lint.unknownAtRules": "ignore"
+  "css.lint.unknownAtRules": "ignore",
+  "json.schemas": [
+    {
+      "fileMatch": ["**/messages/*.json"],
+      "schema": {
+        "type": "object",
+        "additionalProperties": { "type": "string" }
+      }
+    }
+  ]
 }

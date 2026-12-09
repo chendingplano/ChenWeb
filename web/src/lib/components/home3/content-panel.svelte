@@ -39,6 +39,7 @@
 	import JetStreamEventsView from '$lib/components/home3/jetstream-events-view.svelte';
 	import JetStreamSubjectsView from '$lib/components/home3/jetstream-subjects-view.svelte';
 	import DiaryView from '$lib/components/home3/diary-view.svelte';
+	import ResearchDiaryView from '$lib/components/home3/research-diary-view.svelte';
 	import ResearchTopicsView from '$lib/components/home3/research-topics-view.svelte';
 	import LLMActivitiesView from '$lib/components/home3/llm-activities-view.svelte';
 	import LLMAccountsView from '$lib/components/home3/llm-accounts-view.svelte';
@@ -242,6 +243,7 @@
 		'system-admin': m.content_panel_system_administration_jetstream_monitoring_doc(),
 		'my-workspace': m.content_panel_your_personal_workspace_diary_notes(),
 		'knowledge-engineering': m.content_panel_manage_research_topic_beans_articles(),
+		research: m.content_panel_research_desc(),
 		ontology: m.content_panel_browse_and_manage_ontology_artifacts()
 	};
 
@@ -681,6 +683,8 @@
 			<DocGroupsCardsView {darkMode} />
 		{:else if activeMenu?.childId === 'diary'}
 			<DiaryView {darkMode} />
+		{:else if activeMenu?.childId === 'research-diary'}
+			<ResearchDiaryView {darkMode} />
 		{:else if activeMenu?.childId === 'ke-research-topics'}
 			<ResearchTopicsView {darkMode} />
 		{:else if activeMenu?.childId === 'ontology-doc-facets'}

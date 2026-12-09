@@ -1,4 +1,7 @@
-FROM unclecode/crawl4ai:0.9.6@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68
+# Pinned base. A host that cannot reach Docker Hub may set CRAWL4AI_BASE (in its .env) to a
+# local copy, after checking that the copy's image ID equals the pinned image's.
+ARG CRAWL4AI_BASE=unclecode/crawl4ai:0.9.6@sha256:4603d7c4d69769673dfa1214fa9abbcac2a874d4d9af07d784782af528b65c68
+FROM ${CRAWL4AI_BASE}
 USER root
 RUN apt-get update \
     && apt-get install -y --no-install-recommends nftables \

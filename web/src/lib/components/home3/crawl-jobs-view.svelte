@@ -15,6 +15,13 @@
 		getCrawlConfig,
 		getCrawlJob,
 		listCrawlJobs,
+		listCrawlSites,
+		addCrawlSite,
+		setCrawlSiteActive,
+		NotCollectableError,
+		type NotCollectableMatch,
+		type CrawlSite,
+		type CrawlSiteRestriction,
 		type CrawlConfig,
 		type CrawlDetail,
 		type CrawlDraft,
@@ -35,12 +42,36 @@
 	let notice = $state('');
 	let viewport: HTMLDivElement;
 	let jobsViewport: HTMLDivElement;
-	let detailViewport: HTMLDivElement;
+	let detailViewport = $state<HTMLDivElement>();
 	let mounted = false;
 	let stateKey: string | null = null;
 	let disposed = false;
 	let detailRequest = 0;
 	let loadRequest = 0;
+	// Addresses on not-collectable sites, waiting for the user's decision.
+	let askMatches = $state<NotCollectableMatch[]>([]);
+	let askDialog = $state<HTMLDialogElement>();
+	let askURLs: string[] = [];
+	// Site lists (administrators).
+	let sites = $state<CrawlSite[]>([]);
+	let sitesLoaded = $state(false);
+	let sitesBusy = $state(false);
+	let sitesError = $state('');
+	let siteFilter = $state<'all' | CrawlSiteRestriction>('all');
+	let showSwitchedOff = $state(false);
+	let newSite = $state({
+		host: '',
+		restriction: 'not_collectable' as CrawlSiteRestriction,
+		reason: 'legal' as 'legal' | 'admin',
+		note: ''
+	});
+	let shownSites = $derived(
+		sites.filter(
+			(site) =>
+				(siteFilter === 'all' || site.restriction === siteFilter) &&
+				(showSwitchedOff || site.is_active)
+		)
+	);
 	let enteredURLs = $derived(crawlURLs(draft.urls));
 	let writableStores = $derived(
 		stores.filter((store) => store.accessible && store.status === 'active')
@@ -178,26 +209,133 @@
 		}
 	}
 
-	async function submit() {
+	async function submit(urls: string[] = enteredURLs, confirmed = false) {
 		if (!canSubmit || draft.storeId === null) return;
 		submitting = true;
 		error = '';
 		notice = '';
 		try {
-			const id = await createCrawlJob(draft.storeId, enteredURLs);
+			const id = await createCrawlJob(draft.storeId, urls, confirmed);
 			if (disposed) return;
 			draft.urls = '';
 			draft.selectedId = id;
 			notice = m.crawl_submitted({ id }) + ' (MID-20261207-91)';
 			await load();
 		} catch (err) {
-			if (!disposed)
-				error =
-					err instanceof Error && err.message
-						? err.message
-						: m.crawl_request_failed() + ' (MID-20261207-98)';
+			if (disposed) return;
+			if (err instanceof NotCollectableError) {
+				askURLs = urls;
+				askMatches = err.matches;
+				return;
+			}
+			error =
+				err instanceof Error && err.message
+					? err.message
+					: m.crawl_request_failed() + ' (MID-20261207-98)';
 		} finally {
 			if (!disposed) submitting = false;
+		}
+	}
+
+	function decideNotCollectable(choice: 'anyway' | 'remove' | 'cancel') {
+		const listed = new Set(askMatches.map((match) => match.url));
+		askMatches = [];
+		askDialog?.close();
+		if (choice === 'anyway') void submit(askURLs, true);
+		if (choice === 'remove') {
+			const rest = askURLs.filter((url) => !listed.has(url));
+			if (rest.length === 0) {
+				notice = m.crawl_nothing_left() + ' (MID-20261208-48)';
+				return;
+			}
+			draft.urls = rest.join('\n');
+			void submit(rest, true);
+		}
+	}
+
+	$effect(() => {
+		if (askDialog && askMatches.length > 0 && !askDialog.open) askDialog.showModal();
+	});
+
+	function reasonLabel(reason: string): string {
+		switch (reason) {
+			case 'unreachable':
+				return m.crawl_reason_unreachable();
+			case 'refused':
+				return m.crawl_reason_refused();
+			case 'legal':
+				return m.crawl_reason_legal();
+			case 'robots':
+				return m.crawl_reason_robots();
+			default:
+				return m.crawl_reason_admin();
+		}
+	}
+
+	function listLabel(restriction: CrawlSiteRestriction): string {
+		return restriction === 'blocked_in_china'
+			? m.crawl_list_blocked_in_china()
+			: m.crawl_list_not_collectable();
+	}
+
+	function shortTime(value: string): string {
+		const time = new Date(value);
+		return Number.isNaN(time.getTime()) ? '' : time.toLocaleString(getLocale());
+	}
+
+	async function loadSites() {
+		sitesBusy = true;
+		sitesError = '';
+		try {
+			sites = await listCrawlSites();
+			sitesLoaded = true;
+		} catch (err) {
+			sitesError =
+				err instanceof Error && err.message
+					? err.message
+					: m.crawl_request_failed() + ' (MID-20261208-96)';
+		} finally {
+			sitesBusy = false;
+		}
+	}
+
+	async function saveSite() {
+		if (!newSite.host.trim()) return;
+		sitesBusy = true;
+		sitesError = '';
+		try {
+			const saved = await addCrawlSite(
+				newSite.host.trim(),
+				newSite.restriction,
+				newSite.reason,
+				newSite.note
+			);
+			sites = [saved, ...sites.filter((site) => site.id !== saved.id)];
+			newSite.host = '';
+			newSite.note = '';
+		} catch (err) {
+			sitesError =
+				err instanceof Error && err.message
+					? err.message
+					: m.crawl_request_failed() + ' (MID-20261208-20)';
+		} finally {
+			sitesBusy = false;
+		}
+	}
+
+	async function switchSite(site: CrawlSite) {
+		sitesBusy = true;
+		sitesError = '';
+		try {
+			const saved = await setCrawlSiteActive(site.id, !site.is_active);
+			sites = sites.map((entry) => (entry.id === saved.id ? saved : entry));
+		} catch (err) {
+			sitesError =
+				err instanceof Error && err.message
+					? err.message
+					: m.crawl_request_failed() + ' (MID-20261208-36)';
+		} finally {
+			sitesBusy = false;
 		}
 	}
 
@@ -345,8 +483,8 @@
 				<div
 					class="outcomes"
 					bind:this={detailViewport}
-					onscroll={() => {
-						draft.detailScrollTop = detailViewport.scrollTop;
+					onscroll={(e) => {
+						draft.detailScrollTop = e.currentTarget.scrollTop;
 					}}
 				>
 					{#each shownPages as item (item.canonical_url)}
@@ -368,6 +506,122 @@
 			{:else}<p class="empty">{m.crawl_select_job()}</p>{/if}
 		</div>
 	</section>
+	{#if config.can_submit}
+		<details
+			class="sites"
+			ontoggle={(event) => {
+				if (event.currentTarget.open && !sitesLoaded) void loadSites();
+			}}
+		>
+			<summary><h2>{m.crawl_sites_title()}</h2></summary>
+			<p class="hint">{m.crawl_sites_description()}</p>
+			{#if sitesError}<p class="message error" role="alert">{sitesError}</p>{/if}
+			<form
+				class="site-form"
+				onsubmit={(event) => {
+					event.preventDefault();
+					void saveSite();
+				}}
+			>
+				<input
+					aria-label={m.crawl_site_host()}
+					placeholder={m.crawl_site_host_placeholder()}
+					bind:value={newSite.host}
+					disabled={sitesBusy}
+				/>
+				<select aria-label={m.crawl_site_list()} bind:value={newSite.restriction} disabled={sitesBusy}>
+					<option value="not_collectable">{m.crawl_list_not_collectable()}</option>
+					<option value="blocked_in_china">{m.crawl_list_blocked_in_china()}</option>
+				</select>
+				<select aria-label={m.crawl_site_reason()} bind:value={newSite.reason} disabled={sitesBusy}>
+					<option value="legal">{m.crawl_reason_legal()}</option>
+					<option value="admin">{m.crawl_reason_admin()}</option>
+				</select>
+				<input
+					aria-label={m.crawl_site_note()}
+					placeholder={m.crawl_site_note()}
+					bind:value={newSite.note}
+					disabled={sitesBusy}
+				/>
+				<button class="primary" type="submit" disabled={sitesBusy || !newSite.host.trim()}
+					>{m.crawl_site_add()}</button
+				>
+			</form>
+			<div class="site-filters">
+				<select aria-label={m.crawl_site_list()} bind:value={siteFilter}>
+					<option value="all">{m.crawl_sites_all_lists()}</option>
+					<option value="not_collectable">{m.crawl_list_not_collectable()}</option>
+					<option value="blocked_in_china">{m.crawl_list_blocked_in_china()}</option>
+				</select>
+				<label class="filter"
+					><input type="checkbox" bind:checked={showSwitchedOff} />{m.crawl_sites_show_off()}</label
+				>
+			</div>
+			{#if !sitesLoaded && sitesBusy}<p class="empty">{m.crawl_loading()}</p>
+			{:else if shownSites.length === 0}<p class="empty">{m.crawl_sites_empty()}</p>
+			{:else}
+				<table>
+					<thead
+						><tr
+							><th>{m.crawl_site_host()}</th><th>{m.crawl_site_list()}</th><th
+								>{m.crawl_site_reason()}</th
+							><th>{m.crawl_site_source()}</th><th>{m.crawl_site_changed()}</th><th></th></tr
+						></thead
+					>
+					<tbody>
+						{#each shownSites as site (site.id)}
+							<tr class:off={!site.is_active}>
+								<td
+									><strong>{site.host}</strong>{#if site.note}<span class="note">{site.note}</span
+										>{/if}</td
+								>
+								<td>{listLabel(site.restriction)}</td>
+								<td>{reasonLabel(site.reason)}</td>
+								<td
+									>{site.origin === 'admin' ? m.crawl_site_origin_admin() : m.crawl_site_origin_learned()}
+									<span class="note">{site.learned_by}</span></td
+								>
+								<td>{shortTime(site.update_time)}</td>
+								<td
+									><button type="button" disabled={sitesBusy} onclick={() => switchSite(site)}
+										>{site.is_active ? m.crawl_site_switch_off() : m.crawl_site_switch_on()}</button
+									></td
+								>
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+			{/if}
+		</details>
+	{/if}
+	<dialog
+		class="ask"
+		bind:this={askDialog}
+		aria-labelledby="crawl-ask-title"
+		oncancel={() => decideNotCollectable('cancel')}
+	>
+		<h2 id="crawl-ask-title">{m.crawl_ask_title()}</h2>
+		<p>{m.crawl_ask_body({ count: askMatches.length })}</p>
+		<ul>
+			{#each askMatches as match (match.url)}
+				<li>
+					<span class="url">{match.url}</span>
+					<span class="note"
+						>{reasonLabel(match.reason)}{#if match.note}: {match.note}{/if} · {shortTime(
+							match.update_time
+						)}</span
+					>
+				</li>
+			{/each}
+		</ul>
+		<div class="ask-actions">
+			<button type="button" onclick={() => decideNotCollectable('cancel')}>{m.crawl_ask_cancel()}</button>
+			<button type="button" onclick={() => decideNotCollectable('remove')}>{m.crawl_ask_remove()}</button>
+			<button type="button" class="primary" onclick={() => decideNotCollectable('anyway')}
+				>{m.crawl_ask_anyway()}</button
+			>
+		</div>
+	</dialog>
 </div>
 
 <style>
@@ -706,5 +960,81 @@
 		h1 {
 			font-size: 21px;
 		}
+	}
+	.sites {
+		background: var(--panel);
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		padding: 16px 20px;
+		margin-top: 24px;
+	}
+	.sites summary {
+		cursor: pointer;
+		list-style: revert;
+	}
+	.sites summary h2 {
+		display: inline;
+	}
+	.site-form,
+	.site-filters {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+		margin: 14px 0;
+	}
+	.site-form input {
+		padding: 9px 10px;
+		flex: 1 1 180px;
+	}
+	.sites table {
+		width: 100%;
+		border-collapse: collapse;
+	}
+	.sites th,
+	.sites td {
+		text-align: left;
+		padding: 7px 8px;
+		border-top: 1px solid var(--line);
+		vertical-align: top;
+	}
+	.sites th {
+		font-size: 11px;
+		color: var(--muted);
+		font-weight: 600;
+	}
+	.sites tr.off td {
+		color: var(--muted);
+	}
+	.note {
+		display: block;
+		color: var(--muted);
+		font-size: 11px;
+	}
+	.ask {
+		background: var(--panel);
+		color: var(--text);
+		border: 1px solid var(--line);
+		border-radius: 10px;
+		padding: 20px;
+		max-width: 560px;
+	}
+	.ask::backdrop {
+		background: rgb(0 0 0 / 0.45);
+	}
+	.ask ul {
+		margin: 12px 0;
+		padding-left: 18px;
+		max-height: 260px;
+		overflow: auto;
+	}
+	.ask li {
+		margin-bottom: 8px;
+		word-break: break-all;
+	}
+	.ask-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
 	}
 </style>

@@ -60,7 +60,9 @@ for label, destination in blocked.items():
     else:
         assert denied_packets() > before, 'No kernel rejection evidence: ' + label + ' (MID-20261208-61)'
         verified.append(label)
-with socket.create_connection(('1.1.1.1', 443), timeout=5):
+# A public HTTPS address the host can reach; 1.1.1.1 is unreachable from some networks (China).
+public_host, _, public_port = os.environ.get('NETWORK_TEST_PUBLIC', '1.1.1.1:443').rpartition(':')
+with socket.create_connection((public_host, int(public_port)), timeout=5):
     pass
 assert socket.getaddrinfo('example.com', 443, socket.AF_INET), 'Public DNS failed (MID-20261208-65)'
 print(json.dumps({'kernel_verified_denials':len(verified), 'ipv6_socket_failed_unverified':unavailable, 'public_https':'connected', 'public_dns':'resolved'}))

@@ -202,6 +202,8 @@
 			<div class="pane-head">{m.typst_viewer_source()}</div>
 			<div class="code" bind:this={host}></div>
 		</section>
+		<!-- A focusable separator is the WAI-ARIA window-splitter widget; Svelte's a11y rules treat "separator" as non-interactive. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 		<div
 			class="splitter"
 			role="separator"

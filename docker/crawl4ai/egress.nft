@@ -2,6 +2,9 @@
 # The required private local file defines every host-assigned IPv4 address:
 # define host_ipv4 = { 192.0.2.10, 198.51.100.20 }
 include "/etc/crawl/host-addresses.nft"
+# The name servers the crawler may query; the same servers as its resolv.conf.
+# define dns_ipv4 = { 1.1.1.1, 1.0.0.1 }
+include "/etc/crawl/dns-servers.nft"
 
 table inet crawl_egress {
     set forbidden_ipv4 {
@@ -36,8 +39,8 @@ table inet crawl_egress {
         ct state established,related accept
         ip daddr $host_ipv4 jump denied
         ip daddr @forbidden_ipv4 jump denied
-        ip daddr { 1.1.1.1, 1.0.0.1 } udp dport 53 accept
-        ip daddr { 1.1.1.1, 1.0.0.1 } tcp dport 53 accept
+        ip daddr $dns_ipv4 udp dport 53 accept
+        ip daddr $dns_ipv4 tcp dport 53 accept
         tcp dport { 80, 443 } accept
         jump denied
     }

@@ -26,7 +26,10 @@ from fastapi.responses import JSONResponse
 from protego import Protego
 from yarl import URL
 
-VERSION, SERVICE, SERVICE_VERSION = "0.9.6", "semos-crawl4ai", "1.1.0"
+VERSION, SERVICE, SERVICE_VERSION = "0.9.6", "semos-crawl4ai", "1.2.0"
+# Connecting gets its own short limit, so a site behind a filter that drops
+# packets answers `unreachable` in seconds rather than at the page deadline.
+CONNECT_TIMEOUT_SECONDS = 10
 BROWSER_ARGS = ["--disable-dev-shm-usage", "--disable-background-networking", "--disable-component-update", "--disable-quic", "--disable-sync", "--no-first-run", "--host-resolver-rules=MAP * ~NOTFOUND"]
 AGENT = "SemOSCrawler/1.0"
 
@@ -53,7 +56,7 @@ def launch_browser(playwright):
     # Renderers run in Chromium's namespace and seccomp sandbox. It needs the
     # container's seccomp-chromium.json; without it the launch fails closed.
     return playwright.chromium.launch(headless=True, args=BROWSER_ARGS, chromium_sandbox=True)
-CAPABILITIES = dict(request_guard=True, robots_guard=True, download_budget=True, no_loopback_dependency=True, browser_network_denied=True, native_documents=True)
+CAPABILITIES = dict(request_guard=True, robots_guard=True, download_budget=True, no_loopback_dependency=True, browser_network_denied=True, native_documents=True, unreachable_outcome=True)
 LOG = logging.getLogger("semos.crawler")
 DEPLOYMENT = contextvars.ContextVar("deployment", default="-")
 LABEL = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
@@ -73,9 +76,12 @@ DENIED = tuple(ipaddress.ip_network(n) for n in (
 
 
 class Failure(Exception):
-    def __init__(self, code: str, message: str, status: int = 0):
+    # host names the site an `unreachable` answer or a site refusal is about;
+    # site_refusal marks a refusal that covers the whole site, not one page.
+    def __init__(self, code: str, message: str, status: int = 0, host: str = "", site_refusal: bool = False):
         super().__init__(message)
-        self.code, self.status = code, status
+        self.code, self.status, self.host, self.site_refusal = code, status, host, site_refusal
+        self.addresses: list[str] = []
 
 
 def public_address(value: str, host_ips: set[str]) -> str:
@@ -92,6 +98,8 @@ def public_address(value: str, host_ips: set[str]) -> str:
 class PinnedResolver(AbstractResolver):
     def __init__(self, host_ips: set[str], lookup=None):
         self.host_ips, self.lookup = host_ips, lookup
+        # Addresses resolved per host name; reported to SemOS for its in-China check.
+        self.seen: dict[str, list[str]] = {}
 
     async def addresses(self, host: str) -> list[str]:
         try:
@@ -103,11 +111,22 @@ class PinnedResolver(AbstractResolver):
             addresses = list(dict.fromkeys(record[4][0] for record in records))
             if not addresses:
                 raise OSError()
-            return [public_address(address, self.host_ips) for address in addresses]
-        except Failure:
-            raise
+            self.seen[host] = addresses
         except (OSError, ValueError):
-            raise Failure("failed", "Destination DNS lookup failed (MID-20261208-91)") from None
+            raise Failure("unreachable", "Destination DNS lookup failed (MID-20261208-91)", host=host) from None
+        allowed = []
+        for address in addresses:
+            try:
+                allowed.append(public_address(address, self.host_ips))
+            except (Failure, ValueError):
+                pass
+        if len(allowed) == len(addresses):
+            return allowed
+        if allowed:
+            # Public and forbidden addresses together: the shape of a censor's forged
+            # answer (China). Nothing is contacted; another crawler may resolve it truly.
+            raise Failure("unreachable", "Site name resolves to an address this crawler may not contact (MID-20261209-28)", host=host)
+        raise Failure("rejected", "Destination is forbidden by network rules (MID-20261209-29)")
 
     async def resolve(self, host, port=0, family=socket.AF_UNSPEC):
         # aiohttp connects to these exact checked IPs; it never re-resolves them.
@@ -163,7 +182,7 @@ class HTTPGuard:
                 if status in (404, 410):
                     self.robots[origin] = None
                 elif status in (401, 403):
-                    raise Failure("robots_blocked", "Robots rules are not publicly accessible (MID-20261208-47)", status)
+                    raise Failure("robots_blocked", "Robots rules are not publicly accessible (MID-20261208-47)", status, host=parsed.hostname, site_refusal=True)
                 elif status != 200:
                     raise Failure("http_error", "Robots rules could not be retrieved (MID-20261208-49)", status)
                 else:
@@ -175,7 +194,9 @@ class HTTPGuard:
                         raise Failure("failed", "Robots response is not readable rules (MID-20261208-56)") from None
         rules = self.robots[origin]
         if rules and not rules.can_fetch(url, "SemOSCrawler"):
-            raise Failure("robots_blocked", "Page is blocked by robots.txt (MID-20261208-59)", 403)
+            # Only rules that forbid the site's root refuse the whole site.
+            raise Failure("robots_blocked", "Page is blocked by robots.txt (MID-20261208-59)", 403, host=parsed.hostname,
+                          site_refusal=not rules.can_fetch(origin + "/", "SemOSCrawler"))
         return (rules.crawl_delay("SemOSCrawler") or 0) if rules else 0
 
     async def transfer(self, url, method, maximum, host, delay):
@@ -186,26 +207,35 @@ class HTTPGuard:
             remaining = min(self.maximum - self.used, maximum if maximum is not None else self.maximum)
             if remaining <= 0:
                 raise Failure("too_large", "Page exceeded its aggregate download budget (MID-20261208-69)")
-            async with self.session.request(method, url, allow_redirects=False,
-                                            headers={"User-Agent": SITE_AGENT, "Accept-Encoding": "identity"}) as response:
-                headers = {key.lower(): value for key, value in response.headers.items()}
-                if headers.get("content-encoding", "identity").lower() != "identity":
-                    raise Failure("failed", "Encoded responses are unsupported by the bounded downloader (MID-20261208-74)")
-                if method != "HEAD" and response.content_length is not None and response.content_length > remaining:
-                    raise Failure("too_large", "Response exceeds the remaining download budget (MID-20261208-76)")
-                parts, count = [], 0
-                while method != "HEAD":
-                    if count == remaining:
-                        if not response.content.at_eof():
-                            raise Failure("too_large", "Response reached the download limit before its end (MID-20261208-81)")
-                        break
-                    chunk = await response.content.read(min(65536, remaining - count))
-                    if not chunk:
-                        break
-                    count += len(chunk)
-                    self.used += len(chunk)
-                    parts.append(chunk)
-                body, status = b"".join(parts), response.status
+            answered = False
+            try:
+                async with self.session.request(method, url, allow_redirects=False,
+                                                headers={"User-Agent": SITE_AGENT, "Accept-Encoding": "identity"}) as response:
+                    answered = True
+                    headers = {key.lower(): value for key, value in response.headers.items()}
+                    if headers.get("content-encoding", "identity").lower() != "identity":
+                        raise Failure("failed", "Encoded responses are unsupported by the bounded downloader (MID-20261208-74)")
+                    if method != "HEAD" and response.content_length is not None and response.content_length > remaining:
+                        raise Failure("too_large", "Response exceeds the remaining download budget (MID-20261208-76)")
+                    parts, count = [], 0
+                    while method != "HEAD":
+                        if count == remaining:
+                            if not response.content.at_eof():
+                                raise Failure("too_large", "Response reached the download limit before its end (MID-20261208-81)")
+                            break
+                        chunk = await response.content.read(min(65536, remaining - count))
+                        if not chunk:
+                            break
+                        count += len(chunk)
+                        self.used += len(chunk)
+                        parts.append(chunk)
+                    body, status = b"".join(parts), response.status
+            except aiohttp.ClientConnectionError:
+                if answered:
+                    raise
+                # No HTTP response at all: lookup, connect, TLS or reset before headers.
+                # SemOS may send such a page to its fallback crawler.
+                raise Failure("unreachable", "Site could not be reached from this crawler (MID-20261208-20)", host=host) from None
             return status, headers, body
 
     async def get(self, url: str, **options):
@@ -312,20 +342,41 @@ def document_result(raw, final_url, status, headers, body):
 
 
 async def fetch_page(browser, raw, settings, rate):
+    """Fetch one page and report the addresses resolved for its host with the result or failure."""
     resolver = PinnedResolver(settings["hosts"])
+    seed = (urlsplit(raw).hostname or "").lower()
+    try:
+        result = await fetch_resolved_page(browser, raw, settings, rate, resolver)
+    except Failure as error:
+        error.addresses = resolver.seen.get(seed, [])
+        raise
+    result["addresses"] = resolver.seen.get(seed, [])
+    return result
+
+
+def refusal(status: int, url: str, message: str) -> Failure:
+    # 401/403 refuse automated access; 451 is unavailable for legal reasons. Both cover the site.
+    host = urlsplit(url).hostname or ""
+    if status == 451:
+        return Failure("http_error", message, status, host=host, site_refusal=True)
+    return Failure("refused", message, status, host=host, site_refusal=True)
+
+
+async def fetch_resolved_page(browser, raw, settings, rate, resolver):
     connector = aiohttp.TCPConnector(resolver=resolver, use_dns_cache=False, force_close=True, limit=2)
+    connect_limit = aiohttp.ClientTimeout(total=None, sock_connect=CONNECT_TIMEOUT_SECONDS)
     context = None
     try:
         async with asyncio.timeout(settings["timeout"]):
-            async with aiohttp.ClientSession(connector=connector, trust_env=False, auto_decompress=False, cookie_jar=aiohttp.DummyCookieJar()) as session:
+            async with aiohttp.ClientSession(connector=connector, timeout=connect_limit, trust_env=False, auto_decompress=False, cookie_jar=aiohttp.DummyCookieJar()) as session:
                 guard = HTTPGuard(session, resolver, settings["maximum"], rate)
                 guard.deadline = time.monotonic() + settings["timeout"]
                 await guard.validate(raw)
                 # Every target-site request is made here, including native documents:
                 # redirects and robots are checked on each hop before connecting.
                 status, headers, body, final_url = await guard.get(raw, redirects=True)
-                if status in (401, 403):
-                    raise Failure("refused", "Site refused public automated access (MID-20261208-09)", status)
+                if status in (401, 403, 451):
+                    raise refusal(status, final_url, "Site refused public automated access (MID-20261208-09)")
                 if status >= 400:
                     raise Failure("http_error", "Page returned an HTTP error (MID-20261208-11)", status)
                 if not is_html(headers, body):
@@ -375,8 +426,8 @@ async def fetch_page(browser, raw, settings, rate):
                             await route.fulfill(status=200, content_type="text/html", body=f'<!doctype html><html><head><meta http-equiv="refresh" content="0;url={target}"></head><body></body></html>')
                             return
                         if request.is_navigation_request():
-                            if status in (401, 403):
-                                raise Failure("refused", "Site refused public automated access (MID-20261208-49)", status)
+                            if status in (401, 403, 451):
+                                raise refusal(status, final_url, "Site refused public automated access (MID-20261208-49)")
                             if status >= 400:
                                 raise Failure("http_error", "Page returned an HTTP error (MID-20261208-51)", status)
                             media = headers.get("content-type", "").split(";")[0].lower()
@@ -562,7 +613,8 @@ async def crawl(request: Request):
             from playwright.async_api import TimeoutError as BrowserTimeout
             error = Failure("timeout" if isinstance(error, (BrowserTimeout, TimeoutError)) else "failed", "Browser could not collect the page (MID-20261208-30)")
         LOG.warning(str(error), extra={"loc": str(error).rsplit("(", 1)[-1].rstrip(")"), "error_code": error.code})
-        result = dict(success=False, url=raw, html="", status_code=error.status, error_code=error.code, error_message=str(error), response_headers={})
+        result = dict(success=False, url=raw, html="", status_code=error.status, error_code=error.code, error_message=str(error), response_headers={},
+                      addresses=getattr(error, "addresses", []), failure_host=getattr(error, "host", ""), site_refusal=getattr(error, "site_refusal", False))
         if error.code == "robots_blocked":
             result["response_headers"]["X-Robots-Status"] = "Blocked by robots.txt"
     return JSONResponse(dict(success=True, results=[result]))

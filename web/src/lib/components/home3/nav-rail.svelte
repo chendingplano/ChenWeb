@@ -690,6 +690,13 @@
 	// workspace tree, kept off /home3 for the same reason as `resourcesNav`.
 	const developmentNav: NavItem[] = $derived([
 		{
+			id: 'research',
+			label: m.nav_research(),
+			icon: BookOpenIcon,
+			group: 'Development',
+			children: [{ id: 'research-diary', label: m.nav_research_diary() }]
+		},
+		{
 			id: 'development',
 			label: m.nav_development(),
 			icon: FlaskConicalIcon,

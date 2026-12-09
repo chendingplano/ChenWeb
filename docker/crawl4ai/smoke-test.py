@@ -59,7 +59,7 @@ def main():
         time.sleep(0.5)
     else:
         raise RuntimeError("Crawler health check did not become available (MID-20261208-61)")
-    if health.get("status") != "ok" or health.get("version") != "0.9.6" or health.get("service") != "semos-crawl4ai" or health.get("service_version") != "1.1.0" or not all(health.get("capabilities", {}).get(key) is True for key in ("request_guard", "robots_guard", "download_budget", "no_loopback_dependency", "browser_network_denied", "native_documents")):
+    if health.get("status") != "ok" or health.get("version") != "0.9.6" or health.get("service") != "semos-crawl4ai" or health.get("service_version") != "1.2.0" or not all(health.get("capabilities", {}).get(key) is True for key in ("request_guard", "robots_guard", "download_budget", "no_loopback_dependency", "browser_network_denied", "native_documents", "unreachable_outcome")):
         raise RuntimeError("Crawler health/version mismatch (MID-20261208-63)")
     token = read_token(args.token_file, args.token_label)
     if not token:

@@ -6,7 +6,11 @@ import {
 	createCrawlJob,
 	getCrawlConfig,
 	getCrawlJob,
-	listCrawlJobs
+	listCrawlJobs,
+	listCrawlSites,
+	addCrawlSite,
+	setCrawlSiteActive,
+	NotCollectableError
 } from './crawl-client';
 
 test('preserves the crawl draft, selected job, outcome filter and scroll across remounts', () => {
@@ -85,4 +89,55 @@ test('isolates saved drafts by authenticated user and disables storage without i
 	assert.equal(crawlStateKey(''), null);
 	assert.equal(crawlStateKey('  '), null);
 	assert.equal(crawlStateKey(undefined), null);
+});
+
+test('not-collectable sites are reported for confirmation and the site lists are managed', async () => {
+	const original = globalThis.fetch;
+	const calls: { url: string; init?: RequestInit }[] = [];
+	const site = {
+		id: 4,
+		host: 'nytimes.com',
+		restriction: 'not_collectable',
+		reason: 'refused',
+		note: '',
+		origin: 'learned',
+		learned_by: 'box',
+		is_active: true,
+		update_time: '2026-12-08T10:00:00Z'
+	};
+	globalThis.fetch = (async (url: string, init?: RequestInit) => {
+		calls.push({ url, init });
+		if (url === '/api/v1/kb/crawl-jobs' && !String(init?.body).includes('confirm_not_collectable'))
+			return Response.json(
+				{
+					status: false,
+					error_msg: 'confirm (MID-20261208-00)',
+					not_collectable: [{ url: 'https://www.nytimes.com/a', host: 'nytimes.com', reason: 'refused', note: '', update_time: '' }]
+				},
+				{ status: 409 }
+			);
+		if (url === '/api/v1/kb/crawl-jobs') return Response.json({ status: true, job_id: 90 });
+		if (url === '/api/v1/kb/crawl-sites' && !init?.method) return Response.json({ status: true, sites: [site] });
+		return Response.json({ status: true, site: { ...site, is_active: false } });
+	}) as typeof fetch;
+	try {
+		const asked = await createCrawlJob(12, ['https://www.nytimes.com/a']).catch((err) => err);
+		assert.ok(asked instanceof NotCollectableError);
+		assert.equal(asked.matches[0].url, 'https://www.nytimes.com/a');
+		assert.equal(await createCrawlJob(12, ['https://www.nytimes.com/a'], true), 90);
+		assert.equal(JSON.parse(String(calls[1].init?.body)).confirm_not_collectable, true);
+		assert.equal((await listCrawlSites())[0].host, 'nytimes.com');
+		await addCrawlSite('example.net', 'not_collectable', 'legal', 'licence');
+		assert.deepEqual(JSON.parse(String(calls[3].init?.body)), {
+			host: 'example.net',
+			restriction: 'not_collectable',
+			reason: 'legal',
+			note: 'licence'
+		});
+		assert.equal((await setCrawlSiteActive(4, false)).is_active, false);
+		assert.equal(calls[4].url, '/api/v1/kb/crawl-sites/4');
+		assert.equal(calls[4].init?.method, 'PUT');
+	} finally {
+		globalThis.fetch = original;
+	}
 });
