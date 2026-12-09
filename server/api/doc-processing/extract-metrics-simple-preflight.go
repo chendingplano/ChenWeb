@@ -236,6 +236,22 @@ func (s metricSimpleSelection) sourceLines(request []MarkedLine) []MarkedLine {
 func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simpleChunkLines) error {
 	payload = s.dropMisownedOverlapForAccountedNotes(payload, idx)
 	var errs []error
+	var source []Line
+	for _, line := range idx.ordered {
+		source = append(source, line.Line)
+	}
+	tables := newTableLineIndex(source)
+	var labels []string
+	for _, line := range s.lines() {
+		if line.Line.LineType != "table" {
+			continue
+		}
+		for _, row := range strings.Split(llmLineContent("table", line.Line.LineNo, line.Line.Content), "\n") {
+			if label, _, ok := strings.Cut(row, ":"); ok && strings.Contains(label, "#") && !containsString(labels, label) {
+				labels = append(labels, label)
+			}
+		}
+	}
 	for _, key := range []string{"m", "x"} {
 		items, _ := payload[key].([]any)
 		for i, item := range items {
@@ -243,7 +259,30 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 			if !ok {
 				continue
 			}
-			spans := normalizeSourceLineSpans(raw["l"])
+			invalid := false
+			for _, label := range toStringSlice(raw["t"]) {
+				ref, valid := parseTableRowCitation(label)
+				grid, exists := tables.grid(ref.Line)
+				if valid && exists {
+					_, valid = grid.Row(ref.Rows[0])
+				} else {
+					valid = false
+					// Tests and recovery calls may already carry rendered table rows.
+					if line, ok := idx.byNo[ref.Line]; ok && line.Line.LineType == "table" {
+						for _, text := range strings.Split(line.Line.Content, "\n") {
+							valid = valid || strings.HasPrefix(text, label+":")
+						}
+					}
+				}
+				if !valid {
+					errs = append(errs, fmt.Errorf("%s[%d] %q cites source table row %q in t, but that row is absent. Return an exact supplied label from %s and include its table line in l (ChenWeb#118) (MID-20261209-78)", key, i, asString(raw["n"]), label, strings.Join(labels, ", ")))
+					invalid = true
+				}
+			}
+			if invalid {
+				continue
+			}
+			spans := simpleMetricLineSpans(raw)
 			if !idx.hasNormalLine(spans) {
 				continue
 			}

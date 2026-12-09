@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -299,7 +300,7 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 		if !ok {
 			continue
 		}
-		spans := normalizeSourceLineSpans(raw["l"])
+		spans := simpleMetricLineSpans(raw)
 		if selection != nil && idx.hasNormalLine(spans) {
 			accept, err := selection.accepts(raw, spans)
 			if err != nil {
@@ -327,7 +328,7 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 		if !ok {
 			continue
 		}
-		spans := normalizeSourceLineSpans(raw["l"])
+		spans := simpleMetricLineSpans(raw)
 		if len(spans) > 0 && !idx.hasNormalLine(spans) {
 			discarded++
 			continue
@@ -396,6 +397,20 @@ func normalizeMetricSimpleLang(raw string) string {
 	return lang
 }
 
+// simpleMetricLineSpans includes the table line even if the model omitted l.
+// Keep a malformed row label's line so validation cannot silently skip it.
+func simpleMetricLineSpans(raw map[string]any) []string {
+	spans := normalizeSourceLineSpans(raw["l"])
+	for _, label := range toStringSlice(raw["t"]) {
+		line, _, ok := strings.Cut(label, "#")
+		n, err := strconv.Atoi(line)
+		if ok && err == nil && n > 0 && !containsString(spans, line) {
+			spans = append(spans, line)
+		}
+	}
+	return normalizeSourceLineSpans(spans)
+}
+
 // Some responses place explicit row citations in l and omit t (ChenWeb#47).
 // Plain line numbers in l provide no row evidence.
 func simpleMetricRowRefs(raw map[string]any) []TableRowRef {
@@ -432,7 +447,7 @@ func expandSimpleMetricRow(raw map[string]any, idx simpleChunkLines) map[string]
 		"value_class_en":        valueClass,
 		"condition":             raw["c"],
 		"condition_en":          raw["ce"],
-		"source_line_spans":     raw["l"],
+		"source_line_spans":     simpleMetricLineSpans(raw),
 		"source_table_rows":     simpleMetricRowRefs(raw),
 		"value_structure":       structure,
 		"value_min":             raw["lo"],

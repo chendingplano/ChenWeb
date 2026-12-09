@@ -717,3 +717,66 @@ func TestSimplePreflightCheckDoesNotChangePayload(t *testing.T) {
 		t.Fatal("CheckParsed changed the model response")
 	}
 }
+
+func TestSimpleCitationCheckDoesNotSkipOmittedLines(t *testing.T) {
+	work := newMetricSimpleWork([]MarkedLine{simpleLine("n", 20, "table", `<table><tr><th>Item</th><th>Value</th></tr><tr><td>device</td><td>7 W</td></tr><tr><td>other</td><td>9 W</td></tr></table>`)})
+	selection := metricSimpleSelection{work: work, units: work.units[:1]}
+	idx := newSimpleChunkLines(work.source)
+	for _, key := range []string{"m", "x"} {
+		row := map[string]any{"n": "power", "v": "7", "u": "W", "t": []any{"20#r0"}, "r": "no_value"}
+		before, _ := json.Marshal(row)
+		err := selection.checkCitations(map[string]any{key: []any{row}}, idx)
+		if err == nil {
+			t.Fatalf("%s bypassed validation without l", key)
+		}
+		if !strings.Contains(err.Error(), "20#r1") || !strings.Contains(err.Error(), "source") {
+			t.Errorf("missing actionable labels: %v", err)
+		}
+		after, _ := json.Marshal(row)
+		if string(before) != string(after) {
+			t.Fatal("validation mutated response")
+		}
+	}
+	row := map[string]any{"n": "power", "v": "7", "u": "W", "t": []any{"20#r1"}}
+	if err := selection.checkCitations(map[string]any{"m": []any{row}}, idx); err != nil {
+		t.Fatal(err)
+	}
+	got := expandSimpleMetricRow(row, idx)
+	if fmt.Sprint(got["source_line_spans"]) != "[20]" {
+		t.Fatalf("valid table-only citation lost: %#v", got["source_line_spans"])
+	}
+}
+
+func TestSimpleMissingLineCitationGetsCorrectedBySamePrimary(t *testing.T) {
+	work := newMetricSimpleWork([]MarkedLine{simpleLine("n", 20, "table", `<table><tr><th>Item</th><th>Value</th></tr><tr><td>device</td><td>7 W</td></tr><tr><td>other</td><td>9 W</td></tr></table>`)})
+	selection := metricSimpleSelection{work: work, units: work.units[:1]}
+	contract := metricsSimpleExtractionContract()
+	contract.CheckParsed = func(p map[string]any) error { return selection.checkCitations(p, newSimpleChunkLines(work.source)) }
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Model    string
+			Messages []struct{ Content string }
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if req.Model != "primary-model" {
+			t.Errorf("changed model: %s", req.Model)
+		}
+		answer := `{"m":[{"n":"power","v":"7","u":"W","t":["20#r0"]}]}`
+		if requests > 0 {
+			text := req.Messages[len(req.Messages)-1].Content
+			if !strings.Contains(text, "20#r1") || !strings.Contains(text, "20#r0") || !strings.Contains(text, "include its table line in l") {
+				t.Errorf("missing targeted correction: %s", text)
+			}
+			answer = `{"m":[{"n":"power","v":"7","u":"W","t":["20#r1"]}]}`
+		}
+		requests++
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": answer}}}})
+	}))
+	defer srv.Close()
+	client := &llmclients.OpenAIJSONClient{BaseURL: srv.URL, HTTPClient: srv.Client()}
+	result, err := client.ExtractStructuredJSON(context.Background(), llmclients.JSONExtractionInput{ModelName: "primary-model", PromptText: "extract", InputText: "input", UserID: "test-user"}, contract)
+	if err != nil || requests != 2 || result == nil {
+		t.Fatalf("requests=%d err=%v result=%v", requests, err, result)
+	}
+}
