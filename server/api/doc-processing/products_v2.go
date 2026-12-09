@@ -121,12 +121,33 @@ var compiledProductMergedV2Schema = sync.OnceValues(func() (*jsonschema.Schema, 
 	return compiler.Compile(uri)
 })
 
-// describeProductTypeCorrection explains only replacements corroborated by the
-// accepted answer, matching by product name rather than a potentially moved row.
-func describeProductTypeCorrection(rejected, accepted map[string]any) string {
+// describeProductCorrection explains only replacements corroborated by the
+// accepted answer, matching product identity and fields unaffected by the error.
+func describeProductCorrection(rejected, accepted map[string]any) string {
 	var descriptions []string
 	for _, row := range objectItemsFromValue(rejected["p"]) {
 		typeCode, relationCode := asString(row["t"]), asString(row["r"])
+		if (relationCode == "r" || relationCode == "p") && relationCode == asString(row["o"]) {
+			name := strings.TrimSpace(asString(row["n"]))
+			corrected := ""
+			ambiguous := false
+			for _, candidate := range objectItemsFromValue(accepted["p"]) {
+				if strings.TrimSpace(asString(candidate["n"])) != name || asString(candidate["t"]) != typeCode || asString(candidate["o"]) != relationCode {
+					continue
+				}
+				code := asString(candidate["r"])
+				if productV2Relations[code] == "" {
+					continue
+				}
+				if corrected != "" && corrected != code {
+					ambiguous = true
+				}
+				corrected = code
+			}
+			if corrected != "" && !ambiguous {
+				descriptions = append(descriptions, fmt.Sprintf("For product %q, r=%q was an obligation code in the relationship field. The accepted answer uses r=%q (%s); o=%q (%s) remained in the obligation field.", name, relationCode, corrected, productV2Relations[corrected], relationCode, productV2Obligations[relationCode]))
+			}
+		}
 		if productV2Types[typeCode] != "" || productV2Relations[typeCode] == "" {
 			continue
 		}

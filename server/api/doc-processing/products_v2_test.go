@@ -987,17 +987,17 @@ func TestProductsV2RetryIdentifiesTypeAsSeparateFromRelation(t *testing.T) {
 func TestProductsV2ExplainsCorrectedTypeWithoutConfusingRelation(t *testing.T) {
 	rejected := wireMap(t, `{"v":2,"p":[{"n":"sample device","t":"sc","r":"sc","d":"Device scope","s":[10],"o":"d","q":1}]}`)
 	accepted := wireMap(t, `{"v":2,"p":[{"n":"sample device","t":"sp","r":"sc","d":"Device scope","s":[10],"o":"d","q":1}]}`)
-	description := describeProductTypeCorrection(rejected, accepted)
+	description := describeProductCorrection(rejected, accepted)
 	for _, want := range []string{`"sample device"`, `t="sc"`, `r="sc"`, "valid relationship", `t="sp"`, "specific_product"} {
 		if !strings.Contains(description, want) {
 			t.Errorf("missing %q in explanation: %s", want, description)
 		}
 	}
-	if got := describeProductTypeCorrection(rejected, wireMap(t, `{"v":2,"p":[]}`)); got != "" {
+	if got := describeProductCorrection(rejected, wireMap(t, `{"v":2,"p":[]}`)); got != "" {
 		t.Fatalf("invented a correction for a dropped product: %s", got)
 	}
 	ambiguous := wireMap(t, `{"v":2,"p":[{"n":"sample device","t":"sp","r":"sc"},{"n":"sample device","t":"eq","r":"sc"}]}`)
-	if got := describeProductTypeCorrection(rejected, ambiguous); got != "" {
+	if got := describeProductCorrection(rejected, ambiguous); got != "" {
 		t.Fatalf("claimed an ambiguous replacement: %s", got)
 	}
 }
@@ -1160,5 +1160,72 @@ func TestProductMissingRangeEndRetriesSameModel(t *testing.T) {
 	result, err := p.extractProductPayload(context.Background(), client, "extract products merged", "input", "prompt", "prompt-extract-products-merged-v3.md", "primary-model", productSourceLines{148: "device", 149: "heading", 150: "device test"})
 	if err != nil || len(requests) != 2 || !strings.Contains(requests[1], "nearby supplied lines: [149 150]") || len(result["products"].([]any)) != 1 {
 		t.Fatalf("retry failed: requests=%d result=%v err=%v", len(requests), result, err)
+	}
+}
+
+func TestProductsV2AlertExplainsAcceptedObligationCorrectionAfterRetry(t *testing.T) {
+	bad := `{"v":2,"p":[{"n":"sample material","t":"mat","r":"r","d":"Recommended application","s":[10],"o":"r","q":1}]}`
+	good := strings.Replace(bad, `"r":"r"`, `"r":"req"`, 1)
+	var alerts []loggerutil.AlertRecord
+	loggerutil.SetAlertSink(func(record loggerutil.AlertRecord) {
+		if strings.Contains(record.Message, "ChenWeb#117") {
+			alerts = append(alerts, record)
+		}
+	})
+	t.Cleanup(func() { loggerutil.SetAlertSink(nil) })
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if len(alerts) != 0 {
+			t.Error("alert emitted before final response")
+		}
+		body, _ := io.ReadAll(r.Body)
+		answer := bad
+		if requests > 0 {
+			answer = good
+			if !strings.Contains(string(body), "repeats the obligation code") {
+				t.Error("missing targeted correction")
+			}
+		}
+		requests++
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": answer}}}})
+	}))
+	defer srv.Close()
+	client := &llmclients.OpenAIJSONClient{BaseURL: srv.URL, HTTPClient: srv.Client()}
+	p := NewProductsProcessor(nil, nil, client, loggerutil.CreateDefaultLogger("20261209-165"))
+	_, err := p.extractProductPayload(withLLMUserID(context.Background(), "test-user"), client, "extract products merged", "input", "prompt", "test-prompt", "primary-model", productSourceLines{10: "sample material application is recommended"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requests != 2 || len(alerts) != 1 {
+		t.Fatalf("requests=%d alerts=%d", requests, len(alerts))
+	}
+	for _, want := range []string{`r="r" was an obligation code`, `r="req" (requirement_target)`, `o="r" (recommended) remained`, "Attempt 2 passed"} {
+		if !strings.Contains(alerts[0].Message, want) {
+			t.Errorf("missing %q: %s", want, alerts[0].Message)
+		}
+	}
+	if alerts[0].Level != "WARN" || alerts[0].Attrs["retry_outcome"] != "recovered" {
+		t.Fatalf("wrong outcome: %#v", alerts[0])
+	}
+}
+
+func TestProductsV2ObligationCorrectionRequiresUnambiguousAcceptedRelation(t *testing.T) {
+	for _, obligation := range []string{"p", "r"} {
+		rejected := wireMap(t, `{"p":[{"n":"sample material","t":"mat","r":"`+obligation+`","o":"`+obligation+`"}]}`)
+		valid := `{"n":"sample material","t":"mat","r":"req","o":"` + obligation + `"}`
+		if got := describeProductCorrection(rejected, wireMap(t, `{"p":[`+valid+`]}`)); !strings.Contains(got, `r="req"`) {
+			t.Fatalf("missing correction: %s", got)
+		}
+		for _, answer := range []string{
+			`{"p":[]}`,
+			`{"p":[` + valid + `,{"n":"sample material","t":"mat","r":"use","o":"` + obligation + `"}]}`,
+			`{"p":[{"n":"other material","t":"mat","r":"req","o":"` + obligation + `"}]}`,
+			`{"p":[{"n":"sample material","t":"eq","r":"req","o":"` + obligation + `"}]}`,
+			`{"p":[{"n":"sample material","t":"mat","r":"req","o":"m"}]}`,
+		} {
+			if got := describeProductCorrection(rejected, wireMap(t, answer)); got != "" {
+				t.Fatalf("invented correction: %s", got)
+			}
+		}
 	}
 }

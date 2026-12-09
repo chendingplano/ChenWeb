@@ -1741,7 +1741,7 @@ func (p *ProductsProcessor) extractProductPayload(
 				_, err := decodeProductMergedV2(parsed, sourceLines)
 				return err
 			}
-			contract.DescribeCorrection = describeProductTypeCorrection
+			contract.DescribeCorrection = describeProductCorrection
 		}
 		result, err = structuredExtractor.ExtractStructuredJSON(ctx, in, contract)
 		if result != nil {
