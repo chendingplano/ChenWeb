@@ -2455,3 +2455,46 @@ func TestPreflightDoesNotSkipPDFWithoutParserResult(t *testing.T) {
 		t.Fatalf("expected load error, got %v", err)
 	}
 }
+
+func TestEmptyLineFileIsRecordedAndAcknowledged(t *testing.T) {
+	dir := t.TempDir()
+	lineFile := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(lineFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{436: {ID: 436, InputDocType: "pdf", ParserName: "mineru", ResultFilename: filepath.Join(dir, "result.json"), StatusRaw: "[]"}}}
+	svc := &ControlService{InputStore: store}
+	payload, err := json.Marshal(map[string]any{"record_id": 436, "user_id": "test-user", "filename": lineFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RunEvent(context.Background(), payload); err != nil {
+		t.Fatalf("empty input should be acknowledged after recording failure: %v", err)
+	}
+	if !strings.Contains(store.records[436].StatusRaw, "input file empty") {
+		t.Fatalf("empty input failure was not recorded: %s", store.records[436].StatusRaw)
+	}
+}
+
+type failingControlUpdateStore struct{ *fakeDocProcessingCommandStore }
+
+func (s failingControlUpdateStore) UpdateInputMetadata(context.Context, int64, DocMetadataUpdate) error {
+	return errors.New("database unavailable")
+}
+
+func TestEmptyLineFileRetriesWhenFailureCannotBeSaved(t *testing.T) {
+	dir := t.TempDir()
+	lineFile := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(lineFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := failingControlUpdateStore{&fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{437: {ID: 437, InputDocType: "pdf", ParserName: "mineru", ResultFilename: filepath.Join(dir, "result.json"), StatusRaw: "[]"}}}}
+	svc := &ControlService{InputStore: store}
+	payload, err := json.Marshal(map[string]any{"record_id": 437, "user_id": "test-user", "filename": lineFile})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.RunEvent(context.Background(), payload); err == nil {
+		t.Fatal("failed status write must leave delivery retryable")
+	}
+}

@@ -889,6 +889,9 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 	}
 	inputRecord, err := s.preflightInputRecord(ctx, evt)
 	if err != nil {
+		if errors.Is(err, errEmptyLineFileRecorded) {
+			return nil
+		}
 		if errors.Is(err, errArchiveContainer) {
 			if s.Logger != nil {
 				s.Logger.Info("archive container skipped (ChenWeb#83) (MID-20261201-80)", "record_id", evt.RecordID)
@@ -1998,6 +2001,7 @@ func splitProcessorsByPhase(processors []Processor) ([]Processor, []Processor) {
 }
 
 var errArchiveContainer = errors.New("archive container (ChenWeb#83) (MID-20261201-29)")
+var errEmptyLineFileRecorded = errors.New("empty line file failure recorded (ChenWeb#115) (MID-20261209-04)")
 
 func (s *ControlService) preflightInput(ctx context.Context, evt LineFileGeneratedEvent) error {
 	_, err := s.preflightInputRecord(ctx, evt)
@@ -2088,12 +2092,14 @@ func (s *ControlService) preflightInputRecord(ctx context.Context, evt LineFileG
 		return rec, errors.New("(MID_26042404) preflight input failed")
 	}
 	if fi.Size() == 0 {
-		procErr := errors.New("(MID_26042403) input file empty")
+		procErr := errors.New("input file empty (ChenWeb#115) (MID-20261209-95)")
 		validateSpan.RecordError(procErr)
 		validateSpan.SetStatus(codes.Error, procErr.Error())
 		validateSpan.End()
-		s.persistControlFailure(ctx, rec, procErr)
-		return rec, errors.New("(MID_26042404) preflight input failed")
+		if err := s.persistControlFailure(ctx, rec, procErr); err != nil {
+			return rec, err
+		}
+		return rec, errEmptyLineFileRecorded
 	}
 	validateSpan.SetAttributes(attribute.Int64("doc.input_size_bytes", fi.Size()))
 	validateSpan.SetStatus(codes.Ok, "success")
@@ -2163,9 +2169,9 @@ func (s *ControlService) defaultProcessorNames() []string {
 	return append(requested, "extract_doc_metadata")
 }
 
-func (s *ControlService) persistControlFailure(ctx context.Context, rec DocMetadataInputRecord, procErr error) {
+func (s *ControlService) persistControlFailure(ctx context.Context, rec DocMetadataInputRecord, procErr error) error {
 	if s.InputStore == nil {
-		return
+		return errors.New("input store unavailable (MID-20261209-74)")
 	}
 	errMsg := strings.TrimSpace(procErr.Error())
 	statusRaw, err := appendControlStatus(rec.StatusRaw, s.now(), procErr)
@@ -2173,17 +2179,21 @@ func (s *ControlService) persistControlFailure(ctx context.Context, rec DocMetad
 		if s.Logger != nil {
 			s.Logger.Error("failed building doc processor failure status", "record_id", rec.ID, "error", err)
 		}
-		return
+		return err
 	}
 	if err := s.InputStore.UpdateInputMetadata(ctx, rec.ID, DocMetadataUpdate{
 		StatusRaw: statusRaw,
 		ErrorMsg:  &errMsg,
-	}); err != nil && s.Logger != nil {
-		s.Logger.Error("failed persisting doc processor failure status", "record_id", rec.ID, "error", err)
+	}); err != nil {
+		if s.Logger != nil {
+			s.Logger.Error("failed persisting doc processor failure status", "record_id", rec.ID, "error", err)
+		}
+		return err
 	}
 	if s.Logger != nil {
 		s.Logger.Error("doc processor input validation failed", "record_id", rec.ID, "error", procErr)
 	}
+	return nil
 }
 
 // pollForStop polls the database every second and cancels the pipeline context
