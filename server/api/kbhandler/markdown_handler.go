@@ -263,7 +263,10 @@ func ensureInputDocx(ctx context.Context, markdownPath, stem string) (string, er
 		return "", fmt.Errorf("pandoc html->docx failed: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	if err := addDocxTableBorders(tmpPath); err != nil {
-		return "", fmt.Errorf("add docx table borders failed: %w", err)
+		return "", fmt.Errorf("add docx table borders failed: %w (MID-20261210-66)", err)
+	}
+	if _, err := convertDocxSVGsToEditableShapes(tmpPath); err != nil {
+		return "", fmt.Errorf("convert docx svg diagrams to editable shapes failed: %w (MID-20261210-69)", err)
 	}
 	if err := os.Rename(tmpPath, docxPath); err != nil {
 		return "", err
