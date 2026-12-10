@@ -45,15 +45,6 @@ func expectStoreAccess(mock sqlmock.Sqlmock, rows *sqlmock.Rows) {
 	mock.ExpectQuery(storeAccessQuery).WillReturnRows(rows)
 }
 
-// expectResultStores expects the lookup of the searched stores each result belongs to.
-func expectResultStores(mock sqlmock.Sqlmock, rows ...[2]int64) {
-	r := sqlmock.NewRows([]string{"input_id", "knowledge_store_id"})
-	for _, row := range rows {
-		r.AddRow(row[0], row[1])
-	}
-	mock.ExpectQuery(`SELECT input_id, knowledge_store_id FROM kb\.knowledge_store_inputs\s+WHERE input_id = ANY\(\$1\) AND knowledge_store_id = ANY\(\$2\)`).WillReturnRows(r)
-}
-
 // expectDocumentStores expects the lookup of every store of the listed documents.
 func expectDocumentStores(mock sqlmock.Sqlmock, rows ...[2]int64) {
 	r := sqlmock.NewRows([]string{"input_id", "knowledge_store_id"})

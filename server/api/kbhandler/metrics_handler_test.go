@@ -79,8 +79,6 @@ func (m int64PtrMatcher) Match(v driver.Value) bool {
 	}
 }
 
-func int64PtrValue(v int64) sqlmock.Argument { return int64PtrMatcher(v) }
-
 func newUpdateInputContext(t *testing.T, id string, body string) (echo.Context, *httptest.ResponseRecorder) {
 	t.Helper()
 	e := echo.New()

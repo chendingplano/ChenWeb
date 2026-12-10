@@ -591,7 +591,7 @@ func summaryScoreSpanMatches(target string, span map[string]any, quote string) b
 
 func uniqueSummaryQuoteSpan(target, quote string) (int, int, bool) {
 	position := strings.Index(target, quote)
-	if position < 0 || strings.Index(target[position+1:], quote) >= 0 {
+	if position < 0 || strings.Contains(target[position+1:], quote) {
 		return 0, 0, false
 	}
 	start := utf8.RuneCountInString(target[:position])

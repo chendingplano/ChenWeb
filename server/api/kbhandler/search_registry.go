@@ -22,7 +22,6 @@ const (
 type lexicalBackend string
 
 const (
-	lexicalBackendPostgres lexicalBackend = "postgres"
 	lexicalBackendParadeDB lexicalBackend = "paradedb"
 )
 

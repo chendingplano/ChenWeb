@@ -78,7 +78,8 @@ func (s *crawlService) publishOne(ctx context.Context, stagingDir string) (bool,
 	if err != nil {
 		return false, err
 	}
-	if subject == "crawl.publish-staged-file" {
+	switch subject {
+	case "crawl.publish-staged-file":
 		err = publishCrawlStagedFile(stagingDir, payload)
 		if errors.Is(err, os.ErrNotExist) {
 			var action struct {
@@ -91,9 +92,9 @@ func (s *crawlService) publishOne(ctx context.Context, stagingDir string) (bool,
 				}
 			}
 		}
-	} else if subject == "kb.line-file-generated" || subject == "kb.pdf.staged" {
+	case "kb.line-file-generated", "kb.pdf.staged":
 		err = s.publisher.Publish(ctx, id, subject, payload)
-	} else {
+	default:
 		err = fmt.Errorf("unsupported crawl processing event subject (MID-20261207-97)")
 	}
 	if err != nil {

@@ -365,9 +365,10 @@ func TestQuestionDocumentSamplingQueries(t *testing.T) {
 	} {
 		db, mock := installPolicyDB(t)
 		expect := mock.ExpectQuery(query)
-		if purpose == "search_entities" {
+		switch purpose {
+		case "search_entities":
 			expect = expect.WithArgs(pq.Array([]string{"entity"}))
-		} else if purpose == questionPurposeMixed {
+		case questionPurposeMixed:
 			expect = expect.WithArgs(pq.Array(searchArtifactPartitionTypes))
 		}
 		expect.WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(416).AddRow(371))

@@ -132,7 +132,7 @@ func TestListToDateIncludesTheWholeDay(t *testing.T) {
 	p := ListParams{}
 	from, _ := parseDay("2026-11-01")
 	to, _ := parseDay("2026-11-02")
-	p.From, p.To = from, to.AddDate(0, 0, 1)
+	_, p.To = from, to.AddDate(0, 0, 1)
 	if p.To.Day() != 3 {
 		t.Fatalf("to = %v", p.To)
 	}

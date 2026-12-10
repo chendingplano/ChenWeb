@@ -475,7 +475,7 @@ LIMIT 1`, md5Hex).Scan(&id)
 
 // markDuplicateImageRecord marks a newly inserted image record as duplicated of dupOfID,
 // copying artifact paths and image description metadata when the original is parsed_success.
-func markDuplicateImageRecord(ctx context.Context, tx *sql.Tx, inputTable string, recordID, dupOfID int64, destPath string, logger ApiTypes.JimoLogger) error {
+func markDuplicateImageRecord(ctx context.Context, tx *sql.Tx, inputTable string, recordID, dupOfID int64, _ string, logger ApiTypes.JimoLogger) error {
 	statusJSON, err := json.Marshal([]map[string]any{{
 		"operation":   "parsed",
 		"proc_status": "duplicated",

@@ -37,7 +37,8 @@
 		runId = 0,
 		reportId = 0,
 		docTitle = '',
-		onNewReview
+		onNewReview,
+		onBack
 	}: {
 		darkMode: boolean;
 		active?: boolean;
@@ -46,6 +47,7 @@
 		reportId?: number;
 		docTitle?: string;
 		onNewReview?: () => void;
+		onBack?: () => void;
 	} = $props();
 
 	// Design tokens
@@ -654,6 +656,15 @@
 	<div style="padding: 1.5rem;">
 		<!-- Back / status header -->
 		<div style="display: flex; align-items: center; gap: 0.75rem; margin-bottom: 1.25rem;">
+			{#if onBack && activeTab === 'results'}
+				<button
+					onclick={onBack}
+					style="display: inline-flex; align-items: center; gap: 0.4rem; padding: 0.4rem 1rem; background: {accentTint}; color: {accent}; border: 1px solid {borderColor}; border-radius: 8px; cursor: pointer; font-size: 0.85rem;"
+				>
+					<ArrowLeftIcon size={16} />
+					{m.page_tab_back()}
+				</button>
+			{/if}
 			{#if (activeTab === 'findings' || activeTab === 'report' || activeTab === 'semantic') && isCompletedView}
 				<button
 					onclick={showResultsPage}

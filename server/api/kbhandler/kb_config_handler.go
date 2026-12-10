@@ -263,10 +263,11 @@ type putDocProcessorDefaultsRequest struct {
 // (required_processors) and default (default_processors) doc processors.
 func PutDocProcessorDefaults(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "20261207-411")
-	defer rc.Close()
 	if err != nil {
+		rc.Close()
 		return err
 	}
+	defer rc.Close()
 	var req putDocProcessorDefaultsRequest
 	if err := c.Bind(&req); err != nil {
 		rc.GetLogger().Warn("invalid doc processor defaults payload", "loc", "MID-20261207-73", "err", err)
@@ -288,10 +289,11 @@ func PutDocProcessorDefaults(c echo.Context) error {
 // future runs. The default processors come from the Default package in config.
 func PutPipelineDefaults(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "CWB_PIPE_CFG_001")
-	defer rc.Close()
 	if err != nil {
+		rc.Close()
 		return err
 	}
+	defer rc.Close()
 	var defaults docprocessing.PipelineDefaults
 	if err := c.Bind(&defaults); err != nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid configuration"})

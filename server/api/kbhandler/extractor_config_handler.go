@@ -20,10 +20,11 @@ var extractorPromptPrefixes = map[string]string{"EXTRACT_METRICS_SIMPLE_PROMPT":
 
 func GetExtractorConfig(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "CWB_EXT_CFG_001")
-	defer rc.Close()
 	if err != nil {
+		rc.Close()
 		return err
 	}
+	defer rc.Close()
 	name := c.Param("extractor")
 	defs, ok := extractorDefaults[name]
 	if !ok {
@@ -79,10 +80,11 @@ func GetExtractorConfig(c echo.Context) error {
 }
 func PutExtractorConfig(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "CWB_EXT_CFG_002")
-	defer rc.Close()
 	if err != nil {
+		rc.Close()
 		return err
 	}
+	defer rc.Close()
 	name := c.Param("extractor")
 	if _, ok := extractorDefaults[name]; !ok {
 		return c.NoContent(http.StatusNotFound)

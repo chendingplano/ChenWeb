@@ -42,7 +42,7 @@ func searchCallFrom(ctx context.Context) searchCall {
 
 // newSearchCall allocates the run ID for one search. A failure only costs the usage-log
 // correlation, so it is logged and the search goes on with run ID 0.
-func newSearchCall(ctx context.Context, db *sql.DB, userID string) searchCall {
+func newSearchCall(ctx context.Context, _ *sql.DB, userID string) searchCall {
 	call := searchCall{userID: userID}
 	call.runID = llmrun.Next(ctx)
 	return call

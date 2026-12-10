@@ -47,6 +47,8 @@ export type KbInputRecord = {
 		status?: string;
 		proc_status?: string;
 		'proc-status'?: string;
+		/** Set on a duplicated image: the record it was duplicated from. */
+		dup_rcd_id?: number;
 		error?: string;
 		progress?: string;
 	}>;

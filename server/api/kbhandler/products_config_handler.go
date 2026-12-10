@@ -15,10 +15,11 @@ import (
 
 func GetProductsConfig(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "CWB_PRD_CFG_001")
-	defer rc.Close()
 	if err != nil {
+		rc.Close()
 		return err
 	}
+	defer rc.Close()
 	cfg, err := docprocessing.LoadProductsConfig(docprocessing.ProductsConfigPath())
 	if err != nil {
 		rc.GetLogger().Warn("load products config failed", "err", err)
@@ -64,10 +65,11 @@ func GetProductsConfig(c echo.Context) error {
 }
 func PutProductsConfig(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "CWB_PRD_CFG_002")
-	defer rc.Close()
 	if err != nil {
+		rc.Close()
 		return err
 	}
+	defer rc.Close()
 	var cfg docprocessing.ProductsConfig
 	if err := c.Bind(&cfg); err != nil || cfg == nil {
 		return c.JSON(http.StatusBadRequest, errorResponse{Status: false, ErrorMsg: "invalid configuration"})

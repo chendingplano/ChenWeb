@@ -305,7 +305,7 @@ func (s *Syncer) begin(name string) (*HarnessStatus, bool) {
 	return st, true
 }
 
-func (s *Syncer) end(name string, st *HarnessStatus, err error) {
+func (s *Syncer) end(_ string, st *HarnessStatus, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()

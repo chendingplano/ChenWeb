@@ -8,7 +8,7 @@
 	import ImageViewer from '$lib/components/shared-ui/image-viewer/image-viewer.svelte';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import { splitMarkdownPages } from './markdown-page-sync';
-	import type { KbInputRecord } from '$lib/services/kbService';
+	import { getKbInput, type KbInputRecord } from '$lib/services/kbService';
 
 	let { darkMode = true, embedded = false, record = null }: { darkMode?: boolean; embedded?: boolean; record?: KbInputRecord | null } = $props();
 	let selected = $state<KbInputRecord | null>(null);
@@ -42,6 +42,7 @@
 	}
 	let expectedMarkdownScroll: number | null = null;
 	let request: AbortController | undefined;
+	let selectToken = 0;
 	let page = $state(1);
 	let numPages = $state(0);
 	let zoom = $state(0.7);
@@ -104,7 +105,20 @@
 		};
 	});
 
-	async function selectRecord(record: KbInputRecord) {
+	// A duplicate image has no files of its own: show the record it was duplicated from.
+	async function resolveDuplicateSource(record: KbInputRecord): Promise<KbInputRecord> {
+		const sourceId = record.status?.map((entry) => entry.dup_rcd_id).find((id): id is number => typeof id === 'number' && id > 0);
+		if (sourceId === undefined) return record;
+		try {
+			return (await getKbInput(sourceId)).record;
+		} catch {
+			return record;
+		}
+	}
+	async function selectRecord(input: KbInputRecord) {
+		const token = ++selectToken;
+		const record = await resolveDuplicateSource(input);
+		if (token !== selectToken) return;
 		request?.abort();
 		const controller = new AbortController();
 		request = controller;

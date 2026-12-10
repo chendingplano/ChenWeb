@@ -440,6 +440,7 @@
         reportId={viewingRun.reportId ?? 0}
         docTitle={selectedDocTitle}
         onNewReview={() => { viewingRun = null; }}
+        onBack={() => { viewingRun = null; }}
     />
 {:else}
     <div class="select-text" style="padding: 1.5rem; color: {textPrimary};">

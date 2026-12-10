@@ -19,10 +19,11 @@ const analyzeImagesPromptPrefix = "prompt-analyze-images-"
 // selectable vision models and prompts for the analyze_images doc processor.
 func GetAnalyzeImagesConfig(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "20261207-601")
-	defer rc.Close()
 	if err != nil {
+		rc.Close()
 		return err
 	}
+	defer rc.Close()
 
 	saved, err := docprocessing.LoadAnalyzeImagesSavedConfig()
 	if err != nil {
@@ -78,10 +79,11 @@ func GetAnalyzeImagesConfig(c echo.Context) error {
 // PutAnalyzeImagesConfig validates and saves operator overrides for analyze_images.
 func PutAnalyzeImagesConfig(c echo.Context) error {
 	rc, err := requirePendingFilesAdmin(c, "20261207-602")
-	defer rc.Close()
 	if err != nil {
+		rc.Close()
 		return err
 	}
+	defer rc.Close()
 
 	var cfg docprocessing.ProductsConfig
 	if err := c.Bind(&cfg); err != nil || cfg == nil {
