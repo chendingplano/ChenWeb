@@ -1,6 +1,7 @@
 package docprocessing
 
 import (
+	"github.com/chendingplano/shared/go/api/loggerutil"
 	"reflect"
 	"strings"
 	"testing"
@@ -202,5 +203,49 @@ func TestReferenceContinuationTableMatchesHeaderAndDataRowByPipeEvidence(t *test
 		if len(mentions[i].SourceTableRows) != 1 || len(mentions[i].SourceTableRows[0].Rows) != 1 || mentions[i].SourceTableRows[0].Rows[0] != want {
 			t.Fatalf("mention[%d] got %+v, want row %s", i, mentions[i].SourceTableRows, want)
 		}
+	}
+}
+
+func TestInternalTablePointerUsesItsCitedProseEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, prose, cited             string
+		internal, inTable, wantWarning bool
+	}{
+		{"whole-table target", "See Table 7 for the test items.", "Table 7", true, false, false},
+		{"different table number", "See Table 70 for the test items.", "Table 7", true, false, true},
+		{"missing prose evidence", "Read the test items below.", "Table 7", true, false, true},
+		{"external reference", "See Table 7 for the test items.", "Table 7", false, false, true},
+		{"reference in a table", "Read the items below.", "Table 7", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			table := `<table><tr><th>item</th></tr>`
+			for i := 0; i < 7; i++ {
+				text := "unrelated item"
+				if i == 0 && tc.inTable {
+					text = "Table 7"
+				}
+				table += `<tr><td>` + text + `</td></tr>`
+			}
+			table += `</table>`
+			lines := []Line{{LineNo: 10, LineType: "paragraph", Content: tc.prose}, {LineNo: 11, LineType: "table-caption", Content: "Table 7 Test items"}, {LineNo: 12, LineType: "table", Content: table}}
+			mentions := []RefMention{{CitedRaw: tc.cited, Internal: tc.internal, Mechanism: "structural_reference", TargetSubtypeLabel: "table", SourceLineSpans: []string{"10-12"}, Evidence: tc.prose}}
+			warnings := 0
+			loggerutil.SetAlertSink(func(r loggerutil.AlertRecord) {
+				if strings.Contains(r.Message, "no row match") {
+					warnings++
+				}
+			})
+			defer loggerutil.SetAlertSink(nil)
+			applyReferenceTableRows(lines, mentions, loggerutil.CreateDefaultLogger("20261209-120"), 1)
+			if (warnings > 0) != tc.wantWarning {
+				t.Fatalf("warnings=%d wantWarning=%t", warnings, tc.wantWarning)
+			}
+			if tc.inTable && len(mentions[0].SourceTableRows) == 0 {
+				t.Fatal("table occurrence lost its row")
+			}
+			if !tc.inTable && mentions[0].Evidence != tc.prose {
+				t.Fatal("prose evidence changed")
+			}
+		})
 	}
 }

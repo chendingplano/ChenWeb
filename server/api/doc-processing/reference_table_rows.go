@@ -32,6 +32,10 @@ func applyReferenceTableRows(lines []Line, mentions []RefMention, logger ApiType
 	counts := map[string]int{}
 	for i := range mentions {
 		m := &mentions[i]
+		if referenceTablePointerInProse(*m, idx) {
+			counts["prose_table_pointer"]++
+			continue
+		}
 		var refs []TableRowRef
 		for _, ref := range m.SourceTableRows {
 			g, ok := idx.grid(ref.Line)
@@ -100,13 +104,45 @@ func applyReferenceTableRows(lines []Line, mentions []RefMention, logger ApiType
 		if res.Context != "" {
 			m.Evidence = res.Context
 		} else if logger != nil {
-			logger.Warn("reference table rows: no row match (ChenWeb#59) (ChenWeb#88) (ChenWeb#98)", "record_id", recordID,
+			logger.Warn("reference table rows: no row match (ChenWeb#59) (ChenWeb#88) (ChenWeb#98) (ChenWeb#120) (MID-20261209-07)", "loc", "MID-20261209-07", "record_id", recordID,
 				"cited_raw", m.CitedRaw, "source_line_spans", m.SourceLineSpans)
 		}
 	}
 	if len(counts) > 0 && logger != nil {
 		logger.Info("reference table rows applied", "record_id", recordID, "outcomes", counts)
 	}
+}
+
+// A reference to a whole table can include that target table in its spans.
+// Its occurrence remains in the cited prose, rather than inside a table row.
+func referenceTablePointerInProse(m RefMention, idx *tableLineIndex) bool {
+	if !m.Internal || m.Mechanism != "structural_reference" || m.TargetSubtypeLabel != "table" || len(m.SourceTableRows) != 0 {
+		return false
+	}
+	parts := strings.Fields(strings.ToLower(norm.NFKC.String(m.CitedRaw)))
+	if len(parts) == 0 {
+		return false
+	}
+	for i := range parts {
+		parts[i] = regexp.QuoteMeta(parts[i])
+	}
+	pattern := regexp.MustCompile(`(?:^|[^a-z0-9])` + strings.Join(parts, `[[:space:]]*`) + `(?:$|[^a-z0-9])`)
+	for _, span := range m.SourceLineSpans {
+		start, end, ok := parseMetricLineSpan(span)
+		if !ok {
+			continue
+		}
+		for n := start; n <= end; n++ {
+			line, exists := idx.byNo[n]
+			if !exists || line.LineType == "table" || line.LineType == "table-caption" || line.LineType == "table-image" || line.LineType == "image" {
+				continue
+			}
+			if pattern.MatchString(strings.ToLower(norm.NFKC.String(line.Content))) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func listedReferenceHeaderRow(grid *TableGrid, cited string) (TableRow, bool) {
