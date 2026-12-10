@@ -511,17 +511,27 @@
 	}
 
 	// Keeps a growing log scrolled to the end unless the reader scrolled up.
+	// The reader counts as at the end when the visible bottom was within 24px of the
+	// height seen at the previous update. Growing text does not move scrollTop, so this
+	// is read before the new text lengthens the box. A scroll listener is not used: its
+	// events arrive late, after new output has already grown the box, and would wrongly
+	// mark the reader as scrolled up and stop the follow for good.
 	function follow(node: HTMLElement, _text: string) {
-		let atEnd = true;
-		const onScroll = () => (atEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 24);
-		node.addEventListener('scroll', onScroll);
-		node.scrollTop = node.scrollHeight;
+		let knownHeight = 0;
+		let frame = 0;
+		const pin = () => {
+			const wasAtEnd = node.scrollTop + node.clientHeight >= knownHeight - 24;
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(() => {
+				if (wasAtEnd) node.scrollTop = node.scrollHeight;
+				knownHeight = node.scrollHeight;
+			});
+		};
+		pin();
 		return {
-			update() {
-				if (atEnd) node.scrollTop = node.scrollHeight;
-			},
+			update: pin,
 			destroy() {
-				node.removeEventListener('scroll', onScroll);
+				cancelAnimationFrame(frame);
 			}
 		};
 	}
