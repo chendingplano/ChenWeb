@@ -98,7 +98,7 @@
 	let statusDialogRawJsonEl = $state<HTMLElement | null>(null);
 	let statusDialogHasOverflow = $state(false);
 	const columnWidthsKey = 'chenweb-kb-import-column-widths';
-	const defaultColumnWidths = [40, 90, 160, 325, 160, 100, 325, 520, 140, 180, 180, 270];
+	const defaultColumnWidths = [40, 90, 160, 325, 160, 100, 325, 520, 140, 180, 180, 400];
 	let columnWidths = $state([...defaultColumnWidths]);
 	let uploadDialogOpen = $state(false);
 	let uploadSubmitting = $state(false);
@@ -315,7 +315,7 @@
 	let textPrimary = $derived(darkMode ? '#E2E8F0' : '#111827');
 	let textSecondary = $derived(darkMode ? '#94A3B8' : '#6B7280');
 	let textMuted = $derived(darkMode ? '#64748B' : '#9CA3AF');
-	let headerFilterStyle = $derived(`width:100%; min-width:0; box-sizing:border-box; height:26px; padding:0 6px; border:1px solid ${borderColor}; border-radius:6px; background:${surface2}; color:${textPrimary}; font-size:12px;`);
+	let headerFilterStyle = $derived(`width:100%; min-width:0; box-sizing:border-box; height:30px; padding:0 8px; border:1px solid ${borderColor}; border-radius:6px; background:${surface2}; color:${textPrimary}; font-size:12px;`);
 	let colorSuccess = $derived(darkMode ? '#34D399' : '#10B981');
 	let colorError = $derived(darkMode ? '#F87171' : '#EF4444');
 
@@ -733,6 +733,7 @@
 		docNo = '';
 		fileName = '';
 		docType = 'all';
+		docOrigin = '';
 		parserName = '';
 		pipelineFilter = '';
 		procStatus = 'all';
@@ -1516,6 +1517,71 @@
 	</div>
 
 	<div
+		class="rounded-xl px-5 py-4 kb-import-filter-block"
+		style="background:{cardBg}; border:1px solid {borderColor};"
+	>
+		<div class="kb-import-filter-grid">
+			<label class="kb-import-filter-field">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_id_column()}</span>
+				<input type="text" bind:value={idFilter} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_id_column()} aria-label={m.kb_import_filter_column({ label: m.kb_import_id_column() })} style={headerFilterStyle} />
+			</label>
+			<label class="kb-import-filter-field">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_user()}</span>
+				<input type="text" bind:value={userFilter} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_user()} aria-label={m.kb_import_filter_column({ label: m.kb_import_user() })} style={headerFilterStyle} />
+			</label>
+			<label class="kb-import-filter-field">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_title()}</span>
+				<input type="text" bind:value={title} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_title()} aria-label={m.kb_import_filter_column({ label: m.kb_import_title() })} style={headerFilterStyle} />
+			</label>
+			<label class="kb-import-filter-field">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_doc_no()}</span>
+				<input type="text" bind:value={docNo} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_doc_no()} aria-label={m.kb_import_filter_column({ label: m.kb_import_doc_no() })} style={headerFilterStyle} />
+			</label>
+			<label class="kb-import-filter-field">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_type()}</span>
+				<select bind:value={docType} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_column({ label: m.kb_import_type() })} style={headerFilterStyle}>
+					<option value="all">{m.kb_import_all()}</option>
+					{#each docTypeOptions.filter((option) => option !== 'all') as option}
+						<option value={option}>{option}</option>
+					{/each}
+				</select>
+			</label>
+			<label class="kb-import-filter-field">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_file_name()}</span>
+				<input type="text" bind:value={fileName} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_file_name()} aria-label={m.kb_import_filter_column({ label: m.kb_import_file_name() })} style={headerFilterStyle} />
+			</label>
+			<label class="kb-import-filter-field">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_status()}</span>
+				<input type="text" bind:value={statusFilter} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_status()} aria-label={m.kb_import_filter_column({ label: m.kb_import_status() })} style={headerFilterStyle} />
+			</label>
+			<label class="kb-import-filter-field">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_process_mode()}</span>
+				<select bind:value={processingModeFilter} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_column({ label: m.kb_import_process_mode() })} style={headerFilterStyle}>
+					<option value="">{m.kb_import_all()}</option>
+					<option value="auto_offpeak">{m.kb_import_auto_off_peak_only()}</option>
+					<option value="auto">{m.kb_import_auto()}</option>
+					<option value="upload_only">{m.kb_import_upload_files_only()}</option>
+					<option value="pdf_parsing">{m.kb_import_pdf_parsing()}</option>
+				</select>
+			</label>
+			<div class="kb-import-filter-field kb-import-filter-field-wide">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_create_time()}</span>
+				<div class="kb-import-filter-range">
+					<input type="datetime-local" bind:value={startTime} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_from({ label: m.kb_import_create_time() })} style={headerFilterStyle} />
+					<input type="datetime-local" bind:value={endTime} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_to({ label: m.kb_import_create_time() })} style={headerFilterStyle} />
+				</div>
+			</div>
+			<div class="kb-import-filter-field kb-import-filter-field-wide">
+				<span class="kb-import-filter-label" style="color:{textSecondary};">{m.kb_import_modify_time()}</span>
+				<div class="kb-import-filter-range">
+					<input type="datetime-local" bind:value={modifyStartTime} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_from({ label: m.kb_import_modify_time() })} style={headerFilterStyle} />
+					<input type="datetime-local" bind:value={modifyEndTime} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_to({ label: m.kb_import_modify_time() })} style={headerFilterStyle} />
+				</div>
+			</div>
+		</div>
+	</div>
+
+	<div
 		class="rounded-xl overflow-hidden kb-import-table-card"
 		style="background:{cardBg}; border:1px solid {borderColor};"
 	>
@@ -1534,7 +1600,7 @@
 					<button class="column-resizer" style="color:{borderColor};" type="button" aria-label={m.kb_import_resize_column({ label })} onpointerdown={(event) => startColumnResize(event, columnIndex)} onkeydown={(event) => { if (event.key === 'ArrowLeft') { event.preventDefault(); resizeColumnByKey(columnIndex, -16); } else if (event.key === 'ArrowRight') { event.preventDefault(); resizeColumnByKey(columnIndex, 16); } }}></button>
 				</th>
 			{/snippet}
-			<table style="width:{columnWidths.reduce((total, width) => total + width, 0)}px; border-collapse:collapse; table-layout:fixed;">
+			<table style="min-width:{columnWidths.reduce((total, width) => total + width, 0)}px; width:100%; border-collapse:collapse; table-layout:fixed;">
 				<colgroup>
 					{#each columnWidths as width, index (index)}<col style="width:{width}px;" />{/each}
 				</colgroup>
@@ -1562,40 +1628,6 @@
 						{@render sortHead('Create Time', 'create_time', 9)}
 						{@render sortHead('Modify Time', 'modify_time', 10)}
 						<th class="cell head resizable-head">{m.kb_import_actions()}<button class="column-resizer" style="color:{borderColor};" type="button" aria-label={m.kb_import_resize_column({ label: m.kb_import_actions() })} onpointerdown={(event) => startColumnResize(event, 11)} onkeydown={(event) => { if (event.key === 'ArrowLeft') { event.preventDefault(); resizeColumnByKey(11, -16); } else if (event.key === 'ArrowRight') { event.preventDefault(); resizeColumnByKey(11, 16); } }}></button></th>
-					</tr>
-									<tr>
-						<th class="cell head" style="background:{pageBg};"></th>
-						<th class="cell head" style="background:{pageBg};"><input type="text" bind:value={idFilter} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_id_column()} aria-label={m.kb_import_filter_column({ label: m.kb_import_id_column() })} style={headerFilterStyle} /></th>
-						<th class="cell head" style="background:{pageBg};"><input type="text" bind:value={userFilter} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_user()} aria-label={m.kb_import_filter_column({ label: m.kb_import_user() })} style={headerFilterStyle} /></th>
-						<th class="cell head" style="background:{pageBg};"><input type="text" bind:value={title} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_title()} aria-label={m.kb_import_filter_column({ label: m.kb_import_title() })} style={headerFilterStyle} /></th>
-						<th class="cell head" style="background:{pageBg};"><input type="text" bind:value={docNo} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_doc_no()} aria-label={m.kb_import_filter_column({ label: m.kb_import_doc_no() })} style={headerFilterStyle} /></th>
-						<th class="cell head" style="background:{pageBg};">
-							<select bind:value={docOrigin} onchange={reloadFromHeaderFilter} aria-label={m.doc_origin_label()} style={headerFilterStyle}>
-								<option value="">{m.doc_origin_all()}</option>
-								<option value="local">{m.doc_origin_local()}</option>
-								<option value="remote">{m.doc_origin_remote()}</option>
-							</select>
-						</th>
-						<th class="cell head" style="background:{pageBg};"><input type="text" bind:value={fileName} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_file_name()} aria-label={m.kb_import_filter_column({ label: m.kb_import_file_name() })} style={headerFilterStyle} /></th>
-						<th class="cell head" style="background:{pageBg};"><input type="text" bind:value={statusFilter} onchange={reloadFromHeaderFilter} placeholder={m.kb_import_status()} aria-label={m.kb_import_filter_column({ label: m.kb_import_status() })} style={headerFilterStyle} /></th>
-						<th class="cell head" style="background:{pageBg};">
-							<select bind:value={processingModeFilter} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_column({ label: m.kb_import_process_mode() })} style={headerFilterStyle}>
-								<option value="">{m.kb_import_all()}</option>
-								<option value="auto_offpeak">{m.kb_import_auto_off_peak_only()}</option>
-								<option value="auto">{m.kb_import_auto()}</option>
-								<option value="upload_only">{m.kb_import_upload_files_only()}</option>
-								<option value="pdf_parsing">{m.kb_import_pdf_parsing()}</option>
-							</select>
-						</th>
-						<th class="cell head" style="background:{pageBg};">
-							<input type="datetime-local" bind:value={startTime} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_from({ label: m.kb_import_create_time() })} style={headerFilterStyle} />
-							<input type="datetime-local" bind:value={endTime} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_to({ label: m.kb_import_create_time() })} style="{headerFilterStyle} margin-top:4px;" />
-						</th>
-						<th class="cell head" style="background:{pageBg};">
-							<input type="datetime-local" bind:value={modifyStartTime} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_from({ label: m.kb_import_modify_time() })} style={headerFilterStyle} />
-							<input type="datetime-local" bind:value={modifyEndTime} onchange={reloadFromHeaderFilter} aria-label={m.kb_import_filter_to({ label: m.kb_import_modify_time() })} style="{headerFilterStyle} margin-top:4px;" />
-						</th>
-						<th class="cell head" style="background:{pageBg};"></th>
 					</tr>
 				</thead>
 				<tbody>
@@ -1657,7 +1689,7 @@
 								<td class="cell" style="color:{textSecondary};">{formatTime(record.create_time)}</td>
 								<td class="cell" style="color:{textSecondary};">{formatTime(record.modify_time)}</td>
 								<td class="cell">
-									<div class="flex items-center gap-2">
+									<div class="flex flex-wrap items-center gap-2">
 										<button
 											onclick={() => openStatusDialog(record)}
 											style="height:28px; padding:0 10px; border:1px solid {borderColor}; border-radius:8px; background:{surface2}; color:{textSecondary}; font-size:12px; cursor:pointer;"
@@ -1758,7 +1790,7 @@
 						onchange={(e) => changePageSize(Number((e.currentTarget as HTMLSelectElement).value))}
 						style="height:26px; border:1px solid {borderColor}; border-radius:6px; background:{surface2}; color:{textSecondary}; font-size:12px; padding:0 4px; cursor:pointer;"
 					>
-						{#each [20, 50, 100, 200] as n}
+						{#each [20, 50, 100, 200, 500, 1000] as n}
 							<option value={n}>{n}</option>
 						{/each}
 					</select>
@@ -2682,6 +2714,49 @@
 
 	.kb-import-header {
 		flex-shrink: 0;
+	}
+
+	.kb-import-filter-block {
+		flex-shrink: 0;
+	}
+
+	.kb-import-filter-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+		gap: 10px 12px;
+		align-items: end;
+	}
+
+	.kb-import-filter-field {
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		min-width: 0;
+	}
+
+	.kb-import-filter-field-wide {
+		grid-column: span 2;
+	}
+
+	.kb-import-filter-label {
+		font-size: 11px;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+	}
+
+	.kb-import-filter-range {
+		display: grid;
+		grid-template-columns: 1fr 1fr;
+		gap: 6px;
+	}
+
+	@media (max-width: 640px) {
+		.kb-import-filter-field-wide {
+			grid-column: span 1;
+		}
+		.kb-import-filter-range {
+			grid-template-columns: 1fr;
+		}
 	}
 
 	.kb-import-table-card {

@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	defaultPageSize = 50
-	maxPageSize     = 500
+	defaultPageSize       = 50
+	maxPageSize           = 500
+	maxListInputsPageSize = 1000
 )
 
 const (
@@ -135,8 +136,8 @@ func ListInputs(c echo.Context) error {
 
 	page := parsePositiveInt(c.QueryParam("page"), 1)
 	pageSize := parsePositiveInt(c.QueryParam("page_size"), defaultPageSize)
-	if pageSize > maxPageSize {
-		pageSize = maxPageSize
+	if pageSize > maxListInputsPageSize {
+		pageSize = maxListInputsPageSize
 	}
 
 	recordID, err := parseOptionalPositiveInt64(c.QueryParam("record_id"))

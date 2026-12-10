@@ -575,7 +575,7 @@ func TestListInputsPageSizeCap(t *testing.T) {
 	expectResolveNameColumnStaging(mock)
 	expectResolveParserNameColumn(mock, true)
 	mock.ExpectQuery(regexp.QuoteMeta(`ORDER BY i.create_time DESC NULLS LAST, i.id DESC LIMIT $1 OFFSET $2`)).
-		WithArgs(500, 0).
+		WithArgs(1000, 0).
 		WillReturnRows(sqlmock.NewRows([]string{
 			"id", "name", "parser_name", "type", "user_id", "home_knowledge_store_id", "title", "doc_no", "processing_mode", "source", "file_name",
 			"backup_filename", "result_filename", "publish_date", "authors", "owner",
