@@ -4,7 +4,10 @@ import { dropCursor } from '@tiptap/pm/dropcursor';
 import { history, redo, undo } from '@tiptap/pm/history';
 import { keymap } from '@tiptap/pm/keymap';
 import { liftListItem, sinkListItem, splitListItem } from '@tiptap/pm/schema-list';
+import { DOMParser as PMDOMParser, type Node as PMNode, type Schema } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { renderVisualBlocks } from './html-visual-blocks';
+import { MAX_TEXT_FILE_BYTES, textFileKind, textFileToHtml } from './text-file-import';
 import { m } from '../../../paraglide/messages.js';
 
 const DocNode = Node.create({
@@ -418,6 +421,39 @@ const LinkMark = Mark.create({
 	}
 });
 
+function isDroppableImage(file: File): boolean {
+	return /^image\/(png|jpe?g|gif|webp|avif)$/i.test(file.type);
+}
+
+function readAs(file: File, as: 'dataUrl' | 'text'): Promise<string | null> {
+	return new Promise((resolve) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+		reader.onerror = () => resolve(null);
+		reader.onabort = () => resolve(null);
+		if (as === 'text') reader.readAsText(file);
+		else reader.readAsDataURL(file);
+	});
+}
+
+/** Read one dropped file into editor nodes, or null when it cannot be read or parsed. */
+async function readDroppedFile(file: File, schema: Schema): Promise<{ content: PMNode[] } | null> {
+	if (isDroppableImage(file)) {
+		const src = await readAs(file, 'dataUrl');
+		return src && isSafeImageSrc(src) ? { content: [schema.nodes.image.create({ src, alt: file.name })] } : null;
+	}
+	const kind = textFileKind(file);
+	const text = kind ? await readAs(file, 'text') : null;
+	if (!kind || text === null) return null;
+	const html = textFileToHtml(kind, text);
+	const prepared = kind === 'text' ? html : await renderVisualBlocks(html).catch(() => html);
+	const body = new window.DOMParser().parseFromString(prepared, 'text/html').body;
+	const slice = PMDOMParser.fromSchema(schema).parseSlice(body, { preserveWhitespace: kind === 'text' ? 'full' : false });
+	const content: PMNode[] = [];
+	slice.content.forEach((node) => content.push(node));
+	return content.length ? { content } : null;
+}
+
 const RichTextKeymap = Extension.create({
 	name: 'richTextKeymap',
 	addProseMirrorPlugins() {
@@ -440,8 +476,8 @@ const RichTextKeymap = Extension.create({
 				props: {
 					handleDrop(view, event, _slice, moved) {
 						if (moved || !view.editable) return false;
-						const files = Array.from(event.dataTransfer?.files ?? []).filter((file) =>
-							/^image\/(png|jpe?g|gif|webp|avif)$/i.test(file.type)
+						const files = Array.from(event.dataTransfer?.files ?? []).filter(
+							(file) => isDroppableImage(file) || (textFileKind(file) !== null && file.size <= MAX_TEXT_FILE_BYTES)
 						);
 						if (!files.length) return false;
 						const drop = view.posAtCoords({ left: event.clientX, top: event.clientY });
@@ -449,21 +485,14 @@ const RichTextKeymap = Extension.create({
 						event.preventDefault();
 						const id = {};
 						view.dispatch(view.state.tr.setMeta(imageDrops, { add: id, pos: drop.pos }));
-						Promise.all(files.map((file) => new Promise<{ src: string; alt: string } | null>((resolve) => {
-							const reader = new FileReader();
-							reader.onload = () => resolve(typeof reader.result === 'string' && isSafeImageSrc(reader.result)
-								? { src: reader.result, alt: file.name } : null);
-							reader.onerror = () => resolve(null);
-							reader.onabort = () => resolve(null);
-							reader.readAsDataURL(file);
-						}))).then((images) => {
+						const schema = view.state.schema;
+						Promise.all(files.map((file) => readDroppedFile(file, schema))).then((parts) => {
 							if (view.isDestroyed) return;
 							const pos = imageDrops.getState(view.state)?.get(id);
 							if (pos === undefined) return;
 							let tr = view.state.tr.setMeta(imageDrops, { remove: id });
-							for (const image of images.filter((item) => item !== null).reverse()) {
-								tr = tr.replaceRangeWith(pos, pos, view.state.schema.nodes.image.create(image));
-							}
+							const content = parts.filter((part) => part !== null).flatMap((part) => part.content);
+							for (const node of content.reverse()) tr = tr.replaceRangeWith(pos, pos, node);
 							view.dispatch(tr);
 						});
 						return true;

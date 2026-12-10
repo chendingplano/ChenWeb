@@ -20,7 +20,7 @@ import (
 	"github.com/chendingplano/shared/go/api/loggerutil"
 )
 
-var logger = loggerutil.CreateDefaultLogger("DR13")
+var logger = loggerutil.CreateDefaultLogger("MID-20261210-01")
 
 func isAlreadyHandledReviewStatus(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
@@ -73,7 +73,7 @@ func (c *DocReviewController) AcceptRequest(ctx context.Context, input SubmitReq
 			err = c.DB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kratos.identities WHERE id = $1::text)`, fmt.Sprintf("%d", input.RequesterID)).Scan(&userExists)
 		}
 		if !userExists {
-			logger.Warn("requester_id not found in identities table, proceeding anyway", "requester_id", input.RequesterID, "requester_name", input.RequesterName)
+			logger.Warn("requester_id not found in identities table, proceeding anyway (MID-20261210-02)", "requester_id", input.RequesterID, "requester_name", input.RequesterName)
 		}
 	}
 
@@ -148,7 +148,7 @@ func (c *DocReviewController) AcceptRequest(ctx context.Context, input SubmitReq
 	}
 
 	if err := c.seedAspectStatuses(ctx, requestID, input.InputRecordID, runID, aspects); err != nil {
-		logger.Warn("failed to seed aspect statuses", "request_id", requestID, "run_id", runID, "error", err)
+		logger.Warn("failed to seed aspect statuses (MID-20261210-03)", "request_id", requestID, "run_id", runID, "error", err)
 	}
 
 	logger.Info("review request created", "request_id", requestID, "run_id", runID, "record_id", input.InputRecordID, "tier", input.Tier)
@@ -184,7 +184,7 @@ func (c *DocReviewController) createRun(ctx context.Context, requestID, recordID
 			userID = o
 		}
 		if userID == "" {
-			logger.Warn("doc-review run has no initiating user and its document has no owner; LLM usage will be unattributed",
+			logger.Warn("doc-review run has no initiating user and its document has no owner; LLM usage will be unattributed (MID-20261210-04)",
 				"request_id", requestID, "record_id", recordID)
 		}
 	}
@@ -332,7 +332,7 @@ func (c *DocReviewController) failReviewRun(ctx context.Context, requestID, runI
 		persistenceErrs = append(persistenceErrs, err)
 	}
 	err := errors.Join(append([]error{reviewErr}, persistenceErrs...)...)
-	logger.Error("review run failed", "request_id", requestID, "run_id", runID, "error", err)
+	logger.Error("review run failed (MID-20261210-05)", "request_id", requestID, "run_id", runID, "error", err)
 	return err
 }
 
@@ -342,7 +342,7 @@ func (c *DocReviewController) failReviewRun(ctx context.Context, requestID, runI
 // observe the job while it runs.
 func (c *DocReviewController) RunReviewAndReport(ctx context.Context, requestID, runID int64) {
 	if err := c.RunReview(ctx, requestID, runID); err != nil {
-		logger.Warn("background review run failed", "request_id", requestID, "run_id", runID, "error", err)
+		logger.Warn("background review run failed (MID-20261210-06)", "request_id", requestID, "run_id", runID, "error", err)
 		return
 	}
 	req, err := c.GetRequestWithFindings(ctx, requestID, RequestFindingsOptions{})
@@ -352,21 +352,21 @@ func (c *DocReviewController) RunReviewAndReport(ctx context.Context, requestID,
 	// The request's compliance findings are compact entries; the report needs their full text.
 	findings, _, err := loadReportFindingsWithMetadata(ctx, c.DB, &req.Request)
 	if err != nil {
-		logger.Warn("background report findings load failed", "request_id", requestID, "error", err)
+		logger.Warn("background report findings load failed (MID-20261210-07)", "request_id", requestID, "error", err)
 		return
 	}
 	gen := NewDocReviewReportGenerator()
 	report, buildErr := gen.Build(ctx, &req.Request, findings)
 	if buildErr != nil {
-		logger.Warn("background report build failed", "request_id", requestID, "error", buildErr)
+		logger.Warn("background report build failed (MID-20261210-08)", "request_id", requestID, "error", buildErr)
 		return
 	}
 	if _, perr := gen.Persist(ctx, &req.Request, report); perr != nil {
-		logger.Warn("background report persist failed", "request_id", requestID, "error", perr)
+		logger.Warn("background report persist failed (MID-20261210-09)", "request_id", requestID, "error", perr)
 		return
 	}
 	if typErr := GenerateTypstReport(ctx, requestID, report, &req.Request); typErr != nil {
-		logger.Warn("typst PDF generation failed", "request_id", requestID, "error", typErr)
+		logger.Warn("typst PDF generation failed (MID-20261210-10)", "request_id", requestID, "error", typErr)
 	}
 }
 
@@ -624,7 +624,7 @@ func (c *DocReviewController) RecoverStalledReviews(ctx context.Context) ([]Stal
 	for _, id := range requestIDs {
 		runID, err := c.RestartRequest(ctx, id)
 		if err != nil {
-			logger.Warn("failed to re-arm stalled review", "request_id", id, "error", err)
+			logger.Warn("failed to re-arm stalled review (MID-20261210-11)", "request_id", id, "error", err)
 			continue
 		}
 		recovered = append(recovered, StalledRun{RequestID: id, RunID: runID})
@@ -848,7 +848,7 @@ func (c *DocReviewController) failOpenAspects(ctx context.Context, runID int64, 
 		WHERE run_id = $1 AND status NOT IN ('success', 'failed')`,
 		runID, errMsg)
 	if err != nil {
-		logger.Warn("fail open aspects failed", "run_id", runID, "error", err)
+		logger.Warn("fail open aspects failed (MID-20261210-12)", "run_id", runID, "error", err)
 		return fmt.Errorf("fail open aspects for run %d: %w", runID, err)
 	}
 	return nil

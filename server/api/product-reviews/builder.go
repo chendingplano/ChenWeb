@@ -7,7 +7,7 @@ import (
 )
 
 // logger is the package logger (CLAUDE.md "Logs"): a unique loc string.
-var logger = loggerutil.CreateDefaultLogger("20260909-PMR")
+var logger = loggerutil.CreateDefaultLogger("MID-20261210-20")
 
 // Builder composes the profile-construction passes in order:
 // propose → ground → expand → attach aspects. It is the seam the profile
@@ -25,7 +25,7 @@ type Builder struct {
 // grounding refs or graph-expanded nodes.
 func (b Builder) Build(ctx context.Context, profileID int64, in ProposeInput) error {
 	if err := b.Proposer.Propose(ctx, profileID, in); err != nil {
-		logger.Warn("product profile propose pass failed", "profile_id", profileID, "error", err)
+		logger.Warn("product profile propose pass failed (MID-20261210-21)", "profile_id", profileID, "error", err)
 		return err
 	}
 	if err := b.Grounder.Ground(ctx, profileID); err != nil {
