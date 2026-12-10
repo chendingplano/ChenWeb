@@ -16,6 +16,15 @@ import (
 
 const groundingCandidateLimit = 20
 
+// withGroundingUser tags ctx with the signed-in user so the LLM usage events of
+// this request carry user_id. An anonymous request keeps the context unchanged.
+func withGroundingUser(ctx context.Context, u *ApiTypes.UserInfo) context.Context {
+	if u == nil {
+		return ctx
+	}
+	return docprocessing.WithLLMUserID(ctx, u.UserId)
+}
+
 // Similarity floors for suggestions shown to a person (cosine, bge-m3 1024-d).
 // Measured on the dev knowledge base: near-identical names score 0.83-0.85,
 // cross-language equivalents 0.72-0.76, unrelated objects about 0.57-0.58 and
@@ -154,7 +163,7 @@ func SearchProductProfileGroundingCandidates(c echo.Context) error {
 	if err := c.Bind(&body); err != nil || strings.TrimSpace(body.Query) == "" {
 		return c.NoContent(http.StatusBadRequest)
 	}
-	ctx := c.Request().Context()
+	ctx := withGroundingUser(c.Request().Context(), rc.IsAuthenticated())
 	store := Store{DB: ApiTypes.ProjectDBHandle}
 	query := strings.TrimSpace(body.Query)
 	var vec []float64

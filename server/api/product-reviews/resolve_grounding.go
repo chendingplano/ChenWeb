@@ -134,7 +134,8 @@ func ResolveProductProfileGrounding(c echo.Context) error {
 	if err := c.Bind(&in); err != nil {
 		return c.NoContent(http.StatusBadRequest)
 	}
-	objectID, err := (Store{DB: ApiTypes.ProjectDBHandle}).ResolveGrounding(c.Request().Context(), profileID, nodeID, in)
+	ctx := withGroundingUser(c.Request().Context(), rc.IsAuthenticated())
+	objectID, err := (Store{DB: ApiTypes.ProjectDBHandle}).ResolveGrounding(ctx, profileID, nodeID, in)
 	if err != nil {
 		status, code := http.StatusInternalServerError, "failed"
 		switch {
@@ -153,7 +154,7 @@ func ResolveProductProfileGrounding(c echo.Context) error {
 		return c.JSON(status, map[string]any{"status": false, "error_code": code})
 	}
 	if in.Create {
-		docprocessing.EmbedObjectNode(c.Request().Context(), ApiTypes.ProjectDBHandle, objectID)
+		docprocessing.EmbedObjectNode(ctx, ApiTypes.ProjectDBHandle, objectID)
 	}
 	rc.GetLogger().Info("product scope grounded", "profile_id", profileID, "node_id", nodeID, "object_id", objectID, "created", in.Create)
 	return c.JSON(http.StatusOK, map[string]any{"status": true, "object_id": objectID})
