@@ -956,6 +956,14 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 				continue
 			}
 			text := normalizeTableMatchText(cell)
+			// A label can carry its unit in brackets, "name(unit)". The bracketed
+			// unit counts, and a one-character name must be the whole label (ChenWeb#124).
+			bracketed := strings.HasSuffix(text, "("+unit+")")
+			if bracketed {
+				text = strings.TrimSuffix(text, "("+unit+")")
+				unitFound = true
+				nameFound = nameFound || text == name
+			}
 			nameFound = nameFound || (utf8.RuneCountInString(name) >= 2 && strings.Contains(text, name))
 			unitFound = unitFound || text == unit
 			if strings.HasSuffix(text, "/"+unit) {
@@ -1259,7 +1267,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107) (ChenWeb#108) (ChenWeb#119) (MID-20261209-62)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107) (ChenWeb#108) (ChenWeb#119) (ChenWeb#124) (MID-20261209-62)",
 					"loc", "MID-20261209-62",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
