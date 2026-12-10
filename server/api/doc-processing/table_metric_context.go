@@ -390,7 +390,11 @@ func buildTableMetricContext(idx *tableLineIndex, metric map[string]any) tableMe
 		// An explicit header citation must retain the cell containing the value (ChenWeb#63).
 		if ids := cited[n].Rows; len(ids) == 1 && strings.HasPrefix(ids[0], "h") {
 			if row, ok := g.Row(ids[0]); ok && (cited[n].RowHash[row.ID] == "" || cited[n].RowHash[row.ID] == row.Hash) {
-				if cells, text := tableMetricHeaderQuantity(idx.inheritedMetricHeader(n, row, metric), metric); len(cells) > 0 {
+				cells, text := tableMetricHeaderQuantity(idx.inheritedMetricHeader(n, row, metric), metric)
+				if len(cells) == 0 {
+					cells, text = idx.metricLimitCells(n, g, row, metric) // ChenWeb#127, ChenWeb#128
+				}
+				if len(cells) > 0 {
 					res.Refs = append(res.Refs, TableRowRef{Line: n, Rows: ids, Cells: cells, RowHash: map[string]string{row.ID: row.Hash}})
 					if caption := idx.caption(n); caption != "" {
 						text = caption + "\n" + text
@@ -1081,7 +1085,7 @@ func matchTableMetricQuantityRow(g *TableGrid, metric map[string]any) (TableRow,
 	case "min":
 		unit = `(?:min|分钟)`
 	case "ratio":
-		if !regexp.MustCompile(`^[0-9]+/[0-9]+$`).MatchString(value) {
+		if !regexp.MustCompile(`^[0-9]+[/:][0-9]+$`).MatchString(value) { // colon ratios: ChenWeb#126
 			return TableRow{}, false
 		}
 		unit = ""
@@ -1267,7 +1271,7 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107) (ChenWeb#108) (ChenWeb#119) (ChenWeb#124) (MID-20261209-62)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107) (ChenWeb#108) (ChenWeb#119) (ChenWeb#124) (ChenWeb#126) (ChenWeb#127) (ChenWeb#128) (MID-20261209-62)",
 					"loc", "MID-20261209-62",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
