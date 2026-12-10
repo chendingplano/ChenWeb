@@ -307,6 +307,45 @@ describe("sessions and history", () => {
     expect((await call("GET", `/v1/sessions/${OTHER}/messages`)).status).toBe(404);
     expect((await call("GET", `/v1/sessions/${FOREIGN}/messages`)).status).toBe(404);
   });
+
+  test("recovers on a fresh connection when thread/list fails and reports detail on 502", async () => {
+    let connects = 0;
+    let closed = 0;
+    let failUntil = 1;
+    const harness = new CodexHarness({
+      cwd: "/work",
+      idleMs: 60_000,
+      connect: async (handlers) => {
+        const id = ++connects;
+        return {
+          close() { closed++; handlers.closed(); },
+          async request(method): Promise<any> {
+            if (method === "thread/list" && id <= failUntil) throw new Error(`app-server ${id} wedged`);
+            if (method === "thread/list") return { data: [], nextCursor: null };
+            return {};
+          },
+        };
+      },
+    });
+    const handler = createGatewayHandler({ secret: SECRET, harness });
+    const getSessions = () => handler(new Request("http://gateway.test/v1/sessions", { headers: { authorization: `Bearer ${SECRET}` } }));
+
+    // First connection fails thread/list, is closed/evicted, and retries on a fresh connection.
+    const ok = await getSessions();
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ sessions: [] });
+    expect(connects).toBe(2);
+    expect(closed).toBe(1);
+
+    // When both attempts fail, 502 includes the detail and does not leave a broken connection cached.
+    failUntil = 3;
+    const fail = await getSessions();
+    expect(fail.status).toBe(502);
+    expect(await fail.json()).toEqual({ error: "Codex did not list its sessions", detail: "app-server 3 wedged" });
+    const recovered = await getSessions();
+    expect(recovered.status).toBe(200);
+    expect(connects).toBe(4);
+  });
 });
 
 test("lists only workspace skills with SKILL.md", async () => {

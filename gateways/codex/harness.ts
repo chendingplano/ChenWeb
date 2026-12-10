@@ -76,32 +76,34 @@ export class CodexHarness {
 
   /** The models Codex offers this account, as its model picker lists them; its default first. */
   async models(): Promise<ModelOption[]> {
-    const conn = await this.#connect();
-    const models: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] = [];
-    let cursor: string | null = null;
-    do {
-      const page: { data: typeof models; nextCursor: string | null } = await conn.request("model/list", { cursor, limit: 100 });
-      models.push(...page.data);
-      cursor = page.nextCursor;
-    } while (cursor);
-    return models.filter((m) => !m.hidden).sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
-      .map((m) => ({ value: m.model, resolvedModel: m.model, displayName: m.displayName, description: m.description }));
+    return this.#withFreshConnection(async (conn) => {
+      const models: { model: string; displayName: string; description: string; hidden: boolean; isDefault: boolean }[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: { data: typeof models; nextCursor: string | null } = await conn.request("model/list", { cursor, limit: 100 });
+        models.push(...page.data);
+        cursor = page.nextCursor;
+      } while (cursor);
+      return models.filter((m) => !m.hidden).sort((a, b) => Number(b.isDefault) - Number(a.isDefault))
+        .map((m) => ({ value: m.model, resolvedModel: m.model, displayName: m.displayName, description: m.description }));
+    });
   }
 
   /** Codex's threads in the workspace folder, most recently updated first. */
   async listSessions(limit: number, offset: number): Promise<SessionSummary[]> {
-    const conn = await this.#connect();
-    const threads: any[] = [];
-    let cursor: string | null = null;
-    do {
-      const page: { data: any[]; nextCursor: string | null } = await conn.request("thread/list", { cursor, limit: Math.min(offset + limit, 100), sortKey: "updated_at", modelProviders: [], cwd: this.#env.cwd, sourceKinds: SOURCE_KINDS });
-      threads.push(...page.data);
-      cursor = page.nextCursor;
-    } while (cursor && threads.length < offset + limit);
-    return threads.slice(offset, offset + limit).map((t) => ({
-      sessionId: t.id, title: t.name || t.preview, firstPrompt: t.preview, lastModified: t.updatedAt * 1000,
-      ...(t.gitInfo?.branch ? { gitBranch: t.gitInfo.branch } : {}), live: this.#threads.has(t.id),
-    }));
+    return this.#withFreshConnection(async (conn) => {
+      const threads: any[] = [];
+      let cursor: string | null = null;
+      do {
+        const page: { data: any[]; nextCursor: string | null } = await conn.request("thread/list", { cursor, limit: Math.min(offset + limit, 100), sortKey: "updated_at", modelProviders: [], cwd: this.#env.cwd, sourceKinds: SOURCE_KINDS });
+        threads.push(...page.data);
+        cursor = page.nextCursor;
+      } while (cursor && threads.length < offset + limit);
+      return threads.slice(offset, offset + limit).map((t) => ({
+        sessionId: t.id, title: t.name || t.preview, firstPrompt: t.preview, lastModified: t.updatedAt * 1000,
+        ...(t.gitInfo?.branch ? { gitBranch: t.gitInfo.branch } : {}), live: this.#threads.has(t.id),
+      }));
+    });
   }
 
   /** Whether a thread belongs to the workspace folder, so it may be read or resumed. */
@@ -322,9 +324,36 @@ export class CodexHarness {
     return connection;
   }
 
+  // Runs a read-only RPC sequence; if the cached app-server fails, evicts it and retries once on a fresh connection.
+  async #withFreshConnection<T>(fn: (conn: ProviderConnection) => Promise<T>): Promise<T> {
+    const conn = await this.#connect();
+    try {
+      return await fn(conn);
+    } catch {
+      await this.#invalidate(conn);
+      const fresh = await this.#connect();
+      try {
+        return await fn(fresh);
+      } catch (err) {
+        await this.#invalidate(fresh);
+        throw err;
+      }
+    }
+  }
+
+  async #invalidate(conn: ProviderConnection) {
+    const current = await this.#connections.get(conn.provider)?.catch(() => undefined);
+    if (current === conn) this.#connections.delete(conn.provider);
+    this.#closeIfUnused(conn);
+  }
+
   async #closeRetired(conn: ProviderConnection) {
     const current = await this.#connections.get(conn.provider)?.catch(() => undefined);
-    if (current !== conn && !this.#uses.has(conn) && ![...this.#threads.values()].some((t) => t.connection === conn)) conn.close();
+    if (current !== conn) this.#closeIfUnused(conn);
+  }
+
+  #closeIfUnused(conn: ProviderConnection) {
+    if (!this.#uses.has(conn) && ![...this.#threads.values()].some((t) => t.connection === conn)) conn.close();
   }
 
   // Only threads belonging to the failed process are unloaded.

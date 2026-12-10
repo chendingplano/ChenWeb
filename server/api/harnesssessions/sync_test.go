@@ -403,3 +403,32 @@ func TestSyncHarnessCoversUsedWorkspaces(t *testing.T) {
 		t.Fatalf("next since = %v", since)
 	}
 }
+
+func TestSyncIncludesGatewayErrorDetail(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			fmt.Fprint(w, `{"status":"ok","cwd":"/work"}`)
+		case "/v1/sessions":
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"error":"Codex did not list its sessions","detail":"app-server wedged"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	registry := harnessfrontend.NewRegistry()
+	if err := registry.Add(harnessfrontend.NewHost("codex", server.URL, "secret", nil)); err != nil {
+		t.Fatal(err)
+	}
+	db, _, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	s := NewSyncer(db, registry, 90)
+	err = s.SyncHarness(context.Background(), "codex")
+	if err == nil || !strings.Contains(err.Error(), "codex gateway answered 502 to the session list: app-server wedged") {
+		t.Fatalf("err = %v, want detail included", err)
+	}
+}

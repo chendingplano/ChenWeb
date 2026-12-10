@@ -354,6 +354,9 @@ func (s *Syncer) listPage(ctx context.Context, host *harnessfrontend.Host, cwd s
 		return nil, fmt.Errorf("%s gateway unreachable: %w", host.Name(), err)
 	}
 	if response.Status != http.StatusOK {
+		if detail := gatewayErrorDetail(response.Body); detail != "" {
+			return nil, fmt.Errorf("%s gateway answered %d to the session list: %s", host.Name(), response.Status, detail)
+		}
 		return nil, fmt.Errorf("%s gateway answered %d to the session list", host.Name(), response.Status)
 	}
 	var body struct {
@@ -590,7 +593,7 @@ func (s *Syncer) Run(ctx context.Context, interval time.Duration) {
 		}
 		for name, err := range s.SyncAll(ctx) {
 			if err != nil && !errors.Is(err, ErrSyncRunning) {
-				s.logger.Warn("harness sync failed", "harness", name, "error", err)
+				s.logger.Warn("harness sync failed (ChenWeb#129)", "harness", name, "error", err)
 			}
 		}
 		if removed, err := s.Purge(ctx); err != nil {
@@ -600,6 +603,21 @@ func (s *Syncer) Run(ctx context.Context, interval time.Duration) {
 		}
 		wait = interval
 	}
+}
+
+func gatewayErrorDetail(body []byte) string {
+	var parsed struct {
+		Error  string `json:"error"`
+		Detail string `json:"detail"`
+	}
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ""
+	}
+	detail := strings.TrimSpace(parsed.Detail)
+	if detail == "" {
+		detail = strings.TrimSpace(parsed.Error)
+	}
+	return clip(sanitizeText(detail), 240)
 }
 
 func clip(s string, max int) string {

@@ -113,7 +113,9 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
         return json(200, { sessions: await harness.listSessions(intParam(url, "limit", 50, 200), intParam(url, "offset", 0, 100_000)) });
       } catch (error) {
         console.error("Codex did not list its sessions:", error, "(MID-20261205-15)");
-        return json(502, { error: "Codex did not list its sessions" });
+        const raw = error instanceof Error ? error.message : String(error);
+        const detail = options.providers?.keys.redact(raw) ?? raw;
+        return json(502, { error: "Codex did not list its sessions", detail });
       }
     }
 
