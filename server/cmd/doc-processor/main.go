@@ -199,6 +199,7 @@ func main() {
 
 	logger := loggerutil.CreateDefaultLogger("MID-20261112-01")
 	defer logger.Close()
+	processhealth.SetDefaultDirs()
 	health, healthErr := processhealth.NewReporter("doc-processor")
 	if healthErr != nil {
 		fmt.Fprintln(os.Stderr, "cannot publish process health report:", healthErr)

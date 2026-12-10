@@ -1,4 +1,4 @@
-// process-monitor is a bounded systemd-timer task. It neither needs the
+// process-monitor is a bounded timer task (systemd on Linux, launchd on macOS). It neither needs the
 // application server nor opens a database/broker connection.
 package main
 
@@ -8,9 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -21,11 +19,15 @@ import (
 func main() {
 	logger := loggerutil.CreateDefaultLogger("20261116-671")
 	defer logger.Close()
-	var reports, stateDir, config string
+	var reports, stateDir, config, appDir, agentPlist string
+	var parent int
 	policy := processhealth.DefaultPolicy()
 	flag.StringVar(&reports, "reports", "", "process health report directory")
 	flag.StringVar(&stateDir, "state", "", "persistent monitor state directory")
 	flag.StringVar(&config, "services", "", "root-owned service allowlist JSON file")
+	flag.StringVar(&appDir, "app-dir", "", "application directory holding .env and config.toml; when set, incidents are also written to the alert table")
+	flag.IntVar(&parent, "parent", 0, "stop when this process (the server) is no longer running (macOS)")
+	flag.StringVar(&agentPlist, "agent-plist", "", "launchd job file to unload when the parent is gone (macOS)")
 	flag.DurationVar(&policy.RepeatInterval, "repeat", policy.RepeatInterval, "alarm repeat interval")
 	flag.DurationVar(&policy.StaleAfter, "stale", policy.StaleAfter, "health report expiry")
 	flag.DurationVar(&policy.StartupGrace, "startup-grace", policy.StartupGrace, "startup allowance")
@@ -33,6 +35,13 @@ func main() {
 	if reports == "" || stateDir == "" || config == "" || policy.RepeatInterval < time.Second || policy.StaleAfter < time.Second || policy.StartupGrace < time.Second {
 		logger.Error("process-monitor requires directories, service allowlist and positive policy durations")
 		os.Exit(2)
+	}
+	// On a development machine the monitor exists for the server's sake: with the server gone
+	// its checks would only raise false alarms, so it unloads itself and checks nothing.
+	if parent > 0 && !processAlive(parent) {
+		logger.Info("server process is not running; process monitor stops (MID-20261210-42)", "parent", parent)
+		stopAgentIfOwned(context.Background(), agentPlist, parent, logger)
+		return
 	}
 	if err := os.MkdirAll(stateDir, 0755); err != nil {
 		logger.Error("create monitor state directory", "error", err)
@@ -57,6 +66,13 @@ func main() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
+	// Register the alert log sink before anything is logged, so the alarms below reach the table
+	// behind the Alert Logs page.
+	alertDB := openAlertDB(logger, appDir)
+	if alertDB != nil {
+		defer alertDB.Close()
+		installAlertSink(alertDB)
+	}
 	var observations []processhealth.Observation
 	for _, service := range services {
 		observations = append(observations, observe(ctx, reports, service))
@@ -81,8 +97,7 @@ func main() {
 	var restartRecords []processhealth.RestartRecord
 	for _, a := range restarts {
 		restartCtx, restartCancel := context.WithTimeout(ctx, 15*time.Second)
-		// --no-block schedules the restart without waiting through service drain.
-		err := exec.CommandContext(restartCtx, "systemctl", "--no-block", "restart", a.Unit).Run()
+		err := restartUnit(restartCtx, a.Unit)
 		restartCancel()
 		rec := processhealth.RestartRecord{At: time.Now().UTC(), Service: a.Service, Unit: a.Unit, Reason: a.Reason,
 			Message: a.Message, IncidentKey: a.IncidentKey, Scheduled: err == nil}
@@ -98,6 +113,10 @@ func main() {
 	// into kb.system_events (processhealthalarms.SyncRestarts).
 	if err := processhealth.AppendRestarts(filepath.Join(stateDir, "restarts.jsonl"), restartRecords); err != nil {
 		logger.Error("append local restart records", "error", err)
+	}
+	// Supervision never depends on this step: the local files above are complete without it.
+	if alertDB != nil {
+		deliverToAlertTable(ctx, logger, alertDB, statePath)
 	}
 }
 
@@ -116,7 +135,7 @@ func readServices(path string) ([]processhealth.Service, error) {
 		// Restrict units to plain service names: no arbitrary unit type, path,
 		// glob, command options or template expansion in a root command.
 		unit := strings.TrimSuffix(s.Unit, ".service")
-		if !validName(s.Name) || !validName(unit) || seen[s.Name] || seenUnit[unit] {
+		if !validName(s.Name) || !validUnit(unit) || seen[s.Name] || seenUnit[unit] {
 			return nil, fmt.Errorf("invalid or duplicate service allowlist entry")
 		}
 		seen[s.Name] = true
@@ -141,44 +160,12 @@ func validName(v string) bool {
 }
 
 func observe(ctx context.Context, dir string, s processhealth.Service) processhealth.Observation {
-	o := processhealth.Observation{Service: s}
-	unitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	data, err := exec.CommandContext(unitCtx, "systemctl", "show", s.Unit, "-p", "ActiveState", "-p", "SubState", "-p", "MainPID", "-p", "ExecMainPID", "-p", "NRestarts", "-p", "ActiveEnterTimestampMonotonic").Output()
-	o.UnitError = err
-	var startedMicros int64
-	var execPID int
-	for _, line := range strings.Split(string(data), "\n") {
-		key, value, _ := strings.Cut(line, "=")
-		switch key {
-		case "ActiveState":
-			o.ActiveState = value
-		case "SubState":
-			o.SubState = value
-		case "MainPID":
-			o.PID, _ = strconv.Atoi(value)
-		case "ExecMainPID":
-			execPID, _ = strconv.Atoi(value)
-		case "NRestarts":
-			o.Restarts, _ = strconv.ParseUint(value, 10, 64)
-		case "ActiveEnterTimestampMonotonic":
-			startedMicros, _ = strconv.ParseInt(value, 10, 64)
-		}
-	}
-	if o.UnitError == nil && o.ActiveState == "" {
-		o.UnitError = fmt.Errorf("systemd returned no service state")
-	}
-	if data, err := os.ReadFile("/proc/uptime"); err == nil {
-		fields := strings.Fields(string(data))
-		if len(fields) > 0 {
-			seconds, _ := strconv.ParseFloat(fields[0], 64)
-			o.RunningFor = time.Duration(seconds*float64(time.Second)) - time.Duration(startedMicros)*time.Microsecond
-		}
-	}
-	reportPID := o.PID
-	if reportPID == 0 {
-		reportPID = execPID
-	}
+	o, reportPID := observeUnit(ctx, dir, s)
 	o.Report, o.ReportError = processhealth.ReadReport(dir, s.Name, reportPID)
 	return o
+}
+
+// loggerLike is the part of the logger the platform files use.
+type loggerLike interface {
+	Error(msg string, args ...any)
 }

@@ -31,6 +31,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/systemmonitor"
 	"github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/deepdoc/server/processhealth"
+	"github.com/chendingplano/deepdoc/server/processhealth/monitoragent"
 	shared_api "github.com/chendingplano/shared/go/api"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/ApiUtils"
@@ -58,6 +59,7 @@ func main() {
 	env_path := "./.env"
 	err := godotenv.Load(env_path)
 
+	processhealth.SetDefaultDirs()
 	health, healthErr := processhealth.NewReporter("chenweb")
 	if healthErr != nil {
 		fmt.Fprintln(os.Stderr, "cannot publish process health report:", healthErr)
@@ -483,6 +485,7 @@ func main() {
 	systemmonitor.FinishPendingRestart()
 	healthCtx, cancelHealth := context.WithCancel(context.Background())
 	defer cancelHealth()
+	monitoragent.Start(healthCtx, logger)
 	go processhealthalarms.Run(healthCtx, ApiTypes.ProjectDBHandle, logger)
 	// A database ping that fails for a passing reason (busy pool, server starting) asks for no
 	// restart; every outage and recovery goes to the system log (kb.system_events).

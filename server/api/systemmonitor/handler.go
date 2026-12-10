@@ -125,15 +125,18 @@ func List(c echo.Context) error {
 		var truncated bool
 		var health *mirageHealth
 		if s.id == "mirage" {
-			st := currentMirageStatus(c.Request().Context())
+			res := currentMirageStatus(c.Request().Context())
+			st := res.status
 			health = &st.health
 			state = "missing"
 			if st.logsOK {
 				state = "ok"
 				content, truncated = mirageLogContent(st.lines)
 			}
-			if st.health.Error != "" {
+			if res.warn {
 				rc.GetLogger().Warn("system monitor: Mirage status check failed (MID-20261208-36)", "loc", "MID-20261208-36", "url", st.health.URL, "error", st.health.Error)
+			} else if res.recovered {
+				rc.GetLogger().Info("system monitor: Mirage status check recovered (MID-20261210-39)", "loc", "MID-20261210-39", "url", st.health.URL)
 			}
 		} else {
 			var err error

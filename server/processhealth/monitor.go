@@ -236,7 +236,7 @@ func trackCrashLoop(s *MonitorState, o Observation, now time.Time, p Policy) boo
 
 func assess(o Observation, now time.Time, p Policy) (reason, resource, message string, recovery Recovery, skip bool) {
 	if o.UnitError != nil {
-		return "service_state_unavailable", "", "Unable to inspect systemd service state", OperatorAction, false
+		return "service_state_unavailable", "", "Unable to inspect service state (MID-20261210-39)", OperatorAction, false
 	}
 	r := o.Report
 	valid := o.ReportError == nil && r.Validate() == nil && r.Service == o.Service.Name && !r.ObservedAt.After(now.Add(5*time.Second))

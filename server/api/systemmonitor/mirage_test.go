@@ -115,3 +115,95 @@ func TestMirageRestartInDeployRoleUsesHTTP(t *testing.T) {
 		t.Fatalf("wrong token: %v", err)
 	}
 }
+
+func resetMirageCacheForTest() {
+	mirageMu.Lock()
+	mirageCached = nil
+	mirageCachedAt = time.Time{}
+	mirageConsecFailures = 0
+	mirageWarned = false
+	mirageMu.Unlock()
+}
+
+func expireMirageCacheForTest() {
+	mirageMu.Lock()
+	mirageCachedAt = time.Time{}
+	mirageMu.Unlock()
+}
+
+func TestCurrentMirageStatusDebouncesTransientFailures(t *testing.T) {
+	resetMirageCacheForTest()
+	t.Cleanup(resetMirageCacheForTest)
+
+	var fail atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if fail.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if r.URL.Path == "/logs" {
+			w.Write([]byte(`{"status":"ok","model_loaded":true,"lines":["ok"]}`))
+			return
+		}
+		w.Write([]byte(`{"status":"ok","model_loaded":true}`))
+	}))
+	defer srv.Close()
+	t.Setenv("MIRAGE_API_URL", srv.URL)
+	t.Setenv("MIRAGE_ADMIN_TOKEN", "secret")
+
+	// Initial healthy fetch.
+	res := currentMirageStatus(context.Background())
+	if !res.status.health.OK || res.warn || res.recovered {
+		t.Fatalf("initial healthy check: %+v", res)
+	}
+
+	// Client-canceled request must not poison the cache or increment failures.
+	expireMirageCacheForTest()
+	canceledCtx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res = currentMirageStatus(canceledCtx)
+	if !res.status.health.OK || res.warn {
+		t.Fatalf("canceled ctx should keep cached healthy status: %+v", res)
+	}
+	if mirageConsecFailures != 0 {
+		t.Fatalf("canceled ctx incremented failures: %d", mirageConsecFailures)
+	}
+
+	// Fewer than mirageFailureThreshold failures keep prior healthy status and do not warn.
+	fail.Store(true)
+	for i := 1; i < mirageFailureThreshold; i++ {
+		expireMirageCacheForTest()
+		res = currentMirageStatus(context.Background())
+		if !res.status.health.OK || res.warn {
+			t.Fatalf("transient failure %d should not warn or flip health: %+v", i, res)
+		}
+	}
+
+	// Reaching mirageFailureThreshold warns once and exposes the failure.
+	expireMirageCacheForTest()
+	res = currentMirageStatus(context.Background())
+	if res.status.health.OK || !res.warn {
+		t.Fatalf("threshold failure should warn and report down: %+v", res)
+	}
+
+	// Subsequent failures while still down must not re-warn.
+	expireMirageCacheForTest()
+	res = currentMirageStatus(context.Background())
+	if res.status.health.OK || res.warn {
+		t.Fatalf("repeated failure should not re-warn: %+v", res)
+	}
+
+	// Recovery reports recovered=true once.
+	fail.Store(false)
+	expireMirageCacheForTest()
+	res = currentMirageStatus(context.Background())
+	if !res.status.health.OK || res.warn || !res.recovered {
+		t.Fatalf("recovery check: %+v", res)
+	}
+
+	expireMirageCacheForTest()
+	res = currentMirageStatus(context.Background())
+	if !res.status.health.OK || res.warn || res.recovered {
+		t.Fatalf("post-recovery check should not re-report recovered: %+v", res)
+	}
+}

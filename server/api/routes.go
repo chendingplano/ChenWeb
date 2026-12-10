@@ -348,6 +348,13 @@ func RegisterRoutes(e *echo.Echo) error {
 		agentservicehandler.NewInternalToolHandler(os.Getenv("PI_GATEWAY_SECRET"), capabilitySigner, toolService).
 			WithToolResults(agentStore, profileRegistry, agentSources))
 
+	// Liveness probe '/api/v1/health': deliberately outside the authenticated
+	// group so health checkers need no credentials. Keep it static: no
+	// dependency status, version or config, and no database work.
+	e.GET("/api/v1/health", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]any{"status": "ok"})
+	})
+
 	// Create the routing group '/api/v1'
 	apiGroup := e.Group("/api/v1")
 	apiGroup.Use(authmiddleware.AuthMiddleware)
@@ -543,11 +550,6 @@ func RegisterRoutes(e *echo.Echo) error {
 	if err != nil {
 		return fmt.Errorf("initialize Chad sessions handler: %w", err)
 	}
-
-	// Add the endpoint '/api/v1/health'
-	apiGroup.GET("/health", func(c echo.Context) error {
-		return c.JSON(http.StatusOK, map[string]any{"status": "ok"})
-	})
 
 	// Tenant-dependent site config (authenticated; tenant binding is a
 	// placeholder until the follow-up auth ADR). ADR 2026071102.

@@ -1,6 +1,7 @@
 <script lang="ts">
  import { onMount, tick } from 'svelte';
  import { m } from '$lib/paraglide/messages.js';
+ import { formatLogText } from './system-monitor-log';
  let { darkMode = true, sourceId = '' }: { darkMode: boolean; sourceId?: string } = $props();
  type Health = { url:string; ok:boolean; model_loaded:boolean; error?:string; checked_at:string };
  type Log = { id:string; content:string; state:string; truncated:boolean; restartable:boolean; processing_paused?:boolean; health?:Health };
@@ -60,7 +61,8 @@
   finally{w.processingBusy=false}
  }
  function filtered(w:WindowState){if(!w.from&&!w.to)return w.text;const from=w.from?new Date(w.from).getTime():-Infinity,to=w.to?new Date(w.to).getTime():Infinity;let include=false;return w.text.split('\n').filter(line=>{const match=line.match(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?/);if(match){const t=Date.parse(match[0]);if(!Number.isNaN(t))include=t>=from&&t<=to}return include}).join('\n')}
- function pieces(w:WindowState){const text=filtered(w);if(!w.search)return [{text,hit:false,index:-1}];const low=text.toLowerCase(),needle=w.search.toLowerCase();let pos=0,i=0;const result:{text:string;hit:boolean;index:number}[]=[];for(;;){const found=low.indexOf(needle,pos);if(found<0)break;result.push({text:text.slice(pos,found),hit:false,index:-1},{text:text.slice(found,found+needle.length),hit:true,index:i++});pos=found+needle.length}result.push({text:text.slice(pos),hit:false,index:-1});return result}
+ function formatted(w:WindowState){return formatLogText(filtered(w))}
+ function pieces(w:WindowState){const text=formatted(w);if(!w.search)return [{text,hit:false,index:-1}];const low=text.toLowerCase(),needle=w.search.toLowerCase();let pos=0,i=0;const result:{text:string;hit:boolean;index:number}[]=[];for(;;){const found=low.indexOf(needle,pos);if(found<0)break;result.push({text:text.slice(pos,found),hit:false,index:-1},{text:text.slice(found,found+needle.length),hit:true,index:i++});pos=found+needle.length}result.push({text:text.slice(pos),hit:false,index:-1});return result}
  async function navigate(w:WindowState,direction:number){const count=pieces(w).filter(p=>p.hit).length;if(!count)return;w.match=(w.match+direction+count)%count;await tick();bodies[w.id]?.querySelector<HTMLElement>(`[data-match="${w.match}"]`)?.scrollIntoView({block:'nearest'})}
  function openFilter(e:MouseEvent,id:string){const r=(e.currentTarget as HTMLElement).getBoundingClientRect();popupLeft=Math.max(0,Math.min(r.left,innerWidth-330));popupTop=Math.max(0,Math.min(r.bottom+4,innerHeight-260));popup=id}
  function startDrag(e:PointerEvent){if((e.target as HTMLElement).closest('button'))return;drag={x:e.clientX,y:e.clientY,left:popupLeft,top:popupTop};(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)}
@@ -77,7 +79,7 @@
    {#if w.health}<div class="notice" role="status">{w.health.ok ? (w.health.model_loaded ? m.sm_mirage_health_ok({url:w.health.url,time:new Date(w.health.checked_at).toLocaleTimeString()}) : m.sm_mirage_health_ok_unloaded({url:w.health.url,time:new Date(w.health.checked_at).toLocaleTimeString()})) : m.sm_mirage_health_down({url:w.health.url,error:w.health.error ?? ''})}</div>{/if}
    {#if w.truncated}<div class="notice">{m.sm_truncated()}</div>{/if}
    {#if w.notice}<div class="notice" role="status">{w.notice}</div>{/if}
-   <div data-cid="r-15" class="log" bind:this={bodies[w.id]}>{#if w.state==='missing'}{w.id==='mirage' ? m.sm_mirage_no_log() : m.sm_missing()}{:else if w.state==='error'}{m.sm_error()}{:else if !filtered(w)}{m.sm_empty()}{:else}<pre>{#each pieces(w) as part}{#if part.hit}<mark class:current={part.index===w.match} data-match={part.index}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>{/if}</div>
+   <div data-cid="r-15" class="log" bind:this={bodies[w.id]}>{#if w.state==='missing'}{w.id==='mirage' ? m.sm_mirage_no_log() : m.sm_missing()}{:else if w.state==='error'}{m.sm_error()}{:else if !formatted(w)}{m.sm_empty()}{:else}<pre>{#each pieces(w) as part}{#if part.hit}<mark class:current={part.index===w.match} data-match={part.index}>{part.text}</mark>{:else}{part.text}{/if}{/each}</pre>{/if}</div>
    <button data-cid="r-16" type="button" class="resize-handle" aria-label={m.sm_resize_window({name:w.name()})} title={m.sm_resize_window({name:w.name()})} onpointerdown={(e)=>beginWindowInteraction(e,w,'resize')} onpointermove={updateWindowInteraction} onpointerup={endWindowInteraction} onpointercancel={endWindowInteraction} onkeydown={(e)=>keyboardWindow(e,w,'resize')}>◢</button>
   </section>{:else if sourceId}<button data-cid="r-17" type="button" class="reopen" onclick={()=>w.visible=true}>{m.sm_show_window({name:w.name()})}</button>{/if}{/each}</div>
  {#if popup}{@const w=windows.find(item=>item.id===popup)}{#if w}<div data-cid="r-18" class="filter-dialog" role="dialog" aria-label={m.sm_filter()} style:left="{popupLeft}px" style:top="{popupTop}px">

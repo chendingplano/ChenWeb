@@ -49,6 +49,7 @@ func main() {
 
 	logger := loggerutil.CreateDefaultLogger("CWB_PDF_CONVERT_001")
 	defer logger.Close()
+	processhealth.SetDefaultDirs()
 	health, healthErr := processhealth.NewReporter("parser-result-converter")
 	if healthErr != nil {
 		fmt.Fprintln(os.Stderr, "cannot publish process health report:", healthErr)

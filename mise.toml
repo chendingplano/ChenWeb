@@ -9,7 +9,11 @@ node = "latest"
 run = "cd web && bun install"
 
 [tasks.build-server]
-run = "go build -buildvcs=false -o ./.cache/server.exe ./server/cmd/deepdoc/."
+description = "Build the server and the process monitor it installs as a LaunchAgent on macOS."
+run = '''
+go build -buildvcs=false -o ./.cache/server.exe ./server/cmd/deepdoc/.
+go build -buildvcs=false -o ./.cache/process-monitor ./server/cmd/process-monitor/.
+'''
 
 [tasks.build-doc-service]
 run = "go build -buildvcs=false -o ./.cache/doc-service.exe ./server/cmd/doc-service/."

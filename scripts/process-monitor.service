@@ -10,7 +10,7 @@ Environment=LOG_FILE_DIR=/home/gui/Workspace/ChenWeb/Data/ProcessHealth/monitor/
 Environment=MAX_AGE_IN_DAYS=7
 Environment=MAX_SIZE_IN_MB=10
 Environment=NUM_LOG_FILES=3
-ExecStart=/home/gui/Workspace/ChenWeb/process-monitor-linux --reports /home/gui/Workspace/ChenWeb/Data/ProcessHealth/reports --state /home/gui/Workspace/ChenWeb/Data/ProcessHealth/monitor --services /etc/chenweb/process-monitor.json
+ExecStart=/home/gui/Workspace/ChenWeb/process-monitor-linux --reports /home/gui/Workspace/ChenWeb/Data/ProcessHealth/reports --state /home/gui/Workspace/ChenWeb/Data/ProcessHealth/monitor --services /etc/chenweb/process-monitor.json --app-dir /home/gui/Workspace/ChenWeb
 TimeoutStartSec=120
 NoNewPrivileges=true
 ProtectSystem=strict

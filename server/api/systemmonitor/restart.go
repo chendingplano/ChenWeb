@@ -76,6 +76,9 @@ var (
 	runMise        = func(ctx context.Context, dir string, task string) ([]byte, error) {
 		cmd := exec.CommandContext(ctx, "mise", "run", task)
 		cmd.Dir = dir
+		// Detach into a new session so backgrounded workers (doc-processor, etc.)
+		// do not share server.exe's process group and get killed when air reloads it.
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		return cmd.CombinedOutput()
 	}
 	pidAlive = func(pid int) bool {

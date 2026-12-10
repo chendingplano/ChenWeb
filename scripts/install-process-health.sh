@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Install supervision policies and independent timer tasks on the China box.
-# Run as root AFTER installing instrumented binaries. Does not restart workers.
+# Run as root AFTER installing instrumented binaries. Does not restart workers. Safe to run
+# repeatedly: it refreshes the units and starts the timers once the workers are instrumented.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo 'Run as root' >&2; exit 1; }
 CHENWEB_DIR=${CHENWEB_DIR:-/home/gui/Workspace/ChenWeb}
@@ -53,6 +54,24 @@ $HEALTH_ROOT/monitor/alarms.jsonl {
 }
 EOF
 systemctl daemon-reload
-# Start monitoring after workers have been restarted with the new environment.
 systemctl enable process-monitor.timer doc-recovery.timer
-echo 'Installed. Restart instrumented workers, verify health reports, then start process-monitor.timer and doc-recovery.timer.'
+# The monitor treats a running worker without a health report as unhealthy, so the timers
+# start now only when no running worker lacks the health environment (a worker started
+# before this drop-in existed). A stopped worker is fine: it gets the environment when
+# it starts. Otherwise the timers are enabled and start at the next boot, or at the next
+# run of this installer, which every root deployment performs after restarting workers.
+PROC_ROOT=${PROC_ROOT:-/proc}
+stale=()
+for service in chenweb doc-processor doc-service parser-result-converter pdf-parser; do
+  pid=$(systemctl show "$service.service" -p MainPID --value 2>/dev/null || echo 0)
+  if [ "${pid:-0}" != 0 ] && ! tr '\0' '\n' < "$PROC_ROOT/$pid/environ" 2>/dev/null | grep -q '^PROCESS_HEALTH_DIR='; then
+    stale+=("$service")
+  fi
+done
+if [ ${#stale[@]} -eq 0 ]; then
+  systemctl start process-monitor.timer doc-recovery.timer
+  echo 'Installed. process-monitor.timer and doc-recovery.timer are enabled and running.'
+else
+  echo "Installed and enabled. Timers not started yet: ${stale[*]} still run without the health environment (restart them)."
+  echo 'The timers start by themselves at the next boot or the next run of this installer.'
+fi

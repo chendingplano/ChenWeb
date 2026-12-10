@@ -19,7 +19,10 @@ import (
 // serves them at GET /logs, and restarts itself on POST /admin/restart. Both need
 // MIRAGE_ADMIN_TOKEN, which must match the token in Mirage's own settings.
 
-const mirageCacheTTL = 2 * time.Second
+const (
+	mirageCacheTTL        = 2 * time.Second
+	mirageFailureThreshold = 3
+)
 
 type mirageHealth struct {
 	URL         string `json:"url"`
@@ -38,11 +41,19 @@ type mirageStatus struct {
 }
 
 var (
-	mirageMu       sync.Mutex
-	mirageCached   *mirageStatus
-	mirageCachedAt time.Time
-	mirageClient   = &http.Client{Timeout: 3 * time.Second}
+	mirageMu             sync.Mutex
+	mirageCached         *mirageStatus
+	mirageCachedAt       time.Time
+	mirageConsecFailures int
+	mirageWarned         bool
+	mirageClient         = &http.Client{Timeout: 3 * time.Second}
 )
+
+type mirageCheckResult struct {
+	status    mirageStatus
+	warn      bool
+	recovered bool
+}
 
 func mirageToken() string { return strings.TrimSpace(os.Getenv("MIRAGE_ADMIN_TOKEN")) }
 
@@ -50,15 +61,42 @@ func mirageBase() string { return strings.TrimRight(imageviewer.ResolveMirageURL
 
 // currentMirageStatus caches one fetch so the monitor's one-second refresh, from
 // any number of open tabs, reaches Mirage at most once per mirageCacheTTL.
-func currentMirageStatus(ctx context.Context) mirageStatus {
+// Transient single-fetch failures (when a healthy status was previously seen) and
+// client-canceled requests are absorbed without flapping or warning; an outage is
+// warned once after mirageFailureThreshold consecutive failed fetches, and recovery
+// is reported once when Mirage answers again.
+func currentMirageStatus(ctx context.Context) mirageCheckResult {
 	mirageMu.Lock()
 	defer mirageMu.Unlock()
 	if mirageCached != nil && time.Since(mirageCachedAt) < mirageCacheTTL {
-		return *mirageCached
+		return mirageCheckResult{status: *mirageCached}
 	}
 	st := fetchMirageStatus(ctx, mirageBase(), mirageToken())
+	if ctx.Err() != nil {
+		if mirageCached != nil {
+			return mirageCheckResult{status: *mirageCached}
+		}
+		return mirageCheckResult{status: st}
+	}
+	if st.health.Error == "" {
+		recovered := mirageWarned
+		mirageConsecFailures = 0
+		mirageWarned = false
+		mirageCached, mirageCachedAt = &st, time.Now()
+		return mirageCheckResult{status: st, recovered: recovered}
+	}
+	mirageConsecFailures++
+	if mirageConsecFailures < mirageFailureThreshold && mirageCached != nil && mirageCached.health.OK {
+		mirageCachedAt = time.Now()
+		return mirageCheckResult{status: *mirageCached}
+	}
 	mirageCached, mirageCachedAt = &st, time.Now()
-	return st
+	warn := false
+	if mirageConsecFailures >= mirageFailureThreshold && !mirageWarned {
+		mirageWarned = true
+		warn = true
+	}
+	return mirageCheckResult{status: st, warn: warn}
 }
 
 func fetchMirageStatus(ctx context.Context, base, token string) mirageStatus {
@@ -179,6 +217,8 @@ func restartMirage(ctx context.Context) ([]byte, error) {
 		if code, err := mirageGet(ctx, base+"/health", "", &health); err == nil && code == http.StatusOK && health.Status == "ok" {
 			mirageMu.Lock()
 			mirageCached = nil
+			mirageConsecFailures = 0
+			mirageWarned = false
 			mirageMu.Unlock()
 			return []byte("Mirage at " + base + " restarted\n"), nil
 		}

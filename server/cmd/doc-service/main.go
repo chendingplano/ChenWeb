@@ -384,6 +384,7 @@ func main() {
 	_ = godotenv.Load("./.env")
 	_ = godotenv.Load()
 
+	processhealth.SetDefaultDirs()
 	health, healthErr := processhealth.NewReporter("doc-service")
 	if healthErr != nil {
 		fmt.Fprintln(os.Stderr, "cannot publish process health report:", healthErr)
