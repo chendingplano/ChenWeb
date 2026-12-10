@@ -858,3 +858,64 @@ func TestBuildTableMetricContextMatchesLatexFormulaCells(t *testing.T) {
 		t.Fatalf("expected row r7 for LaTeX symbol-in-name metric, got %+v", r2)
 	}
 }
+
+func TestHeaderQuantitiesUseSourceWrittenForms(t *testing.T) {
+	for _, tc := range []struct{ name, text, value, unit, subject string }{
+		{"annual inspection", "每年由合格机构进行校验。", "1", "次/年", "sample equipment"},
+		{"sample count", "应装三套有效部件。", "3", "套", "sample equipment"},
+		{"sample ratio", "垂直度≤7/2000。", "7/2000", "ratio", "sample equipment"},
+		{"sample duration", "运行6~8分钟。", "6~8", "min", "sample equipment"},
+		{"压力偏移量", "精度:0.25 kPa/bit;偏移量:0;范围:0~100 kPa", "0", "kPa", "压力"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := TableRow{ID: "h0", Cells: []string{tc.subject, tc.text}, Spans: []int{1, 1}}
+			metric := map[string]any{"metric_name": tc.name, "metric_value": tc.value, "unit": tc.unit, "metric_subject": tc.subject}
+			if cells, _ := tableMetricHeaderQuantity(row, metric); len(cells) == 0 {
+				t.Fatalf("source quantity not found: %s", tc.text)
+			}
+			metric["metric_value"] = "98"
+			if cells, _ := tableMetricHeaderQuantity(row, metric); len(cells) > 0 {
+				t.Fatal("matched wrong value")
+			}
+		})
+	}
+}
+
+func TestMetricHeaderContinuationInheritsOnlyLabelsAndUnits(t *testing.T) {
+	lines := []Line{
+		{LineNo: 10, LineType: "table", Content: `<table><tr><th>property</th><th>unit</th><th>limit</th></tr><tr><td>noise</td><td>dB</td><td>daytime≤65</td></tr></table>`},
+		{LineNo: 11, LineType: "table-image", Content: "next-page.png"},
+		{LineNo: 12, LineType: "table", Content: `<table><tr><td></td><td></td><td>nighttime≤45</td></tr><tr><td>other</td><td>kg</td><td>≤9</td></tr></table>`},
+	}
+	metric := map[string]any{"metric_name": "noise", "metric_value": "45", "unit": "dB", "condition": "period: nighttime", "source_line_spans": []string{"12"}, "source_table_rows": []string{"12#h0"}}
+	got := buildTableMetricContext(newTableLineIndex(lines), metric)
+	if got.Context == "" || !strings.Contains(got.Context, "nighttime≤45") {
+		t.Fatalf("continuation evidence missing: %+v", got)
+	}
+	metric["metric_value"] = "65"
+	got = buildTableMetricContext(newTableLineIndex(lines), metric)
+	if strings.Contains(got.Context, "nighttime≤45") && len(got.Refs) > 0 && len(got.Refs[0].Cells) > 0 {
+		t.Fatal("inherited previous value as current evidence")
+	}
+	metric["metric_value"] = "45"
+	metric["condition"] = "period: daytime"
+	got = buildTableMetricContext(newTableLineIndex(lines), metric)
+	if len(got.Refs) > 0 && len(got.Refs[0].Cells) > 0 {
+		t.Fatal("matched conflicting period")
+	}
+}
+
+func TestHeaderQuantityRejectsConflictingUnitsAndPeriods(t *testing.T) {
+	for _, tc := range []struct{ text, value, unit, name, subject string }{
+		{"每年两次校验。", "1", "次/年", "sample period", "sample"},
+		{"每年2次校验。", "1", "次/年", "sample period", "sample"},
+		{"运行6~8分钟。", "6~8", "s", "sample duration", "sample"},
+		{"安装十三套装置。", "3", "套", "sample count", "sample"},
+		{"精度:0.5 kPa/bit;偏移量:0", "0", "W", "压力偏移量", "压力"},
+	} {
+		row := TableRow{ID: "h0", Cells: []string{tc.subject, tc.text}, Spans: []int{1, 1}}
+		if cells, _ := tableMetricHeaderQuantity(row, map[string]any{"metric_value": tc.value, "unit": tc.unit, "metric_name": tc.name, "metric_subject": tc.subject}); len(cells) > 0 {
+			t.Errorf("matched unsupported quantity %s: %v", tc.text, cells)
+		}
+	}
+}

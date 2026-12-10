@@ -390,7 +390,7 @@ func buildTableMetricContext(idx *tableLineIndex, metric map[string]any) tableMe
 		// An explicit header citation must retain the cell containing the value (ChenWeb#63).
 		if ids := cited[n].Rows; len(ids) == 1 && strings.HasPrefix(ids[0], "h") {
 			if row, ok := g.Row(ids[0]); ok && (cited[n].RowHash[row.ID] == "" || cited[n].RowHash[row.ID] == row.Hash) {
-				if cells, text := tableMetricHeaderQuantity(row, metric); len(cells) > 0 {
+				if cells, text := tableMetricHeaderQuantity(idx.inheritedMetricHeader(n, row, metric), metric); len(cells) > 0 {
 					res.Refs = append(res.Refs, TableRowRef{Line: n, Rows: ids, Cells: cells, RowHash: map[string]string{row.ID: row.Hash}})
 					if caption := idx.caption(n); caption != "" {
 						text = caption + "\n" + text
@@ -810,6 +810,64 @@ func selectTableRows(g *TableGrid, cited TableRowRef, evidence []string) ([]Tabl
 	return nil, tableRowsUnmatched
 }
 
+// inheritedMetricHeader fills only missing property/unit labels across an adjacent
+// page break. Values always come from the explicitly cited current row (ChenWeb#119).
+func (idx *tableLineIndex) inheritedMetricHeader(lineNo int, row TableRow, metric map[string]any) TableRow {
+	if row.ID != "h0" {
+		return row
+	}
+	name := normalizeTableMatchText(asString(metric["metric_name"]))
+	unit := normalizeTableMatchText(firstNonEmptyTrimmed(asString(metric["unit"]), asString(metric["metric_unit"])))
+	if name == "" || unit == "" {
+		return row
+	}
+	for n := lineNo - 1; n >= lineNo-8 && n > 0; n-- {
+		line, exists := idx.byNo[n]
+		if !exists {
+			continue
+		}
+		if line.LineType == "table-image" || line.LineType == "image" || line.LineType == "table-caption" {
+			continue
+		}
+		previous, ok := idx.grid(n)
+		if !ok || len(previous.Rows) == 0 {
+			return row
+		}
+		last := previous.Rows[len(previous.Rows)-1]
+		// A continuation can add one empty column inside a merged leading label.
+		// Align the trailing unit/value columns; never transfer a previous value.
+		delta := len(row.Cells) - len(last.Cells)
+		if delta < 0 || delta > 1 {
+			return row
+		}
+		nameColumn, unitColumn := -1, -1
+		for i, cell := range last.Cells {
+			if i < len(last.Spans) && last.Spans[i] == 0 {
+				continue
+			}
+			text := normalizeTableMatchText(cell)
+			column := i + delta
+			if text == name {
+				for column > 0 && column < len(row.Spans) && row.Spans[column] == 0 {
+					column--
+				}
+				if row.Cells[column] == "" {
+					nameColumn = column
+				}
+			}
+			if text == unit && row.Cells[column] == "" {
+				unitColumn = column
+			}
+		}
+		if nameColumn >= 0 && unitColumn >= 0 && nameColumn != unitColumn {
+			row.Cells = append([]string(nil), row.Cells...)
+			row.Cells[nameColumn], row.Cells[unitColumn] = asString(metric["metric_name"]), firstNonEmptyTrimmed(asString(metric["unit"]), asString(metric["metric_unit"]))
+		}
+		return row
+	}
+	return row
+}
+
 // tableMetricHeaderQuantity uses only an explicitly cited header. A matching
 // whole cell or complete value with its unit supports the citation (ChenWeb#63).
 // Grouping parentheses may enclose the value before its unit, e.g. (240±8%)V.
@@ -854,6 +912,38 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 		cells = append(cells, id)
 		parts = append(parts, "["+id+"] "+cell)
 	}
+	// Use the same complete-quantity matcher as data rows for localized units,
+	// written counts, annual periods and dimensionless fractions (ChenWeb#119).
+	if len(cells) == 0 {
+		for i, cell := range row.Cells {
+			if i < len(row.Spans) && row.Spans[i] == 0 {
+				continue
+			}
+			one := TableRow{ID: row.ID, Cells: []string{cell}, Spans: []int{1}}
+			if _, ok := matchTableMetricQuantityRow(&TableGrid{Rows: []TableRow{one}}, metric); ok {
+				id := fmt.Sprintf("%s:c%d", row.ID, i+1)
+				cells = append(cells, id)
+				parts = append(parts, "["+id+"] "+cell)
+			}
+		}
+	}
+	// Data encodings can state a named offset without repeating the unit.
+	if len(cells) == 0 && strings.HasSuffix(asString(metric["metric_name"]), "偏移量") {
+		subject := strings.TrimSuffix(normalizeTableMatchText(firstNonEmptyTrimmed(asString(metric["metric_subject"]), asString(metric["subject"]))), "数据")
+		if text := normalizeTableMatchText(strings.Join(row.Cells, "")); subject != "" && unit != "" && strings.Contains(text, subject) && strings.Contains(text, unit) {
+			pattern := regexp.MustCompile(`偏移量[:：=]?` + regexp.QuoteMeta(value) + `(?:$|[^\pN.])`)
+			for i, cell := range row.Cells {
+				if i < len(row.Spans) && row.Spans[i] == 0 {
+					continue
+				}
+				if pattern.MatchString(normalizeTableMatchText(cell)) {
+					id := fmt.Sprintf("%s:c%d", row.ID, i+1)
+					cells = append(cells, id)
+					parts = append(parts, "["+id+"] "+cell)
+				}
+			}
+		}
+	}
 	// Some continuation tables put the metric, unit and thresholds in
 	// separate cells of an inferred header row (ChenWeb#102).
 	if len(cells) == 0 && unit != "" {
@@ -873,7 +963,16 @@ func tableMetricHeaderQuantity(row TableRow, metric map[string]any) ([]string, s
 				text = strings.TrimSuffix(text, "/"+unit)
 			}
 			labels.WriteString(text)
-			if strings.TrimLeft(text, "≤≥<>") == value {
+			matchesCondition := false
+			for _, clause := range strings.FieldsFunc(asString(metric["condition"]), func(r rune) bool { return r == ';' || r == '；' }) {
+				_, qualifier, ok := strings.Cut(norm.NFKC.String(clause), ":")
+				qualifier = normalizeTableMatchText(qualifier)
+				if ok && qualifier != "" && strings.Contains(text, qualifier) {
+					matchesCondition = true
+				}
+			}
+			qualifiedValue := regexp.MustCompile(`(?:^|[^\pN.])[≤≥<>]?` + regexp.QuoteMeta(value) + `(?:$|[^\pN\p{Latin}/])`)
+			if strings.TrimLeft(text, "≤≥<>") == value || (matchesCondition && qualifiedValue.MatchString(text)) {
 				candidates = append(candidates, i)
 			}
 		}
@@ -969,7 +1068,18 @@ func matchTableMetricQuantityRow(g *TableGrid, metric map[string]any) (TableRow,
 	if unit == "" {
 		return TableRow{}, false
 	}
-	unit = regexp.QuoteMeta(unit)
+	unitName := unit
+	switch unit {
+	case "min":
+		unit = `(?:min|分钟)`
+	case "ratio":
+		if !regexp.MustCompile(`^[0-9]+/[0-9]+$`).MatchString(value) {
+			return TableRow{}, false
+		}
+		unit = ""
+	default:
+		unit = regexp.QuoteMeta(unit)
+	}
 	const afterQuantity = `(?:$|[^\pN\p{Latin}^/])`
 	var pattern string
 	switch {
@@ -977,9 +1087,11 @@ func matchTableMetricQuantityRow(g *TableGrid, metric map[string]any) (TableRow,
 		pattern = `(?:^|[^\pN.,])` + regexp.QuoteMeta(value) + unit
 		if len(value) == 1 && value[0] >= '1' && value[0] <= '9' {
 			numerals := [...]string{"一", "[二两]", "三", "四", "五", "六", "七", "八", "九"}
-			written := `(?:多于|少于|超过|至少|最多|低于|高于|小于|大于|不少于)` + numerals[value[0]-'1'] + unit
+			written := `(?:多于|少于|超过|至少|最多|低于|高于|小于|大于|不少于|应装|应配置|安装)` + numerals[value[0]-'1'] + unit
 			pattern = `(?:` + pattern + `|` + written + `)`
 		}
+	case unitName == "ratio":
+		pattern = `(?:^|[^\pN./])` + regexp.QuoteMeta(value)
 	default:
 		endpoints := metricIntervalRe.FindStringSubmatch(value)
 		if endpoints == nil {
@@ -989,6 +1101,9 @@ func matchTableMetricQuantityRow(g *TableGrid, metric map[string]any) (TableRow,
 			return TableRow{}, false
 		}
 		pattern = `(?:^|[^\pN.,+\-])` + regexp.QuoteMeta(endpoints[1]) + `(?:` + unit + `)?[~〜–—-]` + regexp.QuoteMeta(endpoints[2]) + unit
+	}
+	if unitName == "次/年" && value == "1" {
+		pattern = `(?:` + pattern + `|每年(?:$|[^\pN一二两三四五六七八九十百千万]))`
 	}
 	quantity := regexp.MustCompile(pattern + afterQuantity)
 	var found TableRow
@@ -1144,7 +1259,8 @@ func applyTableMetricContexts(lines []Line, metrics []map[string]any, logger Api
 		counts[res.Outcome]++
 		if res.Context == "" {
 			if logger != nil {
-				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107) (ChenWeb#108)",
+				logger.Warn("table metric context: no row match (ChenWeb#19) (ChenWeb#52) (ChenWeb#66) (ChenWeb#63) (ChenWeb#69) (ChenWeb#70) (ChenWeb#91) (ChenWeb#101) (ChenWeb#102) (ChenWeb#103) (ChenWeb#104) (ChenWeb#105) (ChenWeb#106) (ChenWeb#107) (ChenWeb#108) (ChenWeb#119) (MID-20261209-62)",
+					"loc", "MID-20261209-62",
 					"record_id", recordID,
 					"metric_id", asString(m["metric_id"]),
 					"metric_name", asString(m["metric_name"]),
