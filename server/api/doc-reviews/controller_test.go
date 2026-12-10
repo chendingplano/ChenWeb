@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
@@ -1283,5 +1284,20 @@ func TestRestartRequestPreservesOrReplacesInitiatingUser(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestComplianceMissingRequestError(t *testing.T) {
+	if err := complianceMissingRequestError(1698, nil); err != nil {
+		t.Fatalf("nothing missing: got %v, want nil", err)
+	}
+	err := complianceMissingRequestError(1698, []string{"extract_metrics_simple", "extract_provisions"})
+	if err == nil || err.Status != http.StatusUnprocessableEntity {
+		t.Fatalf("got %+v, want 422", err)
+	}
+	for _, want := range []string{"1698", "extract_metrics_simple and extract_provisions", "ChenWeb#125"} {
+		if !strings.Contains(err.Message, want) {
+			t.Errorf("message %q lacks %q", err.Message, want)
+		}
 	}
 }

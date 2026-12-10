@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -85,6 +86,18 @@ func (c *DocReviewController) AcceptRequest(ctx context.Context, input SubmitReq
 	}
 	if len(aspects) == 0 {
 		return nil, &RequestError{Status: http.StatusUnprocessableEntity, Message: "At least one aspect must be selected"}
+	}
+
+	// The compliance aspect works from extracted metrics and provisions. Reject the request now
+	// instead of failing the whole run after it starts.
+	if slices.Contains(aspects, "compliance") {
+		missing, err := complianceSQLStore{db: c.DB}.MissingProcessors(ctx, input.InputRecordID)
+		if err != nil {
+			return nil, err
+		}
+		if reqErr := complianceMissingRequestError(input.InputRecordID, missing); reqErr != nil {
+			return nil, reqErr
+		}
 	}
 
 	// Enforce idempotency: if a request exists for this document that is still running/active, reject.
@@ -1029,4 +1042,15 @@ func validateSelectedReviewReferences(refs []ReferenceDoc) error {
 		Status:  http.StatusUnprocessableEntity,
 		Message: "Supporting-document selection is currently unavailable: reviewers cannot include selected documents in their evidence. Remove reference_docs to review the primary document.",
 	}
+}
+
+// complianceMissingRequestError turns the list of missing extraction steps into a 422 the user
+// can act on, or nil when nothing is missing.
+func complianceMissingRequestError(recordID int64, missing []string) *RequestError {
+	if len(missing) == 0 {
+		return nil
+	}
+	return &RequestError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf(
+		"Compliance Review needs the document's metrics and provisions, but document %d has not completed %s. Run these on the document first, or deselect Compliance Review. (ChenWeb#125)",
+		recordID, strings.Join(missing, " and "))}
 }
