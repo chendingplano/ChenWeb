@@ -7,8 +7,8 @@ function unescapeLogText(text: string): string {
 }
 
 function formatTimestamp(raw: string): string {
-	const match = raw.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})/);
-	return match ? `${match[1]} ${match[2]}` : raw;
+	const match = raw.match(/^(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}:\d{2}:\d{2})/);
+	return match ? `${match[1]}-${match[2]}-${match[3]} ${match[4]}` : raw;
 }
 
 function stripWorkspacePrefix(filePath: string): string {
@@ -55,14 +55,47 @@ function formatJsonEntry(entry: string): string | null {
 	return `[${ts}] ${obj.level}${filePart}\nmsg: ${obj.msg}${rest}`;
 }
 
+const JOURNAL_PREFIX_RE =
+	/^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s+\S+\s+\S+\[\d+\]:\s*(.*)$/;
+
+const TEXT_ENTRY_RE =
+	/^(\d{4}[-/]\d{2}[-/]\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)\s+(?:(DEBUG|INFO|WARN|WARNING|ERROR)\s+)?(.*)$/;
+
+function formatEntry(entry: string): string {
+	const jsonFormatted = formatJsonEntry(entry);
+	if (jsonFormatted !== null) return jsonFormatted;
+
+	const journalMatch = entry.match(JOURNAL_PREFIX_RE);
+	const journalTs = journalMatch ? formatTimestamp(journalMatch[1]) : null;
+	const body = journalMatch ? journalMatch[2] : entry;
+
+	if (journalMatch) {
+		const nestedJson = formatJsonEntry(body);
+		if (nestedJson !== null) return nestedJson;
+	}
+
+	const textMatch = body.match(TEXT_ENTRY_RE);
+	if (textMatch) {
+		const ts = formatTimestamp(textMatch[1]);
+		const level = textMatch[2] ? ` ${textMatch[2]}` : '';
+		return `[${ts}]${level}\nmsg: ${unescapeLogText(textMatch[3])}`;
+	}
+
+	if (journalTs !== null) {
+		return `[${journalTs}]\nmsg: ${unescapeLogText(body)}`;
+	}
+
+	return unescapeLogText(entry);
+}
+
 /**
- * Formats raw monitor log text for display by formatting structured JSON log
- * entries with a concise header, interpreting escaped `\n` and `\"` sequences,
- * and separating log entries with a blank line.
+ * Formats raw monitor log text for display by formatting JSON and journald
+ * log entries with a concise header and `msg:` on the next line, interpreting
+ * escaped `\n` and `\"` sequences, and separating log entries with a blank line.
  */
 export function formatLogText(raw: string): string {
 	if (!raw) return '';
 	const entries = raw.split(/\r?\n/).filter((line) => line.length > 0);
 	if (entries.length === 0) return '';
-	return entries.map((entry) => formatJsonEntry(entry) ?? unescapeLogText(entry)).join('\n\n');
+	return entries.map(formatEntry).join('\n\n');
 }

@@ -81,6 +81,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/researchdiary"
 	"github.com/chendingplano/deepdoc/server/api/reusablemodules"
 	"github.com/chendingplano/deepdoc/server/api/sitehandler"
+	"github.com/chendingplano/deepdoc/server/api/systemdashboard"
 	"github.com/chendingplano/deepdoc/server/api/systemeventhandler"
 	"github.com/chendingplano/deepdoc/server/api/systemmonitor"
 	"github.com/chendingplano/deepdoc/server/api/terminologyresourcehandler"
@@ -666,6 +667,7 @@ func RegisterRoutes(e *echo.Echo) error {
 
 	// Release notes admin (System Admin > System > Releases).
 	apiGroup.GET("/system-admin/build-info", buildinfohandler.List)
+	apiGroup.GET("/system-admin/system-dashboard", systemdashboard.Get)
 	apiGroup.GET("/system-admin/system-monitor", systemmonitor.List)
 	apiGroup.POST("/system-admin/system-monitor/:source/restart", systemmonitor.Restart)
 	apiGroup.POST("/system-admin/system-monitor/:source/processing-pause", systemmonitor.SetProcessingPause)

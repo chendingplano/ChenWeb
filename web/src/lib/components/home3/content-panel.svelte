@@ -10,6 +10,7 @@
 	import ReusableModulesView from '$lib/components/home3/reusable-modules-view.svelte';
 	import type { SiteConfig } from '$lib/services/siteConfigService';
 	import DashboardView from '$lib/components/home3/dashboard-view.svelte';
+	import SystemDashboardView from '$lib/components/home3/system-dashboard-view.svelte';
 	import DocProcessorDashboardView from '$lib/components/home3/doc-processor-dashboard-view.svelte';
 	import SiteFooter from '../../../routes/semos/components/SiteFooter.svelte';
 	import KbImportView from '$lib/components/home3/kb-import-view.svelte';
@@ -261,6 +262,7 @@
 		{ id: 'sysadmin-config-doc-processors-analyze-images', component: AnalyzeImagesConfigView },
 		{ id: 'scientific-paper-search', component: ScientificPaperSearchView },
 		{ id: 'doc-processor-dashboard', component: DocProcessorDashboardView },
+		{ id: 'dashboard-system', component: SystemDashboardView },
 		{ id: 'kb-import', component: KbImportView },
 		{ id: 'sysadmin-resources-sync-data', component: SyncDataView },
 		{ id: 'sysadmin-llm-compliance-gold', component: ComplianceGoldView },

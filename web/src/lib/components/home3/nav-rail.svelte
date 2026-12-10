@@ -130,7 +130,8 @@
 			group: 'Workspace',
 			children: [
 				{ id: 'doc-processor-dashboard', label: m.nav_doc_processor_dashboard() },
-				{ id: 'llm-activities', label: m.nav_llm_activities() }
+				{ id: 'llm-activities', label: m.nav_llm_activities() },
+				...(pageKey === 'development' ? [{ id: 'dashboard-system', label: m.nav_dashboard_system() }] : [])
 			]
 		},
 		{ id: 'chat', label: m.nav_chat(), icon: MessageSquareIcon, group: 'Workspace' },

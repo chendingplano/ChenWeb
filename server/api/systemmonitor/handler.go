@@ -168,3 +168,62 @@ func List(c echo.Context) error {
 	}
 	return c.JSON(http.StatusOK, map[string]any{"status": true, "sources": rows})
 }
+
+// MonitorSummary describes the current health and state of one monitored process
+// for the System Dashboard without transferring log payloads.
+type MonitorSummary struct {
+	ID               string        `json:"id"`
+	State            string        `json:"state"`
+	Healthy          bool          `json:"healthy"`
+	ProcessingPaused *bool         `json:"processing_paused,omitempty"`
+	Health           *mirageHealth `json:"health,omitempty"`
+	Detail           string        `json:"detail,omitempty"`
+}
+
+// ListSummaries returns the current status of every source monitored by System Monitor.
+func ListSummaries(ctx context.Context, logger ApiTypes.JimoLogger) []MonitorSummary {
+	rows := make([]MonitorSummary, 0, len(sources))
+	for _, s := range sources {
+		summary := MonitorSummary{ID: s.id, State: "ok", Healthy: true}
+		if s.id == "mirage" {
+			res := currentMirageStatus(ctx)
+			st := res.status
+			healthCopy := st.health
+			summary.Health = &healthCopy
+			if st.logsOK {
+				summary.State = "ok"
+			} else {
+				summary.State = "missing"
+			}
+			if !st.health.OK {
+				summary.Healthy = false
+				summary.Detail = st.health.Error
+			}
+		} else {
+			_, err := os.Stat(sourcePath(s))
+			if os.IsNotExist(err) {
+				summary.State = "missing"
+				summary.Healthy = false
+			} else if err != nil {
+				summary.State = "error"
+				summary.Healthy = false
+				summary.Detail = err.Error()
+				if logger != nil {
+					logger.Error("system monitor stat failed (MID-20261210-12)", "loc", "MID-20261210-12", "source", s.id, "error", err)
+				}
+			}
+		}
+		if (s.id == "doc-processor" || s.id == "pdf-parser") && ApiTypes.ProjectDBHandle != nil {
+			var paused bool
+			if err := ApiTypes.ProjectDBHandle.QueryRowContext(ctx, `SELECT paused FROM kb.paused_work_services WHERE service=$1`, s.id).Scan(&paused); err != nil {
+				if !errors.Is(err, context.Canceled) && logger != nil {
+					logger.Error("processing pause status failed (MID-20261210-20)", "loc", "MID-20261210-20", "service", s.id, "error", err)
+				}
+			} else {
+				summary.ProcessingPaused = &paused
+			}
+		}
+		rows = append(rows, summary)
+	}
+	return rows
+}
