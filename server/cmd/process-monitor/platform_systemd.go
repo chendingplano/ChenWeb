@@ -23,6 +23,9 @@ func validUnit(v string) bool { return validName(v) }
 // checking for a live process matching a valid health report in reportsDir.
 // The second result is the PID the service's health report must carry.
 func observeUnit(ctx context.Context, reportsDir string, s processhealth.Service) (processhealth.Observation, int) {
+	if s.Unit == "" {
+		return observeUnunitService(ctx, reportsDir, s)
+	}
 	o := processhealth.Observation{Service: s}
 	unitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -53,6 +56,11 @@ func observeUnit(ctx context.Context, reportsDir string, s processhealth.Service
 	if o.UnitError != nil || o.ActiveState == "inactive" {
 		if fallback, pid, ok := observeLiveReport(ctx, reportsDir, s); ok {
 			return fallback, pid
+		}
+		if !s.RequiresReport {
+			if fallback, pid, ok := observeLiveProcess(ctx, s); ok {
+				return fallback, pid
+			}
 		}
 	}
 	if data, err := os.ReadFile("/proc/uptime"); err == nil {

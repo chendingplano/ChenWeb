@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -189,6 +192,54 @@ func ReadReport(dir, service string, pid int) (Report, error) {
 		return r, fmt.Errorf("health report identity mismatch")
 	}
 	return r, nil
+}
+
+// FindLiveReport scans dir for <service>-<pid>.json belonging to a live process,
+// returning the most recently observed valid report.
+func FindLiveReport(dir, service string, isAlive func(int) bool) (Report, bool) {
+	if dir == "" || !serviceName.MatchString(service) {
+		return Report{}, false
+	}
+	if isAlive == nil {
+		isAlive = func(pid int) bool {
+			p, err := os.FindProcess(pid)
+			if err != nil {
+				return false
+			}
+			err = p.Signal(syscall.Signal(0))
+			return err == nil || err == syscall.EPERM
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return Report{}, false
+	}
+	prefix := service + "-"
+	var best Report
+	found := false
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, ".json") {
+			continue
+		}
+		pidStr := strings.TrimSuffix(strings.TrimPrefix(name, prefix), ".json")
+		pid, err := strconv.Atoi(pidStr)
+		if err != nil || pid <= 0 || !isAlive(pid) {
+			continue
+		}
+		r, err := ReadReport(dir, service, pid)
+		if err != nil {
+			continue
+		}
+		if !found || r.ObservedAt.After(best.ObservedAt) {
+			best = r
+			found = true
+		}
+	}
+	return best, found
 }
 
 func readJSON(path string, limit int64, value any) error {

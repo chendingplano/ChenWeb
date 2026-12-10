@@ -42,14 +42,27 @@ type Incident struct {
 	Occurrences  uint64     `json:"occurrences"`
 }
 
+// ServiceStatus captures the latest health checker evaluation for one service.
+type ServiceStatus struct {
+	Service     string    `json:"service"`
+	Healthy     bool      `json:"healthy"`
+	State       string    `json:"state"`
+	ActiveState string    `json:"active_state,omitempty"`
+	Reason      string    `json:"reason,omitempty"`
+	Message     string    `json:"message,omitempty"`
+	ObservedAt  time.Time `json:"observed_at"`
+}
+
 // MonitorState is also the read-only bridge contract for the web application's
 // alarms table. Resolved incidents remain present so a bridge can close them.
 type MonitorState struct {
-	Version    int                    `json:"version"`
-	Incidents  map[string]*Incident   `json:"incidents"`
-	History    []Incident             `json:"history,omitempty"`
-	Restarts   map[string][]time.Time `json:"restarts"`
-	CrashLoops map[string]CrashSample `json:"crash_loops"`
+	Version    int                      `json:"version"`
+	UpdatedAt  time.Time                `json:"updated_at,omitempty"`
+	Incidents  map[string]*Incident     `json:"incidents"`
+	History    []Incident               `json:"history,omitempty"`
+	Services   map[string]ServiceStatus `json:"services,omitempty"`
+	Restarts   map[string][]time.Time   `json:"restarts"`
+	CrashLoops map[string]CrashSample   `json:"crash_loops"`
 }
 
 type CrashSample struct {
@@ -88,7 +101,13 @@ func DefaultPolicy() Policy {
 }
 
 func NewMonitorState() MonitorState {
-	return MonitorState{Version: 1, Incidents: map[string]*Incident{}, Restarts: map[string][]time.Time{}, CrashLoops: map[string]CrashSample{}}
+	return MonitorState{
+		Version:    1,
+		Incidents:  map[string]*Incident{},
+		Services:   map[string]ServiceStatus{},
+		Restarts:   map[string][]time.Time{},
+		CrashLoops: map[string]CrashSample{},
+	}
 }
 
 func LoadState(path string) (MonitorState, error) {
@@ -102,6 +121,9 @@ func LoadState(path string) (MonitorState, error) {
 	}
 	if s.Version != 1 || s.Incidents == nil || s.Restarts == nil {
 		return s, fmt.Errorf("invalid process monitor state")
+	}
+	if s.Services == nil {
+		s.Services = map[string]ServiceStatus{}
 	}
 	if s.CrashLoops == nil {
 		s.CrashLoops = map[string]CrashSample{}
@@ -127,10 +149,22 @@ func incidentKey(service, reason, resource string) string {
 func Evaluate(s *MonitorState, observations []Observation, now time.Time, policy Policy) ([]Alarm, []RestartAction) {
 	var alarms []Alarm
 	var actions []RestartAction
+	if s.Services == nil {
+		s.Services = map[string]ServiceStatus{}
+	}
+	s.UpdatedAt = now
 	for _, o := range observations {
 		// Inactive services were deliberately stopped. Do not start them or close
 		// their open incident merely because maintenance masks the condition.
 		if o.UnitError == nil && o.ActiveState == "inactive" {
+			s.Services[o.Service.Name] = ServiceStatus{
+				Service:     o.Service.Name,
+				Healthy:     false,
+				State:       "inactive",
+				ActiveState: o.ActiveState,
+				Message:     "Service is not running",
+				ObservedAt:  now,
+			}
 			continue
 		}
 		reason, resource, message, recovery, skip := assess(o, now, policy)
@@ -140,7 +174,45 @@ func Evaluate(s *MonitorState, observations []Observation, now time.Time, policy
 			reason, resource, message, recovery, skip = "process_restart_loop", "", "Service repeatedly exits before becoming functionally stable; operator attention required", OperatorAction, false
 		}
 		if skip {
+			s.Services[o.Service.Name] = ServiceStatus{
+				Service:     o.Service.Name,
+				Healthy:     false,
+				State:       string(Starting),
+				ActiveState: o.ActiveState,
+				Message:     "Service is starting",
+				ObservedAt:  now,
+			}
 			continue
+		}
+		if reason == "" {
+			st := string(Healthy)
+			if o.Service.RequiresReport && o.Report.State == Waiting {
+				st = string(Waiting)
+			}
+			s.Services[o.Service.Name] = ServiceStatus{
+				Service:     o.Service.Name,
+				Healthy:     true,
+				State:       st,
+				ActiveState: o.ActiveState,
+				Message:     o.Report.Message,
+				ObservedAt:  now,
+			}
+		} else {
+			st := string(Degraded)
+			if o.ActiveState == "failed" {
+				st = "failed"
+			} else if recovery == OperatorAction {
+				st = string(Blocked)
+			}
+			s.Services[o.Service.Name] = ServiceStatus{
+				Service:     o.Service.Name,
+				Healthy:     false,
+				State:       st,
+				ActiveState: o.ActiveState,
+				Reason:      reason,
+				Message:     message,
+				ObservedAt:  now,
+			}
 		}
 		key := ""
 		if reason != "" {
@@ -205,6 +277,9 @@ func Evaluate(s *MonitorState, observations []Observation, now time.Time, policy
 }
 
 func trackCrashLoop(s *MonitorState, o Observation, now time.Time, p Policy) bool {
+	if s.Services == nil {
+		s.Services = map[string]ServiceStatus{}
+	}
 	if s.CrashLoops == nil {
 		s.CrashLoops = map[string]CrashSample{}
 	}

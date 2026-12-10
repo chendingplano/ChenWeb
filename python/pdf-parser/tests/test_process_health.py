@@ -25,10 +25,23 @@ def test_report_contract_survives_operator_fault(tmp_path, monkeypatch):
 
 
 def test_disabled_reporter_does_not_create_files(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, "platform", "linux")
     monkeypatch.delenv("PROCESS_HEALTH_DIR", raising=False)
     monkeypatch.chdir(tmp_path)
     Reporter().set("healthy")
     assert list(tmp_path.iterdir()) == []
+
+
+def test_darwin_defaults_to_process_health_root(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.delenv("PROCESS_HEALTH_DIR", raising=False)
+    monkeypatch.setenv("PROCESS_HEALTH_ROOT", str(tmp_path))
+    monkeypatch.setenv("PROCESS_HEALTH_PID", "4321")
+    Reporter().set("healthy")
+    report = json.loads((tmp_path / "reports" / "pdf-parser-4321.json").read_text())
+    assert report["state"] == "healthy"
 
 
 def test_directory_probe_leaves_no_files(tmp_path):

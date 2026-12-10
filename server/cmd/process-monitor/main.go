@@ -134,12 +134,17 @@ func readServices(path string) ([]processhealth.Service, error) {
 	for _, s := range services {
 		// Restrict units to plain service names: no arbitrary unit type, path,
 		// glob, command options or template expansion in a root command.
-		unit := strings.TrimSuffix(s.Unit, ".service")
-		if !validName(s.Name) || !validUnit(unit) || seen[s.Name] || seenUnit[unit] {
+		if !validName(s.Name) || seen[s.Name] {
 			return nil, fmt.Errorf("invalid or duplicate service allowlist entry")
 		}
+		if s.Unit != "" {
+			unit := strings.TrimSuffix(s.Unit, ".service")
+			if !validUnit(unit) || seenUnit[unit] {
+				return nil, fmt.Errorf("invalid or duplicate service allowlist entry")
+			}
+			seenUnit[unit] = true
+		}
 		seen[s.Name] = true
-		seenUnit[unit] = true
 	}
 	if len(services) == 0 {
 		return nil, fmt.Errorf("empty service allowlist")

@@ -1,3 +1,11 @@
 [
-  {"name":"doc-processor","unit":"me.semos.doc-processor","requires_report":true}
+  {"name":"chenweb","unit":"","requires_report":true},
+  {"name":"doc-processor","unit":"me.semos.doc-processor","requires_report":true},
+  {"name":"doc-service","unit":"","requires_report":true},
+  {"name":"parser-result-converter","unit":"","requires_report":true},
+  {"name":"pdf-parser","unit":"","requires_report":true},
+  {"name":"kratos","unit":"","requires_report":false},
+  {"name":"nats","unit":"","requires_report":false},
+  {"name":"caddy","unit":"","requires_report":false},
+  {"name":"deepseek-watcher","unit":"","requires_report":false}
 ]

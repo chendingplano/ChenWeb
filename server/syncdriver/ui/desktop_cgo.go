@@ -84,7 +84,7 @@ func RunWindow(title, url string, width, height int, done <-chan struct{}) error
 	}
 	defer w.Destroy()
 	w.SetTitle(title)
-	w.SetSize(width, height, webview.HintNone)
+	w.SetSize(width, height, webview.Hint(0)) // 0 is WEBVIEW_HINT_NONE; avoids a cgo constant
 	w.Navigate(url)
 	w.Dispatch(addEditMenu) // Command-V and the other editing keys (macOS)
 	if done != nil {

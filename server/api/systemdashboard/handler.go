@@ -46,22 +46,43 @@ var (
 	currentServerProcess = func() (buildinfo.Process, error) { return buildinfo.CurrentProcess("server") }
 	currentRelease       = releaseshandler.Current
 	loadHealthState      = processhealth.LoadState
+	findLiveReport       = func(dir, service string) (processhealth.Report, bool) {
+		return processhealth.FindLiveReport(dir, service, nil)
+	}
+	nowFn = func() time.Time { return time.Now().UTC() }
 )
+
+func hasRole(u *ApiTypes.UserInfo, role string) bool {
+	if u == nil {
+		return false
+	}
+	for _, r := range u.Roles {
+		if strings.EqualFold(strings.TrimSpace(r), role) {
+			return true
+		}
+	}
+	return false
+}
 
 func isAdmin(u *ApiTypes.UserInfo) bool {
 	if u == nil {
 		return false
 	}
-	if u.Admin || u.IsOwner {
-		return true
+	return u.Admin || u.IsOwner || hasRole(u, "admin") || hasRole(u, "root")
+}
+
+func filterProcessesForUser(processes []systemmonitor.MonitorSummary, user *ApiTypes.UserInfo) []systemmonitor.MonitorSummary {
+	if hasRole(user, "semos_dev") {
+		return processes
 	}
-	for _, r := range u.Roles {
-		switch strings.ToLower(strings.TrimSpace(r)) {
-		case "admin", "root":
-			return true
+	filtered := make([]systemmonitor.MonitorSummary, 0, len(processes))
+	for _, p := range processes {
+		if p.ID == "deepseek-watcher" {
+			continue
 		}
+		filtered = append(filtered, p)
 	}
-	return false
+	return filtered
 }
 
 func monitorStatePath() string {
@@ -74,32 +95,98 @@ func monitorStatePath() string {
 	return ""
 }
 
-func overlayProcessHealthIncidents(summaries []systemmonitor.MonitorSummary, logger ApiTypes.JimoLogger) {
-	statePath := monitorStatePath()
-	if statePath == "" {
-		return
+func healthReportsDir() string {
+	if p := strings.TrimSpace(os.Getenv("PROCESS_HEALTH_DIR")); p != "" {
+		return p
 	}
-	state, err := loadHealthState(statePath)
-	if err != nil {
-		if !os.IsNotExist(err) && logger != nil {
-			logger.Warn("system dashboard: failed to load process health state (MID-20261210-85)", "loc", "MID-20261210-85", "error", err)
+	if root := processhealth.DefaultRoot(); root != "" {
+		return filepath.Join(root, "reports")
+	}
+	return ""
+}
+
+func applyProcessHealthStatus(summaries []systemmonitor.MonitorSummary, logger ApiTypes.JimoLogger) {
+	now := nowFn()
+	policy := processhealth.DefaultPolicy()
+
+	var state processhealth.MonitorState
+	stateLoaded := false
+	if statePath := monitorStatePath(); statePath != "" {
+		loaded, err := loadHealthState(statePath)
+		if err != nil {
+			if !os.IsNotExist(err) && logger != nil {
+				logger.Warn("system dashboard: failed to load process health state (MID-20261210-01)", "loc", "MID-20261210-01", "error", err)
+			}
+		} else {
+			state = loaded
+			stateLoaded = true
 		}
-		return
 	}
+
+	stateFresh := stateLoaded && !state.UpdatedAt.IsZero() && now.Sub(state.UpdatedAt) <= 2*policy.StaleAfter
 	activeByService := make(map[string]string)
-	for _, in := range state.Incidents {
-		if in != nil && in.ResolvedAt == nil {
-			if _, exists := activeByService[in.Service]; !exists {
-				activeByService[in.Service] = in.Message
+	if stateLoaded {
+		for _, in := range state.Incidents {
+			if in != nil && in.ResolvedAt == nil {
+				if _, exists := activeByService[in.Service]; !exists {
+					activeByService[in.Service] = in.Message
+				}
 			}
 		}
 	}
+
+	reportsDir := healthReportsDir()
 	for i := range summaries {
-		if msg, bad := activeByService[summaries[i].ID]; bad {
-			summaries[i].Healthy = false
-			if summaries[i].Detail == "" {
-				summaries[i].Detail = msg
+		s := &summaries[i]
+		if msg, bad := activeByService[s.ID]; bad {
+			s.Healthy = false
+			s.State = "failed"
+			if s.Detail == "" {
+				s.Detail = msg
 			}
+			continue
+		}
+		if s.ID == "mirage" {
+			continue
+		}
+		if stateFresh {
+			if st, ok := state.Services[s.ID]; ok {
+				s.Healthy = st.Healthy
+				if st.Healthy {
+					s.State = "ok"
+				} else {
+					s.State = "failed"
+				}
+				if st.Message != "" {
+					s.Detail = st.Message
+				}
+				continue
+			}
+		}
+		if r, ok := findLiveReport(reportsDir, s.ID); ok {
+			if now.Sub(r.ObservedAt) > policy.StaleAfter {
+				s.Healthy = false
+				s.State = "failed"
+				s.Detail = "Functional health report stopped updating"
+			} else if r.State == processhealth.Healthy || r.State == processhealth.Waiting {
+				s.Healthy = true
+				s.State = "ok"
+				if r.Message != "" {
+					s.Detail = r.Message
+				}
+			} else {
+				s.Healthy = false
+				s.State = "failed"
+				if r.Message != "" {
+					s.Detail = r.Message
+				}
+			}
+			continue
+		}
+		s.Healthy = false
+		s.State = "failed"
+		if s.Detail == "" {
+			s.Detail = "Not reported by process health checker"
 		}
 	}
 }
@@ -192,8 +279,8 @@ func Get(c echo.Context) error {
 	}
 
 	errCounts, warnCounts, trend := queryAlerts(ctx, ApiTypes.SharedDBHandle, logger)
-	processes := listMonitorSummaries(ctx, logger)
-	overlayProcessHealthIncidents(processes, logger)
+	processes := filterProcessesForUser(listMonitorSummaries(ctx, logger), user)
+	applyProcessHealthStatus(processes, logger)
 
 	return c.JSON(http.StatusOK, dashboardResponse{
 		Status:         true,

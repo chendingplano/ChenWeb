@@ -7,13 +7,14 @@
  type Log = { id:string; content:string; state:string; truncated:boolean; restartable:boolean; processing_paused?:boolean; health?:Health };
  type WindowState = { id:string; name:()=>string; visible:boolean; paused:boolean; processingPaused:boolean | null; processingBusy:boolean; text:string; state:string; truncated:boolean; restartable:boolean; health:Health|null; busy:boolean; notice:string; search:string; match:number; from:string; to:string; width:number; height:number; x:number; y:number; z:number };
  const names = [['chenweb','ChenWeb'],['doc-processor','Doc Processor'],['kratos','Kratos'],['nats','NATS'],['doc-service','Doc Service'],['pdf-parser','pdf-parser'],['caddy','Caddy'],['parser-result-converter','parser-result-converter'],['deepseek-watcher','deepseek-watcher'],['mirage','Mirage']];
- let windows = $state<WindowState[]>(names.filter(([id]) => !sourceId || id === sourceId).map(([id,name])=>({id,name:id === 'doc-processor' ? m.nav_doc_processor_dashboard : () => name,visible:true,paused:false,processingPaused:null,processingBusy:false,text:'',state:'',truncated:false,restartable:false,health:null,busy:false,notice:'',search:'',match:0,from:'',to:'',width:sourceId ? 1600 : 520,height:sourceId ? 450 : 320,x:0,y:0,z:0})));
+ let windows = $state<WindowState[]>(names.filter(([id]) => !sourceId || id === sourceId).map(([id,name])=>({id,name:id === 'doc-processor' ? m.nav_doc_processor_dashboard : () => name,visible:id !== 'deepseek-watcher',paused:false,processingPaused:null,processingBusy:false,text:'',state:'',truncated:false,restartable:false,health:null,busy:false,notice:'',search:'',match:0,from:'',to:'',width:sourceId ? 1600 : 520,height:sourceId ? 450 : 320,x:0,y:0,z:0})));
  let error=$state(false), popup=$state<string|null>(null), popupLeft=$state(0), popupTop=$state(0);
  let drag:{x:number;y:number;left:number;top:number}|null=null, loading=false;
  let bodies:Record<string,HTMLElement>={};
  let monitorRoot: HTMLDivElement;
  let windowsMenu = $state<HTMLDetailsElement>();
  let topZ=0;
+ let deepseekSeen=false;
  let interaction: { id:string; type:'move'|'resize'; pointer:number; startX:number; startY:number; x:number; y:number; width:number; height:number } | null = null;
  function dismissMenu(event:PointerEvent) { if(windowsMenu?.open && event.target instanceof Node && !windowsMenu.contains(event.target)) windowsMenu.open=false; }
  function beginWindowInteraction(event:PointerEvent,w:WindowState,type:'move'|'resize') {
@@ -40,7 +41,8 @@
   if(loading || !monitorRoot || monitorRoot.closest('[hidden]'))return; loading=true;
   try { const res=await fetch(sourceId ? `/api/v1/system-admin/system-monitor?source=${encodeURIComponent(sourceId)}` : '/api/v1/system-admin/system-monitor',{credentials:'same-origin'}); if(!res.ok)throw new Error(); const data:{sources:Log[]}=await res.json();
    const follow=new Set(windows.filter(w=>{const el=bodies[w.id];return el && el.scrollHeight-el.scrollTop-el.clientHeight<32}).map(w=>w.id));
-   for(const log of data.sources){const w=windows.find(item=>item.id===log.id);if(w){w.restartable=log.restartable;w.health=log.health ?? null;w.processingPaused=log.processing_paused ?? null;if(!w.paused){w.text=log.content;w.state=log.state;w.truncated=log.truncated}}}
+   if(!sourceId){const returnedIds=new Set(data.sources.map(s=>s.id));if(!returnedIds.has('deepseek-watcher'))windows=windows.filter(w=>w.id!=='deepseek-watcher');}
+   for(const log of data.sources){const w=windows.find(item=>item.id===log.id);if(w){if(w.id==='deepseek-watcher'&&!deepseekSeen){deepseekSeen=true;w.visible=true;}w.restartable=log.restartable;w.health=log.health ?? null;w.processingPaused=log.processing_paused ?? null;if(!w.paused){w.text=log.content;w.state=log.state;w.truncated=log.truncated}}}
    error=false;await tick();for(const id of follow){const el=bodies[id];if(el)el.scrollTop=el.scrollHeight}
   }catch{error=true}finally{loading=false}
  }

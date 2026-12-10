@@ -5,6 +5,7 @@ credential-safe diagnoses and refresh reports after meaningful checks complete.
 """
 import json
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -12,9 +13,21 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
+def default_health_dir():
+    directory = os.environ.get("PROCESS_HEALTH_DIR", "").strip()
+    if directory:
+        return directory
+    if sys.platform == "darwin":
+        root = os.environ.get("PROCESS_HEALTH_ROOT", "").strip()
+        if not root:
+            root = str(Path.home() / "Apps" / "ProcessHealth")
+        return str(Path(root) / "reports")
+    return ""
+
+
 class Reporter:
     def __init__(self, service="pdf-parser"):
-        directory = os.environ.get("PROCESS_HEALTH_DIR", "").strip()
+        directory = default_health_dir()
         self.lock = threading.Lock()
         pid = int(os.environ.get("PROCESS_HEALTH_PID", str(os.getpid())))
         self.path = Path(directory) / f"{service}-{pid}.json" if directory else None

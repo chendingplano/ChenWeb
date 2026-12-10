@@ -13,6 +13,7 @@ import (
 
 	"github.com/chendingplano/deepdoc/server/buildinfo"
 	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
+	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
 
 // fakeMachine stands in for a development machine: its processes, the instances that
@@ -232,7 +233,7 @@ func TestSameExecutable(t *testing.T) {
 }
 
 func TestRestartTargetsAreNotTheWholeList(t *testing.T) {
-	for _, id := range []string{"deepseek-watcher", "sshd", "doc-service;rm"} {
+	for _, id := range []string{"sshd", "doc-service;rm"} {
 		if _, ok := restartTargets[id]; ok {
 			t.Errorf("%q should not be restartable from the monitor", id)
 		}
@@ -309,9 +310,10 @@ func TestDeploymentRestartUsesCorrectUnits(t *testing.T) {
 }
 
 func TestAirSupervisorMayBeBehindShell(t *testing.T) {
-	oldName, oldParent := processName, parentPID
-	t.Cleanup(func() { processName, parentPID = oldName, oldParent })
+	oldName, oldCmd, oldParent := processName, processCommand, parentPID
+	t.Cleanup(func() { processName, processCommand, parentPID = oldName, oldCmd, oldParent })
 	processName = func(pid int) string { return map[int]string{10: "sh", 20: "air", 30: "init"}[pid] }
+	processCommand = func(pid int) string { return map[int]string{10: "sh", 20: "air", 30: "init"}[pid] }
 	parentPID = func(pid int) int { return map[int]int{10: 20, 20: 30}[pid] }
 	if !underAir(10) {
 		t.Fatal("Air behind shell was not found")
@@ -321,7 +323,36 @@ func TestAirSupervisorMayBeBehindShell(t *testing.T) {
 	}
 }
 
+func TestAirSupervisorViaGoToolAir(t *testing.T) {
+	oldName, oldCmd, oldParent := processName, processCommand, parentPID
+	t.Cleanup(func() { processName, processCommand, parentPID = oldName, oldCmd, oldParent })
+	processName = func(pid int) string {
+		return map[int]string{
+			10: "/Users/dev/.cache/go-build/a0/a0c3bad78d4cf63707b9f1a3279ff7a2e624e3e80d0cf93",
+			20: "go",
+			30: "zsh",
+		}[pid]
+	}
+	processCommand = func(pid int) string {
+		return map[int]string{
+			10: "/Users/dev/.cache/go-build/a0/a0c3bad78d4cf63707b9f1a3279ff7a2e624e3e80d0cf93",
+			20: "/usr/local/go/bin/go tool air",
+			30: "zsh",
+		}[pid]
+	}
+	parentPID = func(pid int) int { return map[int]int{10: 20, 20: 30}[pid] }
+	if !underAir(10) {
+		t.Fatal("go tool air supervisor was not found")
+	}
+	if underAir(30) {
+		t.Fatal("unrelated shell accepted")
+	}
+}
+
 func TestSystemdRestartOverrides(t *testing.T) {
+	oldOS := hostOS
+	hostOS = "linux"
+	t.Cleanup(func() { hostOS = oldOS })
 	t.Setenv("SYSTEM_MONITOR_SYSTEMD_SERVICES", "kratos,nats")
 	if !usesSystemd("kratos") || !usesSystemd("nats") {
 		t.Fatal("configured systemd services not selected")
@@ -331,7 +362,22 @@ func TestSystemdRestartOverrides(t *testing.T) {
 	}
 }
 
+func TestSystemdRestartIgnoredOffLinux(t *testing.T) {
+	oldOS := hostOS
+	hostOS = "darwin"
+	t.Cleanup(func() { hostOS = oldOS })
+	t.Setenv("SYSTEM_MONITOR_SYSTEMD_SERVICES", "kratos,nats,caddy,pdf-parser")
+	for _, id := range []string{"kratos", "nats", "caddy", "pdf-parser"} {
+		if usesSystemd(id) {
+			t.Fatalf("usesSystemd(%q) should be false on %s", id, hostOS)
+		}
+	}
+}
+
 func TestConfiguredLinuxSystemdRestartsUseMappedUnit(t *testing.T) {
+	oldOS := hostOS
+	hostOS = "linux"
+	t.Cleanup(func() { hostOS = oldOS })
 	t.Setenv("SYSTEM_MONITOR_LOG_ROOT", t.TempDir())
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "sudo"), []byte("#!/bin/sh\nprintf '%s\\n' \"$*\"\n"), 0755); err != nil {
@@ -546,5 +592,26 @@ func TestChenWebFinishPendingRestart(t *testing.T) {
 	want := "\n===== Restart ChenWeb begin =====\n===== Restart ChenWeb finished - Servier is ready! =====\n\n"
 	if string(got) != want {
 		t.Fatalf("chenweb log:\ngot:  %q\nwant: %q", string(got), want)
+	}
+}
+
+func TestDeepseekWatcherRestartableAndRoleGated(t *testing.T) {
+	if !restartAvailable("deepseek-watcher", false) {
+		t.Fatal("deepseek-watcher should be restartable on local dev")
+	}
+	if restartAvailable("deepseek-watcher", true) {
+		t.Fatal("deepseek-watcher should not be restartable in deploy mode")
+	}
+	if !localProcessMatches("deepseek-watcher", "bash /Users/cding/Workspace/ChenWeb/scripts/deepseek-traffic-watch.sh") {
+		t.Fatal("expected deepseek-traffic-watch.sh command to match")
+	}
+	if localProcessMatches("deepseek-watcher", "bash /tmp/other.sh") {
+		t.Fatal("unexpected match for unrelated script")
+	}
+	if hasRole(&ApiTypes.UserInfo{Roles: []string{"admin"}}, "semos_dev") {
+		t.Fatal("admin alone should not satisfy semos_dev")
+	}
+	if !hasRole(&ApiTypes.UserInfo{Roles: []string{"semos_dev"}}, "semos_dev") {
+		t.Fatal("semos_dev role should satisfy hasRole")
 	}
 }

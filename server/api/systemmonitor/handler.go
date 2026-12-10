@@ -120,7 +120,20 @@ func List(c echo.Context) error {
 		return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "unknown source"})
 	}
 	rows := make([]map[string]any, 0, len(selected))
+	hasDevRole := false
+	for _, r := range user.Roles {
+		if strings.EqualFold(strings.TrimSpace(r), "semos_dev") {
+			hasDevRole = true
+			break
+		}
+	}
 	for _, s := range selected {
+		if s.id == "deepseek-watcher" && !hasDevRole {
+			if c.QueryParam("source") == "deepseek-watcher" {
+				return c.JSON(http.StatusForbidden, map[string]any{"status": false, "error_msg": "semos_dev role required (MID-20261210-31)"})
+			}
+			continue
+		}
 		var content, state string
 		var truncated bool
 		var health *mirageHealth

@@ -38,6 +38,9 @@ func launchdTarget(label string) string {
 // label (e.g. a dev process started via `go run` or manually), it falls back to
 // checking for a live process matching a valid health report in reportsDir.
 func observeUnit(ctx context.Context, reportsDir string, s processhealth.Service) (processhealth.Observation, int) {
+	if s.Unit == "" {
+		return observeUnunitService(ctx, reportsDir, s)
+	}
 	o := processhealth.Observation{Service: s}
 	unitCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
@@ -45,6 +48,11 @@ func observeUnit(ctx context.Context, reportsDir string, s processhealth.Service
 	if err != nil {
 		if fallback, pid, ok := observeLiveReport(ctx, reportsDir, s); ok {
 			return fallback, pid
+		}
+		if !s.RequiresReport {
+			if fallback, pid, ok := observeLiveProcess(ctx, s); ok {
+				return fallback, pid
+			}
 		}
 		o.UnitError = fmt.Errorf("launchd service %q is not available: %w (MID-20261210-49)", s.Unit, err)
 		return o, 0

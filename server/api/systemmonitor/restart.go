@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -44,6 +45,7 @@ var restartTargets = map[string]restartTarget{
 	"doc-processor":           {"server/cmd/doc-processor", "doc-processor"},
 	"doc-service":             {"server/cmd/doc-service", "doc-service"},
 	"parser-result-converter": {"server/cmd/parser-result-converter", "parser-result-converter"},
+	"deepseek-watcher":        {"", "deepseek-watcher"},
 	"mirage":                  {"", "mirage"}, // restarted over HTTP; see mirage.go
 }
 
@@ -56,6 +58,7 @@ var restartLogNames = map[string]string{
 	"pdf-parser":              "pdf-parser",
 	"caddy":                   "Caddy",
 	"parser-result-converter": "parser-result-converter",
+	"deepseek-watcher":        "deepseek-watcher",
 }
 
 // restartLocks serialises restarts per source; a second request while one runs gets 409.
@@ -88,8 +91,16 @@ var (
 	listInstances = func(ctx context.Context, executable string) ([]buildinfo.Process, error) {
 		return buildinfo.ListInstances(ctx, executable, 750*time.Millisecond)
 	}
-	processName = func(pid int) string {
+	hostOS         = runtime.GOOS
+	processName    = func(pid int) string {
 		out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
+		if err != nil {
+			return ""
+		}
+		return string(out)
+	}
+	processCommand = func(pid int) string {
+		out, err := exec.Command("ps", "-o", "args=", "-p", strconv.Itoa(pid)).Output()
 		if err != nil {
 			return ""
 		}
@@ -330,7 +341,7 @@ func runRestartService(ctx context.Context, root string, t restartTarget) ([]byt
 	if isDeploy() || usesSystemd(t.name) || (t.name == "nats-server" && usesSystemd("nats")) {
 		return deployment.RestartUnit(ctx, t.name)
 	}
-	if t.name == "caddy" || t.name == "nats-server" || t.name == "pdf-parser" {
+	if t.name == "caddy" || t.name == "nats-server" || t.name == "pdf-parser" || t.name == "deepseek-watcher" {
 		id := t.name
 		if id == "nats-server" {
 			id = "nats"
@@ -463,14 +474,23 @@ func restartKratos(ctx context.Context, root string) ([]byte, error) {
 	return nil, fmt.Errorf("Kratos did not start within %s (MID-20261205-64)", startWait)
 }
 
-// underAir accepts the shell wrapper Air uses on Linux as well as a direct child.
+func isGoToolAir(command string) bool {
+	fields := strings.Fields(command)
+	return len(fields) >= 3 && filepath.Base(fields[0]) == "go" && fields[1] == "tool" && fields[2] == "air"
+}
+
+// underAir accepts Air behind a shell wrapper, a direct Air binary, or `go tool air`.
 func underAir(pid int) bool {
 	for i := 0; i < 8 && pid > 1; i++ {
 		name := filepath.Base(strings.TrimSpace(processName(pid)))
 		if name == "air" {
 			return true
 		}
-		if name != "sh" && name != "bash" && name != "zsh" {
+		cmd := strings.TrimSpace(processCommand(pid))
+		if isGoToolAir(cmd) {
+			return true
+		}
+		if name != "sh" && name != "bash" && name != "zsh" && !strings.Contains(cmd, "go-build") {
 			return false
 		}
 		next := parentPID(pid)
@@ -482,8 +502,11 @@ func underAir(pid int) bool {
 	return false
 }
 
-// usesSystemd permits only known systemd services explicitly configured by the operator.
+// usesSystemd permits only known systemd services explicitly configured by the operator on Linux.
 func usesSystemd(id string) bool {
+	if hostOS != "linux" {
+		return false
+	}
 	if id != "kratos" && id != "nats" && id != "pdf-parser" && id != "caddy" {
 		return false
 	}
@@ -497,6 +520,19 @@ func usesSystemd(id string) bool {
 
 func isDeploy() bool {
 	return strings.TrimSpace(appconfig.AppConfig.Deployment.Role) == deployment.RoleDeploy
+}
+
+// hasRole reports whether the user holds the given role (case-insensitive).
+func hasRole(user *ApiTypes.UserInfo, role string) bool {
+	if user == nil {
+		return false
+	}
+	for _, r := range user.Roles {
+		if strings.EqualFold(strings.TrimSpace(r), role) {
+			return true
+		}
+	}
+	return false
 }
 
 // isAdmin reports whether the user may use the system monitor.
@@ -524,6 +560,9 @@ func Restart(c echo.Context) error {
 		return c.JSON(http.StatusForbidden, map[string]any{"status": false})
 	}
 	id := c.Param("source")
+	if id == "deepseek-watcher" && !hasRole(user, "semos_dev") {
+		return c.JSON(http.StatusForbidden, map[string]any{"status": false, "error_msg": "semos_dev role required (MID-20261210-53)"})
+	}
 	target, ok := restartTargets[id]
 	if !ok || !restartAvailable(id, isDeploy()) {
 		return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "this service cannot be restarted from the monitor"})

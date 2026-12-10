@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -19,7 +20,7 @@ func restartAvailable(id string, deploy bool) bool {
 	if id == "mirage" {
 		return mirageToken() != ""
 	}
-	return ok && !(deploy && id == "caddy")
+	return ok && !(deploy && (id == "caddy" || id == "deepseek-watcher"))
 }
 
 func localProcessMatches(id, command string) bool {
@@ -34,6 +35,13 @@ func localProcessMatches(id, command string) bool {
 		return len(f) >= 2 && filepath.Base(f[0]) == "caddy" && f[1] == "run"
 	case "pdf-parser":
 		return len(f) >= 2 && strings.HasPrefix(filepath.Base(f[0]), "python") && filepath.Base(f[1]) == "pdf_parser.py"
+	case "deepseek-watcher":
+		for _, arg := range f {
+			if filepath.Base(arg) == "deepseek-traffic-watch.sh" {
+				return true
+			}
+		}
+		return false
 	}
 	return false
 }
@@ -87,13 +95,20 @@ func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
 		args = []string{"run", "ocr-service-start-sync"}
 		port = ""
 		s = source{id: "pdf-parser", env: "PDF_PARSER_LOG_FILE", fallback: "pdf-parser.log"}
+	case "deepseek-watcher":
+		dir = root
+		args = nil
+		port = ""
+		s = source{id: "deepseek-watcher", env: "DEEPSEEK_WATCH_LOG", fallback: "deepseek-traffic.log"}
 	}
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return nil, fmt.Errorf("%s directory unavailable: %w (MID-20261206-90)", id, err)
 	}
-	if _, err := exec.LookPath("mise"); err != nil {
-		return nil, fmt.Errorf("mise unavailable: %w (MID-20261206-93)", err)
+	if id != "deepseek-watcher" {
+		if _, err := exec.LookPath("mise"); err != nil {
+			return nil, fmt.Errorf("mise unavailable: %w (MID-20261206-93)", err)
+		}
 	}
 	logPath := sourcePath(s)
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
@@ -122,9 +137,15 @@ func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
 			return nil, fmt.Errorf("%s is already in use (MID-20261206-19)", port)
 		}
 	}
-	cmd := exec.Command("mise", args...)
+	var cmd *exec.Cmd
+	if id == "deepseek-watcher" {
+		cmd = exec.Command("bash", filepath.Join(dir, "scripts", "deepseek-traffic-watch.sh"))
+		cmd.Stdout = io.Discard
+	} else {
+		cmd = exec.Command("mise", args...)
+		cmd.Stdout = log
+	}
 	cmd.Dir = dir
-	cmd.Stdout = log
 	cmd.Stderr = log
 	cmd.Stdin = nil
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

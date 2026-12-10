@@ -7,5 +7,7 @@
   {"name":"nats","unit":"nats-server.service","requires_report":false},
   {"name":"kratos","unit":"kratos.service","requires_report":false},
   {"name":"docker","unit":"docker.service","requires_report":false},
-  {"name":"nginx","unit":"nginx.service","requires_report":false}
+  {"name":"nginx","unit":"nginx.service","requires_report":false},
+  {"name":"caddy","unit":"","requires_report":false},
+  {"name":"deepseek-watcher","unit":"","requires_report":false}
 ]
