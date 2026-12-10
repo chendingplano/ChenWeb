@@ -9393,6 +9393,7 @@
 	"dep_step_deploy_configs": "Sync reviewer and app configs",
 	"dep_step_deploy_binary": "Install and restart {name}",
 	"dep_step_deploy_install": "Install {name}",
+	"dep_step_deploy_health_timers": "Install and start the process health timers",
 	"dep_step_deploy_pdf_parser": "Rebuild and restart pdf-parser",
 	"dep_step_unknown": "Step {key}",
 	"sync_data_selected_count": "{count} selected",

@@ -9393,6 +9393,7 @@
 	"dep_step_deploy_configs": "同步审阅器和应用配置",
 	"dep_step_deploy_binary": "安装并重启 {name}",
 	"dep_step_deploy_install": "安装 {name}",
+	"dep_step_deploy_health_timers": "安装并启动进程健康检查定时器",
 	"dep_step_deploy_pdf_parser": "重建并重启 pdf-parser",
 	"dep_step_unknown": "步骤 {key}",
 	"sync_data_selected_count": "已选择 {count} 项",

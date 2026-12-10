@@ -48,7 +48,7 @@ func Plan(kind string) []PlanStep {
 		steps = append(steps, PlanStep{Key: "check"}, PlanStep{Key: "fetch"}, PlanStep{Key: "extract"},
 			PlanStep{Key: "documents"}, PlanStep{Key: "release"}, PlanStep{Key: "migrations"}, PlanStep{Key: "prompts"}, PlanStep{Key: "configs"})
 		steps = append(steps, binarySteps(DeployBinaries)...)
-		steps = append(steps, PlanStep{Key: "pdf-parser"})
+		steps = append(steps, PlanStep{Key: "health-timers"}, PlanStep{Key: "pdf-parser"})
 	}
 	return steps
 }

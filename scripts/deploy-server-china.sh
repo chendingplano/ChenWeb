@@ -329,11 +329,31 @@ for n in "${NAMES[@]}"; do
   deployed+=("$n")
 done
 
-# Initial root provisioning is explicit; retain installation files for subsequent
-# operator policy changes without granting the application broad root access.
+# Supervision and recovery timers. Installing units needs root, which the application user
+# (gui, via the Deployment page) deliberately does not have. A root deployment (su -)
+# therefore installs and starts the timers itself, after the workers above were restarted
+# with the health environment; a gui deployment cannot, so it checks the timers instead and
+# warns loudly when they are not running. Either way the timers survive reboots.
 if [ -d "$SRC_DIR/process-health-install" ]; then
+  step health-timers
+  echo "== process monitor timers =="
   run mkdir -p "$CHENWEB_DIR/scripts/process-health-install"
   run cp -a "$SRC_DIR/process-health-install/." "$CHENWEB_DIR/scripts/process-health-install/"
+  if [ "$IS_ROOT" = 1 ]; then
+    run env CHENWEB_DIR="$CHENWEB_DIR" bash "$CHENWEB_DIR/scripts/process-health-install/install-process-health.sh" \
+      || echo "  WARNING: install-process-health.sh failed; the process monitor may not be running"
+  fi
+  if [ "$DRY_RUN" != 1 ]; then
+    for timer in process-monitor.timer doc-recovery.timer; do
+      if systemctl is-active --quiet "$timer"; then
+        echo "  OK: $timer active"
+      else
+        echo "  WARNING: $timer is not running, so process health is NOT being checked."
+        echo "           As root run: bash $CHENWEB_DIR/scripts/process-health-install/install-process-health.sh"
+      fi
+    done
+  fi
+  echo
 fi
 
 echo

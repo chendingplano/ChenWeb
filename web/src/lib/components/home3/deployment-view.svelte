@@ -410,6 +410,7 @@
 			prompts: () => m.dep_step_deploy_prompts(),
 			configs: () => m.dep_step_deploy_configs(),
 			binary: () => (INSTALL_ONLY.has(name) ? m.dep_step_deploy_install({ name }) : m.dep_step_deploy_binary({ name })),
+			'health-timers': () => m.dep_step_deploy_health_timers(),
 			'pdf-parser': () => m.dep_step_deploy_pdf_parser()
 		};
 		const label = (runKind === 'build' ? build : deploy)[step.key];
