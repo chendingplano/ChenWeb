@@ -16,9 +16,9 @@ import (
 
 const groundingCandidateLimit = 20
 
-// withGroundingUser tags ctx with the signed-in user so the LLM usage events of
+// withRequestUser tags ctx with the signed-in user so the LLM usage events of
 // this request carry user_id. An anonymous request keeps the context unchanged.
-func withGroundingUser(ctx context.Context, u *ApiTypes.UserInfo) context.Context {
+func withRequestUser(ctx context.Context, u *ApiTypes.UserInfo) context.Context {
 	if u == nil {
 		return ctx
 	}
@@ -163,7 +163,7 @@ func SearchProductProfileGroundingCandidates(c echo.Context) error {
 	if err := c.Bind(&body); err != nil || strings.TrimSpace(body.Query) == "" {
 		return c.NoContent(http.StatusBadRequest)
 	}
-	ctx := withGroundingUser(c.Request().Context(), rc.IsAuthenticated())
+	ctx := withRequestUser(c.Request().Context(), rc.IsAuthenticated())
 	store := Store{DB: ApiTypes.ProjectDBHandle}
 	query := strings.TrimSpace(body.Query)
 	var vec []float64

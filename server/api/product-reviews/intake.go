@@ -5,11 +5,20 @@ import (
 	"net/http"
 	"strings"
 
+	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
 	"github.com/chendingplano/deepdoc/server/api/productdrawings"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
+	sharedllm "github.com/chendingplano/shared/go/api/llm"
 	"github.com/labstack/echo/v4"
 )
+
+// withDrawingUser gives the automatic drawing its image usage event with the
+// user of the intake request. Image generation reads its user from the image
+// capture on the context, not from the LLM user.
+func withDrawingUser(ctx context.Context) context.Context {
+	return sharedllm.WithImageRequestCapture(ctx, &sharedllm.RequestCapture{UserID: docprocessing.LLMUserIDFromContext(ctx)})
+}
 
 // IntakeProductReview — POST /kb/product-reviews/intake
 //
@@ -37,7 +46,7 @@ func IntakeProductReview(c echo.Context) error {
 	if err := c.Bind(&body); err != nil {
 		return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": err.Error()})
 	}
-	ctx := c.Request().Context()
+	ctx := withRequestUser(c.Request().Context(), rc.IsAuthenticated())
 	store := newStore()
 	runs := RunStore{DB: ApiTypes.ProjectDBHandle}
 
@@ -177,7 +186,7 @@ func ensureProfileDrawing(ctx context.Context, logger ApiTypes.JimoLogger, store
 		logger.Error("product review auto-drawing prompt compose failed", "profile_id", profile.ID, "err", err)
 		return
 	}
-	saved, err := productdrawings.GenerateAndSave(ctx, productdrawings.GenerateAndSaveInput{
+	saved, err := productdrawings.GenerateAndSave(withDrawingUser(ctx), productdrawings.GenerateAndSaveInput{
 		Name:        profile.Name,
 		Description: profile.ProductDescription,
 		Keywords:    strings.Join(profile.Keywords, ", "),

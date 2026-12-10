@@ -225,7 +225,7 @@ func BuildProductProfile(c echo.Context) error {
 	if err != nil {
 		return fail(c, err)
 	}
-	if err := builder.Build(c.Request().Context(), id, ProposeInput{SeedExcerpts: body.SeedExcerpts}); err != nil {
+	if err := builder.Build(withRequestUser(c.Request().Context(), rc.IsAuthenticated()), id, ProposeInput{SeedExcerpts: body.SeedExcerpts}); err != nil {
 		return fail(c, err)
 	}
 	nodes, err := builder.Store.LoadNodes(c.Request().Context(), id)

@@ -134,7 +134,7 @@ func ResolveProductProfileGrounding(c echo.Context) error {
 	if err := c.Bind(&in); err != nil {
 		return c.NoContent(http.StatusBadRequest)
 	}
-	ctx := withGroundingUser(c.Request().Context(), rc.IsAuthenticated())
+	ctx := withRequestUser(c.Request().Context(), rc.IsAuthenticated())
 	objectID, err := (Store{DB: ApiTypes.ProjectDBHandle}).ResolveGrounding(ctx, profileID, nodeID, in)
 	if err != nil {
 		status, code := http.StatusInternalServerError, "failed"
