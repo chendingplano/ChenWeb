@@ -10637,6 +10637,7 @@
 	"sysdash_refreshing": "刷新中...",
 	"sysdash_auto_refresh": "自动刷新（10秒）",
 	"sysdash_last_updated": "更新于 {time}",
+	"sysdash_panel_last_updated": "最后更新：{time}",
 	"sysdash_load_error": "加载系统仪表盘数据失败",
 	"sysdash_release_label": "当前版本",
 	"sysdash_build_label": "构建 {build}",

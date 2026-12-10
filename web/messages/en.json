@@ -10637,6 +10637,7 @@
 	"sysdash_refreshing": "Refreshing...",
 	"sysdash_auto_refresh": "Auto-refresh (10s)",
 	"sysdash_last_updated": "Updated {time}",
+	"sysdash_panel_last_updated": "Last Updated: {time}",
 	"sysdash_load_error": "Failed to load system dashboard data",
 	"sysdash_release_label": "Current Release",
 	"sysdash_build_label": "Build {build}",

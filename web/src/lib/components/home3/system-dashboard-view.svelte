@@ -433,12 +433,19 @@
 		<div class="panel-card" style="background:{cardBg}; border:1px solid {borderColor};">
 			<div class="panel-head">
 				<h2 class="panel-title">{m.sysdash_chart_health_title()}</h2>
-				<span
-					class="count-badge"
-					style="background:{failedCount > 0 ? colorDangerTint : colorSuccessTint}; color:{failedCount > 0 ? colorDanger : colorSuccess};"
-				>
-					{m.sysdash_processes_healthy_count({ healthy: healthyCount, total: processes.length })}
-				</span>
+				<div class="panel-actions">
+					{#if lastUpdated}
+						<span class="updated-pill" style="background:{surface2}; color:{textSecondary};">
+							{m.sysdash_panel_last_updated({ time: lastUpdated })}
+						</span>
+					{/if}
+					<span
+						class="count-badge"
+						style="background:{failedCount > 0 ? colorDangerTint : colorSuccessTint}; color:{failedCount > 0 ? colorDanger : colorSuccess};"
+					>
+						{m.sysdash_processes_healthy_count({ healthy: healthyCount, total: processes.length })}
+					</span>
+				</div>
 			</div>
 			<div class="chart-box">
 				{#if processes.length > 0}
@@ -471,12 +478,29 @@
 				<h2 class="panel-title">{m.sysdash_processes_title()}</h2>
 				<p class="panel-sub" style="color:{textSecondary};">{m.sysdash_processes_subtitle()}</p>
 			</div>
-			<span
-				class="count-badge"
-				style="background:{failedCount > 0 ? colorDangerTint : colorSuccessTint}; color:{failedCount > 0 ? colorDanger : colorSuccess};"
-			>
-				{m.sysdash_processes_healthy_count({ healthy: healthyCount, total: processes.length })}
-			</span>
+			<div class="panel-actions">
+				{#if lastUpdated}
+					<span class="updated-pill" style="background:{surface2}; color:{textSecondary};">
+						{m.sysdash_panel_last_updated({ time: lastUpdated })}
+					</span>
+				{/if}
+				<span
+					class="count-badge"
+					style="background:{failedCount > 0 ? colorDangerTint : colorSuccessTint}; color:{failedCount > 0 ? colorDanger : colorSuccess};"
+				>
+					{m.sysdash_processes_healthy_count({ healthy: healthyCount, total: processes.length })}
+				</span>
+				<button
+					type="button"
+					class="refresh-btn refresh-btn-sm"
+					onclick={() => load(false)}
+					disabled={refreshing}
+					style="background:{accentTint}; color:{accent}; border:1px solid {accent}44;"
+				>
+					<RefreshCwIcon class="h-3.5 w-3.5 {refreshing ? 'animate-spin' : ''}" />
+					<span>{refreshing ? m.sysdash_refreshing() : m.sysdash_refresh()}</span>
+				</button>
+			</div>
 		</div>
 
 		<div class="process-grid">
@@ -689,9 +713,20 @@
 	}
 	.panel-head {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 12px;
+	}
+	.panel-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px;
+	}
+	.refresh-btn-sm {
+		font-size: 12px;
+		padding: 4px 10px;
 	}
 	.panel-title {
 		font-size: 15px;
