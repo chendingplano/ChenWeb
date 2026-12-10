@@ -108,7 +108,7 @@ const HardBreakNode = Node.create({
 	},
 	addKeyboardShortcuts() {
 		return {
-			'Shift-Enter': () => this.editor.commands.setHardBreak()
+			'Shift-Enter': () => this.editor.commands.insertContent({ type: this.name })
 		};
 	}
 });

@@ -80,7 +80,7 @@
 
 	// Scroll containers for state preservation
 	let listEl = $state<HTMLDivElement>();
-	let viewerEl = $state<HTMLDivElement>();
+	let viewerEl = $state<HTMLElement>();
 	let pageContainerEl = $state<HTMLElement>();
 	let mounted = $state(false);
 

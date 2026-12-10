@@ -83,19 +83,21 @@
 	const stateKey = 'llm-models-editor';
 
 	function positionDialog(left: number, top: number) {
+		if (!editDialog) return;
 		const rect = editDialog.getBoundingClientRect();
 		editDialog.style.left = `${Math.max(8, Math.min(left, innerWidth - rect.width - 8))}px`;
 		editDialog.style.top = `${Math.max(8, Math.min(top, innerHeight - rect.height - 8))}px`;
 	}
 	async function openDialog(anchor?: DOMRect) {
 		await tick();
-		if (!editDialog?.open) editDialog?.show();
+		if (!editDialog) return;
+		if (!editDialog.open) editDialog.show();
 		const rect = editDialog.getBoundingClientRect();
 		const left = anchor ? (anchor.left - rect.width - 8 >= 8 ? anchor.left - rect.width - 8 : anchor.right + 8) : 16;
 		positionDialog(left, anchor?.top ?? 80);
 	}
 	function startDrag(e: PointerEvent) {
-		if (e.button !== 0 || (e.target as Element).closest('button')) return;
+		if (!editDialog || e.button !== 0 || (e.target as Element).closest('button')) return;
 		const rect = editDialog.getBoundingClientRect();
 		drag = { id: e.pointerId, x: e.clientX - rect.left, y: e.clientY - rect.top };
 		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
