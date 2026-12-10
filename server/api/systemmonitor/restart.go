@@ -44,6 +44,7 @@ var restartTargets = map[string]restartTarget{
 	"doc-processor":           {"server/cmd/doc-processor", "doc-processor"},
 	"doc-service":             {"server/cmd/doc-service", "doc-service"},
 	"parser-result-converter": {"server/cmd/parser-result-converter", "parser-result-converter"},
+	"mirage":                  {"", "mirage"}, // restarted over HTTP; see mirage.go
 }
 
 // restartLogNames maps restartable source IDs to the process names shown in restart log markers.
@@ -320,6 +321,9 @@ func restartService(ctx context.Context, root string, t restartTarget) ([]byte, 
 }
 
 func runRestartService(ctx context.Context, root string, t restartTarget) ([]byte, error) {
+	if t.name == "mirage" {
+		return restartMirage(ctx)
+	}
 	if isDeploy() || usesSystemd(t.name) || (t.name == "nats-server" && usesSystemd("nats")) {
 		return deployment.RestartUnit(ctx, t.name)
 	}

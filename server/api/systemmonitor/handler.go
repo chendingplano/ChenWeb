@@ -31,6 +31,7 @@ var sources = []source{
 	{"caddy", "CADDY_LOG_FILE", "caddy.log", false},
 	{"parser-result-converter", "PARSER_RESULT_CONVERTER_LOG_DIR", "parser-result-converter", true},
 	{"deepseek-watcher", "DEEPSEEK_WATCH_LOG", "deepseek-traffic.log", false},
+	{"mirage", "", "", false}, // read over HTTP from Mirage itself; see mirage.go
 }
 
 func readTail(path string, limit int64) (string, bool, error) {
@@ -120,16 +121,36 @@ func List(c echo.Context) error {
 	}
 	rows := make([]map[string]any, 0, len(selected))
 	for _, s := range selected {
-		content, truncated, err := readTail(sourcePath(s), maxBytes)
-		state := "ok"
-		if os.IsNotExist(err) {
+		var content, state string
+		var truncated bool
+		var health *mirageHealth
+		if s.id == "mirage" {
+			st := currentMirageStatus(c.Request().Context())
+			health = &st.health
 			state = "missing"
-		} else if err != nil {
-			state = "error"
-			rc.GetLogger().Error("system monitor log read failed", "source", s.id, "error", err)
+			if st.logsOK {
+				state = "ok"
+				content, truncated = mirageLogContent(st.lines)
+			}
+			if st.health.Error != "" {
+				rc.GetLogger().Warn("system monitor: Mirage status check failed (MID-20261208-36)", "loc", "MID-20261208-36", "url", st.health.URL, "error", st.health.Error)
+			}
+		} else {
+			var err error
+			content, truncated, err = readTail(sourcePath(s), maxBytes)
+			state = "ok"
+			if os.IsNotExist(err) {
+				state = "missing"
+			} else if err != nil {
+				state = "error"
+				rc.GetLogger().Error("system monitor log read failed", "source", s.id, "error", err)
+			}
 		}
 		restartable := restartAvailable(s.id, isDeploy())
 		row := map[string]any{"id": s.id, "content": content, "truncated": truncated, "state": state, "restartable": restartable}
+		if health != nil {
+			row["health"] = health
+		}
 		if s.id == "doc-processor" || s.id == "pdf-parser" {
 			var paused bool
 			if err := ApiTypes.ProjectDBHandle.QueryRowContext(c.Request().Context(), `SELECT paused FROM kb.paused_work_services WHERE service=$1`, s.id).Scan(&paused); err != nil {

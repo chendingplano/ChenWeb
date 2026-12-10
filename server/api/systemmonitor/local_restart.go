@@ -16,6 +16,9 @@ import (
 
 func restartAvailable(id string, deploy bool) bool {
 	_, ok := restartTargets[id]
+	if id == "mirage" {
+		return mirageToken() != ""
+	}
 	return ok && !(deploy && id == "caddy")
 }
 
