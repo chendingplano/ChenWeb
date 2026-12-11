@@ -1546,6 +1546,15 @@ func (s *Store) MergeTopic(ctx context.Context, req MergeTopicRequest) (Topic, e
 	}
 	repointed, _ := res.RowsAffected()
 
+	if !s.isKeyword() {
+		if err := s.propagateLinksOnMergeTx(ctx, tx, tenant, src.TermID, dst.TermID); err != nil {
+			return Topic{}, err
+		}
+		if err := s.propagateRelationsOnMergeTx(ctx, tx, tenant, src.TermID, dst.TermID); err != nil {
+			return Topic{}, err
+		}
+	}
+
 	// (d) Mark source term and its labels as merged.
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
@@ -1675,6 +1684,17 @@ func (s *Store) RejectTopic(ctx context.Context, req RejectTopicRequest) (Topic,
 			return Topic{}, err
 		}
 		affected, _ = res.RowsAffected()
+	}
+
+	if !s.isKeyword() {
+		if err := s.handleLinksOnRejectTx(ctx, tx, tenant, cur.TermID, strings.TrimSpace(req.RemapToTermID), req.UnlinkAssignments); err != nil {
+			return Topic{}, err
+		}
+		if targetStatus == StatusRejected {
+			if err := s.handleRelationsOnRejectTx(ctx, tx, tenant, cur.TermID); err != nil {
+				return Topic{}, err
+			}
+		}
 	}
 
 	_ = s.recordRevision(ctx, tx, tenant, cur.TermID, targetStatus, req.Actor, req.Reason, map[string]any{

@@ -109,6 +109,13 @@ func (p *GenerateTopicsProcessor) PostProcessIndex(ctx context.Context, recordID
 	if p.Logger != nil {
 		p.Logger.Info("topic indexing: shared-artifact edges written", "record_id", recordID, "edges", sharedEdges)
 	}
+	if linked, linkErr := LinkArtifactsToTopicsForRecord(ctx, ApiTypes.ProjectDBHandle, "", recordID, p.Logger); linkErr != nil {
+		if p.Logger != nil {
+			p.Logger.Warn("phase-c topic-artifact linking failed", "loc", "MID-20261211-14", "record_id", recordID, "error", linkErr)
+		}
+	} else if p.Logger != nil {
+		p.Logger.Info("phase-c topic-artifact linking completed", "loc", "MID-20261211-18", "record_id", recordID, "links", linked)
+	}
 	return nil
 }
 

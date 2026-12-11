@@ -293,3 +293,220 @@ export async function overrideSemanticAutoLink(
 	});
 	await parseJSON<{ status: boolean }>(res);
 }
+
+// --- Topic-Artifact Connections & Multi-Modal Topic Relations (20261211-03-rqmt) ---
+
+export interface TopicArtifactLink {
+	id: number;
+	tenant_id: string;
+	canonical_topic_id: string;
+	topic_label?: string;
+	topic_status?: string;
+	via_topic_id?: string;
+	artifact_type: string;
+	artifact_id: string;
+	input_record_id?: number;
+	role: 'primary' | 'secondary' | 'mentioned';
+	relevance_score: number;
+	assignment_method: string;
+	is_semantic_auto_link: boolean;
+	status: 'active' | 'suppressed';
+	evidence?: Record<string, unknown>;
+	assigned_by?: string;
+	reviewed_by?: string;
+	reviewed_at?: string;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface TopicArtifactFacet {
+	artifact_type: string;
+	count: number;
+}
+
+export interface TopicCollectionResponse {
+	status: boolean;
+	canonical_topic_id: string;
+	results: TopicArtifactLink[];
+	facets: TopicArtifactFacet[];
+	total: number;
+	is_curator: boolean;
+}
+
+export interface TopicRelationItem {
+	id: number;
+	tenant_id: string;
+	subject_term_id: string;
+	object_term_id: string;
+	related_term_id: string;
+	related_label: string;
+	related_status: string;
+	direction: 'outgoing' | 'incoming' | 'symmetric';
+	relation_family: string;
+	relation_kind: string;
+	context_key?: string;
+	weight: number;
+	confidence: number;
+	blended_score?: number;
+	explainability_tag?: string;
+	source: string;
+	status: 'active' | 'proposed' | 'suppressed';
+	evidence?: Record<string, unknown>;
+	created_by?: string;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface ComputeRelationsReport {
+	tenant_id: string;
+	shared_keyword_edges: number;
+	semantic_edges: number;
+	co_occurrence_edges: number;
+	behavioral_co_view_edges: number;
+	behavioral_followed_edges: number;
+	behavioral_skipped: boolean;
+	behavioral_skip_cause?: string;
+}
+
+const ONTOLOGY_BASE = '/api/v1/kb/ontology';
+
+export async function listTopicArtifacts(
+	termId: string,
+	params?: {
+		artifact_type?: string;
+		role?: string;
+		status?: string;
+		include_narrower?: boolean;
+		sort_by?: string;
+		lang?: string;
+		limit?: number;
+		offset?: number;
+	}
+): Promise<TopicCollectionResponse> {
+	const qs = new URLSearchParams();
+	if (params?.artifact_type) qs.set('artifact_type', params.artifact_type);
+	if (params?.role) qs.set('role', params.role);
+	if (params?.status) qs.set('status', params.status);
+	if (params?.include_narrower) qs.set('include_narrower', 'true');
+	if (params?.sort_by) qs.set('sort_by', params.sort_by);
+	if (params?.lang) qs.set('lang', params.lang);
+	if (params?.limit) qs.set('limit', String(params.limit));
+	if (params?.offset) qs.set('offset', String(params.offset));
+	const res = await fetch(`${BASE}/${encodeURIComponent(termId)}/artifacts?${qs.toString()}`, {
+		credentials: 'include'
+	});
+	return parseJSON<TopicCollectionResponse>(res);
+}
+
+export async function updateTopicArtifactLink(
+	linkId: number,
+	payload: { role?: string; status?: 'active' | 'suppressed'; confirm?: boolean }
+): Promise<TopicArtifactLink> {
+	const res = await fetch(`${ONTOLOGY_BASE}/topic-artifact-links/${linkId}`, {
+		method: 'PATCH',
+		credentials: 'include',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(payload)
+	});
+	const data = await parseJSON<{ status: boolean; link: TopicArtifactLink }>(res);
+	return data.link;
+}
+
+export async function listTopicRelations(
+	termId: string,
+	params?: {
+		family?: string;
+		kind?: string;
+		status?: string;
+		context_key?: string;
+		blended?: boolean;
+		lang?: string;
+		limit?: number;
+	}
+): Promise<{ results: TopicRelationItem[]; total: number; is_curator: boolean }> {
+	const qs = new URLSearchParams();
+	if (params?.family) qs.set('family', params.family);
+	if (params?.kind) qs.set('kind', params.kind);
+	if (params?.status) qs.set('status', params.status);
+	if (params?.context_key) qs.set('context_key', params.context_key);
+	if (params?.blended) qs.set('blended', 'true');
+	if (params?.lang) qs.set('lang', params.lang);
+	if (params?.limit) qs.set('limit', String(params.limit));
+	const res = await fetch(`${BASE}/${encodeURIComponent(termId)}/relations?${qs.toString()}`, {
+		credentials: 'include'
+	});
+	return parseJSON<{ status: boolean; results: TopicRelationItem[]; total: number; is_curator: boolean }>(res);
+}
+
+export async function createTopicRelation(
+	subjectTermId: string,
+	payload: {
+		object_term_id: string;
+		relation_kind: string;
+		context_key?: string;
+		weight?: number;
+	}
+): Promise<TopicRelationItem> {
+	const res = await fetch(`${BASE}/${encodeURIComponent(subjectTermId)}/relations`, {
+		method: 'POST',
+		credentials: 'include',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(payload)
+	});
+	const data = await parseJSON<{ status: boolean; relation: TopicRelationItem }>(res);
+	return data.relation;
+}
+
+export async function updateTopicRelation(
+	relationId: number,
+	payload: { status?: 'active' | 'proposed' | 'suppressed'; confirm?: boolean; weight?: number }
+): Promise<TopicRelationItem> {
+	const res = await fetch(`${ONTOLOGY_BASE}/topic-relations/${relationId}`, {
+		method: 'PATCH',
+		credentials: 'include',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(payload)
+	});
+	const data = await parseJSON<{ status: boolean; relation: TopicRelationItem }>(res);
+	return data.relation;
+}
+
+export async function deleteTopicRelation(relationId: number): Promise<void> {
+	const res = await fetch(`${ONTOLOGY_BASE}/topic-relations/${relationId}`, {
+		method: 'DELETE',
+		credentials: 'include'
+	});
+	await parseJSON<{ status: boolean }>(res);
+}
+
+export async function recomputeTopicRelations(payload?: {
+	include_behavioral?: boolean;
+}): Promise<ComputeRelationsReport> {
+	const res = await fetch(`${BASE}/recompute-relations`, {
+		method: 'POST',
+		credentials: 'include',
+		headers: { 'Content-Type': 'application/json' },
+		body: JSON.stringify(payload ?? {})
+	});
+	const data = await parseJSON<{ status: boolean; report: ComputeRelationsReport }>(res);
+	return data.report;
+}
+
+export async function recordTopicInteractionEvent(payload: {
+	canonical_topic_id: string;
+	artifact_type?: string;
+	artifact_id?: string;
+	event_type?: string;
+	dwell_ms?: number;
+}): Promise<void> {
+	try {
+		await fetch(`${BASE}/events`, {
+			method: 'POST',
+			credentials: 'include',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(payload)
+		});
+	} catch {
+		// Telemetry is best-effort and never blocks UI navigation.
+	}
+}

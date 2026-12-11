@@ -1,9 +1,11 @@
 <script module lang="ts">
 	type TabKey = 'queue' | 'all' | 'auto-links';
+	type DetailTabKey = 'details' | 'artifacts' | 'relations';
 
 	// Persists filters, active tab, lookup query, and selected topic across menu navigation.
 	const persistedState = {
 		activeTab: 'queue' as TabKey,
+		detailTab: 'details' as DetailTabKey,
 		search: '',
 		statusFilter: 'active',
 		sourceFilter: '',
@@ -11,7 +13,11 @@
 		selectedTermId: '',
 		lookupQuery: '',
 		lookupLang: 'en',
-		addAliasOptIn: true
+		addAliasOptIn: true,
+		artifactTypeFilter: '',
+		includeNarrower: false,
+		relationFamilyFilter: '',
+		blendedRelations: true
 	};
 </script>
 
@@ -32,10 +38,21 @@
 		rejectCanonicalTopic,
 		listSemanticAutoLinks,
 		overrideSemanticAutoLink,
+		listTopicArtifacts,
+		updateTopicArtifactLink,
+		listTopicRelations,
+		createTopicRelation,
+		updateTopicRelation,
+		deleteTopicRelation,
+		recomputeTopicRelations,
+		recordTopicInteractionEvent,
 		type CanonicalTopic,
 		type LabelInput,
 		type ResolveTopicResult,
-		type SemanticAutoLinkItem
+		type SemanticAutoLinkItem,
+		type TopicArtifactLink,
+		type TopicArtifactFacet,
+		type TopicRelationItem
 	} from '$lib/services/ontologyTopicsService';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -61,6 +78,7 @@
 
 	// Navigation-preserved state
 	let activeTab = $state<TabKey>(persistedState.activeTab);
+	let detailTab = $state<DetailTabKey>(persistedState.detailTab);
 	let search = $state(persistedState.search);
 	let statusFilter = $state(persistedState.statusFilter);
 	let sourceFilter = $state(persistedState.sourceFilter);
@@ -69,9 +87,14 @@
 	let lookupQuery = $state(persistedState.lookupQuery);
 	let lookupLang = $state(persistedState.lookupLang);
 	let addAliasOptIn = $state(persistedState.addAliasOptIn);
+	let artifactTypeFilter = $state(persistedState.artifactTypeFilter);
+	let includeNarrower = $state(persistedState.includeNarrower);
+	let relationFamilyFilter = $state(persistedState.relationFamilyFilter);
+	let blendedRelations = $state(persistedState.blendedRelations);
 
 	$effect(() => {
 		persistedState.activeTab = activeTab;
+		persistedState.detailTab = detailTab;
 		persistedState.search = search;
 		persistedState.statusFilter = statusFilter;
 		persistedState.sourceFilter = sourceFilter;
@@ -80,6 +103,10 @@
 		persistedState.lookupQuery = lookupQuery;
 		persistedState.lookupLang = lookupLang;
 		persistedState.addAliasOptIn = addAliasOptIn;
+		persistedState.artifactTypeFilter = artifactTypeFilter;
+		persistedState.includeNarrower = includeNarrower;
+		persistedState.relationFamilyFilter = relationFamilyFilter;
+		persistedState.blendedRelations = blendedRelations;
 	});
 
 	let topics = $state<CanonicalTopic[]>([]);
@@ -105,8 +132,31 @@
 	let autoLinksTotal = $state(0);
 	let autoLinksLoading = $state(false);
 
-	// Movable dialogs (Merge / Reject)
+	// Topic Artifacts Collection & Related Topics state (20261211-03-rqmt)
+	let topicArtifacts = $state<TopicArtifactLink[]>([]);
+	let topicArtifactFacets = $state<TopicArtifactFacet[]>([]);
+	let topicArtifactsTotal = $state(0);
+	let topicArtifactsLoading = $state(false);
+
+	let topicRelations = $state<TopicRelationItem[]>([]);
+	let topicRelationsLoading = $state(false);
+	let recomputingRelations = $state(false);
+
+	// Movable dialogs (Merge / Reject / Add Relation)
 	const dialogUid = $props.id();
+	const relTitleId = `${dialogUid}-add-relation`;
+	let relDialog = $state<HTMLDialogElement>();
+	let relAnchor = $state<DOMRect>();
+	let relTargetId = $state('');
+	let relKind = $state('related');
+	let relContextKey = $state('');
+
+	$effect(() => {
+		if (relDialog && relAnchor && !relDialog.open) {
+			relDialog.showModal();
+		}
+	});
+
 	const mergeTitleId = `${dialogUid}-merge`;
 	let mergeDialog = $state<HTMLDialogElement>();
 	let mergeAnchor = $state<DOMRect>();
@@ -206,8 +256,158 @@
 				lang: l.lang,
 				label_role: l.label_role
 			}));
+			void recordTopicInteractionEvent({
+				canonical_topic_id: res.topic.term_id,
+				event_type: 'view',
+				dwell_ms: 1500
+			});
+			if (detailTab === 'artifacts') {
+				void loadTopicArtifacts(res.topic.term_id);
+			} else if (detailTab === 'relations') {
+				void loadTopicRelations(res.topic.term_id);
+			}
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	async function loadTopicArtifacts(termId: string) {
+		topicArtifactsLoading = true;
+		try {
+			const res = await listTopicArtifacts(termId, {
+				artifact_type: artifactTypeFilter || undefined,
+				include_narrower: includeNarrower,
+				lang: uiLang(),
+				limit: 100
+			});
+			topicArtifacts = res.results ?? [];
+			topicArtifactFacets = res.facets ?? [];
+			topicArtifactsTotal = res.total ?? topicArtifacts.length;
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : String(e);
+		} finally {
+			topicArtifactsLoading = false;
+		}
+	}
+
+	async function handleUpdateArtifactLink(linkId: number, action: 'confirm' | 'suppress') {
+		if (!selectedTopic) return;
+		errorMsg = '';
+		statusBanner = '';
+		try {
+			await updateTopicArtifactLink(
+				linkId,
+				action === 'confirm' ? { confirm: true, status: 'active' } : { status: 'suppressed' }
+			);
+			statusBanner = m.otop_artifacts_status_updated();
+			await loadTopicArtifacts(selectedTopic.term_id);
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	async function loadTopicRelations(termId: string) {
+		topicRelationsLoading = true;
+		try {
+			const res = await listTopicRelations(termId, {
+				family: relationFamilyFilter || undefined,
+				blended: blendedRelations,
+				lang: uiLang(),
+				limit: 100
+			});
+			topicRelations = res.results ?? [];
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : String(e);
+		} finally {
+			topicRelationsLoading = false;
+		}
+	}
+
+	function openAddRelationDialog(ev: MouseEvent) {
+		relTargetId = '';
+		relKind = 'related';
+		relContextKey = '';
+		relAnchor = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+	}
+
+	async function confirmAddRelation() {
+		if (!selectedTopic || !relTargetId.trim()) return;
+		saving = true;
+		errorMsg = '';
+		statusBanner = '';
+		try {
+			await createTopicRelation(selectedTopic.term_id, {
+				object_term_id: relTargetId.trim(),
+				relation_kind: relKind,
+				context_key: relContextKey.trim() || undefined
+			});
+			relDialog?.close();
+			relAnchor = undefined;
+			statusBanner = m.otop_rel_status_created();
+			await loadTopicRelations(selectedTopic.term_id);
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : String(e);
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function handleUpdateRelation(relId: number, action: 'confirm' | 'suppress') {
+		if (!selectedTopic) return;
+		errorMsg = '';
+		statusBanner = '';
+		try {
+			await updateTopicRelation(
+				relId,
+				action === 'confirm' ? { confirm: true, status: 'active' } : { status: 'suppressed' }
+			);
+			statusBanner = m.otop_rel_status_updated();
+			await loadTopicRelations(selectedTopic.term_id);
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	async function handleDeleteRelation(relId: number) {
+		if (!selectedTopic) return;
+		errorMsg = '';
+		statusBanner = '';
+		try {
+			await deleteTopicRelation(relId);
+			statusBanner = m.otop_rel_status_deleted();
+			await loadTopicRelations(selectedTopic.term_id);
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	async function handleRecomputeRelations() {
+		if (!selectedTopic) return;
+		recomputingRelations = true;
+		errorMsg = '';
+		statusBanner = '';
+		try {
+			const rep = await recomputeTopicRelations({ include_behavioral: true });
+			statusBanner = m.otop_rel_status_recomputed({
+				kw: String(rep.shared_keyword_edges),
+				sem: String(rep.semantic_edges),
+				co: String(rep.co_occurrence_edges)
+			});
+			await loadTopicRelations(selectedTopic.term_id);
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : String(e);
+		} finally {
+			recomputingRelations = false;
+		}
+	}
+
+	function switchDetailTab(tab: DetailTabKey) {
+		detailTab = tab;
+		if (!selectedTopic) return;
+		if (tab === 'artifacts') {
+			void loadTopicArtifacts(selectedTopic.term_id);
+		} else if (tab === 'relations') {
+			void loadTopicRelations(selectedTopic.term_id);
 		}
 	}
 
@@ -944,6 +1144,277 @@
 						</div>
 					{/if}
 
+					<!-- Detail Sub-Tabs: Details | Artifacts | Related Topics -->
+					<div class="flex flex-wrap items-center gap-1.5 border-b pb-2" style="border-color: {borderColor};">
+						<button
+							type="button"
+							class="rounded-md px-2.5 py-1 text-xs font-medium"
+							style={detailTab === 'details'
+								? `background: ${accent}; color: #FFFFFF;`
+								: `background: ${surface2}; color: ${textSecondary};`}
+							onclick={() => switchDetailTab('details')}
+						>
+							{m.otop_detail_tab_details()}
+						</button>
+						<button
+							type="button"
+							class="rounded-md px-2.5 py-1 text-xs font-medium"
+							style={detailTab === 'artifacts'
+								? `background: ${accent}; color: #FFFFFF;`
+								: `background: ${surface2}; color: ${textSecondary};`}
+							onclick={() => switchDetailTab('artifacts')}
+						>
+							{m.otop_detail_tab_artifacts()}
+						</button>
+						<button
+							type="button"
+							class="rounded-md px-2.5 py-1 text-xs font-medium"
+							style={detailTab === 'relations'
+								? `background: ${accent}; color: #FFFFFF;`
+								: `background: ${surface2}; color: ${textSecondary};`}
+							onclick={() => switchDetailTab('relations')}
+						>
+							{m.otop_detail_tab_relations()}
+						</button>
+					</div>
+
+					{#if detailTab === 'artifacts'}
+						<!-- Artifacts Collection Tab -->
+						<div class="flex flex-col gap-2.5">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex flex-wrap items-center gap-1.5">
+									<button
+										type="button"
+										class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+										style={artifactTypeFilter === ''
+											? `background: ${accent}; border-color: ${accent}; color: #FFFFFF;`
+											: `border-color: ${borderColor}; color: ${textSecondary};`}
+										onclick={() => {
+											artifactTypeFilter = '';
+											if (selectedTopic) void loadTopicArtifacts(selectedTopic.term_id);
+										}}
+									>
+										{m.otop_artifacts_all({ count: String(topicArtifactsTotal) })}
+									</button>
+									{#each topicArtifactFacets as facet}
+										<button
+											type="button"
+											class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+											style={artifactTypeFilter === facet.artifact_type
+												? `background: ${accent}; border-color: ${accent}; color: #FFFFFF;`
+												: `border-color: ${borderColor}; color: ${textSecondary};`}
+											onclick={() => {
+												artifactTypeFilter = facet.artifact_type;
+												if (selectedTopic) void loadTopicArtifacts(selectedTopic.term_id);
+											}}
+										>
+											{facet.artifact_type} ({facet.count})
+										</button>
+									{/each}
+								</div>
+								<label class="inline-flex items-center gap-1.5 text-xs" style="color: {textSecondary};">
+									<input
+										type="checkbox"
+										bind:checked={includeNarrower}
+										onchange={() => selectedTopic && loadTopicArtifacts(selectedTopic.term_id)}
+									/>
+									<span>{m.otop_artifacts_include_narrower()}</span>
+								</label>
+							</div>
+
+							{#if topicArtifactsLoading}
+								<div class="py-6 text-center text-xs" style="color: {textSecondary};">
+									{m.otop_btn_resolving()}
+								</div>
+							{:else if topicArtifacts.length === 0}
+								<div class="py-6 text-center text-xs" style="color: {textSecondary};">
+									{m.otop_artifacts_empty()}
+								</div>
+							{:else}
+								<div class="flex flex-col gap-1.5">
+									{#each topicArtifacts as art}
+										<div
+											class="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs"
+											style="background: {surface2}; border-color: {borderColor};"
+										>
+											<div class="min-w-0 flex-1">
+												<div class="flex flex-wrap items-center gap-1.5">
+													<span
+														class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+														style="background: rgba(99,102,241,0.16); color: {accent};"
+													>
+														{art.artifact_type}
+													</span>
+													<code class="text-xs font-medium">{art.artifact_id}</code>
+													<span class="rounded px-1.5 py-0.5 text-[10px]" style="background: {cardBg}; color: {textSecondary};">
+														{art.role}
+													</span>
+													<span class="text-[11px]" style="color: {textSecondary};">
+														{Math.round(art.relevance_score * 100)}% · {art.assignment_method}
+													</span>
+													{#if art.input_record_id}
+														<span class="text-[11px]" style="color: {textSecondary};">
+															· {m.otop_artifacts_record_badge({ id: String(art.input_record_id) })}
+														</span>
+													{/if}
+												</div>
+											</div>
+											{#if isCurator}
+												<div class="flex items-center gap-1.5">
+													{#if art.assignment_method !== 'manual'}
+														<button
+															type="button"
+															class="rounded border px-2 py-0.5 text-[11px]"
+															style="border-color: #10B981; color: #10B981;"
+															onclick={() => handleUpdateArtifactLink(art.id, 'confirm')}
+														>
+															{m.otop_artifacts_btn_confirm()}
+														</button>
+													{/if}
+													<button
+														type="button"
+														class="rounded border px-2 py-0.5 text-[11px]"
+														style="border-color: #EF4444; color: #EF4444;"
+														onclick={() => handleUpdateArtifactLink(art.id, 'suppress')}
+													>
+														{m.otop_artifacts_btn_suppress()}
+													</button>
+												</div>
+											{/if}
+										</div>
+									{/each}
+								</div>
+							{/if}
+						</div>
+					{:else if detailTab === 'relations'}
+						<!-- Related Topics Tab -->
+						<div class="flex flex-col gap-2.5">
+							<div class="flex flex-wrap items-center justify-between gap-2">
+								<div class="flex flex-wrap items-center gap-2">
+									<select
+										bind:value={relationFamilyFilter}
+										aria-label={m.otop_rel_family_all()}
+										class="rounded-md border px-2.5 py-1 text-xs"
+										style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+										onchange={() => selectedTopic && loadTopicRelations(selectedTopic.term_id)}
+									>
+										<option value="">{m.otop_rel_family_all()}</option>
+										<option value="taxonomic">{m.otop_rel_family_taxonomic()}</option>
+										<option value="logical">{m.otop_rel_family_logical()}</option>
+										<option value="workflow">{m.otop_rel_family_workflow()}</option>
+										<option value="lexical">{m.otop_rel_family_lexical()}</option>
+										<option value="semantic">{m.otop_rel_family_semantic()}</option>
+										<option value="co_occurrence">{m.otop_rel_family_co_occurrence()}</option>
+										<option value="behavioral">{m.otop_rel_family_behavioral()}</option>
+									</select>
+									<label class="inline-flex items-center gap-1.5 text-xs" style="color: {textSecondary};">
+										<input
+											type="checkbox"
+											bind:checked={blendedRelations}
+											onchange={() => selectedTopic && loadTopicRelations(selectedTopic.term_id)}
+										/>
+										<span>{m.otop_rel_blended_toggle()}</span>
+									</label>
+								</div>
+								{#if isCurator}
+									<div class="flex items-center gap-1.5">
+										<button
+											type="button"
+											class="inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium"
+											style="border-color: {borderColor}; color: {textPrimary};"
+											disabled={recomputingRelations}
+											onclick={handleRecomputeRelations}
+										>
+											<SparklesIcon class="h-3.5 w-3.5" />
+											{m.otop_rel_btn_recompute()}
+										</button>
+										<button
+											type="button"
+											class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium text-white"
+											style="background: {accent};"
+											onclick={openAddRelationDialog}
+										>
+											<PlusIcon class="h-3.5 w-3.5" />
+											{m.otop_rel_btn_add()}
+										</button>
+									</div>
+								{/if}
+							</div>
+
+							{#if topicRelationsLoading}
+								<div class="py-6 text-center text-xs" style="color: {textSecondary};">
+									{m.otop_btn_resolving()}
+								</div>
+							{:else if topicRelations.length === 0}
+								<div class="py-6 text-center text-xs" style="color: {textSecondary};">
+									{m.otop_rel_empty()}
+								</div>
+							{:else}
+								<div class="flex flex-col gap-1.5">
+									{#each topicRelations as rel}
+										<div
+											class="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs"
+											style="background: {surface2}; border-color: {borderColor};"
+										>
+											<div class="min-w-0 flex-1">
+												<div class="flex flex-wrap items-center gap-1.5">
+													<button
+														type="button"
+														class="font-semibold underline-offset-2 hover:underline"
+														style="color: {accent};"
+														onclick={() => loadTopicDetail(rel.related_term_id)}
+													>
+														{rel.related_label || rel.related_term_id}
+													</button>
+													<span class="rounded px-1.5 py-0.5 text-[10px] font-medium" style="background: {cardBg}; color: {textPrimary};">
+														{rel.relation_kind}
+													</span>
+													<span class="text-[11px]" style="color: {textSecondary};">
+														{Math.round(rel.weight * 100)}%
+													</span>
+													{#if rel.explainability_tag}
+														<span class="text-[11px]" style="color: {textSecondary};">
+															· {rel.explainability_tag}
+														</span>
+													{/if}
+												</div>
+											</div>
+											{#if isCurator}
+												<div class="flex items-center gap-1.5">
+													{#if rel.source !== 'manual'}
+														<button
+															type="button"
+															class="rounded border px-2 py-0.5 text-[11px]"
+															style="border-color: #10B981; color: #10B981;"
+															onclick={() => handleUpdateRelation(rel.id, 'confirm')}
+														>
+															{m.otop_rel_btn_confirm()}
+														</button>
+													{/if}
+													<button
+														type="button"
+														class="rounded border px-2 py-0.5 text-[11px]"
+														style="border-color: #F59E0B; color: #F59E0B;"
+														onclick={() => handleUpdateRelation(rel.id, 'suppress')}
+													>
+														{m.otop_rel_btn_suppress()}
+													</button>
+													<button
+														type="button"
+														class="rounded border px-2 py-0.5 text-[11px]"
+														style="border-color: #EF4444; color: #EF4444;"
+														onclick={() => handleDeleteRelation(rel.id)}
+													>
+														{m.otop_rel_btn_delete()}
+													</button>
+												</div>
+											{/if}
+										</div>
+									{/each}
+								</div>
+							{/if}
+						</div>
+					{:else}
 					<!-- Multi-lingual labels editor -->
 					<div class="flex flex-col gap-2">
 						<div class="flex items-center justify-between">
@@ -1086,11 +1557,102 @@
 							</div>
 						{/if}
 					</div>
+					{/if}
 				{/if}
 			</div>
 		</div>
 	{/if}
 </div>
+
+<!-- Movable Add Topic Relation Dialog -->
+{#if relAnchor}
+	<dialog
+		bind:this={relDialog}
+		aria-labelledby={relTitleId}
+		onclose={() => (relAnchor = undefined)}
+		class="fixed m-0 max-w-[90vw] min-w-85 resize overflow-auto rounded-lg border p-0 shadow-xl select-text"
+		style="background: {cardBg}; border-color: {borderColor}; color: {textPrimary};"
+	>
+		<header
+			use:movableDialog={relAnchor}
+			class="flex cursor-move items-center justify-between border-b px-4 py-2.5"
+			style="touch-action: none; border-color: {borderColor}; background: {surface2};"
+		>
+			<h3 id={relTitleId} class="text-sm font-semibold">{m.otop_dialog_rel_title()}</h3>
+			<button
+				type="button"
+				aria-label={m.otop_dialog_cancel()}
+				onclick={() => relDialog?.close()}
+			>
+				<XIcon class="h-4 w-4" />
+			</button>
+		</header>
+		<div class="flex flex-col gap-3 p-4 text-xs">
+			<label class="flex flex-col gap-1">
+				<span>{m.otop_dialog_rel_kind_label()}</span>
+				<select
+					bind:value={relKind}
+					class="rounded border px-2.5 py-1.5"
+					style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+				>
+					<option value="related">{m.otop_rel_kind_related()}</option>
+					<option value="broader">{m.otop_rel_kind_broader()}</option>
+					<option value="narrower">{m.otop_rel_kind_narrower()}</option>
+					<option value="next_step">{m.otop_rel_kind_next_step()}</option>
+					<option value="previous_step">{m.otop_rel_kind_previous_step()}</option>
+					<option value="alternative_to">{m.otop_rel_kind_alternative_to()}</option>
+					<option value="fallback_for">{m.otop_rel_kind_fallback_for()}</option>
+					<option value="prerequisite_of">{m.otop_rel_kind_prerequisite_of()}</option>
+					<option value="depends_on">{m.otop_rel_kind_depends_on()}</option>
+					<option value="causes">{m.otop_rel_kind_causes()}</option>
+					<option value="part_of">{m.otop_rel_kind_part_of()}</option>
+					<option value="governs">{m.otop_rel_kind_governs()}</option>
+					<option value="supersedes">{m.otop_rel_kind_supersedes()}</option>
+					<option value="contradicts">{m.otop_rel_kind_contradicts()}</option>
+				</select>
+			</label>
+			<label class="flex flex-col gap-1">
+				<span>{m.otop_dialog_rel_target_label()}</span>
+				<input
+					type="text"
+					bind:value={relTargetId}
+					placeholder={m.otop_dialog_rel_target_ph()}
+					class="rounded border px-2.5 py-1.5"
+					style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+				/>
+			</label>
+			<label class="flex flex-col gap-1">
+				<span>{m.otop_dialog_rel_context_label()}</span>
+				<input
+					type="text"
+					bind:value={relContextKey}
+					placeholder={m.otop_dialog_rel_context_ph()}
+					class="rounded border px-2.5 py-1.5"
+					style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+				/>
+			</label>
+			<div class="flex justify-end gap-2 pt-1">
+				<button
+					type="button"
+					class="rounded border px-3 py-1.5"
+					style="border-color: {borderColor};"
+					onclick={() => relDialog?.close()}
+				>
+					{m.otop_dialog_cancel()}
+				</button>
+				<button
+					type="button"
+					class="rounded px-3 py-1.5 font-medium text-white"
+					style="background: {accent};"
+					disabled={saving || !relTargetId.trim()}
+					onclick={confirmAddRelation}
+				>
+					{m.otop_dialog_rel_confirm()}
+				</button>
+			</div>
+		</div>
+	</dialog>
+{/if}
 
 <!-- Movable Merge Dialog -->
 {#if mergeAnchor}
