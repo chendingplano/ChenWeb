@@ -136,10 +136,7 @@ func normalizeInput(in DevPlanInput, fallbackCreator string) DevPlanInput {
 	if status == "" {
 		status = "thoughts"
 	}
-	creator := strings.TrimSpace(in.Creator)
-	if creator == "" {
-		creator = strings.TrimSpace(fallbackCreator)
-	}
+	creator := strings.TrimSpace(fallbackCreator)
 	return DevPlanInput{
 		Name:        strings.TrimSpace(in.Name),
 		Title:       strings.TrimSpace(in.Title),

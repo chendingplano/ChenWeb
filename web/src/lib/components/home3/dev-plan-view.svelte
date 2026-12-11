@@ -118,7 +118,6 @@
 	let formSource = $state('');
 	let formStatus = $state('thoughts');
 	let formSemosURL = $state('');
-	let formCreator = $state('');
 	let addingCustomType = $state(false);
 	let newCustomType = $state('');
 	let addingCustomStatus = $state(false);
@@ -151,7 +150,6 @@
 		source?: string;
 		status?: string;
 		semos_url?: string;
-		creator?: string;
 	}): string {
 		return JSON.stringify({
 			name: plan.name ?? '',
@@ -163,8 +161,7 @@
 			priority: plan.priority || 'medium',
 			source: plan.source ?? '',
 			status: plan.status || 'thoughts',
-			semos_url: plan.semos_url ?? '',
-			creator: plan.creator ?? ''
+			semos_url: plan.semos_url ?? ''
 		});
 	}
 
@@ -179,8 +176,7 @@
 			priority: formPriority,
 			source: formSource,
 			status: formStatus,
-			semos_url: formSemosURL,
-			creator: formCreator
+			semos_url: formSemosURL
 		});
 	}
 
@@ -201,8 +197,7 @@
 				formCategory.trim() !== '' ||
 				formDescription.trim() !== '' ||
 				formSource.trim() !== '' ||
-				formSemosURL.trim() !== '' ||
-				formCreator.trim() !== ''
+				formSemosURL.trim() !== ''
 			);
 		}
 		return false;
@@ -227,7 +222,6 @@
 		source: string;
 		status: string;
 		semos_url: string;
-		creator: string;
 	}) {
 		formName = plan.name;
 		formTitle = plan.title;
@@ -239,7 +233,6 @@
 		formSource = plan.source;
 		formStatus = plan.status || 'thoughts';
 		formSemosURL = plan.semos_url;
-		formCreator = plan.creator;
 	}
 
 	async function runAutosave() {
@@ -271,8 +264,7 @@
 					priority: formPriority.trim() || 'medium',
 					source: formSource,
 					status: formStatus.trim() || 'thoughts',
-					semos_url: formSemosURL,
-					creator: formCreator
+					semos_url: formSemosURL
 				})
 			});
 			if (!res.ok) {
@@ -620,7 +612,6 @@
 					formSource,
 					formStatus,
 					formSemosURL,
-					formCreator,
 					customTypes,
 					customStatuses,
 					commentText,
@@ -660,7 +651,6 @@
 			if (typeof saved.formSource === 'string') formSource = saved.formSource;
 			if (typeof saved.formStatus === 'string') formStatus = saved.formStatus;
 			if (typeof saved.formSemosURL === 'string') formSemosURL = saved.formSemosURL;
-			if (typeof saved.formCreator === 'string') formCreator = saved.formCreator;
 			if (Array.isArray(saved.customTypes)) customTypes = saved.customTypes;
 			if (Array.isArray(saved.customStatuses)) customStatuses = saved.customStatuses;
 			if (typeof saved.commentText === 'string') commentText = saved.commentText;
@@ -693,7 +683,6 @@
 		formSource;
 		formStatus;
 		formSemosURL;
-		formCreator;
 		customTypes;
 		customStatuses;
 		commentText;
@@ -811,7 +800,6 @@
 		formSource = '';
 		formStatus = 'thoughts';
 		formSemosURL = '';
-		formCreator = '';
 		addingCustomType = false;
 		newCustomType = '';
 		addingCustomStatus = false;
@@ -854,8 +842,7 @@
 						priority: draft.priority || plan.priority || 'medium',
 						source: draft.source ?? '',
 						status: draft.status || plan.status || 'thoughts',
-						semos_url: draft.semos_url ?? '',
-						creator: draft.creator ?? plan.creator
+						semos_url: draft.semos_url ?? ''
 					});
 					hasActiveAutosave = true;
 					autosaveRestored = true;
@@ -954,8 +941,7 @@
 			priority: formPriority.trim() || 'medium',
 			source: formSource.trim(),
 			status: formStatus.trim() || 'thoughts',
-			semos_url: formSemosURL.trim(),
-			creator: formCreator.trim()
+			semos_url: formSemosURL.trim()
 		};
 
 		try {
@@ -1156,8 +1142,7 @@
 							priority: draft.priority || orig?.priority || 'medium',
 							source: draft.source ?? '',
 							status: draft.status || orig?.status || 'thoughts',
-							semos_url: draft.semos_url ?? '',
-							creator: draft.creator ?? orig?.creator
+							semos_url: draft.semos_url ?? ''
 						});
 					}
 				} else if (res.status === 204 && mode === 'edit' && editingId === targetId) {
@@ -1636,33 +1621,18 @@
 						</label>
 					</div>
 
-					<div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-						<label class="flex flex-col gap-1 text-xs">
-							<span class="font-medium" style="color:{textSecondary};">
-								{m.dev_plan_field_semos_url()}
-							</span>
-							<input
-								type="text"
-								bind:value={formSemosURL}
-								placeholder={m.dev_plan_field_semos_url_placeholder()}
-								class="rounded-lg border px-3 py-1.5 font-mono text-xs focus:outline-none"
-								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-							/>
-						</label>
-
-						<label class="flex flex-col gap-1 text-xs">
-							<span class="font-medium" style="color:{textSecondary};">
-								{m.dev_plan_field_creator()}
-							</span>
-							<input
-								type="text"
-								bind:value={formCreator}
-								placeholder={m.dev_plan_field_creator_placeholder()}
-								class="rounded-lg border px-3 py-1.5 text-xs focus:outline-none"
-								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-							/>
-						</label>
-					</div>
+					<label class="flex flex-col gap-1 text-xs">
+						<span class="font-medium" style="color:{textSecondary};">
+							{m.dev_plan_field_semos_url()}
+						</span>
+						<input
+							type="text"
+							bind:value={formSemosURL}
+							placeholder={m.dev_plan_field_semos_url_placeholder()}
+							class="rounded-lg border px-3 py-1.5 font-mono text-xs focus:outline-none"
+							style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+						/>
+					</label>
 
 					<label class="flex flex-col gap-1 text-xs">
 						<span class="font-medium" style="color:{textSecondary};">

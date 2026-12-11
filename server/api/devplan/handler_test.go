@@ -88,7 +88,7 @@ func TestCreatePlanRecordsActivity(t *testing.T) {
 	mock.ExpectCommit()
 
 	e := echo.New()
-	body := `{"name":"custom-plugin","title":"Custom Plugin","subtitle":"Extensible plugin","plan_type":"plugin","category":"platform","description":"Allows custom types","priority":"high","source":"roadmap","status":"proposed","semos_url":"https://semos.local/plugins"}`
+	body := `{"name":"custom-plugin","title":"Custom Plugin","subtitle":"Extensible plugin","plan_type":"plugin","category":"platform","description":"Allows custom types","priority":"high","source":"roadmap","status":"proposed","semos_url":"https://semos.local/plugins","creator":"Display Name Should Be Ignored"}`
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/research/dev-plans", strings.NewReader(body))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
