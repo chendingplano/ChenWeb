@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/chendingplano/deepdoc/server/api/llmrun"
+	ontologytopics "github.com/chendingplano/deepdoc/server/api/ontology/topics"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/ApiUtils"
 	sharedgoose "github.com/chendingplano/shared/go/api/goose"
@@ -1094,6 +1095,9 @@ func RunMigrations(ctx context.Context, logger ApiTypes.JimoLogger) error {
 	// the shared alert table exists and before any background jobs begin.
 	sysdatastores.StartAlertLogWriter(ApiTypes.SharedDBHandle)
 	if err := llmrun.Provision(ctx, ApiTypes.SharedDBHandle); err != nil {
+		return err
+	}
+	if err := ontologytopics.ProvisionTopicSequence(ctx, ApiTypes.SharedDBHandle); err != nil {
 		return err
 	}
 

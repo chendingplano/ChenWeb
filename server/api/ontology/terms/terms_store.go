@@ -61,6 +61,7 @@ var AllowedTermKinds = map[string]bool{
 	"quantity_kind":     true,
 	"unit":              true,
 	"dimension":         true,
+	"topic":             true,
 }
 
 // AllowedTermStatuses is the governed content lifecycle (spec §9.3). The
@@ -68,14 +69,18 @@ var AllowedTermKinds = map[string]bool{
 // auto-promoted (ADR 2026081201) is a second, non-reviewed live status: a
 // term created directly at this status by automatic concept->term
 // resolution, not reached via termStatusTransitions from any other state.
+// proposed/merged/deprecated support canonical topics (20261211-01-rqmt).
 var AllowedTermStatuses = map[string]bool{
 	"draft":               true,
 	"in_review":           true,
+	"proposed":            true,
 	"approved":            true,
 	"included_in_release": true,
 	"auto-promoted":       true,
+	"merged":              true,
 	"superseded":          true,
 	"rejected":            true,
+	"deprecated":          true,
 }
 
 // errIllegalTermTransition is returned when a content-row status change does

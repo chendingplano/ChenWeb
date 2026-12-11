@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/chendingplano/deepdoc/server/api/kbsearch"
+	ontologytopics "github.com/chendingplano/deepdoc/server/api/ontology/topics"
 	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
@@ -92,6 +93,54 @@ func ReplaceTopicArtifactsForRecord(ctx context.Context, recordID int64, topics 
 		return fmt.Errorf("invalid record id: %d", recordID)
 	}
 
+	// Resolve tenant_id for this document record (best-effort; defaults to demo).
+	tenantID := ontologytopics.DefaultTenant
+	var resolvedTenant sql.NullString
+	if err := db.QueryRowContext(ctx, `
+		SELECT ks.tenant_id
+		FROM kb.inputs i
+		JOIN kb.knowledge_stores ks ON ks.id = i.home_knowledge_store_id
+		WHERE i.id = $1 AND COALESCE(ks.tenant_id, '') <> ''`, recordID).Scan(&resolvedTenant); err == nil && strings.TrimSpace(resolvedTenant.String) != "" {
+		tenantID = strings.TrimSpace(resolvedTenant.String)
+	}
+
+	// Pre-resolve canonical topics before opening the write transaction so
+	// embedding calls and advisory locks stay outside the kb.topics transaction.
+	resolvedTopics := make([]*ontologytopics.BatchResolveResult, len(topics))
+	if ApiTypes.SharedDBHandle != nil {
+		topicStore := ontologytopics.NewStore(db, EmbedSearchQuery)
+		for i, item := range topics {
+			surface := strings.TrimSpace(item.Topic)
+			if surface == "" {
+				surface = strings.TrimSpace(item.TopicEn)
+			}
+			if surface == "" {
+				continue
+			}
+			lang := "en"
+			if strings.TrimSpace(item.Topic) != "" && strings.TrimSpace(item.TopicEn) != "" && strings.TrimSpace(item.Topic) != strings.TrimSpace(item.TopicEn) {
+				lang = "zh"
+			}
+			res, rerr := topicStore.ResolveBatch(ctx, ontologytopics.BatchResolveRequest{
+				TenantID:    tenantID,
+				SurfaceText: surface,
+				Lang:        lang,
+				AltText:     strings.TrimSpace(item.TopicEn),
+				AltLang:     "en",
+				Definition:  strings.TrimSpace(item.TopicType),
+				Actor:       "llm-topic-extractor",
+			})
+			if rerr != nil {
+				if logger != nil {
+					logger.Warn("canonical topic batch resolve skipped", "loc", "MID-20261211-139", "record_id", recordID, "topic", surface, "error", rerr)
+				}
+				continue
+			}
+			resCopy := res
+			resolvedTopics[i] = &resCopy
+		}
+	}
+
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -117,13 +166,31 @@ INSERT INTO kb.topics (
     category_path_items,
     category_path_items_en,
     topic_desc,
-    topic_desc_en
+    topic_desc_en,
+    tenant_id,
+    canonical_topic_id,
+    match_method,
+    is_semantic_auto_link,
+    match_score,
+    extracted_surface_text
 ) VALUES (
     $1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb,
-    $11::jsonb, $12::jsonb, $13, $14
+    $11::jsonb, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20
 )`
-	for _, item := range topics {
+	for i, item := range topics {
 		topicID := fmt.Sprintf("%d_tpc_%d", recordID, item.SeqNo)
+		var canonicalID any = nil
+		matchMethod := ""
+		isSemantic := false
+		var matchScore any = nil
+		surfaceText := strings.TrimSpace(item.Topic)
+		if r := resolvedTopics[i]; r != nil {
+			canonicalID = r.CanonicalTopicID
+			matchMethod = r.MatchMethod
+			isSemantic = r.IsSemanticAutoLink
+			matchScore = r.MatchScore
+			surfaceText = r.ExtractedSurfaceText
+		}
 		if _, err := tx.ExecContext(ctx, insertSQL,
 			topicID,
 			recordID,
@@ -139,6 +206,12 @@ INSERT INTO kb.topics (
 			mustJSONString(item.CategoryPathDetailEn, []CategoryPathEntry{}),
 			strings.TrimSpace(item.Topic),
 			strings.TrimSpace(item.TopicEn),
+			tenantID,
+			canonicalID,
+			matchMethod,
+			isSemantic,
+			matchScore,
+			surfaceText,
 		); err != nil {
 			return err
 		}
