@@ -27,4 +27,4 @@ services:
       CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in mise.local.toml}
     volumes:
       - ./otel-filelog-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
-      - ${CHENWEB_LOG_DIR:-/Users/cding/Apps/ChenWebLog}:/var/log/chenweb:ro
+      - ${GO_BACKEND_LOG_DIR:-${CHENWEB_LOG_DIR:-/Users/cding/Apps/ChenWebLog}}:/var/log/chenweb:ro

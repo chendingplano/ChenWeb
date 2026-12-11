@@ -20,7 +20,7 @@ Run ChenWeb with `OBSERVABILITY_ENABLED=true`, an appropriate `OTEL_SERVICE_NAME
 and `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318`. The local collectors do
 not require a ClickStack ingestion key. JSON log collection expects
 `JIMO_LOG_FORMAT=json`, `FILE_LOGGER=lumberjack`, and the configured log directory.
-Set `CHENWEB_LOG_DIR` if its mount differs from the existing default.
+The log mount prefers `GO_BACKEND_LOG_DIR`, then `CHENWEB_LOG_DIR`, then the existing default.
 
 ## Endpoints and monitoring
 
