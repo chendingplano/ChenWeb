@@ -14,6 +14,8 @@
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
 	import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
+	import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
+	import PanelLeftOpenIcon from '@lucide/svelte/icons/panel-left-open';
 	import RichTextEditor from '$lib/components/shared-ui/rich-text-editor/RichTextEditor.svelte';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 
@@ -58,6 +60,7 @@
 	let loadError = $state('');
 	let searchQuery = $state('');
 	let selectedId = $state<number | null>(null);
+	let listCollapsed = $state(false);
 
 	// Viewer / editor mode & form state
 	let mode = $state<PanelMode>('view');
@@ -161,6 +164,7 @@
 				JSON.stringify({
 					searchQuery,
 					selectedId,
+					listCollapsed,
 					mode,
 					editingId,
 					formTitle,
@@ -185,6 +189,7 @@
 			const saved = JSON.parse(raw);
 			if (typeof saved.searchQuery === 'string') searchQuery = saved.searchQuery;
 			if (typeof saved.selectedId === 'number') selectedId = saved.selectedId;
+			if (typeof saved.listCollapsed === 'boolean') listCollapsed = saved.listCollapsed;
 			if (saved.mode === 'view' || saved.mode === 'create' || saved.mode === 'edit') {
 				mode = saved.mode;
 			}
@@ -206,6 +211,7 @@
 	$effect(() => {
 		searchQuery;
 		selectedId;
+		listCollapsed;
 		mode;
 		editingId;
 		formTitle;
@@ -444,6 +450,35 @@
 >
 	<div class="flex min-h-0 flex-1 overflow-hidden">
 		<!-- Left Panel: List-Search Panel -->
+		{#if listCollapsed}
+			<aside
+				aria-label={m.research_diary_list_panel()}
+				class="flex h-full w-11 shrink-0 flex-col items-center gap-2 border-r py-3"
+				style="background:{cardBg}; border-color:{borderColor};"
+			>
+				<button
+					type="button"
+					onclick={() => (listCollapsed = false)}
+					aria-label={m.research_diary_show_list()}
+					title={m.research_diary_show_list()}
+					aria-expanded="false"
+					class="inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors hover:opacity-85"
+					style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
+				>
+					<PanelLeftOpenIcon class="h-4 w-4" />
+				</button>
+				<button
+					type="button"
+					onclick={startCreate}
+					aria-label={m.research_diary_new_diary()}
+					title={m.research_diary_new_diary()}
+					class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-white transition-opacity hover:opacity-90"
+					style="background:{accent};"
+				>
+					<PlusIcon class="h-3.5 w-3.5" />
+				</button>
+			</aside>
+		{:else}
 		<section
 			aria-label={m.research_diary_list_panel()}
 			class="flex h-full w-95 shrink-0 flex-col border-r"
@@ -454,13 +489,26 @@
 				class="flex items-center justify-between gap-2 border-b px-4 py-3"
 				style="border-color:{borderColor};"
 			>
-				<div class="min-w-0">
-					<h1 class="truncate text-sm font-semibold" style="color:{textPrimary};">
-						{m.research_diary_title()}
-					</h1>
-					<p class="truncate text-xs" style="color:{textMuted};">
-						{m.research_diary_count({ count: filteredDiaries.length })}
-					</p>
+				<div class="flex min-w-0 items-center gap-2">
+					<button
+						type="button"
+						onclick={() => (listCollapsed = true)}
+						aria-label={m.research_diary_hide_list()}
+						title={m.research_diary_hide_list()}
+						aria-expanded="true"
+						class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors hover:opacity-85"
+						style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
+					>
+						<PanelLeftCloseIcon class="h-4 w-4" />
+					</button>
+					<div class="min-w-0">
+						<h1 class="truncate text-sm font-semibold" style="color:{textPrimary};">
+							{m.research_diary_title()}
+						</h1>
+						<p class="truncate text-xs" style="color:{textMuted};">
+							{m.research_diary_count({ count: filteredDiaries.length })}
+						</p>
+					</div>
 				</div>
 				<button
 					type="button"
@@ -645,6 +693,7 @@
 				{/if}
 			</div>
 		</section>
+		{/if}
 
 		<!-- Right Panel: Diary Viewer / Create-Edit Panel -->
 		<section

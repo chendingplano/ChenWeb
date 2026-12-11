@@ -78,6 +78,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/promptoptimizerhandler"
 	"github.com/chendingplano/deepdoc/server/api/proxytracehandler"
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
+	"github.com/chendingplano/deepdoc/server/api/devplan"
 	"github.com/chendingplano/deepdoc/server/api/researchdiary"
 	"github.com/chendingplano/deepdoc/server/api/reusablemodules"
 	"github.com/chendingplano/deepdoc/server/api/sitehandler"
@@ -1389,6 +1390,16 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/research/diaries/:id", researchdiary.HandleGet)
 	apiGroup.PUT("/research/diaries/:id", researchdiary.HandleUpdate)
 	apiGroup.DELETE("/research/diaries/:id", researchdiary.HandleDelete)
+
+	// Research Development Plan endpoints — backed by research.dev_plans & research.dev_plan_activities.
+	apiGroup.GET("/research/dev-plans", devplan.HandleList)
+	apiGroup.POST("/research/dev-plans", devplan.HandleCreate)
+	apiGroup.GET("/research/dev-plans/:id", devplan.HandleGet)
+	apiGroup.PUT("/research/dev-plans/:id", devplan.HandleUpdate)
+	apiGroup.DELETE("/research/dev-plans/:id", devplan.HandleDelete)
+	apiGroup.GET("/research/dev-plans/:id/activities", devplan.HandleListActivities)
+	apiGroup.POST("/research/dev-plans/:id/comments", devplan.HandleAddComment)
+	apiGroup.DELETE("/research/dev-plans/:id/activities/:activityId", devplan.HandleDeleteComment)
 
 	// WebSocket endpoint for the agent platform (M2). Upgrades via Gorilla
 	// WebSocket inside the handler; auth is enforced by the /ws group

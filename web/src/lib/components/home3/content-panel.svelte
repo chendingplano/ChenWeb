@@ -41,6 +41,7 @@
 	import JetStreamSubjectsView from '$lib/components/home3/jetstream-subjects-view.svelte';
 	import DiaryView from '$lib/components/home3/diary-view.svelte';
 	import ResearchDiaryView from '$lib/components/home3/research-diary-view.svelte';
+	import DevPlanView from '$lib/components/home3/dev-plan-view.svelte';
 	import ResearchTopicsView from '$lib/components/home3/research-topics-view.svelte';
 	import LLMActivitiesView from '$lib/components/home3/llm-activities-view.svelte';
 	import LLMAccountsView from '$lib/components/home3/llm-accounts-view.svelte';
@@ -505,7 +506,7 @@
 							active={activeMenu?.childId === retained.id}
 						/>
 					{:else}
-						<retained.component {darkMode} />
+						<retained.component {...({ darkMode } as any)} />
 					{/if}
 				</div>
 			{/if}
@@ -687,6 +688,8 @@
 			<DiaryView {darkMode} />
 		{:else if activeMenu?.childId === 'research-diary'}
 			<ResearchDiaryView {darkMode} />
+		{:else if activeMenu?.childId === 'research-dev-plans'}
+			<DevPlanView {darkMode} />
 		{:else if activeMenu?.childId === 'ke-research-topics'}
 			<ResearchTopicsView {darkMode} />
 		{:else if activeMenu?.childId === 'ontology-doc-facets'}

@@ -695,7 +695,10 @@
 			label: m.nav_research(),
 			icon: BookOpenIcon,
 			group: 'Development',
-			children: [{ id: 'research-diary', label: m.nav_research_diary() }]
+			children: [
+				{ id: 'research-diary', label: m.nav_research_diary() },
+				{ id: 'research-dev-plans', label: m.nav_research_dev_plans() }
+			]
 		},
 		{
 			id: 'development',
