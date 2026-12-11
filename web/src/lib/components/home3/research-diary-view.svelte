@@ -19,6 +19,8 @@
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpenIcon from '@lucide/svelte/icons/panel-left-open';
+	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
+	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import RichTextEditor from '$lib/components/shared-ui/rich-text-editor/RichTextEditor.svelte';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import DatePicker from '$lib/components/shared-ui/date-picker/DatePicker.svelte';
@@ -36,6 +38,17 @@
 		computeSyncedScrollTop,
 		isMarkdownContent
 	} from './research-diary-markdown';
+	import {
+		AGENT_DOC_LINK_PREFIX,
+		closeAgentDocTab,
+		isAgentDocId,
+		linkifyAgentDocRefs,
+		moveAgentDocTab,
+		openAgentDocTab,
+		parseAgentDocHref,
+		reorderAgentDocTab,
+		type AgentDocTab
+	} from './research-diary-tabs';
 
 	let { darkMode = true }: { darkMode: boolean } = $props();
 
@@ -133,6 +146,13 @@
 	let filterDocNo = $state('');
 	let selectedId = $state<number | null>(null);
 	let listCollapsed = $state(false);
+	let openTabs = $state<AgentDocTab[]>([]);
+	let activeTabDiaryId = $state<number | null>(null);
+	let extraDiariesById = $state<Record<number, ResearchDiary>>({});
+	let refError = $state('');
+	let draggedTabDiaryId = $state<number | null>(null);
+	let dragOverTabIndex = $state<number | null>(null);
+	let viewContentEl = $state<HTMLElement | null>(null);
 
 	// Viewer / editor mode & form state
 	let mode = $state<PanelMode>('view');
@@ -633,7 +653,77 @@
 	});
 
 	let selectedDiary = $derived(diaries.find((d) => d.id === selectedId) ?? null);
-	let selectedIsMarkdown = $derived(isMarkdownContent(selectedDiary?.content));
+	let activeDiary = $derived.by(() => {
+		if (openTabs.length > 1 && activeTabDiaryId !== null) {
+			return (
+				diaries.find((d) => d.id === activeTabDiaryId) ??
+				extraDiariesById[activeTabDiaryId] ??
+				selectedDiary
+			);
+		}
+		return selectedDiary;
+	});
+	let activeIsMarkdown = $derived(isMarkdownContent(activeDiary?.content));
+	let activeLinkedMarkdown = $derived(
+		activeIsMarkdown ? linkifyAgentDocRefs(activeDiary?.content ?? '') : ''
+	);
+
+	// Linkify agent doc IDs inside rendered TipTap HTML when viewing non-markdown docs.
+	$effect(() => {
+		const el = viewContentEl;
+		const content = activeDiary?.content;
+		const isMd = activeIsMarkdown;
+		if (!el || isMd || !content) return;
+		let cancelled = false;
+		void tick().then(() => {
+			if (cancelled || !el) return;
+			const docIdRe = /(?<![/\w-])(\d{8}-\d{2,}-[a-z0-9][a-z0-9_-]{0,63})(?![\w-])/gi;
+			const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+			const textNodes: Text[] = [];
+			let node = walker.nextNode();
+			while (node) {
+				const parent = node.parentElement;
+				if (
+					parent &&
+					!parent.closest('a, button, pre, script, style') &&
+					docIdRe.test(node.textContent ?? '')
+				) {
+					textNodes.push(node as Text);
+				}
+				docIdRe.lastIndex = 0;
+				node = walker.nextNode();
+			}
+			for (const textNode of textNodes) {
+				const text = textNode.textContent ?? '';
+				docIdRe.lastIndex = 0;
+				const frag = document.createDocumentFragment();
+				let last = 0;
+				let match: RegExpExecArray | null;
+				while ((match = docIdRe.exec(text)) !== null) {
+					const rawId = match[1];
+					const normId = rawId.toLowerCase();
+					if (!isAgentDocId(normId)) continue;
+					if (match.index > last) {
+						frag.appendChild(document.createTextNode(text.slice(last, match.index)));
+					}
+					const a = document.createElement('a');
+					a.href = `${AGENT_DOC_LINK_PREFIX}${normId}`;
+					a.textContent = rawId;
+					frag.appendChild(a);
+					last = match.index + rawId.length;
+				}
+				if (last > 0) {
+					if (last < text.length) {
+						frag.appendChild(document.createTextNode(text.slice(last)));
+					}
+					textNode.replaceWith(frag);
+				}
+			}
+		});
+		return () => {
+			cancelled = true;
+		};
+	});
 
 	let filterTypeOptions = $derived.by(() => {
 		const seen = new Set(diaryTypes.map((t) => t.code));
@@ -688,6 +778,8 @@
 					filterDateTo,
 					filterDocNo,
 					selectedId,
+					openTabs,
+					activeTabDiaryId,
 					listCollapsed,
 					mode,
 					editingId,
@@ -726,6 +818,24 @@
 			if (typeof saved.filterDateTo === 'string') filterDateTo = saved.filterDateTo;
 			if (typeof saved.filterDocNo === 'string') filterDocNo = saved.filterDocNo;
 			if (typeof saved.selectedId === 'number') selectedId = saved.selectedId;
+			if (Array.isArray(saved.openTabs)) {
+				const validTabs = saved.openTabs.filter(
+					(t: unknown): t is AgentDocTab =>
+						Boolean(t) &&
+						typeof (t as AgentDocTab).diaryId === 'number' &&
+						typeof (t as AgentDocTab).documentId === 'string' &&
+						typeof (t as AgentDocTab).title === 'string' &&
+						typeof (t as AgentDocTab).isOriginal === 'boolean'
+				);
+				if (validTabs.length > 1) {
+					openTabs = validTabs;
+					if (typeof saved.activeTabDiaryId === 'number') {
+						activeTabDiaryId = saved.activeTabDiaryId;
+					} else {
+						activeTabDiaryId = validTabs[0].diaryId;
+					}
+				}
+			}
 			if (typeof saved.listCollapsed === 'boolean') listCollapsed = saved.listCollapsed;
 			if (saved.mode === 'view' || saved.mode === 'create' || saved.mode === 'edit') {
 				mode = saved.mode;
@@ -767,6 +877,8 @@
 		filterDateTo;
 		filterDocNo;
 		selectedId;
+		openTabs;
+		activeTabDiaryId;
 		listCollapsed;
 		mode;
 		editingId;
@@ -1056,8 +1168,124 @@
 
 	function selectDiary(diary: ResearchDiary) {
 		selectedId = diary.id;
+		openTabs = [];
+		activeTabDiaryId = null;
+		refError = '';
 		mode = 'view';
 		saveError = '';
+	}
+
+	async function findDiaryByDocumentId(docId: string): Promise<ResearchDiary | null> {
+		const target = docId.trim().toLowerCase();
+		if (!target) return null;
+		const local =
+			diaries.find((d) => d.document_id?.trim().toLowerCase() === target) ??
+			Object.values(extraDiariesById).find((d) => d.document_id?.trim().toLowerCase() === target);
+		if (local) return local;
+
+		try {
+			const res = await fetch(`/api/v1/research/diaries?q=${encodeURIComponent(docId)}`, {
+				credentials: 'same-origin'
+			});
+			if (!res.ok) return null;
+			const list: ResearchDiary[] = await res.json();
+			const match = list.find((d) => d.document_id?.trim().toLowerCase() === target) ?? null;
+			if (match) {
+				extraDiariesById = { ...extraDiariesById, [match.id]: match };
+			}
+			return match;
+		} catch {
+			return null;
+		}
+	}
+
+	async function openAgentDocRef(docId: string) {
+		refError = '';
+		const target = await findDiaryByDocumentId(docId);
+		if (!target) {
+			refError = m.research_diary_ref_not_found({ docId });
+			return;
+		}
+		const orig = selectedDiary ?? activeDiary;
+		if (!orig) return;
+
+		const res = openAgentDocTab(
+			openTabs,
+			{
+				diaryId: orig.id,
+				documentId: orig.document_id || String(orig.id),
+				title: orig.title
+			},
+			{
+				diaryId: target.id,
+				documentId: target.document_id || String(target.id),
+				title: target.title
+			}
+		);
+		openTabs = res.tabs;
+		activeTabDiaryId = res.activeDiaryId;
+		if (viewerEl) viewerEl.scrollTop = 0;
+	}
+
+	function handleViewerContentClick(event: MouseEvent) {
+		const anchor = (event.target as HTMLElement | null)?.closest('a');
+		if (!anchor) return;
+		const docId = parseAgentDocHref(anchor.getAttribute('href'));
+		if (!docId) return;
+		event.preventDefault();
+		event.stopPropagation();
+		void openAgentDocRef(docId);
+	}
+
+	function selectTab(diaryId: number) {
+		refError = '';
+		activeTabDiaryId = diaryId;
+		if (viewerEl) viewerEl.scrollTop = 0;
+	}
+
+	function handleMoveTab(diaryId: number, direction: 'left' | 'right', event: MouseEvent) {
+		event.stopPropagation();
+		openTabs = moveAgentDocTab(openTabs, diaryId, direction);
+	}
+
+	function handleCloseTab(diaryId: number, event: MouseEvent) {
+		event.stopPropagation();
+		const res = closeAgentDocTab(openTabs, activeTabDiaryId, diaryId);
+		openTabs = res.tabs;
+		activeTabDiaryId = res.activeDiaryId;
+	}
+
+	function handleTabDragStart(diaryId: number, idx: number, event: DragEvent) {
+		if (idx === 0) {
+			event.preventDefault();
+			return;
+		}
+		draggedTabDiaryId = diaryId;
+		if (event.dataTransfer) {
+			event.dataTransfer.effectAllowed = 'move';
+			event.dataTransfer.setData('text/plain', String(diaryId));
+		}
+	}
+
+	function handleTabDragOver(idx: number, event: DragEvent) {
+		if (draggedTabDiaryId === null || idx === 0) return;
+		event.preventDefault();
+		if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+		dragOverTabIndex = idx;
+	}
+
+	function handleTabDrop(idx: number, event: DragEvent) {
+		event.preventDefault();
+		if (draggedTabDiaryId !== null && idx >= 1) {
+			openTabs = reorderAgentDocTab(openTabs, draggedTabDiaryId, idx);
+		}
+		draggedTabDiaryId = null;
+		dragOverTabIndex = null;
+	}
+
+	function handleTabDragEnd() {
+		draggedTabDiaryId = null;
+		dragOverTabIndex = null;
 	}
 
 	function startCreate() {
@@ -1099,7 +1327,9 @@
 		autosaveRestored = false;
 		autosaveUpdatedAt = null;
 		autosaveError = '';
-		selectedId = diary.id;
+		if (openTabs.length === 0) {
+			selectedId = diary.id;
+		}
 		mode = 'edit';
 		editingId = diary.id;
 		editingOrigDocId = diary.document_id ?? '';
@@ -1227,8 +1457,25 @@
 			const saved: ResearchDiary = await res.json();
 			if (isEdit) {
 				diaries = diaries.map((d) => (d.id === saved.id ? { ...saved, has_autosave: false } : d));
+				if (extraDiariesById[saved.id]) {
+					extraDiariesById = {
+						...extraDiariesById,
+						[saved.id]: { ...saved, has_autosave: false }
+					};
+				}
+				openTabs = openTabs.map((t) =>
+					t.diaryId === saved.id
+						? {
+								...t,
+								documentId: saved.document_id || String(saved.id),
+								title: saved.title
+							}
+						: t
+				);
 			} else {
 				diaries = [{ ...saved, has_autosave: false }, ...diaries];
+				openTabs = [];
+				activeTabDiaryId = null;
 			}
 			hasActiveAutosave = false;
 			autosaveRestored = false;
@@ -1236,7 +1483,11 @@
 			savedDiarySnapshot = '';
 			autosaveBaseline = '';
 			createAutosaveBaseline = '';
-			selectedId = saved.id;
+			if (openTabs.length > 1 && isEdit) {
+				activeTabDiaryId = saved.id;
+			} else {
+				selectedId = saved.id;
+			}
 			mode = 'view';
 			editingId = null;
 		} catch (err: any) {
@@ -1281,6 +1532,20 @@
 			}
 			const removedId = deleteTarget.id;
 			diaries = diaries.filter((d) => d.id !== removedId);
+			if (extraDiariesById[removedId]) {
+				const { [removedId]: _removed, ...rest } = extraDiariesById;
+				extraDiariesById = rest;
+			}
+			if (openTabs.length > 0) {
+				if (openTabs[0].diaryId === removedId) {
+					openTabs = [];
+					activeTabDiaryId = null;
+				} else if (openTabs.some((t) => t.diaryId === removedId)) {
+					const res = closeAgentDocTab(openTabs, activeTabDiaryId, removedId);
+					openTabs = res.tabs;
+					activeTabDiaryId = res.activeDiaryId;
+				}
+			}
 			if (selectedId === removedId) {
 				selectedId = diaries[0]?.id ?? null;
 			}
@@ -2379,8 +2644,102 @@
 						<div class="h-12 w-1 rounded-full" style="background:{accent};"></div>
 					</div>
 				</div>
-			{:else if selectedDiary}
+			{:else if activeDiary}
 				<div class="relative mx-auto" style={pageContainerStyle} bind:this={pageContainerEl}>
+					{#if openTabs.length > 1}
+						<div
+							role="tablist"
+							class="mb-4 flex items-center gap-1 overflow-x-auto border-b pb-0"
+							style="border-color:{borderColor};"
+						>
+							{#each openTabs as tab, idx (tab.diaryId)}
+								{@const isActive = activeDiary.id === tab.diaryId}
+								<div
+									role="tab"
+									tabindex={isActive ? 0 : -1}
+									aria-selected={isActive}
+									draggable={!tab.isOriginal}
+									ondragstart={(e) => handleTabDragStart(tab.diaryId, idx, e)}
+									ondragover={(e) => handleTabDragOver(idx, e)}
+									ondrop={(e) => handleTabDrop(idx, e)}
+									ondragend={handleTabDragEnd}
+									title={`${tab.documentId} — ${tab.title}`}
+									class="group flex shrink-0 items-center gap-1 rounded-t-lg border border-b-0 px-2.5 py-1.5 text-xs transition-colors"
+									style="background:{isActive ? cardBg : surface2}; border-color:{dragOverTabIndex === idx
+										? accent
+										: borderColor}; color:{isActive ? textPrimary : textSecondary}; {isActive
+										? `box-shadow: inset 0 2px 0 ${accent}; font-weight: 600;`
+										: ''}"
+								>
+									<button
+										type="button"
+										onclick={() => selectTab(tab.diaryId)}
+										class="flex max-w-[200px] items-center gap-1.5 truncate text-left"
+									>
+										{#if tab.isOriginal}
+											<span
+												class="shrink-0 rounded px-1 py-0.5 text-[10px] font-semibold"
+												style="background:{accentTint}; color:{accent};"
+											>
+												{m.research_diary_tab_original_badge()}
+											</span>
+										{/if}
+										<span class="truncate font-mono text-[11px]">{tab.documentId}</span>
+									</button>
+									{#if !tab.isOriginal}
+										<div class="ml-0.5 flex items-center gap-0.5">
+											<button
+												type="button"
+												onclick={(e) => handleMoveTab(tab.diaryId, 'left', e)}
+												disabled={idx <= 1}
+												title={m.research_diary_tab_move_left()}
+												aria-label={m.research_diary_tab_move_left()}
+												class="rounded p-0.5 transition-colors hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-25"
+												style="color:{textMuted};"
+											>
+												<ChevronLeftIcon class="h-3 w-3" />
+											</button>
+											<button
+												type="button"
+												onclick={(e) => handleMoveTab(tab.diaryId, 'right', e)}
+												disabled={idx >= openTabs.length - 1}
+												title={m.research_diary_tab_move_right()}
+												aria-label={m.research_diary_tab_move_right()}
+												class="rounded p-0.5 transition-colors hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-25"
+												style="color:{textMuted};"
+											>
+												<ChevronRightIcon class="h-3 w-3" />
+											</button>
+											<button
+												type="button"
+												onclick={(e) => handleCloseTab(tab.diaryId, e)}
+												title={m.research_diary_tab_close()}
+												aria-label={m.research_diary_tab_close()}
+												class="rounded p-0.5 transition-colors hover:opacity-100"
+												style="color:{textMuted};"
+											>
+												<XIcon class="h-3 w-3" />
+											</button>
+										</div>
+									{/if}
+								</div>
+							{/each}
+						</div>
+					{/if}
+					{#if refError}
+						<div
+							class="mb-3 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs"
+							style="background:{dangerTint}; border-color:{danger}; color:{danger};"
+						>
+							<span class="flex items-center gap-1.5">
+								<AlertCircleIcon class="h-3.5 w-3.5 shrink-0" />
+								{refError}
+							</span>
+							<button type="button" onclick={() => (refError = '')} class="shrink-0">
+								<XIcon class="h-3.5 w-3.5" />
+							</button>
+						</div>
+					{/if}
 					<article class="flex flex-col gap-5">
 						<header
 							class="flex flex-wrap items-start justify-between gap-4 border-b pb-4"
@@ -2388,18 +2747,18 @@
 						>
 							<div class="min-w-0 flex-1">
 								<h2 class="text-xl font-bold" style="color:{textPrimary};">
-									{selectedDiary.title}
+									{activeDiary.title}
 								</h2>
 								<div
 									class="mt-2 flex flex-col items-start gap-1 text-xs"
 									style="color:{textMuted};"
 								>
-									{#if selectedDiary.document_id}
+									{#if activeDiary.document_id}
 										<span class="inline-flex items-center gap-1.5">
 											<FileTextIcon class="h-3.5 w-3.5" />
 											{m.research_diary_field_document_id()}:
 											<strong class="font-mono" style="color:{textPrimary};">
-												{selectedDiary.document_id}
+												{activeDiary.document_id}
 											</strong>
 										</span>
 									{/if}
@@ -2408,33 +2767,33 @@
 											class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
 											style="background:{accentTint}; color:{accent};"
 										>
-											{m.research_diary_field_type()}: {getTypeLabel(selectedDiary.diary_type)}
+											{m.research_diary_field_type()}: {getTypeLabel(activeDiary.diary_type)}
 										</span>
 										<span
 											class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
 											style="background:{surface2}; color:{textSecondary};"
 										>
 											<FlagIcon class="h-3 w-3" />
-											{m.research_diary_field_action()}: {getActionLabel(selectedDiary.action)}
+											{m.research_diary_field_action()}: {getActionLabel(activeDiary.action)}
 										</span>
 									</div>
 									<span class="inline-flex items-center gap-1.5">
 										<HashIcon class="h-3.5 w-3.5" />
-										{m.research_diary_id()}: {selectedDiary.id}
+										{m.research_diary_id()}: {activeDiary.id}
 									</span>
 									<span class="inline-flex items-center gap-1.5">
 										<UserIcon class="h-3.5 w-3.5" />
 										{m.research_diary_author()}:
-										<strong style="color:{textSecondary};">{selectedDiary.user_name || '—'}</strong>
+										<strong style="color:{textSecondary};">{activeDiary.user_name || '—'}</strong>
 									</span>
 									<span class="inline-flex items-center gap-1.5">
 										<CalendarIcon class="h-3.5 w-3.5" />
-										{m.research_diary_created()}: {formatDate(selectedDiary.created_at)}
+										{m.research_diary_created()}: {formatDate(activeDiary.created_at)}
 									</span>
-									{#if formatDate(selectedDiary.updated_at) !== formatDate(selectedDiary.created_at)}
+									{#if formatDate(activeDiary.updated_at) !== formatDate(activeDiary.created_at)}
 										<span class="inline-flex items-center gap-1.5">
 											<CalendarIcon class="h-3.5 w-3.5" />
-											{m.research_diary_updated()}: {formatDate(selectedDiary.updated_at)}
+											{m.research_diary_updated()}: {formatDate(activeDiary.updated_at)}
 										</span>
 									{/if}
 								</div>
@@ -2466,10 +2825,10 @@
 								<button
 									type="button"
 									onclick={(e) => {
-										if (selectedDiary) {
+										if (activeDiary) {
 											versionsOpen = {
-												diaryId: selectedDiary.id,
-												title: selectedDiary.title,
+												diaryId: activeDiary.id,
+												title: activeDiary.title,
 												anchor: (e.currentTarget as HTMLElement).getBoundingClientRect()
 											};
 										}
@@ -2482,7 +2841,7 @@
 								</button>
 								<button
 									type="button"
-									onclick={() => startEdit(selectedDiary!)}
+									onclick={() => startEdit(activeDiary!)}
 									class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
 									style="background:{cardBg}; border-color:{borderColor}; color:{textPrimary};"
 								>
@@ -2491,7 +2850,7 @@
 								</button>
 								<button
 									type="button"
-									onclick={(e) => requestDelete(selectedDiary!, e)}
+									onclick={(e) => requestDelete(activeDiary!, e)}
 									class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
 									style="background:{dangerTint}; border-color:{danger}; color:{danger};"
 								>
@@ -2501,7 +2860,7 @@
 							</div>
 						</header>
 
-						{#if selectedDiary.summary}
+						{#if activeDiary.summary}
 							<div
 								class="rounded-lg border p-3.5"
 								style="background:{cardBg}; border-color:{borderColor};"
@@ -2513,17 +2872,17 @@
 									{m.research_diary_field_summary()}
 								</div>
 								<p class="text-sm leading-relaxed" style="color:{textSecondary};">
-									{selectedDiary.summary}
+									{activeDiary.summary}
 								</p>
 							</div>
 						{/if}
 
-						{#if selectedDiary.keywords?.length}
+						{#if activeDiary.keywords?.length}
 							<div class="flex flex-wrap items-center gap-1.5">
 								<span class="mr-1 text-xs font-semibold" style="color:{textMuted};"
 									>{m.research_diary_field_keywords()}:</span
 								>
-								{#each selectedDiary.keywords as kw}
+								{#each activeDiary.keywords as kw}
 									<span
 										class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
 										style="background:{accentTint}; color:{accent};"
@@ -2545,18 +2904,26 @@
 							>
 								{m.research_diary_field_content()}
 							</div>
-							{#if selectedDiary.content?.trim()}
-								{#if selectedIsMarkdown}
-									<MarkdownViewer
-										source={selectedDiary.content}
-										gfm
-										math
-										allowImages
-										allowHtmlTables
-									/>
-								{:else}
-									<RichTextEditor value={selectedDiary.content} editable={false} {darkMode} />
-								{/if}
+							{#if activeDiary.content?.trim()}
+								<!-- svelte-ignore a11y_click_events_have_key_events -->
+								<!-- svelte-ignore a11y_no_static_element_interactions -->
+								<div
+									bind:this={viewContentEl}
+									onclick={handleViewerContentClick}
+									class="agent-doc-viewer-content"
+								>
+									{#if activeIsMarkdown}
+										<MarkdownViewer
+											source={activeLinkedMarkdown}
+											gfm
+											math
+											allowImages
+											allowHtmlTables
+										/>
+									{:else}
+										<RichTextEditor value={activeDiary.content} editable={false} {darkMode} />
+									{/if}
+								</div>
 							{:else}
 								<p class="text-xs italic" style="color:{textMuted};">
 									{m.research_diary_no_content()}
@@ -2684,3 +3051,20 @@
 		}}
 	/>
 {/if}
+
+<style>
+	.agent-doc-viewer-content :global(a[href^='#agent-doc:']) {
+		color: #6366f1;
+		text-decoration: underline;
+		text-decoration-style: dotted;
+		text-underline-offset: 3px;
+		cursor: pointer;
+		border-radius: 0.25rem;
+		padding: 0 0.15rem;
+		transition: background-color 120ms ease;
+	}
+	.agent-doc-viewer-content :global(a[href^='#agent-doc:']:hover) {
+		background-color: rgba(99, 102, 241, 0.12);
+		text-decoration-style: solid;
+	}
+</style>
