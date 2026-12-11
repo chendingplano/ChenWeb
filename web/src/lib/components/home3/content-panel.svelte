@@ -399,13 +399,14 @@
 			activeMenu?.childId !== 'sysadmin-doc-process-semantic-decision-candidates' &&
 			activeMenu?.childId !== 'sysadmin-doc-process-semantic-assertions' &&
 			activeMenu?.childId !== 'cdm-editor' &&
+			activeMenu?.childId !== 'research-diary' &&
 			!(activeMenu?.childId === 'sysadmin-hybrid-search-benchmark-run' && analyzeResultId)
 	);
 </script>
 
 <main
 	bind:this={contentMain}
-	class="relative flex min-h-0 min-w-0 flex-1 flex-col {activeMenu?.childId === 'sysadmin-llm-chat-sessions' || activeMenu?.childId === 'sysadmin-llm-harness-sessions' || productReviewOpen
+	class="relative flex min-h-0 min-w-0 flex-1 flex-col {activeMenu?.childId === 'sysadmin-llm-chat-sessions' || activeMenu?.childId === 'sysadmin-llm-harness-sessions' || activeMenu?.childId === 'research-diary' || productReviewOpen
 		? 'overflow-hidden'
 		: 'overflow-y-auto'}"
 	style="background:{pageBg}; scrollbar-width:thin; scrollbar-color:{borderColor} transparent;"
