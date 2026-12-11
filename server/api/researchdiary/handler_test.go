@@ -2,6 +2,7 @@ package researchdiary
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +13,11 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
+var diaryColumns = []string{
+	"id", "user_id", "title", "summary", "keywords", "content",
+	"diary_type", "action", "document_id", "created_at", "updated_at",
+}
+
 func TestListDiaries(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -20,10 +26,10 @@ func TestListDiaries(t *testing.T) {
 	defer db.Close()
 
 	now := time.Now().UTC()
-	rows := sqlmock.NewRows([]string{"id", "user_id", "title", "summary", "keywords", "content", "created_at", "updated_at"}).
-		AddRow(1, "alice", "Retrieval Notes", "Hybrid search findings", []byte(`["rag","bm25"]`), "# Notes\nDetails", now, now)
+	rows := sqlmock.NewRows(diaryColumns).
+		AddRow(1, "alice", "Retrieval Notes", "Hybrid search findings", []byte(`["rag","bm25"]`), "# Notes\nDetails", "diary", "to-read", "20261211-01-diary", now, now)
 
-	mock.ExpectQuery(`SELECT id, user_id, title, summary, keywords, content, created_at, updated_at\s+FROM research\.research_diaries\s+WHERE`).
+	mock.ExpectQuery(`SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at\s+FROM research\.research_diaries\s+WHERE`).
 		WithArgs("%rag%").
 		WillReturnRows(rows)
 
@@ -43,7 +49,7 @@ func TestListDiaries(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if len(got) != 1 || got[0].Title != "Retrieval Notes" || got[0].UserID != "alice" || len(got[0].Keywords) != 2 {
+	if len(got) != 1 || got[0].Title != "Retrieval Notes" || got[0].DiaryType != "diary" || got[0].Action != "to-read" || got[0].DocumentID != "20261211-01-diary" {
 		t.Fatalf("unexpected result: %+v", got)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -59,15 +65,15 @@ func TestCreateDiary(t *testing.T) {
 	defer db.Close()
 
 	now := time.Now().UTC()
-	rows := sqlmock.NewRows([]string{"id", "user_id", "title", "summary", "keywords", "content", "created_at", "updated_at"}).
-		AddRow(7, "bob", "New Experiment", "Test summary", []byte(`["eval","llm"]`), "Body", now, now)
+	rows := sqlmock.NewRows(diaryColumns).
+		AddRow(7, "bob", "New Experiment", "Test summary", []byte(`["eval","llm"]`), "Body", "rqmt", "review-later", "20261211-01-rqmt", now, now)
 
 	mock.ExpectQuery(`INSERT INTO research\.research_diaries`).
-		WithArgs("bob", "New Experiment", "Test summary", `["eval","llm"]`, "Body").
+		WithArgs("bob", "New Experiment", "Test summary", `["eval","llm"]`, "Body", "rqmt", "review-later", "20261211-01-rqmt").
 		WillReturnRows(rows)
 
 	e := echo.New()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/research/diaries", strings.NewReader(`{"title":"New Experiment","summary":"Test summary","keywords":["eval","llm","eval"],"content":"Body"}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/research/diaries", strings.NewReader(`{"title":"New Experiment","summary":"Test summary","keywords":["eval","llm","eval"],"content":"Body","diary_type":"rqmt","action":"review-later","document_id":"20261211-01-rqmt"}`))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
@@ -83,11 +89,35 @@ func TestCreateDiary(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if got.ID != 7 || got.UserID != "bob" || got.Title != "New Experiment" {
+	if got.ID != 7 || got.DiaryType != "rqmt" || got.Action != "review-later" || got.DocumentID != "20261211-01-rqmt" {
 		t.Fatalf("unexpected created diary: %+v", got)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet sqlmock expectations: %v", err)
+	}
+}
+
+func TestCreateDiaryDuplicateDocID(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	mock.ExpectQuery(`INSERT INTO research\.research_diaries`).
+		WillReturnError(errors.New(`pq: duplicate key value violates unique constraint "idx_research_diaries_document_id_unique"`))
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/research/diaries", strings.NewReader(`{"title":"Dup","diary_type":"diary","action":"none","document_id":"20261211-01-diary"}`))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	if err := createWithDB(c, db, "bob"); err != nil {
+		t.Fatalf("createWithDB error: %v", err)
+	}
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
 
@@ -99,15 +129,15 @@ func TestUpdateAndDeleteDiary(t *testing.T) {
 	defer db.Close()
 
 	now := time.Now().UTC()
-	rows := sqlmock.NewRows([]string{"id", "user_id", "title", "summary", "keywords", "content", "created_at", "updated_at"}).
-		AddRow(7, "bob", "Updated Title", "Updated summary", []byte(`["eval"]`), "Updated body", now, now)
+	rows := sqlmock.NewRows(diaryColumns).
+		AddRow(7, "bob", "Updated Title", "Updated summary", []byte(`["eval"]`), "Updated body", "design", "put-on-hold", "20261211-02-design", now, now)
 
 	mock.ExpectQuery(`UPDATE research\.research_diaries`).
-		WithArgs(int64(7), "Updated Title", "Updated summary", `["eval"]`, "Updated body").
+		WithArgs(int64(7), "Updated Title", "Updated summary", `["eval"]`, "Updated body", "design", "put-on-hold", "20261211-02-design").
 		WillReturnRows(rows)
 
 	e := echo.New()
-	req := httptest.NewRequest(http.MethodPut, "/api/v1/research/diaries/7", strings.NewReader(`{"title":"Updated Title","summary":"Updated summary","keywords":["eval"],"content":"Updated body"}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/v1/research/diaries/7", strings.NewReader(`{"title":"Updated Title","summary":"Updated summary","keywords":["eval"],"content":"Updated body","diary_type":"design","action":"put-on-hold","document_id":"20261211-02-design"}`))
 	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
 	rec := httptest.NewRecorder()
 	c := e.NewContext(req, rec)
@@ -137,6 +167,105 @@ func TestUpdateAndDeleteDiary(t *testing.T) {
 	if delRec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", delRec.Code, delRec.Body.String())
 	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet sqlmock expectations: %v", err)
+	}
+}
+
+func TestNextDocumentID(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	rows := sqlmock.NewRows([]string{"document_id"}).
+		AddRow("20261211-01-diary").
+		AddRow("20261211-03-diary")
+
+	mock.ExpectQuery(`SELECT document_id\s+FROM research\.research_diaries`).
+		WithArgs("20261211-%-diary", int64(0)).
+		WillReturnRows(rows)
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/research/diaries/next-doc-id?date=20261211&type_code=diary", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	if err := nextDocumentIDWithDB(c, db); err != nil {
+		t.Fatalf("nextDocumentIDWithDB error: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var got NextDocumentIDResult
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if got.Seq != "02" || got.DocumentID != "20261211-02-diary" {
+		t.Fatalf("expected 20261211-02-diary, got %+v", got)
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet sqlmock expectations: %v", err)
+	}
+}
+
+func TestListAndCreateTypesAndActions(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	typeRows := sqlmock.NewRows([]string{"code", "label", "sort_order"}).
+		AddRow("diary", "Diary", 1).
+		AddRow("rqmt", "Requirement", 2)
+	mock.ExpectQuery(`SELECT code, label, sort_order\s+FROM research\.diary_types`).
+		WillReturnRows(typeRows)
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/research/diaries/types", nil)
+	rec := httptest.NewRecorder()
+	if err := listTypesWithDB(e.NewContext(req, rec), db); err != nil {
+		t.Fatalf("listTypesWithDB: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+
+	createTypeRow := sqlmock.NewRows([]string{"code", "label", "sort_order"}).
+		AddRow("rfc", "RFC", 100)
+	mock.ExpectQuery(`INSERT INTO research\.diary_types`).
+		WithArgs("rfc", "RFC").
+		WillReturnRows(createTypeRow)
+
+	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/research/diaries/types", strings.NewReader(`{"label":"RFC","code":"rfc"}`))
+	req2.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec2 := httptest.NewRecorder()
+	if err := createTypeWithDB(e.NewContext(req2, rec2), db); err != nil {
+		t.Fatalf("createTypeWithDB: %v", err)
+	}
+	if rec2.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec2.Code, rec2.Body.String())
+	}
+
+	createActionRow := sqlmock.NewRows([]string{"code", "label", "sort_order"}).
+		AddRow("follow-up", "follow-up", 100)
+	mock.ExpectQuery(`INSERT INTO research\.diary_actions`).
+		WithArgs("follow-up", "follow-up").
+		WillReturnRows(createActionRow)
+
+	req3 := httptest.NewRequest(http.MethodPost, "/api/v1/research/diaries/actions", strings.NewReader(`{"label":"follow-up"}`))
+	req3.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec3 := httptest.NewRecorder()
+	if err := createActionWithDB(e.NewContext(req3, rec3), db); err != nil {
+		t.Fatalf("createActionWithDB: %v", err)
+	}
+	if rec3.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec3.Code, rec3.Body.String())
+	}
+
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet sqlmock expectations: %v", err)
 	}

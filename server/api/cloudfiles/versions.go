@@ -239,6 +239,12 @@ type DraftView struct {
 
 // GetDraft returns the caller's draft of a file, or nil.
 func (s *Service) GetDraft(ctx context.Context, c Caller, loc Location) (*DraftView, *apiError) {
+	if loc.Space == "research" {
+		if s.Research == nil {
+			return nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-45")
+		}
+		return s.Research.GetDraft(ctx, c, loc.Path)
+	}
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
 		return nil, err
@@ -256,6 +262,15 @@ func (s *Service) GetDraft(ctx context.Context, c Caller, loc Location) (*DraftV
 // SaveDraft stores the caller's draft. Another editor window's draft is replaced only with
 // takeOver (Edit here).
 func (s *Service) SaveDraft(ctx context.Context, c Caller, loc Location, body, base, editorID string, takeOver bool) (*DraftView, *apiError) {
+	if loc.Space == "research" {
+		if s.Research == nil {
+			return nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-64")
+		}
+		if err := s.checkBodySize(body); err != nil {
+			return nil, err
+		}
+		return s.Research.SaveDraft(ctx, c, loc.Path, body, base, editorID)
+	}
 	t, err := s.editTarget(ctx, c, loc)
 	if err != nil {
 		return nil, err
@@ -283,6 +298,12 @@ func (s *Service) SaveDraft(ctx context.Context, c Caller, loc Location, body, b
 
 // DiscardDraft removes the caller's draft of a file.
 func (s *Service) DiscardDraft(ctx context.Context, c Caller, loc Location) *apiError {
+	if loc.Space == "research" {
+		if s.Research == nil {
+			return fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-94")
+		}
+		return s.Research.DiscardDraft(ctx, c, loc.Path)
+	}
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
 		return err
@@ -315,6 +336,15 @@ func conflictName(name string, at time.Time, n int) string {
 // writes anyway (the other change stays as the previous version); "keep_both" writes the text as
 // a conflict copy beside the file. The caller's draft is removed after a successful sync.
 func (s *Service) Sync(ctx context.Context, c Caller, loc Location, body, base, mode string) (*SyncResult, *apiError) {
+	if loc.Space == "research" {
+		if s.Research == nil {
+			return nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-31")
+		}
+		if err := s.checkBodySize(body); err != nil {
+			return nil, err
+		}
+		return s.Research.Sync(ctx, c, loc.Path, body)
+	}
 	t, err := s.editTarget(ctx, c, loc)
 	if err != nil {
 		return nil, err
@@ -395,6 +425,16 @@ func (s *Service) keepBoth(ctx context.Context, c Caller, t *target, body string
 // given (base is the fingerprint the edits began from, for a draft not saved yet), then syncs the
 // draft normally. A conflict leaves the draft in place.
 func (s *Service) BeaconSync(ctx context.Context, c Caller, loc Location, body *string, base, editorID string) *apiError {
+	if loc.Space == "research" {
+		if s.Research == nil {
+			return fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-17")
+		}
+		if body != nil {
+			_, err := s.Research.SaveDraft(ctx, c, loc.Path, *body, base, editorID)
+			return err
+		}
+		return nil
+	}
 	t, err := s.editTarget(ctx, c, loc)
 	if err != nil {
 		return err
@@ -428,6 +468,12 @@ type VersionView struct {
 
 // Versions lists a file's versions, newest first.
 func (s *Service) Versions(ctx context.Context, c Caller, loc Location) ([]VersionView, *apiError) {
+	if loc.Space == "research" {
+		if s.Research == nil {
+			return nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-57")
+		}
+		return s.Research.ListVersions(ctx, c, loc.Path)
+	}
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
 		return nil, err

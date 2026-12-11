@@ -130,6 +130,9 @@ func (s *Service) SessionWall(ctx context.Context, c Caller, workspaceID int64) 
 		narrow = append(narrow, Unreachable{Path: disk, Name: name, Level: level.String()})
 		narrowLevels = append(narrowLevels, level)
 	}
+	if s.Research != nil {
+		mounts = append(mounts, s.Research.MountDirs(ctx, c)...)
+	}
 	wall := &Wall{User: c.UserID, Workspace: workspaceID, Mounts: reduceMounts(mounts), Unreachable: []Unreachable{}}
 	for i, u := range narrow {
 		reach := LevelNone

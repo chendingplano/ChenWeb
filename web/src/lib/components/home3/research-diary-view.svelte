@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
@@ -14,10 +14,20 @@
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import LoaderIcon from '@lucide/svelte/icons/loader';
 	import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import FlagIcon from '@lucide/svelte/icons/flag';
+	import HistoryIcon from '@lucide/svelte/icons/history';
 	import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpenIcon from '@lucide/svelte/icons/panel-left-open';
 	import RichTextEditor from '$lib/components/shared-ui/rich-text-editor/RichTextEditor.svelte';
+	import DatePicker from '$lib/components/shared-ui/date-picker/DatePicker.svelte';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
+	import ResearchVersionsDialog from './research-versions-dialog.svelte';
+	import {
+		isDiaryTimePreset,
+		matchesDiaryFilters,
+		type DiaryTimePreset
+	} from './research-diary-filters';
 
 	let { darkMode = true }: { darkMode: boolean } = $props();
 
@@ -29,8 +39,56 @@
 		summary: string;
 		keywords: string[];
 		content: string;
+		diary_type: string;
+		action: string;
+		document_id: string;
+		has_autosave?: boolean;
 		created_at: string;
 		updated_at: string;
+	}
+
+	interface DiaryOption {
+		code: string;
+		label: string;
+		sort_order: number;
+	}
+
+	const DEFAULT_DIARY_TYPES: DiaryOption[] = [
+		{ code: 'diary', label: 'Diary', sort_order: 1 },
+		{ code: 'rqmt', label: 'Requirement', sort_order: 2 },
+		{ code: 'design', label: 'Design', sort_order: 3 },
+		{ code: 'devdoc', label: 'Development Document', sort_order: 4 },
+		{ code: 'user-manual', label: "User's Manual", sort_order: 5 }
+	];
+
+	const DEFAULT_DIARY_ACTIONS: DiaryOption[] = [
+		{ code: 'none', label: 'none', sort_order: 1 },
+		{ code: 'to-read', label: 'to-read', sort_order: 2 },
+		{ code: 'put-on-hold', label: 'put-on-hold', sort_order: 3 },
+		{ code: 'review-later', label: 'review-later', sort_order: 4 }
+	];
+
+	function todayYYYYMMDD(): string {
+		const now = new Date();
+		const y = now.getFullYear();
+		const mo = String(now.getMonth() + 1).padStart(2, '0');
+		const d = String(now.getDate()).padStart(2, '0');
+		return `${y}${mo}${d}`;
+	}
+
+	function parseDocumentId(docId: string): { date: string; seq: string; typeCode: string } | null {
+		const match = /^(\d{8})-(\d{2,})-([a-z0-9][a-z0-9_-]*)$/.exec((docId ?? '').trim());
+		if (!match) return null;
+		return { date: match[1], seq: match[2], typeCode: match[3] };
+	}
+
+	function slugifyCode(raw: string): string {
+		return raw
+			.trim()
+			.toLowerCase()
+			.replace(/[^a-z0-9_-]+/g, '-')
+			.replace(/-+/g, '-')
+			.replace(/^-|-$/g, '');
 	}
 
 	type PanelMode = 'view' | 'create' | 'edit';
@@ -59,19 +117,225 @@
 	let loading = $state(false);
 	let loadError = $state('');
 	let searchQuery = $state('');
+	let filterType = $state('');
+	let filterTimePreset = $state<DiaryTimePreset>('all');
+	let filterDateFrom = $state('');
+	let filterDateTo = $state('');
+	let filterDocNo = $state('');
 	let selectedId = $state<number | null>(null);
 	let listCollapsed = $state(false);
 
 	// Viewer / editor mode & form state
 	let mode = $state<PanelMode>('view');
 	let editingId = $state<number | null>(null);
+	let editingOrigDocId = $state('');
 	let formTitle = $state('');
 	let formSummary = $state('');
 	let formKeywords = $state<string[]>([]);
 	let kwInput = $state('');
 	let formContent = $state('');
+	let formDiaryType = $state('diary');
+	let formAction = $state('none');
+	let formDocDate = $state(todayYYYYMMDD());
+	let formDocSeq = $state('01');
+	let loadingNextDocId = $state(false);
 	let saving = $state(false);
 	let saveError = $state('');
+
+	// Auto-save & versions state
+	const AUTOSAVE_DELAY_MS = 3000;
+	let autosaveBaseline = '';
+	let autosaveDirtySince: number | null = null;
+	let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
+	let autosaving = $state(false);
+	let hasActiveAutosave = $state(false);
+	let autosaveRestored = $state(false);
+	let autosaveUpdatedAt = $state<string | null>(null);
+	let autosaveError = $state('');
+	let versionsOpen = $state<{ diaryId: number; title: string; anchor?: DOMRect } | null>(null);
+
+	function currentDiarySnapshot(): string {
+		return JSON.stringify({
+			title: formTitle,
+			summary: formSummary,
+			keywords: formKeywords,
+			content: formContent,
+			diary_type: formDiaryType,
+			action: formAction,
+			document_id: assembledDocumentId
+		});
+	}
+
+	function clearAutosaveTimer() {
+		if (autosaveTimer !== undefined) {
+			clearTimeout(autosaveTimer);
+			autosaveTimer = undefined;
+		}
+		autosaveDirtySince = null;
+	}
+
+	async function runAutosave() {
+		autosaveTimer = undefined;
+		if (mode !== 'edit' || editingId === null) {
+			autosaveDirtySince = null;
+			return;
+		}
+		const targetId = editingId;
+		const snap = currentDiarySnapshot();
+		if (snap === autosaveBaseline) {
+			autosaveDirtySince = null;
+			return;
+		}
+		autosaving = true;
+		autosaveError = '';
+		try {
+			const res = await fetch(`/api/v1/research/diaries/${targetId}/autosave`, {
+				method: 'PUT',
+				credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					title: formTitle,
+					summary: formSummary,
+					keywords: formKeywords,
+					content: formContent,
+					diary_type: formDiaryType.trim() || 'diary',
+					action: formAction.trim() || 'none',
+					document_id: assembledDocumentId
+				})
+			});
+			if (!res.ok) {
+				const body = await res.json().catch(() => null);
+				throw new Error(body?.error || m.research_autosave_failed());
+			}
+			const saved = await res.json();
+			autosaveBaseline = snap;
+			autosaveDirtySince = null;
+			hasActiveAutosave = true;
+			autosaveUpdatedAt = saved?.updated_at ?? new Date().toISOString();
+			diaries = diaries.map((d) => (d.id === targetId ? { ...d, has_autosave: true } : d));
+			if (mode === 'edit' && editingId === targetId && currentDiarySnapshot() !== autosaveBaseline) {
+				autosaveDirtySince = Date.now();
+				autosaveTimer = setTimeout(() => void runAutosave(), AUTOSAVE_DELAY_MS);
+			}
+		} catch (e: any) {
+			autosaveDirtySince = null;
+			autosaveError = `${e?.message ?? m.research_autosave_failed()} (MID-20261211-84)`;
+		} finally {
+			autosaving = false;
+		}
+	}
+
+	async function discardAutosave() {
+		if (editingId === null) return;
+		const targetId = editingId;
+		clearAutosaveTimer();
+		autosaveError = '';
+		try {
+			await fetch(`/api/v1/research/diaries/${targetId}/autosave`, {
+				method: 'DELETE',
+				credentials: 'same-origin'
+			});
+			hasActiveAutosave = false;
+			autosaveRestored = false;
+			autosaveUpdatedAt = null;
+			diaries = diaries.map((d) => (d.id === targetId ? { ...d, has_autosave: false } : d));
+			const orig = diaries.find((d) => d.id === targetId);
+			if (orig) {
+				applyDiaryToForm(orig);
+				autosaveBaseline = currentDiarySnapshot();
+			}
+		} catch (e: any) {
+			autosaveError = `${e?.message ?? m.research_autosave_discard_failed()} (MID-20261211-11)`;
+		}
+	}
+
+	function applyDiaryToForm(diary: {
+		id: number;
+		title: string;
+		summary: string;
+		keywords: string[];
+		content: string;
+		diary_type: string;
+		action: string;
+		document_id: string;
+	}) {
+		formTitle = diary.title;
+		formSummary = diary.summary ?? '';
+		formKeywords = [...(diary.keywords ?? [])];
+		kwInput = '';
+		formContent = diary.content ?? '';
+		formDiaryType = diary.diary_type || 'diary';
+		formAction = diary.action || 'none';
+		const parsed = parseDocumentId(diary.document_id ?? '');
+		if (parsed) {
+			formDocDate = parsed.date;
+			formDocSeq = parsed.seq;
+			if (!diary.diary_type) {
+				formDiaryType = parsed.typeCode;
+			}
+		} else {
+			formDocDate = todayYYYYMMDD();
+			formDocSeq = '01';
+			void fetchNextDocSeq(formDocDate, formDiaryType, diary.id);
+		}
+	}
+
+	function formatTimeShort(iso: string | null): string {
+		if (!iso) return '';
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return '';
+		return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+	}
+
+	onDestroy(() => {
+		clearAutosaveTimer();
+	});
+
+	// Dynamic Type & Action pulldown options
+	let diaryTypes = $state<DiaryOption[]>([...DEFAULT_DIARY_TYPES]);
+	let diaryActions = $state<DiaryOption[]>([...DEFAULT_DIARY_ACTIONS]);
+	let addingTypeFrom = $state<'type' | 'docId' | null>(null);
+	let newTypeLabel = $state('');
+	let newTypeCode = $state('');
+	let addingTypeBusy = $state(false);
+	let addTypeError = $state('');
+	let addingAction = $state(false);
+	let newActionLabel = $state('');
+	let addingActionBusy = $state(false);
+	let addActionError = $state('');
+	let docIdReqCounter = 0;
+
+	let assembledDocumentId = $derived.by(() => {
+		const date = formDocDate.trim();
+		const seq = formDocSeq.trim();
+		const code = formDiaryType.trim();
+		if (!date || !seq || !code) return '';
+		return `${date}-${seq}-${code}`;
+	});
+
+	let availableTypes = $derived.by(() => {
+		if (!formDiaryType || diaryTypes.some((t) => t.code === formDiaryType)) {
+			return diaryTypes;
+		}
+		return [...diaryTypes, { code: formDiaryType, label: formDiaryType, sort_order: 999 }];
+	});
+
+	let availableActions = $derived.by(() => {
+		if (!formAction || diaryActions.some((a) => a.code === formAction)) {
+			return diaryActions;
+		}
+		return [...diaryActions, { code: formAction, label: formAction, sort_order: 999 }];
+	});
+
+	function getTypeLabel(code: string): string {
+		const found = diaryTypes.find((t) => t.code === code);
+		return found ? `${found.label} (${found.code})` : code || 'diary';
+	}
+
+	function getActionLabel(code: string): string {
+		const found = diaryActions.find((a) => a.code === code);
+		return found ? found.label : code || 'none';
+	}
 
 	// Delete confirmation dialog state (MovableDialog)
 	let deleteDialog = $state<HTMLDialogElement>();
@@ -141,19 +405,44 @@
 
 	let selectedDiary = $derived(diaries.find((d) => d.id === selectedId) ?? null);
 
+	let filterTypeOptions = $derived.by(() => {
+		const seen = new Set(diaryTypes.map((t) => t.code));
+		const extras: DiaryOption[] = [];
+		for (const d of diaries) {
+			const code = d.diary_type?.trim();
+			if (code && !seen.has(code)) {
+				seen.add(code);
+				extras.push({ code, label: code, sort_order: 999 });
+			}
+		}
+		if (filterType && !seen.has(filterType)) {
+			extras.push({ code: filterType, label: filterType, sort_order: 999 });
+		}
+		return extras.length > 0 ? [...diaryTypes, ...extras] : diaryTypes;
+	});
+
+	let hasActiveFilters = $derived(
+		Boolean(filterType || filterTimePreset !== 'all' || filterDocNo.trim())
+	);
+
+	function clearFilters() {
+		filterType = '';
+		filterTimePreset = 'all';
+		filterDateFrom = '';
+		filterDateTo = '';
+		filterDocNo = '';
+	}
+
 	let filteredDiaries = $derived.by(() => {
-		const q = searchQuery.trim().toLowerCase();
-		if (!q) return diaries;
-		return diaries.filter((d) => {
-			return (
-				d.title.toLowerCase().includes(q) ||
-				d.summary.toLowerCase().includes(q) ||
-				d.user_id.toLowerCase().includes(q) ||
-				(d.user_name ?? '').toLowerCase().includes(q) ||
-				d.content.toLowerCase().includes(q) ||
-				(d.keywords ?? []).some((k) => k.toLowerCase().includes(q))
-			);
-		});
+		const criteria = {
+			searchQuery,
+			docType: filterType,
+			timePreset: filterTimePreset,
+			dateFrom: filterDateFrom,
+			dateTo: filterDateTo,
+			docNoPattern: filterDocNo
+		};
+		return diaries.filter((d) => matchesDiaryFilters(d, criteria, getTypeLabel));
 	});
 
 	function persistState() {
@@ -163,15 +452,25 @@
 				STATE_KEY,
 				JSON.stringify({
 					searchQuery,
+					filterType,
+					filterTimePreset,
+					filterDateFrom,
+					filterDateTo,
+					filterDocNo,
 					selectedId,
 					listCollapsed,
 					mode,
 					editingId,
+					editingOrigDocId,
 					formTitle,
 					formSummary,
 					formKeywords,
 					kwInput,
 					formContent,
+					formDiaryType,
+					formAction,
+					formDocDate,
+					formDocSeq,
 					listScrollTop: listEl?.scrollTop ?? 0,
 					viewerScrollTop: viewerEl?.scrollTop ?? 0
 				})
@@ -188,17 +487,27 @@
 			if (!raw) return {};
 			const saved = JSON.parse(raw);
 			if (typeof saved.searchQuery === 'string') searchQuery = saved.searchQuery;
+			if (typeof saved.filterType === 'string') filterType = saved.filterType;
+			if (isDiaryTimePreset(saved.filterTimePreset)) filterTimePreset = saved.filterTimePreset;
+			if (typeof saved.filterDateFrom === 'string') filterDateFrom = saved.filterDateFrom;
+			if (typeof saved.filterDateTo === 'string') filterDateTo = saved.filterDateTo;
+			if (typeof saved.filterDocNo === 'string') filterDocNo = saved.filterDocNo;
 			if (typeof saved.selectedId === 'number') selectedId = saved.selectedId;
 			if (typeof saved.listCollapsed === 'boolean') listCollapsed = saved.listCollapsed;
 			if (saved.mode === 'view' || saved.mode === 'create' || saved.mode === 'edit') {
 				mode = saved.mode;
 			}
 			if (typeof saved.editingId === 'number') editingId = saved.editingId;
+			if (typeof saved.editingOrigDocId === 'string') editingOrigDocId = saved.editingOrigDocId;
 			if (typeof saved.formTitle === 'string') formTitle = saved.formTitle;
 			if (typeof saved.formSummary === 'string') formSummary = saved.formSummary;
 			if (Array.isArray(saved.formKeywords)) formKeywords = saved.formKeywords;
 			if (typeof saved.kwInput === 'string') kwInput = saved.kwInput;
 			if (typeof saved.formContent === 'string') formContent = saved.formContent;
+			if (typeof saved.formDiaryType === 'string' && saved.formDiaryType) formDiaryType = saved.formDiaryType;
+			if (typeof saved.formAction === 'string' && saved.formAction) formAction = saved.formAction;
+			if (typeof saved.formDocDate === 'string' && saved.formDocDate) formDocDate = saved.formDocDate;
+			if (typeof saved.formDocSeq === 'string' && saved.formDocSeq) formDocSeq = saved.formDocSeq;
 			return {
 				listScrollTop: typeof saved.listScrollTop === 'number' ? saved.listScrollTop : 0,
 				viewerScrollTop: typeof saved.viewerScrollTop === 'number' ? saved.viewerScrollTop : 0
@@ -210,16 +519,37 @@
 
 	$effect(() => {
 		searchQuery;
+		filterType;
+		filterTimePreset;
+		filterDateFrom;
+		filterDateTo;
+		filterDocNo;
 		selectedId;
 		listCollapsed;
 		mode;
 		editingId;
+		editingOrigDocId;
 		formTitle;
 		formSummary;
 		formKeywords;
 		kwInput;
 		formContent;
+		formDiaryType;
+		formAction;
+		formDocDate;
+		formDocSeq;
 		persistState();
+		if (mounted && mode === 'edit' && editingId !== null && autosaveBaseline !== '') {
+			const snap = currentDiarySnapshot();
+			if (snap !== autosaveBaseline) {
+				if (autosaveDirtySince === null && !autosaving) {
+					autosaveDirtySince = Date.now();
+					autosaveTimer = setTimeout(() => void runAutosave(), AUTOSAVE_DELAY_MS);
+				}
+			} else {
+				clearAutosaveTimer();
+			}
+		}
 	});
 
 	$effect(() => {
@@ -257,6 +587,142 @@
 		}
 	}
 
+	async function loadOptions() {
+		try {
+			const [typesRes, actionsRes] = await Promise.all([
+				fetch('/api/v1/research/diaries/types', { credentials: 'same-origin' }),
+				fetch('/api/v1/research/diaries/actions', { credentials: 'same-origin' })
+			]);
+			if (typesRes.ok) {
+				const loaded: DiaryOption[] = await typesRes.json();
+				if (Array.isArray(loaded) && loaded.length > 0) diaryTypes = loaded;
+			}
+			if (actionsRes.ok) {
+				const loaded: DiaryOption[] = await actionsRes.json();
+				if (Array.isArray(loaded) && loaded.length > 0) diaryActions = loaded;
+			}
+		} catch {
+			// Keep defaults if option loading fails.
+		}
+	}
+
+	async function fetchNextDocSeq(dateStr: string, typeCode: string, excludeId: number | null) {
+		if (!/^\d{8}$/.test(dateStr) || !typeCode) return;
+		if (mode === 'edit' && editingOrigDocId) {
+			const orig = parseDocumentId(editingOrigDocId);
+			if (orig && orig.date === dateStr && orig.typeCode === typeCode) {
+				formDocSeq = orig.seq;
+				return;
+			}
+		}
+		const reqId = ++docIdReqCounter;
+		loadingNextDocId = true;
+		try {
+			const params = new URLSearchParams({ date: dateStr, type_code: typeCode });
+			if (excludeId !== null && excludeId > 0) {
+				params.set('exclude_id', String(excludeId));
+			}
+			const res = await fetch(`/api/v1/research/diaries/next-doc-id?${params.toString()}`, {
+				credentials: 'same-origin'
+			});
+			if (!res.ok) return;
+			const data: { seq?: string } = await res.json();
+			if (reqId === docIdReqCounter && data?.seq) {
+				formDocSeq = data.seq;
+			}
+		} catch {
+			// Leave current sequence intact on transient error.
+		} finally {
+			if (reqId === docIdReqCounter) {
+				loadingNextDocId = false;
+			}
+		}
+	}
+
+	function handleTypeChange(nextType: string) {
+		formDiaryType = nextType;
+		void fetchNextDocSeq(formDocDate, nextType, mode === 'edit' ? editingId : null);
+	}
+
+	function handleDocDateInput(nextRaw: string) {
+		const digits = nextRaw.replace(/\D/g, '').slice(0, 8);
+		formDocDate = digits;
+		if (/^\d{8}$/.test(digits)) {
+			void fetchNextDocSeq(digits, formDiaryType, mode === 'edit' ? editingId : null);
+		}
+	}
+
+	async function submitNewType() {
+		const label = newTypeLabel.trim();
+		const code = slugifyCode(newTypeCode.trim() || label);
+		if (!code) return;
+		addingTypeBusy = true;
+		addTypeError = '';
+		try {
+			const res = await fetch('/api/v1/research/diaries/types', {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ code, label: label || code })
+			});
+			if (!res.ok) {
+				let errMsg = m.research_diary_server_error({ status: res.status });
+				try {
+					const body = await res.json();
+					if (body?.error) errMsg = body.error;
+				} catch {
+					// Keep fallback.
+				}
+				throw new Error(errMsg);
+			}
+			const created: DiaryOption = await res.json();
+			diaryTypes = [...diaryTypes.filter((t) => t.code !== created.code), created];
+			addingTypeFrom = null;
+			newTypeLabel = '';
+			newTypeCode = '';
+			handleTypeChange(created.code);
+		} catch (err: any) {
+			addTypeError = `${err?.message ?? m.research_diary_add_type_failed()} (MID-20261211-75)`;
+		} finally {
+			addingTypeBusy = false;
+		}
+	}
+
+	async function submitNewAction() {
+		const label = newActionLabel.trim();
+		const code = slugifyCode(label);
+		if (!code) return;
+		addingActionBusy = true;
+		addActionError = '';
+		try {
+			const res = await fetch('/api/v1/research/diaries/actions', {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ code, label: label || code })
+			});
+			if (!res.ok) {
+				let errMsg = m.research_diary_server_error({ status: res.status });
+				try {
+					const body = await res.json();
+					if (body?.error) errMsg = body.error;
+				} catch {
+					// Keep fallback.
+				}
+				throw new Error(errMsg);
+			}
+			const created: DiaryOption = await res.json();
+			diaryActions = [...diaryActions.filter((a) => a.code !== created.code), created];
+			formAction = created.code;
+			addingAction = false;
+			newActionLabel = '';
+		} catch (err: any) {
+			addActionError = `${err?.message ?? m.research_diary_add_action_failed()} (MID-20261211-10)`;
+		} finally {
+			addingActionBusy = false;
+		}
+	}
+
 	onMount(async () => {
 		if (typeof localStorage !== 'undefined') {
 			try {
@@ -272,7 +738,7 @@
 		}
 		const scroll = restoreState();
 		mounted = true;
-		await loadDiaries();
+		await Promise.all([loadOptions(), loadDiaries()]);
 		await tick();
 		if (listEl && scroll.listScrollTop) listEl.scrollTop = scroll.listScrollTop;
 		if (viewerEl && scroll.viewerScrollTop) viewerEl.scrollTop = scroll.viewerScrollTop;
@@ -285,32 +751,89 @@
 	}
 
 	function startCreate() {
+		clearAutosaveTimer();
+		autosaveBaseline = '';
+		hasActiveAutosave = false;
+		autosaveRestored = false;
+		autosaveUpdatedAt = null;
+		autosaveError = '';
 		mode = 'create';
 		editingId = null;
+		editingOrigDocId = '';
 		formTitle = '';
 		formSummary = '';
 		formKeywords = [];
 		kwInput = '';
 		formContent = '';
+		formDiaryType = 'diary';
+		formAction = 'none';
+		formDocDate = todayYYYYMMDD();
+		formDocSeq = '01';
+		addingTypeFrom = null;
+		addingAction = false;
+		addTypeError = '';
+		addActionError = '';
 		saveError = '';
+		void fetchNextDocSeq(formDocDate, formDiaryType, null);
 	}
 
-	function startEdit(diary: ResearchDiary) {
+	async function startEdit(diary: ResearchDiary) {
+		clearAutosaveTimer();
+		autosaveBaseline = '';
+		hasActiveAutosave = false;
+		autosaveRestored = false;
+		autosaveUpdatedAt = null;
+		autosaveError = '';
 		selectedId = diary.id;
 		mode = 'edit';
 		editingId = diary.id;
-		formTitle = diary.title;
-		formSummary = diary.summary ?? '';
-		formKeywords = [...(diary.keywords ?? [])];
-		kwInput = '';
-		formContent = diary.content ?? '';
+		editingOrigDocId = diary.document_id ?? '';
+		addingTypeFrom = null;
+		addingAction = false;
+		addTypeError = '';
+		addActionError = '';
 		saveError = '';
+		applyDiaryToForm(diary);
+		try {
+			const res = await fetch(`/api/v1/research/diaries/${diary.id}/autosave`, {
+				credentials: 'same-origin'
+			});
+			if (res.ok && res.status === 200) {
+				const draft = await res.json();
+				if (mode === 'edit' && editingId === diary.id && draft) {
+					applyDiaryToForm({
+						id: diary.id,
+						title: draft.title ?? diary.title,
+						summary: draft.summary ?? '',
+						keywords: Array.isArray(draft.keywords) ? draft.keywords : [],
+						content: draft.content ?? '',
+						diary_type: draft.diary_type || diary.diary_type || 'diary',
+						action: draft.action || diary.action || 'none',
+						document_id: draft.document_id ?? diary.document_id ?? ''
+					});
+					hasActiveAutosave = true;
+					autosaveRestored = true;
+					autosaveUpdatedAt = draft.updated_at ?? null;
+				}
+			}
+		} catch {
+			// Fall back to the saved record if autosave lookup fails.
+		}
+		if (mode === 'edit' && editingId === diary.id) {
+			autosaveBaseline = currentDiarySnapshot();
+		}
 	}
 
 	function cancelForm() {
+		clearAutosaveTimer();
+		autosaveBaseline = '';
 		mode = 'view';
 		editingId = null;
+		editingOrigDocId = '';
+		addingTypeFrom = null;
+		addingAction = false;
 		saveError = '';
+		autosaveError = '';
 	}
 
 	function addKeyword() {
@@ -339,16 +862,25 @@
 			saveError = `${m.research_diary_title_required()} (MID-20261209-63)`;
 			return;
 		}
+		const docId = assembledDocumentId;
+		if (docId && !parseDocumentId(docId)) {
+			saveError = `${m.research_diary_doc_id_invalid()} (MID-20261211-32)`;
+			return;
+		}
 		if (kwInput.trim()) {
 			addKeyword();
 		}
 		saving = true;
 		saveError = '';
+		clearAutosaveTimer();
 		const payload = {
 			title: formTitle.trim(),
 			summary: formSummary.trim(),
 			keywords: formKeywords,
-			content: formContent
+			content: formContent,
+			diary_type: formDiaryType.trim() || 'diary',
+			action: formAction.trim() || 'none',
+			document_id: docId
 		};
 
 		try {
@@ -372,10 +904,14 @@
 			}
 			const saved: ResearchDiary = await res.json();
 			if (isEdit) {
-				diaries = diaries.map((d) => (d.id === saved.id ? saved : d));
+				diaries = diaries.map((d) => (d.id === saved.id ? { ...saved, has_autosave: false } : d));
 			} else {
-				diaries = [saved, ...diaries];
+				diaries = [{ ...saved, has_autosave: false }, ...diaries];
 			}
+			hasActiveAutosave = false;
+			autosaveRestored = false;
+			autosaveUpdatedAt = null;
+			autosaveBaseline = '';
 			selectedId = saved.id;
 			mode = 'view';
 			editingId = null;
@@ -436,6 +972,35 @@
 		}
 	}
 
+	let summaryEl = $state<HTMLTextAreaElement>();
+
+	function autoResizeSummary(el: HTMLTextAreaElement | undefined) {
+		if (!el) return;
+		el.style.height = 'auto';
+		const border = el.offsetHeight - el.clientHeight;
+		el.style.height = `${el.scrollHeight + border}px`;
+	}
+
+	$effect(() => {
+		const el = summaryEl;
+		formSummary;
+		mode;
+		pageWidthPx;
+		listCollapsed;
+		if (!el) return;
+		autoResizeSummary(el);
+		if (typeof ResizeObserver === 'undefined') return;
+		let lastWidth = el.clientWidth;
+		const observer = new ResizeObserver(() => {
+			if (el.clientWidth !== lastWidth) {
+				lastWidth = el.clientWidth;
+				autoResizeSummary(el);
+			}
+		});
+		observer.observe(el);
+		return () => observer.disconnect();
+	});
+
 	function formatDate(iso: string): string {
 		if (!iso) return '—';
 		const d = new Date(iso);
@@ -443,6 +1008,72 @@
 		return d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 	}
 </script>
+
+{#snippet addTypeForm()}
+	<div
+		class="mt-1 flex flex-col gap-2 rounded-lg border p-2.5"
+		style="background:{surface2}; border-color:{borderColor};"
+	>
+		<div class="flex flex-col gap-1.5 sm:flex-row">
+			<input
+				type="text"
+				bind:value={newTypeLabel}
+				onkeydown={(e) => {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						void submitNewType();
+					}
+				}}
+				placeholder={m.research_diary_new_type_label_placeholder()}
+				aria-label={m.research_diary_new_type_label_placeholder()}
+				class="min-w-0 flex-1 rounded-md border px-2 py-1 text-xs outline-none"
+				style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+			/>
+			<input
+				type="text"
+				bind:value={newTypeCode}
+				onkeydown={(e) => {
+					if (e.key === 'Enter') {
+						e.preventDefault();
+						void submitNewType();
+					}
+				}}
+				placeholder={m.research_diary_new_type_code_placeholder()}
+				aria-label={m.research_diary_new_type_code_placeholder()}
+				class="min-w-0 flex-1 rounded-md border px-2 py-1 font-mono text-xs outline-none"
+				style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+			/>
+		</div>
+		{#if addTypeError}
+			<p class="text-[11px]" style="color:{danger};">{addTypeError}</p>
+		{/if}
+		<div class="flex justify-end gap-1.5">
+			<button
+				type="button"
+				onclick={() => {
+					addingTypeFrom = null;
+					addTypeError = '';
+				}}
+				class="rounded-md border px-2.5 py-1 text-[11px] font-medium"
+				style="border-color:{borderColor}; color:{textSecondary}; background:{cardBg};"
+			>
+				{m.research_diary_cancel()}
+			</button>
+			<button
+				type="button"
+				onclick={submitNewType}
+				disabled={addingTypeBusy || (!newTypeLabel.trim() && !newTypeCode.trim())}
+				class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+				style="background:{accent};"
+			>
+				{#if addingTypeBusy}
+					<LoaderIcon class="h-3 w-3 animate-spin" />
+				{/if}
+				{m.research_diary_add_keyword()}
+			</button>
+		</div>
+	</div>
+{/snippet}
 
 <div
 	class="flex h-full w-full flex-col overflow-hidden select-text"
@@ -521,8 +1152,8 @@
 				</button>
 			</div>
 
-			<!-- Search bar -->
-			<div class="border-b px-3 py-2.5" style="border-color:{borderColor};">
+			<!-- Search & Filters -->
+			<div class="flex flex-col gap-2 border-b px-3 py-2.5" style="border-color:{borderColor};">
 				<div
 					class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
 					style="background:{inputBg}; border-color:{borderColor};"
@@ -547,6 +1178,140 @@
 							<XIcon class="h-3.5 w-3.5" />
 						</button>
 					{/if}
+				</div>
+
+				<!-- By Document Type & By Time -->
+				<div class="grid grid-cols-2 gap-1.5">
+					<div class="flex min-w-0 flex-col gap-1">
+						<label
+							for="research-diary-filter-type"
+							class="text-[10px] font-medium"
+							style="color:{textMuted};"
+						>
+							{m.research_diary_filter_by_type()}
+						</label>
+						<select
+							id="research-diary-filter-type"
+							bind:value={filterType}
+							aria-label={m.research_diary_filter_by_type()}
+							class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
+							style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+						>
+							<option value="">{m.research_diary_filter_all_types()}</option>
+							{#each filterTypeOptions as opt (opt.code)}
+								<option value={opt.code}>{opt.label} ({opt.code})</option>
+							{/each}
+						</select>
+					</div>
+
+					<div class="flex min-w-0 flex-col gap-1">
+						<label
+							for="research-diary-filter-time"
+							class="text-[10px] font-medium"
+							style="color:{textMuted};"
+						>
+							{m.research_diary_filter_by_time()}
+						</label>
+						<select
+							id="research-diary-filter-time"
+							bind:value={filterTimePreset}
+							aria-label={m.research_diary_filter_by_time()}
+							class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
+							style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+						>
+							<option value="all">{m.research_diary_filter_time_all()}</option>
+							<option value="today">{m.research_diary_filter_time_today()}</option>
+							<option value="7d">{m.research_diary_filter_time_7d()}</option>
+							<option value="30d">{m.research_diary_filter_time_30d()}</option>
+							<option value="90d">{m.research_diary_filter_time_90d()}</option>
+							<option value="year">{m.research_diary_filter_time_year()}</option>
+							<option value="custom">{m.research_diary_filter_time_custom()}</option>
+						</select>
+					</div>
+				</div>
+
+				{#if filterTimePreset === 'custom'}
+					<div class="grid grid-cols-2 gap-1.5">
+						<div class="flex min-w-0 flex-col gap-1">
+							<span class="text-[10px] font-medium" style="color:{textMuted};">
+								{m.research_diary_filter_date_from()}
+							</span>
+							<div class="text-xs">
+								<DatePicker
+									bind:value={filterDateFrom}
+									max={filterDateTo || undefined}
+									{darkMode}
+									width="100%"
+									ariaLabel={m.research_diary_filter_date_from()}
+									clearLabel={m.research_diary_filter_clear_date()}
+								/>
+							</div>
+						</div>
+						<div class="flex min-w-0 flex-col gap-1">
+							<span class="text-[10px] font-medium" style="color:{textMuted};">
+								{m.research_diary_filter_date_to()}
+							</span>
+							<div class="text-xs">
+								<DatePicker
+									bind:value={filterDateTo}
+									min={filterDateFrom || undefined}
+									{darkMode}
+									width="100%"
+									ariaLabel={m.research_diary_filter_date_to()}
+									clearLabel={m.research_diary_filter_clear_date()}
+								/>
+							</div>
+						</div>
+					</div>
+				{/if}
+
+				<!-- By Document No -->
+				<div class="flex flex-col gap-1">
+					<div class="flex items-center justify-between gap-2">
+						<label
+							for="research-diary-filter-doc-no"
+							class="text-[10px] font-medium"
+							style="color:{textMuted};"
+						>
+							{m.research_diary_filter_by_doc_no()}
+						</label>
+						{#if hasActiveFilters}
+							<button
+								type="button"
+								onclick={clearFilters}
+								class="text-[10px] font-medium hover:underline"
+								style="color:{accent};"
+							>
+								{m.research_diary_filter_clear_all()}
+							</button>
+						{/if}
+					</div>
+					<div
+						class="flex items-center gap-1.5 rounded-md border px-2 py-1"
+						style="background:{inputBg}; border-color:{borderColor};"
+					>
+						<FileTextIcon class="h-3 w-3 shrink-0" style="color:{textMuted};" />
+						<input
+							id="research-diary-filter-doc-no"
+							type="text"
+							bind:value={filterDocNo}
+							placeholder={m.research_diary_filter_doc_no_placeholder()}
+							aria-label={m.research_diary_filter_by_doc_no()}
+							class="w-full min-w-0 bg-transparent font-mono text-xs outline-none"
+							style="color:{textPrimary};"
+						/>
+						{#if filterDocNo}
+							<button
+								type="button"
+								onclick={() => (filterDocNo = '')}
+								aria-label={m.research_diary_filter_clear_doc_no()}
+								class="rounded p-0.5 transition-colors hover:opacity-80"
+								style="color:{textMuted};"
+							>
+								<XIcon class="h-3 w-3" />
+							</button>
+						{/if}
+					</div>
 				</div>
 			</div>
 
@@ -610,8 +1375,17 @@
 									: 'transparent'};"
 							>
 								<div class="flex items-start justify-between gap-2">
-									<h2 class="line-clamp-1 text-xs font-semibold" style="color:{textPrimary};">
-										{diary.title}
+									<h2 class="flex min-w-0 items-center gap-1.5 text-xs font-semibold" style="color:{textPrimary};">
+										<span class="line-clamp-1">{diary.title}</span>
+										{#if diary.has_autosave}
+											<span
+												class="inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-medium"
+												style="background:{accentTint}; color:{accent};"
+												title={m.research_autosave_badge_hint()}
+											>
+												{m.research_autosave_badge()}
+											</span>
+										{/if}
 									</h2>
 									<div
 										class="flex shrink-0 items-center gap-1 opacity-75 transition-opacity group-hover:opacity-100"
@@ -670,10 +1444,36 @@
 									</div>
 								{/if}
 
-								<span class="inline-flex items-center gap-1 text-[10px]" style="color:{textMuted};">
-									<HashIcon class="h-2.5 w-2.5" />
-									{m.research_diary_id()}: {diary.id}
-								</span>
+								<div class="flex flex-wrap items-center gap-1.5 text-[10px]" style="color:{textMuted};">
+									{#if diary.document_id}
+										<span
+											class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-medium"
+											style="background:{surface3}; color:{textPrimary};"
+										>
+											<FileTextIcon class="h-2.5 w-2.5 shrink-0" />
+											{diary.document_id}
+										</span>
+									{/if}
+									<span
+										class="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
+										style="background:{accentTint}; color:{accent};"
+									>
+										{getTypeLabel(diary.diary_type)}
+									</span>
+									{#if diary.action && diary.action !== 'none'}
+										<span
+											class="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
+											style="background:{surface3}; color:{textSecondary};"
+										>
+											<FlagIcon class="h-2.5 w-2.5 shrink-0" />
+											{getActionLabel(diary.action)}
+										</span>
+									{/if}
+									<span class="inline-flex items-center gap-1">
+										<HashIcon class="h-2.5 w-2.5" />
+										{m.research_diary_id()}: {diary.id}
+									</span>
+								</div>
 								<div
 									class="flex items-center justify-between text-[10px]"
 									style="color:{textMuted};"
@@ -758,6 +1558,35 @@
 							</div>
 						</div>
 
+						{#if mode === 'edit' && (hasActiveAutosave || autosaving || autosaveError)}
+							<div
+								class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
+								style="background:{autosaveError ? dangerTint : accentTint}; border-color:{autosaveError ? danger : accent}; color:{autosaveError ? danger : textPrimary};"
+							>
+								<span>
+									{#if autosaveError}
+										{autosaveError}
+									{:else if autosaving}
+										{m.research_autosave_saving()}
+									{:else if autosaveRestored && autosaveUpdatedAt}
+										{m.research_autosave_restored({ time: formatTimeShort(autosaveUpdatedAt) })}
+									{:else if autosaveUpdatedAt}
+										{m.research_autosave_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+									{/if}
+								</span>
+								{#if hasActiveAutosave}
+									<button
+										type="button"
+										onclick={discardAutosave}
+										class="rounded border px-2 py-0.5 text-[11px] font-medium transition-colors"
+										style="border-color:{borderColor}; background:{cardBg}; color:{textSecondary};"
+									>
+										{m.research_autosave_discard()}
+									</button>
+								{/if}
+							</div>
+						{/if}
+
 						{#if saveError}
 							<div
 								class="flex items-center gap-2 rounded-lg border px-3 py-2 text-xs"
@@ -788,6 +1617,216 @@
 							/>
 						</div>
 
+						<!-- Type & Action -->
+						<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+							<!-- Type -->
+							<div class="flex flex-col gap-1.5">
+								<label
+									for="research-diary-type"
+									class="text-xs font-semibold"
+									style="color:{textSecondary};"
+								>
+									{m.research_diary_field_type()}
+								</label>
+								<div class="flex items-center gap-1.5">
+									<select
+										id="research-diary-type"
+										value={formDiaryType}
+										onchange={(e) => handleTypeChange((e.currentTarget as HTMLSelectElement).value)}
+										class="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none"
+										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+									>
+										{#each availableTypes as opt (opt.code)}
+											<option value={opt.code}>{opt.label} / {opt.code}</option>
+										{/each}
+									</select>
+									<button
+										type="button"
+										onclick={() => {
+											addingTypeFrom = addingTypeFrom === 'type' ? null : 'type';
+											addTypeError = '';
+										}}
+										title={m.research_diary_add_type()}
+										aria-label={m.research_diary_add_type()}
+										class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+										style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
+									>
+										<PlusIcon class="h-3.5 w-3.5" />
+									</button>
+								</div>
+								{#if addingTypeFrom === 'type'}
+									{@render addTypeForm()}
+								{/if}
+							</div>
+
+							<!-- Action -->
+							<div class="flex flex-col gap-1.5">
+								<label
+									for="research-diary-action"
+									class="text-xs font-semibold"
+									style="color:{textSecondary};"
+								>
+									{m.research_diary_field_action()}
+								</label>
+								<div class="flex items-center gap-1.5">
+									<select
+										id="research-diary-action"
+										bind:value={formAction}
+										class="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none"
+										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+									>
+										{#each availableActions as opt (opt.code)}
+											<option value={opt.code}>{opt.label}</option>
+										{/each}
+									</select>
+									<button
+										type="button"
+										onclick={() => {
+											addingAction = !addingAction;
+											addActionError = '';
+										}}
+										title={m.research_diary_add_action()}
+										aria-label={m.research_diary_add_action()}
+										class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+										style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
+									>
+										<PlusIcon class="h-3.5 w-3.5" />
+									</button>
+								</div>
+								{#if addingAction}
+									<div
+										class="mt-1 flex flex-col gap-2 rounded-lg border p-2.5"
+										style="background:{surface2}; border-color:{borderColor};"
+									>
+										<input
+											type="text"
+											bind:value={newActionLabel}
+											placeholder={m.research_diary_new_action_placeholder()}
+											aria-label={m.research_diary_new_action_placeholder()}
+											onkeydown={(e) => {
+												if (e.key === 'Enter') {
+													e.preventDefault();
+													void submitNewAction();
+												}
+											}}
+											class="rounded-md border px-2 py-1 text-xs outline-none"
+											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+										/>
+										{#if addActionError}
+											<p class="text-[11px]" style="color:{danger};">{addActionError}</p>
+										{/if}
+										<div class="flex justify-end gap-1.5">
+											<button
+												type="button"
+												onclick={() => {
+													addingAction = false;
+													addActionError = '';
+												}}
+												class="rounded-md border px-2.5 py-1 text-[11px] font-medium"
+												style="border-color:{borderColor}; color:{textSecondary}; background:{cardBg};"
+											>
+												{m.research_diary_cancel()}
+											</button>
+											<button
+												type="button"
+												onclick={submitNewAction}
+												disabled={addingActionBusy || !newActionLabel.trim()}
+												class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+												style="background:{accent};"
+											>
+												{#if addingActionBusy}
+													<LoaderIcon class="h-3 w-3 animate-spin" />
+												{/if}
+												{m.research_diary_add_keyword()}
+											</button>
+										</div>
+									</div>
+								{/if}
+							</div>
+						</div>
+
+						<!-- Document ID -->
+						<div class="flex flex-col gap-1.5">
+							<div class="flex items-center justify-between gap-2">
+								<label
+									for="research-diary-doc-id-date"
+									class="text-xs font-semibold"
+									style="color:{textSecondary};"
+								>
+									{m.research_diary_field_document_id()}
+								</label>
+								{#if loadingNextDocId}
+									<span class="inline-flex items-center gap-1 text-[11px]" style="color:{textMuted};">
+										<LoaderIcon class="h-3 w-3 animate-spin" />
+										{m.research_diary_doc_id_loading()}
+									</span>
+								{:else if assembledDocumentId}
+									<span
+										class="rounded px-2 py-0.5 font-mono text-xs font-medium"
+										style="background:{accentTint}; color:{accent};"
+									>
+										{assembledDocumentId}
+									</span>
+								{/if}
+							</div>
+							<div class="flex flex-wrap items-center gap-1.5">
+								<input
+									id="research-diary-doc-id-date"
+									type="text"
+									inputmode="numeric"
+									maxlength={8}
+									value={formDocDate}
+									oninput={(e) => handleDocDateInput((e.currentTarget as HTMLInputElement).value)}
+									aria-label={m.research_diary_doc_id_date_label()}
+									title={m.research_diary_doc_id_date_label()}
+									class="w-28 rounded-lg border px-2.5 py-2 font-mono text-xs outline-none"
+									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+								/>
+								<span class="font-mono text-xs font-semibold" style="color:{textMuted};">-</span>
+								<input
+									id="research-diary-doc-id-seq"
+									type="text"
+									inputmode="numeric"
+									maxlength={4}
+									bind:value={formDocSeq}
+									aria-label={m.research_diary_doc_id_seq_label()}
+									title={m.research_diary_doc_id_seq_label()}
+									class="w-16 rounded-lg border px-2.5 py-2 text-center font-mono text-xs outline-none"
+									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+								/>
+								<span class="font-mono text-xs font-semibold" style="color:{textMuted};">-</span>
+								<select
+									id="research-diary-doc-id-type"
+									value={formDiaryType}
+									onchange={(e) => handleTypeChange((e.currentTarget as HTMLSelectElement).value)}
+									aria-label={m.research_diary_doc_id_type_label()}
+									title={m.research_diary_doc_id_type_label()}
+									class="min-w-36 rounded-lg border px-2.5 py-2 font-mono text-xs outline-none"
+									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+								>
+									{#each availableTypes as opt (opt.code)}
+										<option value={opt.code}>{opt.code}</option>
+									{/each}
+								</select>
+								<button
+									type="button"
+									onclick={() => {
+										addingTypeFrom = addingTypeFrom === 'docId' ? null : 'docId';
+										addTypeError = '';
+									}}
+									title={m.research_diary_add_type()}
+									aria-label={m.research_diary_add_type()}
+									class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+									style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
+								>
+									<PlusIcon class="h-3.5 w-3.5" />
+								</button>
+							</div>
+							{#if addingTypeFrom === 'docId'}
+								{@render addTypeForm()}
+							{/if}
+						</div>
+
 						<!-- Summary -->
 						<div class="flex flex-col gap-1.5">
 							<label
@@ -799,10 +1838,12 @@
 							</label>
 							<textarea
 								id="research-diary-summary"
-								rows={2}
+								bind:this={summaryEl}
+								rows={4}
 								bind:value={formSummary}
+								oninput={(e) => autoResizeSummary(e.currentTarget)}
 								placeholder={m.research_diary_summary_placeholder()}
-								class="rounded-lg border px-3 py-2 text-xs outline-none"
+								class="resize-none overflow-hidden rounded-lg border px-3 py-2 text-xs leading-relaxed outline-none"
 								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
 							></textarea>
 						</div>
@@ -903,6 +1944,30 @@
 									class="mt-2 flex flex-col items-start gap-1 text-xs"
 									style="color:{textMuted};"
 								>
+									{#if selectedDiary.document_id}
+										<span class="inline-flex items-center gap-1.5">
+											<FileTextIcon class="h-3.5 w-3.5" />
+											{m.research_diary_field_document_id()}:
+											<strong class="font-mono" style="color:{textPrimary};">
+												{selectedDiary.document_id}
+											</strong>
+										</span>
+									{/if}
+									<div class="flex flex-wrap items-center gap-2">
+										<span
+											class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+											style="background:{accentTint}; color:{accent};"
+										>
+											{m.research_diary_field_type()}: {getTypeLabel(selectedDiary.diary_type)}
+										</span>
+										<span
+											class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+											style="background:{surface2}; color:{textSecondary};"
+										>
+											<FlagIcon class="h-3 w-3" />
+											{m.research_diary_field_action()}: {getActionLabel(selectedDiary.action)}
+										</span>
+									</div>
 									<span class="inline-flex items-center gap-1.5">
 										<HashIcon class="h-3.5 w-3.5" />
 										{m.research_diary_id()}: {selectedDiary.id}
@@ -942,6 +2007,23 @@
 										</button>
 									{/each}
 								</div>
+								<button
+									type="button"
+									onclick={(e) => {
+										if (selectedDiary) {
+											versionsOpen = {
+												diaryId: selectedDiary.id,
+												title: selectedDiary.title,
+												anchor: (e.currentTarget as HTMLElement).getBoundingClientRect()
+											};
+										}
+									}}
+									class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
+									style="border-color:{borderColor}; background:{cardBg}; color:{textSecondary};"
+								>
+									<HistoryIcon class="h-3.5 w-3.5" />
+									{m.fexp_versions()}
+								</button>
 								<button
 									type="button"
 									onclick={() => startEdit(selectedDiary!)}
@@ -1109,4 +2191,28 @@
 			</div>
 		</div>
 	</dialog>
+{/if}
+
+{#if versionsOpen}
+	<ResearchVersionsDialog
+		apiBase={`/api/v1/research/diaries/${versionsOpen.diaryId}/versions`}
+		docTitle={versionsOpen.title}
+		anchor={versionsOpen.anchor}
+		{darkMode}
+		onclose={() => (versionsOpen = null)}
+		onrestored={(payload) => {
+			const restored: ResearchDiary | undefined = payload?.diary;
+			if (restored) {
+				diaries = diaries.map((d) => (d.id === restored.id ? { ...restored, has_autosave: false } : d));
+				if (mode === 'edit' && editingId === restored.id) {
+					clearAutosaveTimer();
+					applyDiaryToForm(restored);
+					hasActiveAutosave = false;
+					autosaveRestored = false;
+					autosaveUpdatedAt = null;
+					autosaveBaseline = currentDiarySnapshot();
+				}
+			}
+		}}
+	/>
 {/if}

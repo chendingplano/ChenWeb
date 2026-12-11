@@ -173,8 +173,12 @@ func (h *Handler) top(c echo.Context) error {
 		return h.refuse(c, caller, "top", err)
 	}
 	cfg := h.Service.Settings()
+	var research ResearchAccess
+	if h.Service.Research != nil {
+		research = h.Service.Research.Access(ctx, caller)
+	}
 	return c.JSON(http.StatusOK, map[string]any{
-		"cloud": cloud, "shared": shared,
+		"cloud": cloud, "shared": shared, "research": research,
 		"settings": map[string]any{
 			"draft_seconds": cfg.Explorer.DraftSeconds, "edit_max_mb": cfg.Explorer.EditMaxMB,
 			"upload_max_mb": cfg.Explorer.UploadMaxMB, "trash_days": cfg.Files.TrashDays,
@@ -552,6 +556,24 @@ func (h *Handler) versionContent(c echo.Context) error {
 	if err != nil {
 		return h.refuse(c, caller, "version-content", err)
 	}
+	if c.QueryParam("space") == "research" {
+		if h.Service.Research == nil {
+			return h.refuse(c, caller, "version-content", fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-58"))
+		}
+		content, name, rerr := h.Service.Research.VersionContent(c.Request().Context(), caller, c.QueryParam("folder"), id)
+		if rerr != nil {
+			return h.refuse(c, caller, "version-content", rerr)
+		}
+		header := c.Response().Header()
+		header.Set("Content-Type", "text/plain; charset=utf-8")
+		header.Set("X-Content-Type-Options", "nosniff")
+		header.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+		header.Set("Cache-Control", "private, no-cache")
+		if c.QueryParam("download") == "1" {
+			header.Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(name))
+		}
+		return c.String(http.StatusOK, content)
+	}
 	disk, name, err := h.Service.VersionFile(c.Request().Context(), caller, id, c.QueryParam("download") == "1")
 	if err != nil {
 		return h.refuse(c, caller, "version-content", err)
@@ -568,6 +590,17 @@ func (h *Handler) restoreVersion(c echo.Context) error {
 	id, err := pathID(c)
 	if err != nil {
 		return h.refuse(c, caller, "restore-version", err)
+	}
+	if c.QueryParam("space") == "research" {
+		if h.Service.Research == nil {
+			return h.refuse(c, caller, "restore-version", fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-94"))
+		}
+		res, rerr := h.Service.Research.RestoreVersion(c.Request().Context(), caller, c.QueryParam("folder"), id)
+		if rerr != nil {
+			return h.refuse(c, caller, "restore-version", rerr)
+		}
+		h.changed(caller, "restore-version", res.Location, "version_id", id)
+		return c.JSON(http.StatusOK, res)
 	}
 	res, err := h.Service.RestoreVersion(c.Request().Context(), caller, id)
 	if err != nil {
@@ -592,6 +625,16 @@ func (h *Handler) keepVersion(c echo.Context) error {
 	}
 	if err := readJSON(c, &req, 4096); err != nil {
 		return h.refuse(c, caller, "keep-version", err)
+	}
+	if c.QueryParam("space") == "research" {
+		if h.Service.Research == nil {
+			return h.refuse(c, caller, "keep-version", fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-28"))
+		}
+		if rerr := h.Service.Research.KeepVersion(c.Request().Context(), caller, c.QueryParam("folder"), id, req.Kept); rerr != nil {
+			return h.refuse(c, caller, "keep-version", rerr)
+		}
+		h.Logger.Info("file change", "user", caller.UserID, "action", "keep-version", "space", "research", "version_id", id, "kept", req.Kept)
+		return c.JSON(http.StatusOK, map[string]bool{"ok": true})
 	}
 	if err := h.Service.KeepVersion(c.Request().Context(), caller, id, req.Kept); err != nil {
 		return h.refuse(c, caller, "keep-version", err)

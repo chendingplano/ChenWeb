@@ -366,17 +366,23 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/reusable-modules", reusablemodules.Handler(ApiTypes.ProjectDBHandle))
 	// Chat Explorer file service and file root administration (openspec chat-file-explorer).
 	filesLogger := loggerutil.CreateDefaultLogger("20261130-417")
+	filesUserNames := cloudfiles.UserNamesFrom(func(id string) (*ApiTypes.UserInfo, error) {
+		return auth.KratosGetIdentityByID(filesLogger, id)
+	})
 	filesService := &cloudfiles.Service{
-		Store:    cloudfiles.SQLStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
-		Settings: cloudfiles.CurrentSettings,
-		UserNames: cloudfiles.UserNamesFrom(func(id string) (*ApiTypes.UserInfo, error) {
-			return auth.KratosGetIdentityByID(filesLogger, id)
-		}),
+		Store:     cloudfiles.SQLStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
+		Settings:  cloudfiles.CurrentSettings,
+		UserNames: filesUserNames,
 		PromptDir: promptDir,
 		// File sync to devices (openspec cloud-file-sync-service).
 		SyncData: cloudfiles.SQLSyncStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
 		Hub:      &cloudfiles.SyncHub{},
 		Logger:   filesLogger,
+		Research: &cloudfiles.SQLResearchBridge{
+			DB:        func() *sql.DB { return ApiTypes.ProjectDBHandle },
+			StoreDir:  func() string { return appconfig.GetCloudFilesConfig().StoreDir },
+			UserNames: filesUserNames,
+		},
 		// Terminal sign-in of the Cloud File driver (openspec cloud-file-driver): Kratos checks
 		// the password; its session is only needed to learn the identity and is ended at once.
 		PasswordCheck: func(ctx context.Context, identifier, password string) (string, bool, error) {
@@ -1385,11 +1391,23 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.DELETE("/diary/:id", diaryhandler.Delete)
 
 	// Research Diary endpoints — backed by research.research_diaries.
+	apiGroup.GET("/research/diaries/types", researchdiary.HandleListTypes)
+	apiGroup.POST("/research/diaries/types", researchdiary.HandleCreateType)
+	apiGroup.GET("/research/diaries/actions", researchdiary.HandleListActions)
+	apiGroup.POST("/research/diaries/actions", researchdiary.HandleCreateAction)
+	apiGroup.GET("/research/diaries/next-doc-id", researchdiary.HandleNextDocumentID)
 	apiGroup.GET("/research/diaries", researchdiary.HandleList)
 	apiGroup.POST("/research/diaries", researchdiary.HandleCreate)
 	apiGroup.GET("/research/diaries/:id", researchdiary.HandleGet)
 	apiGroup.PUT("/research/diaries/:id", researchdiary.HandleUpdate)
 	apiGroup.DELETE("/research/diaries/:id", researchdiary.HandleDelete)
+	apiGroup.GET("/research/diaries/:id/autosave", researchdiary.HandleGetAutosave)
+	apiGroup.PUT("/research/diaries/:id/autosave", researchdiary.HandleSaveAutosave)
+	apiGroup.DELETE("/research/diaries/:id/autosave", researchdiary.HandleDeleteAutosave)
+	apiGroup.GET("/research/diaries/:id/versions", researchdiary.HandleListVersions)
+	apiGroup.GET("/research/diaries/:id/versions/:versionId", researchdiary.HandleGetVersion)
+	apiGroup.POST("/research/diaries/:id/versions/:versionId/restore", researchdiary.HandleRestoreVersion)
+	apiGroup.POST("/research/diaries/:id/versions/:versionId/keep", researchdiary.HandleKeepVersion)
 
 	// Research Development Plan endpoints — backed by research.dev_plans & research.dev_plan_activities.
 	apiGroup.GET("/research/dev-plans", devplan.HandleList)
@@ -1397,6 +1415,13 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/research/dev-plans/:id", devplan.HandleGet)
 	apiGroup.PUT("/research/dev-plans/:id", devplan.HandleUpdate)
 	apiGroup.DELETE("/research/dev-plans/:id", devplan.HandleDelete)
+	apiGroup.GET("/research/dev-plans/:id/autosave", devplan.HandleGetAutosave)
+	apiGroup.PUT("/research/dev-plans/:id/autosave", devplan.HandleSaveAutosave)
+	apiGroup.DELETE("/research/dev-plans/:id/autosave", devplan.HandleDeleteAutosave)
+	apiGroup.GET("/research/dev-plans/:id/versions", devplan.HandleListVersions)
+	apiGroup.GET("/research/dev-plans/:id/versions/:versionId", devplan.HandleGetVersion)
+	apiGroup.POST("/research/dev-plans/:id/versions/:versionId/restore", devplan.HandleRestoreVersion)
+	apiGroup.POST("/research/dev-plans/:id/versions/:versionId/keep", devplan.HandleKeepVersion)
 	apiGroup.GET("/research/dev-plans/:id/activities", devplan.HandleListActivities)
 	apiGroup.POST("/research/dev-plans/:id/comments", devplan.HandleAddComment)
 	apiGroup.DELETE("/research/dev-plans/:id/activities/:activityId", devplan.HandleDeleteComment)

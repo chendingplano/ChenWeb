@@ -63,7 +63,7 @@
 		const when = new Date(v.created_at).toLocaleString();
 		if (!(await ask?.confirm(anchorRect, m.fexp_restore_version_title(), m.fexp_restore_version_question({ time: when }), m.fexp_restore()))) return;
 		try {
-			await filesApi.restoreVersion(v.id);
+			await filesApi.restoreVersion(v.id, loc);
 			await reload();
 			onchanged?.();
 		} catch (e) {
@@ -73,7 +73,7 @@
 
 	async function keep(v: Version) {
 		try {
-			await filesApi.keepVersion(v.id, !v.kept);
+			await filesApi.keepVersion(v.id, !v.kept, loc);
 			await reload();
 		} catch (e) {
 			error = fileErrorText(e);
@@ -116,8 +116,8 @@
 						<td>{sourceText(v.source)}</td>
 						<td>{sizeText(v.size)}</td>
 						<td class="actions">
-							<a href={versionUrl(v.id)} target="_blank" rel="noopener">{m.fexp_open()}</a>
-							<a href={versionUrl(v.id, true)}>{m.fexp_download()}</a>
+							<a href={versionUrl(v.id, false, loc)} target="_blank" rel="noopener">{m.fexp_open()}</a>
+							<a href={versionUrl(v.id, true, loc)}>{m.fexp_download()}</a>
 							{#if canEdit}
 								{#if !v.newest}<button type="button" onclick={(e) => restore(v, e)}>{m.fexp_restore()}</button>{/if}
 								<button type="button" onclick={() => keep(v)}>{v.kept ? m.fexp_unkeep() : m.fexp_keep()}</button>

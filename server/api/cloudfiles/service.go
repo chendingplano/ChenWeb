@@ -59,6 +59,8 @@ type Service struct {
 	// sign-in (openspec cloud-file-driver). ok is false for wrong credentials; err is for the
 	// identity service not answering. Nil switches password sign-in off.
 	PasswordCheck func(ctx context.Context, identifier, password string) (userID string, ok bool, err error)
+	// Research connects the "research" space (Diary and Development Plan) to PostgreSQL + disk mirror.
+	Research ResearchBridge
 
 	locks       [64]sync.Mutex
 	signInFails failLimiter // failed password sign-ins, per email and per address
@@ -305,6 +307,15 @@ const maxListing = 1000
 
 // List returns a folder's visible contents, folders first, then files, by name.
 func (s *Service) List(ctx context.Context, c Caller, loc Location) (*Listing, *apiError) {
+	if loc.Space == "research" {
+		if err := s.ready(); err != nil {
+			return nil, err
+		}
+		if s.Research == nil {
+			return nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-12")
+		}
+		return s.Research.List(ctx, c, loc.Path)
+	}
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
 		return nil, err
@@ -412,6 +423,35 @@ func looksLikeText(b []byte) bool {
 
 // Text returns a file's text for preview: the first preview_max_mb, or the last for .log files.
 func (s *Service) Text(ctx context.Context, c Caller, loc Location) (*TextResult, *apiError) {
+	if loc.Space == "research" {
+		if err := s.ready(); err != nil {
+			return nil, err
+		}
+		if s.Research == nil {
+			return nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-26")
+		}
+		disk, _, name, rerr := s.Research.ResolveFile(ctx, c, loc.Path)
+		if rerr != nil {
+			return nil, rerr
+		}
+		buf, oerr := os.ReadFile(disk)
+		if oerr != nil {
+			return nil, fail(500, "internal", "The file could not be read", "MID-20261211-34")
+		}
+		text := strings.ToValidUTF8(string(buf), "")
+		le := "lf"
+		if strings.Contains(text, "\r\n") {
+			le = "crlf"
+		}
+		return &TextResult{
+			Text:        text,
+			Size:        int64(len(buf)),
+			Fingerprint: fingerprintBytes(buf),
+			Editable:    true,
+			LineEnding:  le,
+			Kind:        kindFor(name),
+		}, nil
+	}
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
 		return nil, err
@@ -475,6 +515,23 @@ func (s *Service) Text(ctx context.Context, c Caller, loc Location) (*TextResult
 // File returns a file the caller may view, for showing it or, with download, sending it as a
 // download; either is logged.
 func (s *Service) File(ctx context.Context, c Caller, loc Location, download bool) (string, os.FileInfo, *apiError) {
+	if loc.Space == "research" {
+		if err := s.ready(); err != nil {
+			return "", nil, err
+		}
+		if s.Research == nil {
+			return "", nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-56")
+		}
+		disk, _, _, rerr := s.Research.ResolveFile(ctx, c, loc.Path)
+		if rerr != nil {
+			return "", nil, rerr
+		}
+		info, serr := os.Stat(disk)
+		if serr != nil {
+			return "", nil, fail(http.StatusNotFound, "not_found", "This item does not exist", "MID-20261211-64")
+		}
+		return disk, info, nil
+	}
 	t, err := s.resolve(ctx, c, loc)
 	if err != nil {
 		return "", nil, err

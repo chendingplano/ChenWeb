@@ -1,0 +1,136 @@
+export type DiaryTimePreset = 'all' | 'today' | '7d' | '30d' | '90d' | 'year' | 'custom';
+
+export interface DiaryFilterTarget {
+	title: string;
+	summary: string;
+	user_id: string;
+	user_name?: string;
+	document_id?: string;
+	diary_type?: string;
+	action?: string;
+	content: string;
+	keywords?: string[];
+	created_at?: string;
+	updated_at?: string;
+}
+
+export interface DiaryFilterCriteria {
+	searchQuery: string;
+	docType: string;
+	timePreset: DiaryTimePreset;
+	dateFrom: string;
+	dateTo: string;
+	docNoPattern: string;
+}
+
+const VALID_TIME_PRESETS = new Set<string>(['all', 'today', '7d', '30d', '90d', 'year', 'custom']);
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function isDiaryTimePreset(value: unknown): value is DiaryTimePreset {
+	return typeof value === 'string' && VALID_TIME_PRESETS.has(value);
+}
+
+function parseLocalDateBoundary(isoDate: string, endOfDay: boolean): number | null {
+	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+	if (!match) return null;
+	const year = Number(match[1]);
+	const month = Number(match[2]) - 1;
+	const day = Number(match[3]);
+	const d = endOfDay
+		? new Date(year, month, day, 23, 59, 59, 999)
+		: new Date(year, month, day, 0, 0, 0, 0);
+	if (d.getFullYear() !== year || d.getMonth() !== month || d.getDate() !== day) {
+		return null;
+	}
+	return d.getTime();
+}
+
+export function matchesDocumentNoPattern(documentId: string, pattern: string): boolean {
+	const trimmed = pattern.trim().toLowerCase();
+	if (!trimmed) return true;
+	const target = (documentId ?? '').trim().toLowerCase();
+	if (!target) return false;
+	if (!trimmed.includes('*') && !trimmed.includes('?')) {
+		return target.includes(trimmed);
+	}
+	const escaped = trimmed.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+	const regexSrc = '^' + escaped.replace(/\*/g, '.*').replace(/\?/g, '.') + '$';
+	return new RegExp(regexSrc).test(target);
+}
+
+export function matchesTimeFilter(
+	isoTimestamp: string,
+	preset: DiaryTimePreset,
+	dateFrom: string,
+	dateTo: string,
+	now: Date = new Date()
+): boolean {
+	if (preset === 'all') return true;
+	if (preset === 'custom' && !dateFrom.trim() && !dateTo.trim()) return true;
+
+	const parsed = new Date(isoTimestamp);
+	const ts = parsed.getTime();
+	if (Number.isNaN(ts)) return false;
+
+	const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+	switch (preset) {
+		case 'today':
+			return ts >= startOfToday && ts < startOfToday + DAY_MS;
+		case '7d':
+			return ts >= startOfToday - 6 * DAY_MS;
+		case '30d':
+			return ts >= startOfToday - 29 * DAY_MS;
+		case '90d':
+			return ts >= startOfToday - 89 * DAY_MS;
+		case 'year':
+			return ts >= new Date(now.getFullYear(), 0, 1).getTime();
+		case 'custom': {
+			const fromMs = dateFrom.trim() ? parseLocalDateBoundary(dateFrom, false) : null;
+			const toMs = dateTo.trim() ? parseLocalDateBoundary(dateTo, true) : null;
+			if (fromMs !== null && ts < fromMs) return false;
+			if (toMs !== null && ts > toMs) return false;
+			return true;
+		}
+	}
+}
+
+export function matchesDiaryFilters(
+	diary: DiaryFilterTarget,
+	criteria: DiaryFilterCriteria,
+	getTypeLabel: (code: string) => string,
+	now: Date = new Date()
+): boolean {
+	if (criteria.docType) {
+		const actualType = diary.diary_type?.trim() || 'diary';
+		if (actualType !== criteria.docType) return false;
+	}
+
+	if (criteria.docNoPattern.trim()) {
+		if (!matchesDocumentNoPattern(diary.document_id ?? '', criteria.docNoPattern)) {
+			return false;
+		}
+	}
+
+	if (criteria.timePreset !== 'all') {
+		const ts = diary.updated_at || diary.created_at || '';
+		if (!matchesTimeFilter(ts, criteria.timePreset, criteria.dateFrom, criteria.dateTo, now)) {
+			return false;
+		}
+	}
+
+	const q = criteria.searchQuery.trim().toLowerCase();
+	if (!q) return true;
+
+	return (
+		diary.title.toLowerCase().includes(q) ||
+		diary.summary.toLowerCase().includes(q) ||
+		diary.user_id.toLowerCase().includes(q) ||
+		(diary.user_name ?? '').toLowerCase().includes(q) ||
+		(diary.document_id ?? '').toLowerCase().includes(q) ||
+		(diary.diary_type ?? '').toLowerCase().includes(q) ||
+		getTypeLabel(diary.diary_type ?? '').toLowerCase().includes(q) ||
+		(diary.action ?? '').toLowerCase().includes(q) ||
+		diary.content.toLowerCase().includes(q) ||
+		(diary.keywords ?? []).some((k) => k.toLowerCase().includes(q))
+	);
+}

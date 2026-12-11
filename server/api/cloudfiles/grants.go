@@ -279,6 +279,21 @@ func (s *Service) CheckPaths(ctx context.Context, c Caller, paths []string, work
 		if !filepath.IsAbs(clean) {
 			continue
 		}
+		if s.Research != nil {
+			if matched, hasDraft, rloc, rerr := s.Research.CheckDiskPath(ctx, c, clean); matched {
+				if rerr != nil {
+					add(p, rerr)
+				} else {
+					if wall != nil && !wall.reachable(clean) {
+						warnings = append(warnings, notReachable(p))
+					}
+					if hasDraft {
+						drafts = append(drafts, DraftRef{Path: p, Location: rloc})
+					}
+				}
+				continue
+			}
+		}
 		for _, root := range roots {
 			rel, rerr := filepath.Rel(root.Folder, clean)
 			if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {

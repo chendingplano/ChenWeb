@@ -37,6 +37,8 @@
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import LockIcon from '@lucide/svelte/icons/lock';
 	import LaptopIcon from '@lucide/svelte/icons/laptop';
+	import BookOpenIcon from '@lucide/svelte/icons/book-open';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import {
 		filesApi,
 		rawUrl,
@@ -144,6 +146,10 @@
 		let start = '';
 		if (loc.space === 'cloud') {
 			out.push({ label: m.fexp_cloud_files(), target: { view: 'folder', loc: { ...loc, path: '' }, entry: null } });
+		} else if (loc.space === 'research' && entry) {
+			out.push({ label: m.fexp_research(), target: null });
+			out.push({ label: entry.name, target: { view: 'folder', loc: { ...loc, path: entry.path }, entry } });
+			start = entry.path;
 		} else if (entry) {
 			out.push({ label: entry.name, target: { view: 'folder', loc: { ...loc, path: entry.path }, entry } });
 			start = entry.path;
@@ -301,6 +307,12 @@
 	function openEntry(e: Entry) {
 		const loc: Loc = { space: 'shared', root: e.root_id, path: e.path };
 		const entry = { root: e.root_id, path: e.path, name: e.name };
+		void go({ view: 'folder', loc, entry });
+	}
+
+	function openResearch(folder: 'diary' | 'dev-plans', name: string) {
+		const loc: Loc = { space: 'research', root: 0, path: folder };
+		const entry = { root: 0, path: folder, name };
 		void go({ view: 'folder', loc, entry });
 	}
 
@@ -700,6 +712,19 @@
 				{:else}
 					<p class="message muted">{m.fexp_nothing_shared()}</p>
 				{/each}
+				{#if top.research?.diary || top.research?.dev_plans}
+					<div class="group">{m.fexp_research()}</div>
+					{#if top.research?.diary}
+						<button type="button" class="row indent" onclick={() => openResearch('diary', m.nav_research_diary())}>
+							<BookOpenIcon size={14} /><span class="name">{m.nav_research_diary()}</span>
+						</button>
+					{/if}
+					{#if top.research?.dev_plans}
+						<button type="button" class="row indent" onclick={() => openResearch('dev-plans', m.nav_research_dev_plans())}>
+							<FileTextIcon size={14} /><span class="name">{m.nav_research_dev_plans()}</span>
+						</button>
+					{/if}
+				{/if}
 				<button type="button" class="row" onclick={() => go({ view: 'trash', loc: place.loc, entry: null })}>
 					<Trash2Icon size={14} /><span class="name">{m.fexp_trash()}</span>
 				</button>
@@ -776,7 +801,7 @@
 								<DropdownMenu.Item onclick={() => openWindow(itemLoc(item), item, listEl?.getBoundingClientRect())}>{m.fexp_open_window()}</DropdownMenu.Item>
 								<DropdownMenu.Item onclick={() => window.open(rawUrl(itemLoc(item), true), '_self')}>{m.fexp_download()}</DropdownMenu.Item>
 								<DropdownMenu.Item onclick={() => (versions = { loc: itemLoc(item), name: item.name, canEdit: item.can_edit, anchor: listEl?.getBoundingClientRect() })}>{m.fexp_versions()}</DropdownMenu.Item>
-								{#if place.loc.space !== 'workspace'}
+								{#if place.loc.space !== 'workspace' && place.loc.space !== 'research'}
 									<DropdownMenu.Item onclick={() => (historyOf = { loc: itemLoc(item), name: item.name, anchor: listEl?.getBoundingClientRect() })}>{m.fexp_history()}</DropdownMenu.Item>
 								{/if}
 								{#if place.loc.space === 'shared' && top?.settings.sync}
@@ -790,7 +815,7 @@
 									{/if}
 								{/if}
 							{/if}
-							{#if item.can_edit}
+							{#if item.can_edit && place.loc.space !== 'research'}
 								<DropdownMenu.Item onclick={() => rename(item)}>{m.fexp_rename()}</DropdownMenu.Item>
 								<DropdownMenu.Item onclick={() => remove(item)}>{m.fexp_delete()}</DropdownMenu.Item>
 							{/if}

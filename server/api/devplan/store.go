@@ -30,6 +30,7 @@ type DevPlan struct {
 	SemosURL    string    `json:"semos_url"`
 	Creator     string    `json:"creator"`
 	CreatorName string    `json:"creator_name"`
+	HasAutosave bool      `json:"has_autosave"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
 }

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { onMount, tick } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
@@ -17,9 +17,11 @@
 	import AlertCircleIcon from '@lucide/svelte/icons/alert-circle';
 	import SendIcon from '@lucide/svelte/icons/send';
 	import ArrowRightIcon from '@lucide/svelte/icons/arrow-right';
+	import HistoryIcon from '@lucide/svelte/icons/history';
 	import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpenIcon from '@lucide/svelte/icons/panel-left-open';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
+	import ResearchVersionsDialog from './research-versions-dialog.svelte';
 
 	let { darkMode = true }: { darkMode: boolean } = $props();
 
@@ -37,6 +39,7 @@
 		semos_url: string;
 		creator: string;
 		creator_name: string;
+		has_autosave?: boolean;
 		created_at: string;
 		updated_at: string;
 	}
@@ -122,6 +125,158 @@
 	let newCustomStatus = $state('');
 	let saving = $state(false);
 	let saveError = $state('');
+
+	// Auto-save & versions state
+	const AUTOSAVE_DELAY_MS = 3000;
+	let autosaveBaseline = '';
+	let autosaveDirtySince: number | null = null;
+	let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
+	let autosaving = $state(false);
+	let hasActiveAutosave = $state(false);
+	let autosaveRestored = $state(false);
+	let autosaveUpdatedAt = $state<string | null>(null);
+	let autosaveError = $state('');
+	let versionsOpen = $state<{ planId: number; title: string; anchor?: DOMRect } | null>(null);
+
+	function currentPlanSnapshot(): string {
+		return JSON.stringify({
+			name: formName,
+			title: formTitle,
+			subtitle: formSubtitle,
+			plan_type: formType,
+			category: formCategory,
+			description: formDescription,
+			priority: formPriority,
+			source: formSource,
+			status: formStatus,
+			semos_url: formSemosURL,
+			creator: formCreator
+		});
+	}
+
+	function clearAutosaveTimer() {
+		if (autosaveTimer !== undefined) {
+			clearTimeout(autosaveTimer);
+			autosaveTimer = undefined;
+		}
+		autosaveDirtySince = null;
+	}
+
+	function applyPlanToForm(plan: {
+		name: string;
+		title: string;
+		subtitle: string;
+		plan_type: string;
+		category: string;
+		description: string;
+		priority: string;
+		source: string;
+		status: string;
+		semos_url: string;
+		creator: string;
+	}) {
+		formName = plan.name;
+		formTitle = plan.title;
+		formSubtitle = plan.subtitle;
+		formType = plan.plan_type || 'feature';
+		formCategory = plan.category;
+		formDescription = plan.description;
+		formPriority = plan.priority || 'medium';
+		formSource = plan.source;
+		formStatus = plan.status || 'thoughts';
+		formSemosURL = plan.semos_url;
+		formCreator = plan.creator;
+	}
+
+	async function runAutosave() {
+		autosaveTimer = undefined;
+		if (mode !== 'edit' || editingId === null) {
+			autosaveDirtySince = null;
+			return;
+		}
+		const targetId = editingId;
+		const snap = currentPlanSnapshot();
+		if (snap === autosaveBaseline) {
+			autosaveDirtySince = null;
+			return;
+		}
+		autosaving = true;
+		autosaveError = '';
+		try {
+			const res = await fetch(`/api/v1/research/dev-plans/${targetId}/autosave`, {
+				method: 'PUT',
+				credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					name: formName,
+					title: formTitle,
+					subtitle: formSubtitle,
+					plan_type: formType.trim() || 'feature',
+					category: formCategory,
+					description: formDescription,
+					priority: formPriority.trim() || 'medium',
+					source: formSource,
+					status: formStatus.trim() || 'thoughts',
+					semos_url: formSemosURL,
+					creator: formCreator
+				})
+			});
+			if (!res.ok) {
+				const body = await res.json().catch(() => null);
+				throw new Error(body?.error || m.research_autosave_failed());
+			}
+			const saved = await res.json();
+			autosaveBaseline = snap;
+			autosaveDirtySince = null;
+			hasActiveAutosave = true;
+			autosaveUpdatedAt = saved?.updated_at ?? new Date().toISOString();
+			plans = plans.map((p) => (p.id === targetId ? { ...p, has_autosave: true } : p));
+			if (mode === 'edit' && editingId === targetId && currentPlanSnapshot() !== autosaveBaseline) {
+				autosaveDirtySince = Date.now();
+				autosaveTimer = setTimeout(() => void runAutosave(), AUTOSAVE_DELAY_MS);
+			}
+		} catch (e: any) {
+			autosaveDirtySince = null;
+			autosaveError = `${e?.message ?? m.research_autosave_failed()} (MID-20261211-16)`;
+		} finally {
+			autosaving = false;
+		}
+	}
+
+	async function discardAutosave() {
+		if (editingId === null) return;
+		const targetId = editingId;
+		clearAutosaveTimer();
+		autosaveError = '';
+		try {
+			await fetch(`/api/v1/research/dev-plans/${targetId}/autosave`, {
+				method: 'DELETE',
+				credentials: 'same-origin'
+			});
+			hasActiveAutosave = false;
+			autosaveRestored = false;
+			autosaveUpdatedAt = null;
+			plans = plans.map((p) => (p.id === targetId ? { ...p, has_autosave: false } : p));
+			const orig = plans.find((p) => p.id === targetId);
+			if (orig) {
+				applyPlanToForm(orig);
+				autosaveBaseline = currentPlanSnapshot();
+			}
+		} catch (e: any) {
+			autosaveError = `${e?.message ?? m.research_autosave_discard_failed()} (MID-20261211-43)`;
+		}
+	}
+
+	function formatTimeShort(iso: string | null): string {
+		if (!iso) return '';
+		const d = new Date(iso);
+		if (Number.isNaN(d.getTime())) return '';
+		return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+	}
+
+	onDestroy(() => {
+		clearAutosaveTimer();
+	});
 
 	// Activities & comments state
 	let activities = $state<DevPlanActivity[]>([]);
@@ -482,6 +637,17 @@
 		customStatuses;
 		commentText;
 		persistState();
+		if (mounted && mode === 'edit' && editingId !== null && autosaveBaseline !== '') {
+			const snap = currentPlanSnapshot();
+			if (snap !== autosaveBaseline) {
+				if (autosaveDirtySince === null && !autosaving) {
+					autosaveDirtySince = Date.now();
+					autosaveTimer = setTimeout(() => void runAutosave(), AUTOSAVE_DELAY_MS);
+				}
+			} else {
+				clearAutosaveTimer();
+			}
+		}
 	});
 
 	$effect(() => {
@@ -552,6 +718,12 @@
 	}
 
 	function startCreate() {
+		clearAutosaveTimer();
+		autosaveBaseline = '';
+		hasActiveAutosave = false;
+		autosaveRestored = false;
+		autosaveUpdatedAt = null;
+		autosaveError = '';
 		mode = 'create';
 		editingId = null;
 		formName = '';
@@ -572,31 +744,61 @@
 		saveError = '';
 	}
 
-	function startEdit(plan: DevPlan) {
+	async function startEdit(plan: DevPlan) {
+		clearAutosaveTimer();
+		autosaveBaseline = '';
+		hasActiveAutosave = false;
+		autosaveRestored = false;
+		autosaveUpdatedAt = null;
+		autosaveError = '';
 		mode = 'edit';
 		editingId = plan.id;
-		formName = plan.name;
-		formTitle = plan.title;
-		formSubtitle = plan.subtitle;
-		formType = plan.plan_type || 'feature';
-		formCategory = plan.category;
-		formDescription = plan.description;
-		formPriority = plan.priority || 'medium';
-		formSource = plan.source;
-		formStatus = plan.status || 'thoughts';
-		formSemosURL = plan.semos_url;
-		formCreator = plan.creator;
+		applyPlanToForm(plan);
 		addingCustomType = false;
 		newCustomType = '';
 		addingCustomStatus = false;
 		newCustomStatus = '';
 		saveError = '';
+		try {
+			const res = await fetch(`/api/v1/research/dev-plans/${plan.id}/autosave`, {
+				credentials: 'same-origin'
+			});
+			if (res.ok && res.status === 200) {
+				const draft = await res.json();
+				if (mode === 'edit' && editingId === plan.id && draft) {
+					applyPlanToForm({
+						name: draft.name ?? plan.name,
+						title: draft.title ?? plan.title,
+						subtitle: draft.subtitle ?? '',
+						plan_type: draft.plan_type || plan.plan_type || 'feature',
+						category: draft.category ?? '',
+						description: draft.description ?? '',
+						priority: draft.priority || plan.priority || 'medium',
+						source: draft.source ?? '',
+						status: draft.status || plan.status || 'thoughts',
+						semos_url: draft.semos_url ?? '',
+						creator: draft.creator ?? plan.creator
+					});
+					hasActiveAutosave = true;
+					autosaveRestored = true;
+					autosaveUpdatedAt = draft.updated_at ?? null;
+				}
+			}
+		} catch {
+			// Fall back to saved record.
+		}
+		if (mode === 'edit' && editingId === plan.id) {
+			autosaveBaseline = currentPlanSnapshot();
+		}
 	}
 
 	function cancelForm() {
+		clearAutosaveTimer();
+		autosaveBaseline = '';
 		mode = 'view';
 		editingId = null;
 		saveError = '';
+		autosaveError = '';
 		addingCustomType = false;
 		addingCustomStatus = false;
 	}
@@ -658,6 +860,7 @@
 
 		saving = true;
 		saveError = '';
+		clearAutosaveTimer();
 		const payload = {
 			name: formName.trim(),
 			title: formTitle.trim(),
@@ -688,10 +891,14 @@
 			}
 			const saved: DevPlan = await res.json();
 			if (isEdit) {
-				plans = [saved, ...plans.filter((p) => p.id !== saved.id)];
+				plans = [{ ...saved, has_autosave: false }, ...plans.filter((p) => p.id !== saved.id)];
 			} else {
-				plans = [saved, ...plans];
+				plans = [{ ...saved, has_autosave: false }, ...plans];
 			}
+			hasActiveAutosave = false;
+			autosaveRestored = false;
+			autosaveUpdatedAt = null;
+			autosaveBaseline = '';
 			selectedId = saved.id;
 			mode = 'view';
 			editingId = null;
@@ -995,8 +1202,17 @@
 								style="background:{isSelected ? accentTint : 'transparent'}; border-color:{isSelected ? accent : borderColor};"
 							>
 								<div class="flex items-start justify-between gap-2">
-									<span class="line-clamp-1 text-xs font-semibold" style="color:{textPrimary};">
-										{plan.title}
+									<span class="flex min-w-0 items-center gap-1.5 text-xs font-semibold" style="color:{textPrimary};">
+										<span class="line-clamp-1">{plan.title}</span>
+										{#if plan.has_autosave}
+											<span
+												class="inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-medium"
+												style="background:{accentTint}; color:{accent};"
+												title={m.research_autosave_badge_hint()}
+											>
+												{m.research_autosave_badge()}
+											</span>
+										{/if}
 									</span>
 									{#if safeSemosHref(plan.semos_url)}
 										<ExternalLinkIcon class="mt-0.5 h-3 w-3 shrink-0" style="color:{accent};" />
@@ -1067,6 +1283,35 @@
 							<XIcon class="h-4 w-4" />
 						</button>
 					</div>
+
+					{#if mode === 'edit' && (hasActiveAutosave || autosaving || autosaveError)}
+						<div
+							class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
+							style="background:{autosaveError ? dangerTint : accentTint}; border-color:{autosaveError ? danger : accent}; color:{autosaveError ? danger : textPrimary};"
+						>
+							<span>
+								{#if autosaveError}
+									{autosaveError}
+								{:else if autosaving}
+									{m.research_autosave_saving()}
+								{:else if autosaveRestored && autosaveUpdatedAt}
+									{m.research_autosave_restored({ time: formatTimeShort(autosaveUpdatedAt) })}
+								{:else if autosaveUpdatedAt}
+									{m.research_autosave_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+								{/if}
+							</span>
+							{#if hasActiveAutosave}
+								<button
+									type="button"
+									onclick={discardAutosave}
+									class="rounded border px-2 py-0.5 text-[11px] font-medium transition-colors"
+									style="border-color:{borderColor}; background:{cardBg}; color:{textSecondary};"
+								>
+									{m.research_autosave_discard()}
+								</button>
+							{/if}
+						</div>
+					{/if}
 
 					{#if saveError}
 						<div
@@ -1382,6 +1627,21 @@
 										<option value={s}>{statusLabel(s)}</option>
 									{/each}
 								</select>
+								<button
+									type="button"
+									onclick={(e) => {
+										versionsOpen = {
+											planId: plan.id,
+											title: plan.title,
+											anchor: (e.currentTarget as HTMLElement).getBoundingClientRect()
+										};
+									}}
+									class="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-medium"
+									style="border-color:{borderColor}; background:{surface2}; color:{textSecondary};"
+								>
+									<HistoryIcon class="h-3.5 w-3.5" />
+									{m.fexp_versions()}
+								</button>
 								<button
 									type="button"
 									onclick={() => startEdit(plan)}
@@ -1711,4 +1971,29 @@
 			</div>
 		</div>
 	</dialog>
+{/if}
+
+{#if versionsOpen}
+	<ResearchVersionsDialog
+		apiBase={`/api/v1/research/dev-plans/${versionsOpen.planId}/versions`}
+		docTitle={versionsOpen.title}
+		anchor={versionsOpen.anchor}
+		{darkMode}
+		onclose={() => (versionsOpen = null)}
+		onrestored={(payload) => {
+			const restored: DevPlan | undefined = payload?.plan;
+			if (restored) {
+				plans = plans.map((p) => (p.id === restored.id ? { ...restored, has_autosave: false } : p));
+				if (mode === 'edit' && editingId === restored.id) {
+					clearAutosaveTimer();
+					applyPlanToForm(restored);
+					hasActiveAutosave = false;
+					autosaveRestored = false;
+					autosaveUpdatedAt = null;
+					autosaveBaseline = currentPlanSnapshot();
+				}
+				void loadActivities(restored.id);
+			}
+		}}
+	/>
 {/if}

@@ -6,8 +6,8 @@ import { randomId } from '$lib/random-id';
 const BASE = '/api/v1/files';
 const ROOTS = '/api/v1/system-admin/file-roots';
 
-export type Space = 'cloud' | 'shared' | 'workspace';
-/** A file or folder: Cloud Files (root 0), a shared root, or a workspace (root = its ID), and a relative path ('' = top). */
+export type Space = 'cloud' | 'shared' | 'workspace' | 'research';
+/** A file or folder: Cloud Files (root 0), a shared root, a workspace (root = its ID), or Research (root 0), and a relative path ('' = top). */
 export type Loc = { space: Space; root: number; path: string };
 export type Kind = 'text' | 'markdown' | 'pdf' | 'office' | 'typst' | 'image' | 'other' | '';
 
@@ -93,6 +93,7 @@ export type Entry = { root_id: number; root_name: string; path: string; name: st
 export type Top = {
 	cloud: { ready: boolean; code?: string; error?: string; loc?: string };
 	shared: Entry[];
+	research?: { diary: boolean; dev_plans: boolean };
 	settings: {
 		draft_seconds: number;
 		edit_max_mb: number;
@@ -263,8 +264,17 @@ export function trashPdfUrl(id: number): string {
 	return `${BASE}/trash/${id}/pdf`;
 }
 
-export function versionUrl(id: number, download = false): string {
-	return `${BASE}/versions/${id}/content${download ? '?download=1' : ''}`;
+function researchVersionParams(loc?: Loc): Record<string, string> {
+	if (loc?.space !== 'research') return {};
+	const folder = loc.path.split('/')[0] ?? '';
+	return { space: 'research', folder };
+}
+
+export function versionUrl(id: number, download = false, loc?: Loc): string {
+	const params = new URLSearchParams(researchVersionParams(loc));
+	if (download) params.set('download', '1');
+	const qs = params.toString();
+	return `${BASE}/versions/${id}/content${qs ? `?${qs}` : ''}`;
 }
 
 /** Fetches a PDF (for Office and Typst it is made on the server) as a Blob. */
@@ -292,8 +302,14 @@ export const filesApi = {
 	sync: (loc: Loc, body: string, base: string, mode: 'normal' | 'replace' | 'keep_both' = 'normal') =>
 		call<SyncResult>('POST', `${BASE}/sync`, { ...loc, body, base_fingerprint: base, mode }),
 	versions: (loc: Loc) => call<{ versions: Version[] }>('GET', `${BASE}/versions?${query(loc)}`),
-	restoreVersion: (id: number) => call<SyncResult>('POST', `${BASE}/versions/${id}/restore`),
-	keepVersion: (id: number, kept: boolean) => call<{ ok: boolean }>('POST', `${BASE}/versions/${id}/keep`, { kept }),
+	restoreVersion: (id: number, loc?: Loc) => {
+		const qs = new URLSearchParams(researchVersionParams(loc)).toString();
+		return call<SyncResult>('POST', `${BASE}/versions/${id}/restore${qs ? `?${qs}` : ''}`);
+	},
+	keepVersion: (id: number, kept: boolean, loc?: Loc) => {
+		const qs = new URLSearchParams(researchVersionParams(loc)).toString();
+		return call<{ ok: boolean }>('POST', `${BASE}/versions/${id}/keep${qs ? `?${qs}` : ''}`, { kept });
+	},
 	grants: (loc: Loc) => call<{ grants: Grant[] }>('GET', `${BASE}/grants?${query(loc)}`),
 	addGrant: (loc: Loc, principalType: 'user' | 'role', principal: string, level: string, includeSubfolders: boolean) =>
 		call<Grant>('POST', `${BASE}/grants`, {

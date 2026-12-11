@@ -96,6 +96,13 @@ func listWithDB(c echo.Context, dbOverride *sql.DB) error {
 	}
 
 	populateCreatorNames(rc, plans)
+	if uid := authenticatedUserID(rc); uid != "" {
+		if drafts, derr := AutosavedPlanIDs(c.Request().Context(), db, uid); derr == nil {
+			for i := range plans {
+				plans[i].HasAutosave = drafts[plans[i].ID]
+			}
+		}
+	}
 	logger.Info("listed development plans", "count", len(plans))
 	return c.JSON(http.StatusOK, plans)
 }
@@ -134,6 +141,11 @@ func getWithDB(c echo.Context, dbOverride *sql.DB) error {
 	slice := []DevPlan{*plan}
 	populateCreatorNames(rc, slice)
 	plan.CreatorName = slice[0].CreatorName
+	if uid := authenticatedUserID(rc); uid != "" {
+		if a, aerr := GetAutosave(c.Request().Context(), db, plan.ID, uid); aerr == nil && a != nil {
+			plan.HasAutosave = true
+		}
+	}
 	return c.JSON(http.StatusOK, plan)
 }
 
@@ -184,6 +196,8 @@ func createWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride string) err
 	slice := []DevPlan{*plan}
 	populateCreatorNames(rc, slice)
 	plan.CreatorName = slice[0].CreatorName
+	_, _ = RecordVersion(c.Request().Context(), db, plan, "page", actor)
+	_, _ = MirrorWrite(MirrorDir(), plan)
 	return c.JSON(http.StatusCreated, plan)
 }
 
@@ -230,6 +244,7 @@ func updateWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride string) err
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Database unavailable (MID-20261211-30)"})
 	}
 
+	prev, _ := Get(c.Request().Context(), db, id)
 	plan, err := Update(c.Request().Context(), db, id, actor, input)
 	if errors.Is(err, ErrNotFound) {
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "Development plan not found (MID-20261211-35)"})
@@ -239,10 +254,17 @@ func updateWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride string) err
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to update development plan (MID-20261211-39)"})
 	}
 
-	logger.Info("updated development plan", "id", plan.ID, "actor", actor)
+	_ = DeleteAutosave(c.Request().Context(), db, plan.ID, actor)
 	slice := []DevPlan{*plan}
 	populateCreatorNames(rc, slice)
 	plan.CreatorName = slice[0].CreatorName
+	_, _ = RecordVersion(c.Request().Context(), db, plan, "page", actor)
+	dir := MirrorDir()
+	if prev != nil && Filename(prev) != Filename(plan) {
+		MirrorDelete(dir, prev)
+	}
+	_, _ = MirrorWrite(dir, plan)
+	logger.Info("updated development plan", "id", plan.ID, "actor", actor)
 	return c.JSON(http.StatusOK, plan)
 }
 
@@ -268,6 +290,7 @@ func deleteWithDB(c echo.Context, dbOverride *sql.DB) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Database unavailable (MID-20261211-68)"})
 	}
 
+	prev, _ := Get(c.Request().Context(), db, id)
 	err = Delete(c.Request().Context(), db, id)
 	if errors.Is(err, ErrNotFound) {
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "Development plan not found (MID-20261211-73)"})
@@ -277,6 +300,9 @@ func deleteWithDB(c echo.Context, dbOverride *sql.DB) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to delete development plan (MID-20261211-77)"})
 	}
 
+	if prev != nil {
+		MirrorDelete(MirrorDir(), prev)
+	}
 	logger.Info("deleted development plan", "id", id)
 	return c.JSON(http.StatusOK, map[string]bool{"deleted": true})
 }
