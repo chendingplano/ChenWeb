@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/chendingplano/deepdoc/server/clickhouseconn"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/labstack/echo/v4"
@@ -95,7 +96,14 @@ func sourcePath(s source) string {
 // window asks for its own log only); ok is false for an unknown id.
 func selectSources(id string) ([]source, bool) {
 	if id == "" {
-		return sources, true
+		selected := append([]source(nil), sources...)
+		if clickhouseconn.FromEnv().Enabled() {
+			selected = append(selected, source{id: "clickhouse"})
+		}
+		return selected, true
+	}
+	if id == "clickhouse" && clickhouseconn.FromEnv().Enabled() {
+		return []source{{id: "clickhouse"}}, true
 	}
 	for _, s := range sources {
 		if s.id == id {
@@ -137,7 +145,14 @@ func List(c echo.Context) error {
 		var content, state string
 		var truncated bool
 		var health *mirageHealth
-		if s.id == "mirage" {
+		if s.id == "clickhouse" {
+			st := currentClickHouseStatus(c.Request().Context())
+			health = clickHouseHealth(st)
+			state = "ok"
+			if !st.OK {
+				state = "error"
+			}
+		} else if s.id == "mirage" {
 			res := currentMirageStatus(c.Request().Context())
 			st := res.status
 			health = &st.health
@@ -195,10 +210,19 @@ type MonitorSummary struct {
 
 // ListSummaries returns the current status of every source monitored by System Monitor.
 func ListSummaries(ctx context.Context, logger ApiTypes.JimoLogger) []MonitorSummary {
-	rows := make([]MonitorSummary, 0, len(sources))
-	for _, s := range sources {
+	selected, _ := selectSources("")
+	rows := make([]MonitorSummary, 0, len(selected))
+	for _, s := range selected {
 		summary := MonitorSummary{ID: s.id, State: "ok", Healthy: true}
-		if s.id == "mirage" {
+		if s.id == "clickhouse" {
+			st := currentClickHouseStatus(ctx)
+			summary.Health = clickHouseHealth(st)
+			summary.Healthy = st.OK
+			summary.Detail = st.Error
+			if !st.OK {
+				summary.State = "error"
+			}
+		} else if s.id == "mirage" {
 			res := currentMirageStatus(ctx)
 			st := res.status
 			healthCopy := st.health

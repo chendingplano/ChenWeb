@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chendingplano/deepdoc/server/clickhouseconn"
 	"github.com/chendingplano/deepdoc/server/processhealth"
 	"github.com/chendingplano/shared/go/api/loggerutil"
 )
@@ -75,9 +76,18 @@ func main() {
 	}
 	var observations []processhealth.Observation
 	for _, service := range services {
+		if service.Name == "clickhouse" {
+			continue
+		} // remote SQL check below owns this optional service
 		observations = append(observations, observe(ctx, reports, service))
 	}
+	cfg := clickhouseconn.FromEnv()
+	if cfg.Enabled() {
+		observations = append(observations, observeClickHouse(ctx, cfg))
+	}
+	disabledAlarms := disableClickHouse(&state, cfg.Enabled(), time.Now().UTC())
 	alarms, restarts := processhealth.Evaluate(&state, observations, time.Now().UTC(), policy)
+	alarms = append(disabledAlarms, alarms...)
 	// Persist first: monitor restart must not erase an alarm cooldown or restart
 	// budget. The snapshot is also the durable source for database alarm delivery.
 	if err := processhealth.SaveState(statePath, state); err != nil {

@@ -1,24 +1,15 @@
 name: chenweb-observability
 
 services:
-  clickstack:
-    image: clickhouse/clickstack-all-in-one:latest
-    container_name: chenweb-clickstack
-    environment:
-      FRONTEND_URL: http://localhost:8088
-    ports:
-      - "8088:8080"
-      - "18123:8123"
-      - "19000:9000"
-    volumes:
-      - clickstack-data:/var/lib/clickhouse
-
   chenweb-app-collector:
     image: otel/opentelemetry-collector-contrib:latest
     container_name: chenweb-app-collector
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
-    depends_on:
-      - clickstack
+    environment:
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:?Set CLICKHOUSE_HOST in mise.local.toml}
+      CLICKHOUSE_NATIVE_PORT: ${CLICKHOUSE_NATIVE_PORT:-9000}
+      CLICKHOUSE_USERNAME: ${CLICKHOUSE_USERNAME:?Set CLICKHOUSE_USERNAME in mise.local.toml}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in mise.local.toml}
     ports:
       - "14317:4317"
       - "14318:4318"
@@ -29,11 +20,11 @@ services:
     image: otel/opentelemetry-collector-contrib:latest
     container_name: chenweb-log-collector
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
-    depends_on:
-      - clickstack
+    environment:
+      CLICKHOUSE_HOST: ${CLICKHOUSE_HOST:?Set CLICKHOUSE_HOST in mise.local.toml}
+      CLICKHOUSE_NATIVE_PORT: ${CLICKHOUSE_NATIVE_PORT:-9000}
+      CLICKHOUSE_USERNAME: ${CLICKHOUSE_USERNAME:?Set CLICKHOUSE_USERNAME in mise.local.toml}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?Set CLICKHOUSE_PASSWORD in mise.local.toml}
     volumes:
       - ./otel-filelog-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
       - ${CHENWEB_LOG_DIR:-/Users/cding/Apps/ChenWebLog}:/var/log/chenweb:ro
-
-volumes:
-  clickstack-data:

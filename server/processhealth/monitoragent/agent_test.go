@@ -182,3 +182,27 @@ func TestPlistOmitsParentAndAppDirWhenUnset(t *testing.T) {
 		}
 	}
 }
+
+func TestClickHouseCredentialsForwardedInPrivatePlist(t *testing.T) {
+	t.Setenv("CLICKHOUSE_HOST", "db.test")
+	t.Setenv("CLICKHOUSE_PORT", "8123")
+	t.Setenv("CLICKHOUSE_USERNAME", "admin")
+	t.Setenv("CLICKHOUSE_PASSWORD", "secret<&value")
+	c := testConfig(t, &fakeLaunchctl{})
+	c.ClickHouseEnv = clickHouseEnvironment()
+	if _, err := Ensure(context.Background(), c); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(c.AgentDir, Label+".plist")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "secret&lt;&amp;value") || !strings.Contains(string(data), "<key>CLICKHOUSE_HOST</key><string>db.test</string>") {
+		t.Fatal("credentials not forwarded or escaped")
+	}
+	info, _ := os.Stat(path)
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("plist permissions %o", info.Mode().Perm())
+	}
+}

@@ -1,6 +1,10 @@
 package systemmonitor
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -36,6 +40,8 @@ func TestSourcePathUsesConfiguredRotatingFile(t *testing.T) {
 }
 
 func TestSelectSources(t *testing.T) {
+	t.Setenv("CLICKHOUSE_HOST", "")
+	t.Setenv("CLICKHOUSE_HTTP_URL", "")
 	all, ok := selectSources("")
 	if !ok || len(all) != len(sources) {
 		t.Fatalf("all sources: %d, %v", len(all), ok)
@@ -46,5 +52,45 @@ func TestSelectSources(t *testing.T) {
 	}
 	if _, ok := selectSources("nope"); ok {
 		t.Fatal("unknown source accepted")
+	}
+}
+
+func TestClickHouseSourceConditionalAndHealthSummary(t *testing.T) {
+	t.Setenv("CLICKHOUSE_HOST", "")
+	t.Setenv("CLICKHOUSE_HTTP_URL", "")
+	if _, ok := selectSources("clickhouse"); ok {
+		t.Fatal("unconfigured ClickHouse exposed")
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, password, ok := r.BasicAuth()
+		if !ok || user != "admin" || password != "test-password" {
+			t.Error("missing credentials")
+		}
+		fmt.Fprintln(w, `{"version":"26.3.test","uptime":10}`)
+	}))
+	defer server.Close()
+	t.Setenv("CLICKHOUSE_HTTP_URL", server.URL)
+	t.Setenv("CLICKHOUSE_USERNAME", "admin")
+	t.Setenv("CLICKHOUSE_PASSWORD", "test-password")
+	selected, ok := selectSources("clickhouse")
+	if !ok || len(selected) != 1 {
+		t.Fatal("configured source missing")
+	}
+	all, ok := selectSources("")
+	if !ok || len(all) != len(sources)+1 {
+		t.Fatal("configured source missing from all")
+	}
+	rows := ListSummaries(context.Background(), nil)
+	found := false
+	for _, row := range rows {
+		if row.ID == "clickhouse" {
+			found = true
+			if !row.Healthy || row.Health == nil || row.Health.Version != "26.3.test" {
+				t.Fatalf("wrong summary: %+v", row)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("missing summary")
 	}
 }

@@ -35,13 +35,14 @@ type Runner func(ctx context.Context, name string, args ...string) ([]byte, erro
 
 // Config holds every path and command Ensure uses.
 type Config struct {
-	HealthRoot string // reports/, monitor/ and the service list live here
-	MonitorBin string // the built process-monitor executable
-	AgentDir   string // normally ~/Library/LaunchAgents
-	UID        int
-	ParentPID  int    // the server's process ID; the monitor stops when it is gone
-	AppDir     string // application directory with .env and config.toml; enables alert table delivery
-	Run        Runner
+	HealthRoot    string // reports/, monitor/ and the service list live here
+	MonitorBin    string // the built process-monitor executable
+	AgentDir      string // normally ~/Library/LaunchAgents
+	UID           int
+	ParentPID     int               // the server's process ID; the monitor stops when it is gone
+	AppDir        string            // application directory with .env and config.toml; enables alert table delivery
+	ClickHouseEnv map[string]string // optional remote endpoint; plist is private
+	Run           Runner
 }
 
 func execRunner(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -72,7 +73,7 @@ func DefaultConfig() (Config, error) {
 	if _, err := os.Stat(filepath.Join(appDir, ".env")); err != nil {
 		appDir = ""
 	}
-	return Config{HealthRoot: root, MonitorBin: bin, AgentDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(), ParentPID: os.Getpid(), AppDir: appDir, Run: execRunner}, nil
+	return Config{HealthRoot: root, MonitorBin: bin, AgentDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(), ParentPID: os.Getpid(), AppDir: appDir, ClickHouseEnv: clickHouseEnvironment(), Run: execRunner}, nil
 }
 
 var plistTemplate = template.Must(template.New("plist").Parse(`<?xml version="1.0" encoding="UTF-8"?>
@@ -102,6 +103,9 @@ var plistTemplate = template.Must(template.New("plist").Parse(`<?xml version="1.
     <key>MAX_AGE_IN_DAYS</key><string>7</string>
     <key>MAX_SIZE_IN_MB</key><string>10</string>
     <key>NUM_LOG_FILES</key><string>3</string>
+{{- range $key, $value := .ClickHouseEnv}}
+    <key>{{$key}}</key><string>{{$value}}</string>
+{{- end}}
   </dict>
   <key>StartInterval</key><integer>15</integer>
   <key>RunAtLoad</key><true/>
@@ -119,17 +123,18 @@ func parentArg(pid int) string {
 func (c Config) renderPlist() ([]byte, error) {
 	esc := html.EscapeString
 	var b bytes.Buffer
-	err := plistTemplate.Execute(&b, map[string]string{
-		"Label":     Label,
-		"Bin":       esc(c.MonitorBin),
-		"Reports":   esc(filepath.Join(c.HealthRoot, "reports")),
-		"State":     esc(filepath.Join(c.HealthRoot, "monitor")),
-		"Services":  esc(filepath.Join(c.HealthRoot, "process-monitor.json")),
-		"LibConfig": esc(filepath.Join(c.HealthRoot, "libconfig.toml")),
-		"Logs":      esc(filepath.Join(c.HealthRoot, "monitor", "logs")),
-		"Plist":     esc(filepath.Join(c.AgentDir, Label+".plist")),
-		"AppDir":    esc(c.AppDir),
-		"ParentPID": parentArg(c.ParentPID),
+	err := plistTemplate.Execute(&b, map[string]any{
+		"ClickHouseEnv": escapedClickHouseEnvironment(c.ClickHouseEnv),
+		"Label":         Label,
+		"Bin":           esc(c.MonitorBin),
+		"Reports":       esc(filepath.Join(c.HealthRoot, "reports")),
+		"State":         esc(filepath.Join(c.HealthRoot, "monitor")),
+		"Services":      esc(filepath.Join(c.HealthRoot, "process-monitor.json")),
+		"LibConfig":     esc(filepath.Join(c.HealthRoot, "libconfig.toml")),
+		"Logs":          esc(filepath.Join(c.HealthRoot, "monitor", "logs")),
+		"Plist":         esc(filepath.Join(c.AgentDir, Label+".plist")),
+		"AppDir":        esc(c.AppDir),
+		"ParentPID":     parentArg(c.ParentPID),
 	})
 	return b.Bytes(), err
 }
@@ -140,7 +145,7 @@ func writeIfChanged(path string, data []byte) (bool, error) {
 		return false, nil
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return false, err
 	}
 	return true, os.Rename(tmp, path)
@@ -211,4 +216,22 @@ func Start(ctx context.Context, logger ApiTypes.JimoLogger) {
 		}
 		logger.Error("process monitor agent could not be started; health checks are not running (MID-20261210-85)", "label", Label, "error", err)
 	}()
+}
+
+// Only these settings are forwarded; the agent never inherits the application's whole environment.
+func clickHouseEnvironment() map[string]string {
+	result := map[string]string{}
+	for _, key := range []string{"CLICKHOUSE_HOST", "CLICKHOUSE_PORT", "CLICKHOUSE_USERNAME", "CLICKHOUSE_PASSWORD", "CLICKHOUSE_HTTP_URL", "CLICKHOUSE_USER"} {
+		if value, ok := os.LookupEnv(key); ok {
+			result[key] = value
+		}
+	}
+	return result
+}
+func escapedClickHouseEnvironment(values map[string]string) map[string]string {
+	result := map[string]string{}
+	for k, v := range values {
+		result[k] = html.EscapeString(v)
+	}
+	return result
 }

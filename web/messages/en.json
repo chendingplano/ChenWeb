@@ -11021,5 +11021,8 @@
 	"okw_page_first": "First",
 	"okw_page_prev": "Prev",
 	"okw_page_next": "Next",
-	"okw_page_last": "Last"
+	"okw_page_last": "Last",
+  "sm_clickhouse_health_ok": "Connected to {url} · ClickHouse {version} · uptime {uptime}s · checked {time} (MID-20261211-75)",
+  "sm_clickhouse_health_down": "ClickHouse at {url} is unavailable: {error} (MID-20261211-76)",
+  "sm_clickhouse_no_log": "Server logs are available on the database host. (MID-20261211-77)"
 }

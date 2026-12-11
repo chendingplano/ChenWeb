@@ -1,59 +1,40 @@
 # ChenWeb Observability
 
-ChenWeb uses OpenTelemetry for traces and metrics, ClickStack for local storage/UI, and JSON log files tailed by a local OpenTelemetry Collector.
+ChenWeb sends traces, metrics and JSON logs through local OpenTelemetry Collectors
+to the configured remote ClickHouse. The compose stack runs collectors only.
 
-## Local Startup
+## Startup
 
-Start ClickStack:
+Set `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`, `CLICKHOUSE_USERNAME`, and
+`CLICKHOUSE_PASSWORD` in the untracked `mise.local.toml` `[env]` section.
+`CLICKHOUSE_PORT` is the HTTP port (normally `8123`); telemetry exporters use
+`CLICKHOUSE_NATIVE_PORT` (normally `9000`). Existing telemetry tables must exist
+on the destination because automatic schema creation is disabled.
 
 ```bash
+mise clickhouse-status
 mise obs-up
 ```
 
-Open HyperDX:
+Run ChenWeb with `OBSERVABILITY_ENABLED=true`, an appropriate `OTEL_SERVICE_NAME`,
+and `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318`. The local collectors do
+not require a ClickStack ingestion key. JSON log collection expects
+`JIMO_LOG_FORMAT=json`, `FILE_LOGGER=lumberjack`, and the configured log directory.
+Set `CHENWEB_LOG_DIR` if its mount differs from the existing default.
 
-```text
-http://localhost:8088
-```
+## Endpoints and monitoring
 
-Create or copy the ClickStack ingestion API key from HyperDX, then run ChenWeb with:
+- OTLP HTTP: `http://localhost:14318`.
+- OTLP gRPC: `localhost:14317`.
+- Database: the configured remote ClickHouse; no local database or HyperDX UI is started.
+- System Admin → System → System Monitor: ClickHouse appears when configured,
+  with SQL health, version and uptime. Process health monitoring checks the same endpoint.
 
-```bash
-export OBSERVABILITY_ENABLED=true
-export OTEL_SERVICE_NAME=chenweb
-export OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318
-export OTEL_EXPORTER_OTLP_HEADERS="authorization=${CLICKSTACK_API_KEY}"
-export JIMO_LOG_FORMAT=json
-export FILE_LOGGER=lumberjack
-export LOG_FILE_DIR=/Users/cding/Apps/ChenWebLog
-mise dev
-```
-
-If ClickStack is running without an ingestion key requirement, leave `CLICKSTACK_API_KEY` and `OTEL_EXPORTER_OTLP_HEADERS` empty.
-
-## Ports
-
-- HyperDX UI: `http://localhost:8088`
-- OTLP HTTP: `http://localhost:14318`
-- OTLP gRPC: `localhost:14317`
-- ClickHouse HTTP, if exposed by the image: `http://localhost:18123`
-- ClickHouse native, if exposed by the image: `localhost:19000`
-
-## Signals
-
-- Traces: emitted directly from ChenWeb through OTLP HTTP.
-- Metrics: `http.server.duration` emitted directly from ChenWeb through OTLP HTTP.
-- Logs: `JimoLogger` writes JSON logs to `LOG_FILE_DIR/app.log`; `chenweb-log-collector` tails that file and forwards logs to ClickStack.
-
-## Agent Debugging Loop
-
-1. Start observability with `mise obs-up`.
-2. Start ChenWeb with the env vars above.
-3. Reproduce the issue or run a UI/API journey.
-4. Search by `service.name:chenweb`, `request.id`, route, status, or error text in HyperDX.
-5. Use trace spans to identify slow request paths, then rerun the journey after code changes.
-
-Keep document content, prompts, tokens, cookies, and secrets out of logs. Prefer IDs, counts, durations, statuses, and error categories.
+Use `mise obs-logs` and `mise obs-down` to inspect or stop the collectors.
+A separate HyperDX deployment may still be used to query the destination.
+Keep document content, prompts, tokens, cookies, and secrets out of logs. Prefer
+IDs, counts, durations, statuses and error categories. Operator migration details
+are in private machine documentation; no credentials belong in this repository.
 
 ## Agent Run Trace Normalization
 

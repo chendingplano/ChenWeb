@@ -22,10 +22,10 @@ processors:
 
 exporters:
   clickhouse:
-    endpoint: tcp://clickstack:9000?dial_timeout=10s
+    endpoint: tcp://${env:CLICKHOUSE_HOST}:${env:CLICKHOUSE_NATIVE_PORT}?dial_timeout=10s
     database: default
-    username: worker
-    password: worker
+    username: ${env:CLICKHOUSE_USERNAME}
+    password: ${env:CLICKHOUSE_PASSWORD}
     ttl: 720h
     create_schema: false
     retry_on_failure:

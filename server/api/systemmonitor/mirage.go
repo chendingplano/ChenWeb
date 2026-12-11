@@ -20,11 +20,13 @@ import (
 // MIRAGE_ADMIN_TOKEN, which must match the token in Mirage's own settings.
 
 const (
-	mirageCacheTTL        = 2 * time.Second
+	mirageCacheTTL         = 2 * time.Second
 	mirageFailureThreshold = 3
 )
 
 type mirageHealth struct {
+	Version     string `json:"version,omitempty"`
+	Uptime      uint64 `json:"uptime,omitempty"`
 	URL         string `json:"url"`
 	OK          bool   `json:"ok"`
 	ModelLoaded bool   `json:"model_loaded"`

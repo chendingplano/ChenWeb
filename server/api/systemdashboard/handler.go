@@ -146,7 +146,7 @@ func applyProcessHealthStatus(summaries []systemmonitor.MonitorSummary, logger A
 			}
 			continue
 		}
-		if s.ID == "mirage" {
+		if s.ID == "mirage" || s.ID == "clickhouse" {
 			continue
 		}
 		if stateFresh {

@@ -11021,5 +11021,8 @@
 	"okw_page_first": "首页",
 	"okw_page_prev": "上一页",
 	"okw_page_next": "下一页",
-	"okw_page_last": "末页"
+	"okw_page_last": "末页",
+  "sm_clickhouse_health_ok": "已连接 {url} · ClickHouse {version} · 已运行 {uptime} 秒 · 检查时间 {time} (MID-20261211-75)",
+  "sm_clickhouse_health_down": "无法访问 {url} 上的 ClickHouse：{error} (MID-20261211-76)",
+  "sm_clickhouse_no_log": "服务器日志可在数据库所在主机上查看。 (MID-20261211-77)"
 }
