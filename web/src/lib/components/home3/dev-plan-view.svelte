@@ -128,7 +128,9 @@
 
 	// Auto-save & versions state
 	const AUTOSAVE_DELAY_MS = 3000;
-	let autosaveBaseline = '';
+	let savedPlanSnapshot = $state('');
+	let autosaveBaseline = $state('');
+	let createAutosaveBaseline = '';
 	let autosaveDirtySince: number | null = null;
 	let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
 	let autosaving = $state(false);
@@ -137,6 +139,34 @@
 	let autosaveUpdatedAt = $state<string | null>(null);
 	let autosaveError = $state('');
 	let versionsOpen = $state<{ planId: number; title: string; anchor?: DOMRect } | null>(null);
+
+	function snapshotFromPlan(plan: {
+		name?: string;
+		title?: string;
+		subtitle?: string;
+		plan_type?: string;
+		category?: string;
+		description?: string;
+		priority?: string;
+		source?: string;
+		status?: string;
+		semos_url?: string;
+		creator?: string;
+	}): string {
+		return JSON.stringify({
+			name: plan.name ?? '',
+			title: plan.title ?? '',
+			subtitle: plan.subtitle ?? '',
+			plan_type: plan.plan_type || 'feature',
+			category: plan.category ?? '',
+			description: plan.description ?? '',
+			priority: plan.priority || 'medium',
+			source: plan.source ?? '',
+			status: plan.status || 'thoughts',
+			semos_url: plan.semos_url ?? '',
+			creator: plan.creator ?? ''
+		});
+	}
 
 	function currentPlanSnapshot(): string {
 		return JSON.stringify({
@@ -153,6 +183,30 @@
 			creator: formCreator
 		});
 	}
+
+	let isDirty = $derived.by(() => {
+		if (mode === 'edit') {
+			const snap = currentPlanSnapshot();
+			return (
+				hasActiveAutosave ||
+				(savedPlanSnapshot !== '' && snap !== savedPlanSnapshot) ||
+				(autosaveBaseline !== '' && snap !== autosaveBaseline)
+			);
+		}
+		if (mode === 'create') {
+			return (
+				formName.trim() !== '' ||
+				formTitle.trim() !== '' ||
+				formSubtitle.trim() !== '' ||
+				formCategory.trim() !== '' ||
+				formDescription.trim() !== '' ||
+				formSource.trim() !== '' ||
+				formSemosURL.trim() !== '' ||
+				formCreator.trim() !== ''
+			);
+		}
+		return false;
+	});
 
 	function clearAutosaveTimer() {
 		if (autosaveTimer !== undefined) {
@@ -229,6 +283,7 @@
 			autosaveBaseline = snap;
 			autosaveDirtySince = null;
 			hasActiveAutosave = true;
+			autosaveRestored = false;
 			autosaveUpdatedAt = saved?.updated_at ?? new Date().toISOString();
 			plans = plans.map((p) => (p.id === targetId ? { ...p, has_autosave: true } : p));
 			if (mode === 'edit' && editingId === targetId && currentPlanSnapshot() !== autosaveBaseline) {
@@ -260,7 +315,9 @@
 			const orig = plans.find((p) => p.id === targetId);
 			if (orig) {
 				applyPlanToForm(orig);
-				autosaveBaseline = currentPlanSnapshot();
+				const cleanSnap = currentPlanSnapshot();
+				savedPlanSnapshot = cleanSnap;
+				autosaveBaseline = cleanSnap;
 			}
 		} catch (e: any) {
 			autosaveError = `${e?.message ?? m.research_autosave_discard_failed()} (MID-20261211-43)`;
@@ -567,6 +624,8 @@
 					customTypes,
 					customStatuses,
 					commentText,
+					hasActiveAutosave,
+					autosaveUpdatedAt,
 					listScrollTop: listEl?.scrollTop ?? 0,
 					viewerScrollTop: viewerEl?.scrollTop ?? 0
 				})
@@ -605,6 +664,8 @@
 			if (Array.isArray(saved.customTypes)) customTypes = saved.customTypes;
 			if (Array.isArray(saved.customStatuses)) customStatuses = saved.customStatuses;
 			if (typeof saved.commentText === 'string') commentText = saved.commentText;
+			if (typeof saved.hasActiveAutosave === 'boolean') hasActiveAutosave = saved.hasActiveAutosave;
+			if (typeof saved.autosaveUpdatedAt === 'string') autosaveUpdatedAt = saved.autosaveUpdatedAt;
 			return {
 				listScrollTop: typeof saved.listScrollTop === 'number' ? saved.listScrollTop : 0,
 				viewerScrollTop: typeof saved.viewerScrollTop === 'number' ? saved.viewerScrollTop : 0
@@ -636,6 +697,18 @@
 		customTypes;
 		customStatuses;
 		commentText;
+		if (mounted && mode === 'create') {
+			const snap = currentPlanSnapshot();
+			if (isDirty) {
+				if (snap !== createAutosaveBaseline) {
+					createAutosaveBaseline = snap;
+					autosaveUpdatedAt = new Date().toISOString();
+				}
+			} else if (createAutosaveBaseline !== '' || autosaveUpdatedAt !== null) {
+				createAutosaveBaseline = '';
+				autosaveUpdatedAt = null;
+			}
+		}
 		persistState();
 		if (mounted && mode === 'edit' && editingId !== null && autosaveBaseline !== '') {
 			const snap = currentPlanSnapshot();
@@ -719,7 +792,9 @@
 
 	function startCreate() {
 		clearAutosaveTimer();
+		savedPlanSnapshot = '';
 		autosaveBaseline = '';
+		createAutosaveBaseline = '';
 		hasActiveAutosave = false;
 		autosaveRestored = false;
 		autosaveUpdatedAt = null;
@@ -746,7 +821,9 @@
 
 	async function startEdit(plan: DevPlan) {
 		clearAutosaveTimer();
+		savedPlanSnapshot = '';
 		autosaveBaseline = '';
+		createAutosaveBaseline = '';
 		hasActiveAutosave = false;
 		autosaveRestored = false;
 		autosaveUpdatedAt = null;
@@ -754,6 +831,7 @@
 		mode = 'edit';
 		editingId = plan.id;
 		applyPlanToForm(plan);
+		savedPlanSnapshot = currentPlanSnapshot();
 		addingCustomType = false;
 		newCustomType = '';
 		addingCustomStatus = false;
@@ -794,7 +872,12 @@
 
 	function cancelForm() {
 		clearAutosaveTimer();
+		savedPlanSnapshot = '';
 		autosaveBaseline = '';
+		createAutosaveBaseline = '';
+		hasActiveAutosave = false;
+		autosaveRestored = false;
+		autosaveUpdatedAt = null;
 		mode = 'view';
 		editingId = null;
 		saveError = '';
@@ -898,7 +981,9 @@
 			hasActiveAutosave = false;
 			autosaveRestored = false;
 			autosaveUpdatedAt = null;
+			savedPlanSnapshot = '';
 			autosaveBaseline = '';
+			createAutosaveBaseline = '';
 			selectedId = saved.id;
 			mode = 'view';
 			editingId = null;
@@ -1040,8 +1125,52 @@
 
 	onMount(async () => {
 		const scroll = restoreState();
+		if (mode === 'create') {
+			createAutosaveBaseline = currentPlanSnapshot();
+		}
 		mounted = true;
 		await loadPlans();
+		if (mode === 'edit' && editingId !== null) {
+			const targetId = editingId;
+			const orig = plans.find((p) => p.id === targetId);
+			if (orig) {
+				savedPlanSnapshot = snapshotFromPlan(orig);
+			}
+			let serverBaseline = savedPlanSnapshot;
+			try {
+				const res = await fetch(`/api/v1/research/dev-plans/${targetId}/autosave`, {
+					credentials: 'same-origin'
+				});
+				if (res.ok && res.status === 200) {
+					const draft = await res.json();
+					if (mode === 'edit' && editingId === targetId && draft) {
+						hasActiveAutosave = true;
+						autosaveUpdatedAt = draft.updated_at ?? autosaveUpdatedAt;
+						serverBaseline = snapshotFromPlan({
+							name: draft.name ?? orig?.name,
+							title: draft.title ?? orig?.title,
+							subtitle: draft.subtitle ?? '',
+							plan_type: draft.plan_type || orig?.plan_type || 'feature',
+							category: draft.category ?? '',
+							description: draft.description ?? '',
+							priority: draft.priority || orig?.priority || 'medium',
+							source: draft.source ?? '',
+							status: draft.status || orig?.status || 'thoughts',
+							semos_url: draft.semos_url ?? '',
+							creator: draft.creator ?? orig?.creator
+						});
+					}
+				} else if (res.status === 204 && mode === 'edit' && editingId === targetId) {
+					hasActiveAutosave = false;
+					autosaveUpdatedAt = null;
+				}
+			} catch {
+				// Keep restored autosave metadata if lookup fails.
+			}
+			if (mode === 'edit' && editingId === targetId) {
+				autosaveBaseline = serverBaseline || currentPlanSnapshot();
+			}
+		}
 		await tick();
 		if (listEl && scroll.listScrollTop) listEl.scrollTop = scroll.listScrollTop;
 		if (viewerEl && scroll.viewerScrollTop) viewerEl.scrollTop = scroll.viewerScrollTop;
@@ -1284,23 +1413,32 @@
 						</button>
 					</div>
 
-					{#if mode === 'edit' && (hasActiveAutosave || autosaving || autosaveError)}
+					{#if (mode === 'edit' || mode === 'create') && (isDirty || hasActiveAutosave || autosaving || autosaveError)}
 						<div
 							class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
 							style="background:{autosaveError ? dangerTint : accentTint}; border-color:{autosaveError ? danger : accent}; color:{autosaveError ? danger : textPrimary};"
 						>
-							<span>
+							<span class="flex flex-wrap items-center gap-2">
 								{#if autosaveError}
-									{autosaveError}
+									<span>{autosaveError}</span>
+									{#if autosaveUpdatedAt}
+										<span style="color:{textSecondary};">
+											{m.research_autosave_last_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+										</span>
+									{/if}
 								{:else if autosaving}
-									{m.research_autosave_saving()}
+									{autosaveUpdatedAt
+										? m.research_autosave_saving_with_last({ time: formatTimeShort(autosaveUpdatedAt) })
+										: m.research_autosave_saving()}
 								{:else if autosaveRestored && autosaveUpdatedAt}
 									{m.research_autosave_restored({ time: formatTimeShort(autosaveUpdatedAt) })}
 								{:else if autosaveUpdatedAt}
 									{m.research_autosave_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+								{:else if isDirty}
+									{m.research_autosave_pending()}
 								{/if}
 							</span>
-							{#if hasActiveAutosave}
+							{#if mode === 'edit' && hasActiveAutosave}
 								<button
 									type="button"
 									onclick={discardAutosave}
@@ -1990,7 +2128,9 @@
 					hasActiveAutosave = false;
 					autosaveRestored = false;
 					autosaveUpdatedAt = null;
-					autosaveBaseline = currentPlanSnapshot();
+					const restoredSnap = currentPlanSnapshot();
+					savedPlanSnapshot = restoredSnap;
+					autosaveBaseline = restoredSnap;
 				}
 				void loadActivities(restored.id);
 			}

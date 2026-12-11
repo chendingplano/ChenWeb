@@ -144,7 +144,9 @@
 
 	// Auto-save & versions state
 	const AUTOSAVE_DELAY_MS = 3000;
-	let autosaveBaseline = '';
+	let savedDiarySnapshot = $state('');
+	let autosaveBaseline = $state('');
+	let createAutosaveBaseline = '';
 	let autosaveDirtySince: number | null = null;
 	let autosaveTimer: ReturnType<typeof setTimeout> | undefined;
 	let autosaving = $state(false);
@@ -153,6 +155,26 @@
 	let autosaveUpdatedAt = $state<string | null>(null);
 	let autosaveError = $state('');
 	let versionsOpen = $state<{ diaryId: number; title: string; anchor?: DOMRect } | null>(null);
+
+	function snapshotFromDiary(diary: {
+		title?: string;
+		summary?: string;
+		keywords?: string[];
+		content?: string;
+		diary_type?: string;
+		action?: string;
+		document_id?: string;
+	}): string {
+		return JSON.stringify({
+			title: diary.title ?? '',
+			summary: diary.summary ?? '',
+			keywords: Array.isArray(diary.keywords) ? diary.keywords : [],
+			content: diary.content ?? '',
+			diary_type: diary.diary_type || 'diary',
+			action: diary.action || 'none',
+			document_id: diary.document_id ?? ''
+		});
+	}
 
 	function currentDiarySnapshot(): string {
 		return JSON.stringify({
@@ -165,6 +187,26 @@
 			document_id: assembledDocumentId
 		});
 	}
+
+	let isDirty = $derived.by(() => {
+		if (mode === 'edit') {
+			const snap = currentDiarySnapshot();
+			return (
+				hasActiveAutosave ||
+				(savedDiarySnapshot !== '' && snap !== savedDiarySnapshot) ||
+				(autosaveBaseline !== '' && snap !== autosaveBaseline)
+			);
+		}
+		if (mode === 'create') {
+			return (
+				formTitle.trim() !== '' ||
+				formSummary.trim() !== '' ||
+				formKeywords.length > 0 ||
+				formContent.replace(/<[^>]*>/g, '').trim() !== ''
+			);
+		}
+		return false;
+	});
 
 	function clearAutosaveTimer() {
 		if (autosaveTimer !== undefined) {
@@ -211,6 +253,7 @@
 			autosaveBaseline = snap;
 			autosaveDirtySince = null;
 			hasActiveAutosave = true;
+			autosaveRestored = false;
 			autosaveUpdatedAt = saved?.updated_at ?? new Date().toISOString();
 			diaries = diaries.map((d) => (d.id === targetId ? { ...d, has_autosave: true } : d));
 			if (mode === 'edit' && editingId === targetId && currentDiarySnapshot() !== autosaveBaseline) {
@@ -242,7 +285,9 @@
 			const orig = diaries.find((d) => d.id === targetId);
 			if (orig) {
 				applyDiaryToForm(orig);
-				autosaveBaseline = currentDiarySnapshot();
+				const cleanSnap = currentDiarySnapshot();
+				savedDiarySnapshot = cleanSnap;
+				autosaveBaseline = cleanSnap;
 			}
 		} catch (e: any) {
 			autosaveError = `${e?.message ?? m.research_autosave_discard_failed()} (MID-20261211-11)`;
@@ -471,6 +516,8 @@
 					formAction,
 					formDocDate,
 					formDocSeq,
+					hasActiveAutosave,
+					autosaveUpdatedAt,
 					listScrollTop: listEl?.scrollTop ?? 0,
 					viewerScrollTop: viewerEl?.scrollTop ?? 0
 				})
@@ -508,6 +555,8 @@
 			if (typeof saved.formAction === 'string' && saved.formAction) formAction = saved.formAction;
 			if (typeof saved.formDocDate === 'string' && saved.formDocDate) formDocDate = saved.formDocDate;
 			if (typeof saved.formDocSeq === 'string' && saved.formDocSeq) formDocSeq = saved.formDocSeq;
+			if (typeof saved.hasActiveAutosave === 'boolean') hasActiveAutosave = saved.hasActiveAutosave;
+			if (typeof saved.autosaveUpdatedAt === 'string') autosaveUpdatedAt = saved.autosaveUpdatedAt;
 			return {
 				listScrollTop: typeof saved.listScrollTop === 'number' ? saved.listScrollTop : 0,
 				viewerScrollTop: typeof saved.viewerScrollTop === 'number' ? saved.viewerScrollTop : 0
@@ -538,6 +587,18 @@
 		formAction;
 		formDocDate;
 		formDocSeq;
+		if (mounted && mode === 'create') {
+			const snap = currentDiarySnapshot();
+			if (isDirty) {
+				if (snap !== createAutosaveBaseline) {
+					createAutosaveBaseline = snap;
+					autosaveUpdatedAt = new Date().toISOString();
+				}
+			} else if (createAutosaveBaseline !== '' || autosaveUpdatedAt !== null) {
+				createAutosaveBaseline = '';
+				autosaveUpdatedAt = null;
+			}
+		}
 		persistState();
 		if (mounted && mode === 'edit' && editingId !== null && autosaveBaseline !== '') {
 			const snap = currentDiarySnapshot();
@@ -737,8 +798,48 @@
 			}
 		}
 		const scroll = restoreState();
+		if (mode === 'create') {
+			createAutosaveBaseline = currentDiarySnapshot();
+		}
 		mounted = true;
 		await Promise.all([loadOptions(), loadDiaries()]);
+		if (mode === 'edit' && editingId !== null) {
+			const targetId = editingId;
+			const orig = diaries.find((d) => d.id === targetId);
+			if (orig) {
+				savedDiarySnapshot = snapshotFromDiary(orig);
+			}
+			let serverBaseline = savedDiarySnapshot;
+			try {
+				const res = await fetch(`/api/v1/research/diaries/${targetId}/autosave`, {
+					credentials: 'same-origin'
+				});
+				if (res.ok && res.status === 200) {
+					const draft = await res.json();
+					if (mode === 'edit' && editingId === targetId && draft) {
+						hasActiveAutosave = true;
+						autosaveUpdatedAt = draft.updated_at ?? autosaveUpdatedAt;
+						serverBaseline = snapshotFromDiary({
+							title: draft.title ?? orig?.title,
+							summary: draft.summary ?? '',
+							keywords: Array.isArray(draft.keywords) ? draft.keywords : [],
+							content: draft.content ?? '',
+							diary_type: draft.diary_type || orig?.diary_type || 'diary',
+							action: draft.action || orig?.action || 'none',
+							document_id: draft.document_id ?? orig?.document_id ?? ''
+						});
+					}
+				} else if (res.status === 204 && mode === 'edit' && editingId === targetId) {
+					hasActiveAutosave = false;
+					autosaveUpdatedAt = null;
+				}
+			} catch {
+				// Keep restored autosave metadata if lookup fails.
+			}
+			if (mode === 'edit' && editingId === targetId) {
+				autosaveBaseline = serverBaseline || currentDiarySnapshot();
+			}
+		}
 		await tick();
 		if (listEl && scroll.listScrollTop) listEl.scrollTop = scroll.listScrollTop;
 		if (viewerEl && scroll.viewerScrollTop) viewerEl.scrollTop = scroll.viewerScrollTop;
@@ -752,7 +853,9 @@
 
 	function startCreate() {
 		clearAutosaveTimer();
+		savedDiarySnapshot = '';
 		autosaveBaseline = '';
+		createAutosaveBaseline = '';
 		hasActiveAutosave = false;
 		autosaveRestored = false;
 		autosaveUpdatedAt = null;
@@ -779,7 +882,9 @@
 
 	async function startEdit(diary: ResearchDiary) {
 		clearAutosaveTimer();
+		savedDiarySnapshot = '';
 		autosaveBaseline = '';
+		createAutosaveBaseline = '';
 		hasActiveAutosave = false;
 		autosaveRestored = false;
 		autosaveUpdatedAt = null;
@@ -794,6 +899,7 @@
 		addActionError = '';
 		saveError = '';
 		applyDiaryToForm(diary);
+		savedDiarySnapshot = currentDiarySnapshot();
 		try {
 			const res = await fetch(`/api/v1/research/diaries/${diary.id}/autosave`, {
 				credentials: 'same-origin'
@@ -826,7 +932,12 @@
 
 	function cancelForm() {
 		clearAutosaveTimer();
+		savedDiarySnapshot = '';
 		autosaveBaseline = '';
+		createAutosaveBaseline = '';
+		hasActiveAutosave = false;
+		autosaveRestored = false;
+		autosaveUpdatedAt = null;
 		mode = 'view';
 		editingId = null;
 		editingOrigDocId = '';
@@ -911,7 +1022,9 @@
 			hasActiveAutosave = false;
 			autosaveRestored = false;
 			autosaveUpdatedAt = null;
+			savedDiarySnapshot = '';
 			autosaveBaseline = '';
+			createAutosaveBaseline = '';
 			selectedId = saved.id;
 			mode = 'view';
 			editingId = null;
@@ -1558,23 +1671,32 @@
 							</div>
 						</div>
 
-						{#if mode === 'edit' && (hasActiveAutosave || autosaving || autosaveError)}
+						{#if (mode === 'edit' || mode === 'create') && (isDirty || hasActiveAutosave || autosaving || autosaveError)}
 							<div
 								class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
 								style="background:{autosaveError ? dangerTint : accentTint}; border-color:{autosaveError ? danger : accent}; color:{autosaveError ? danger : textPrimary};"
 							>
-								<span>
+								<span class="flex flex-wrap items-center gap-2">
 									{#if autosaveError}
-										{autosaveError}
+										<span>{autosaveError}</span>
+										{#if autosaveUpdatedAt}
+											<span style="color:{textSecondary};">
+												{m.research_autosave_last_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+											</span>
+										{/if}
 									{:else if autosaving}
-										{m.research_autosave_saving()}
+										{autosaveUpdatedAt
+											? m.research_autosave_saving_with_last({ time: formatTimeShort(autosaveUpdatedAt) })
+											: m.research_autosave_saving()}
 									{:else if autosaveRestored && autosaveUpdatedAt}
 										{m.research_autosave_restored({ time: formatTimeShort(autosaveUpdatedAt) })}
 									{:else if autosaveUpdatedAt}
 										{m.research_autosave_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+									{:else if isDirty}
+										{m.research_autosave_pending()}
 									{/if}
 								</span>
-								{#if hasActiveAutosave}
+								{#if mode === 'edit' && hasActiveAutosave}
 									<button
 										type="button"
 										onclick={discardAutosave}
@@ -1900,13 +2022,29 @@
 
 						<!-- Content (Rich Text Editor) -->
 						<div class="flex flex-col gap-1.5">
-							<div class="flex items-center justify-between">
+							<div class="flex items-center justify-between gap-2">
 								<span class="text-xs font-semibold" style="color:{textSecondary};">
 									{m.research_diary_field_content()}
 								</span>
-								<span class="text-[11px]" style="color:{textMuted};">
-									{pageWidthPx === null ? m.research_diary_width_full() : `${pageWidthPx}px`}
-								</span>
+								<div class="flex items-center gap-2 text-[11px]" style="color:{textMuted};">
+									{#if isDirty}
+										<span style="color:{autosaveError ? danger : accent};">
+											{#if autosaving && autosaveUpdatedAt}
+												{m.research_autosave_saving_with_last({ time: formatTimeShort(autosaveUpdatedAt) })}
+											{:else if autosaving}
+												{m.research_autosave_saving()}
+											{:else if autosaveUpdatedAt}
+												{m.research_autosave_last_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+											{:else}
+												{m.research_autosave_pending()}
+											{/if}
+										</span>
+										<span aria-hidden="true">·</span>
+									{/if}
+									<span>
+										{pageWidthPx === null ? m.research_diary_width_full() : `${pageWidthPx}px`}
+									</span>
+								</div>
 							</div>
 							<RichTextEditor
 								value={formContent}
@@ -2210,7 +2348,9 @@
 					hasActiveAutosave = false;
 					autosaveRestored = false;
 					autosaveUpdatedAt = null;
-					autosaveBaseline = currentDiarySnapshot();
+					const restoredSnap = currentDiarySnapshot();
+					savedDiarySnapshot = restoredSnap;
+					autosaveBaseline = restoredSnap;
 				}
 			}
 		}}
