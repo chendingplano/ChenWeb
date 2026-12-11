@@ -233,7 +233,11 @@
 			label: m.nav_ontology(),
 			icon: LayersIcon,
 			group: 'Workspace',
-			children: [{ id: 'ontology-doc-facets', label: m.nav_ontology_doc_facets() }]
+			children: [
+				{ id: 'ontology-topics', label: m.nav_ontology_topics() },
+				{ id: 'ontology-keywords', label: m.nav_ontology_keywords() },
+				{ id: 'ontology-doc-facets', label: m.nav_ontology_doc_facets() }
+			]
 		},
 		{
 			id: 'tools',
