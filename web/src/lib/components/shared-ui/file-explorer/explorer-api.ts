@@ -124,7 +124,7 @@ export type Version = {
 	id: number;
 	fingerprint: string;
 	size: number;
-	source: 'explorer' | 'upload' | 'restore' | 'server' | 'device';
+	source: 'explorer' | 'upload' | 'restore' | 'server' | 'device' | (string & {});
 	user_id: string;
 	user_name: string;
 	kept: boolean;

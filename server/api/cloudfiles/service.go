@@ -308,9 +308,6 @@ const maxListing = 1000
 // List returns a folder's visible contents, folders first, then files, by name.
 func (s *Service) List(ctx context.Context, c Caller, loc Location) (*Listing, *apiError) {
 	if loc.Space == "research" {
-		if err := s.ready(); err != nil {
-			return nil, err
-		}
 		if s.Research == nil {
 			return nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-12")
 		}
@@ -424,9 +421,6 @@ func looksLikeText(b []byte) bool {
 // Text returns a file's text for preview: the first preview_max_mb, or the last for .log files.
 func (s *Service) Text(ctx context.Context, c Caller, loc Location) (*TextResult, *apiError) {
 	if loc.Space == "research" {
-		if err := s.ready(); err != nil {
-			return nil, err
-		}
 		if s.Research == nil {
 			return nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-26")
 		}
@@ -516,9 +510,6 @@ func (s *Service) Text(ctx context.Context, c Caller, loc Location) (*TextResult
 // download; either is logged.
 func (s *Service) File(ctx context.Context, c Caller, loc Location, download bool) (string, os.FileInfo, *apiError) {
 	if loc.Space == "research" {
-		if err := s.ready(); err != nil {
-			return "", nil, err
-		}
 		if s.Research == nil {
 			return "", nil, fail(http.StatusNotFound, "not_found", "Research documents are not available", "MID-20261211-56")
 		}

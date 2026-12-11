@@ -24,7 +24,8 @@
 	const titleID = `fexp-versions-${Math.random().toString(36).slice(2)}`;
 
 	function sourceText(source: Version['source']): string {
-		switch (source) {
+		const s = (source || '').trim();
+		switch (s) {
 			case 'explorer':
 				return m.fexp_source_explorer();
 			case 'upload':
@@ -33,8 +34,11 @@
 				return m.fexp_source_restore();
 			case 'device':
 				return m.fexp_source_device();
-			default:
+			case 'server':
+			case '':
 				return m.fexp_source_server();
+			default:
+				return s;
 		}
 	}
 

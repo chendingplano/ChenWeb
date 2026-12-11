@@ -100,6 +100,12 @@ func saveAutosaveWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride strin
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to save autosave (MID-20261211-08)"})
 	}
 
+	if imgsDir := ImagesDir(); imgsDir != "" {
+		if rewritten, ierr := ExtractAndStoreImages(input.Content, imgsDir); ierr == nil {
+			input.Content = rewritten
+		}
+	}
+
 	autosave, err := UpsertAutosave(c.Request().Context(), db, id, userID, input)
 	if err != nil {
 		logger.Error("failed to upsert diary autosave", "loc", "MID-20261211-14", "id", id, "err", err)

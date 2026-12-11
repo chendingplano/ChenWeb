@@ -14,13 +14,13 @@ describe('rich text link destinations', () => {
 });
 
 import { getSchema } from '@tiptap/core';
-import { EditorState } from '@tiptap/pm/state';
+import { EditorState, type Plugin } from '@tiptap/pm/state';
 import { RICH_TEXT_EXTENSIONS } from './rich-text-schema';
 
 test('inserts a dropped image at the drop position after edits while reading', async () => {
  const schema = getSchema(RICH_TEXT_EXTENSIONS);
  const extension = RICH_TEXT_EXTENSIONS.find((item) => item.name === 'richTextKeymap')!;
- const plugins = extension.config.addProseMirrorPlugins!.call({ editor: { schema } } as never);
+ const plugins = (extension.config as any).addProseMirrorPlugins.call({ editor: { schema } } as never) as Plugin[];
  let state = EditorState.create({ schema, doc: schema.node('doc', null, [schema.node('paragraph', null, schema.text('hello')), schema.node('paragraph', null, schema.text('world'))]), plugins });
  let reader: any;
  const original = globalThis.FileReader;
@@ -28,7 +28,7 @@ test('inserts a dropped image at the drop position after edits while reading', a
  try {
   const view: any = { get state() { return state; }, editable: true, isDestroyed: false, posAtCoords: () => ({ pos: 8 }), dispatch: (tr: any) => { state = state.apply(tr); } };
   const event: any = { dataTransfer: { files: [new File(['a'], 'a.png', { type: 'image/png' })] }, clientX: 1, clientY: 1, preventDefault() {} };
-  const handled = plugins.some((plugin) => plugin.props.handleDrop?.(view, event, null as never, false));
+  const handled = plugins.some((plugin) => plugin.props.handleDrop?.call(plugin, view, event, null as never, false));
   expect(handled).toBe(true);
   view.dispatch(state.tr.insertText('X', 1));
   reader.onload();

@@ -9,14 +9,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 )
 
 // MirrorDir returns the disk directory for mirrored development plan Markdown files,
-// or "" if [cloud_files] store_dir is not configured.
+// or "" if AGENT_DOC_STORE_DIR is not configured.
 func MirrorDir() string {
-	storeDir := strings.TrimSpace(appconfig.GetCloudFilesConfig().StoreDir)
+	storeDir := strings.TrimSpace(os.Getenv("AGENT_DOC_STORE_DIR"))
 	if storeDir == "" {
 		return ""
 	}

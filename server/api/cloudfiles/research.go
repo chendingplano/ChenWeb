@@ -17,7 +17,7 @@ import (
 )
 
 const (
-	ResearchFolderDiary    = "diary"
+	ResearchFolderDiary    = "agent_docs"
 	ResearchFolderDevPlans = "dev-plans"
 )
 
@@ -138,7 +138,7 @@ func (b *SQLResearchBridge) List(ctx context.Context, c Caller, rel string) (*Li
 		if acc.Diary {
 			dDir := b.dir(ResearchFolderDiary)
 			items = append(items, Item{
-				Name:          "Diary",
+				Name:          "Agent Docs",
 				Path:          ResearchFolderDiary,
 				IsFolder:      true,
 				Modified:      now,
@@ -171,6 +171,9 @@ func (b *SQLResearchBridge) List(ctx context.Context, c Caller, rel string) (*Li
 		return nil, err
 	}
 	dir := b.dir(folder)
+	if dir == "" {
+		return nil, fail(http.StatusServiceUnavailable, "not_set_up", "Agent Docs storage is not set up: AGENT_DOC_STORE_DIR is not set", "MID-20261211-75")
+	}
 	items := []Item{}
 
 	switch folder {
@@ -254,6 +257,9 @@ func (b *SQLResearchBridge) ResolveFile(ctx context.Context, c Caller, rel strin
 		return "", "", "", badRequest("not_file", "This item is a folder", "MID-20261211-55")
 	}
 	dir := b.dir(folder)
+	if dir == "" {
+		return "", "", "", fail(http.StatusServiceUnavailable, "not_set_up", "Agent Docs storage is not set up: AGENT_DOC_STORE_DIR is not set", "MID-20261211-60")
+	}
 	switch folder {
 	case ResearchFolderDiary:
 		d, err := researchdiary.ResolveByFilename(ctx, db, name)
@@ -360,6 +366,11 @@ func (b *SQLResearchBridge) SaveDraft(ctx context.Context, c Caller, rel, body, 
 			return nil, fail(500, "internal", "The diary could not be read", "MID-20261211-59")
 		}
 		in := researchdiary.ParseMarkdown(body, d)
+		if imgsDir := researchdiary.ImagesDir(); imgsDir != "" {
+			if rewritten, ierr := researchdiary.ExtractAndStoreImages(in.Content, imgsDir); ierr == nil {
+				in.Content = rewritten
+			}
+		}
 		a, err := researchdiary.UpsertAutosave(ctx, db, d.ID, c.UserID, in)
 		if err != nil {
 			return nil, fail(500, "internal", "Your draft could not be saved", "MID-20261211-64")
@@ -449,6 +460,11 @@ func (b *SQLResearchBridge) Sync(ctx context.Context, c Caller, rel, body string
 			return nil, fail(500, "internal", "The diary could not be read", "MID-20261211-48")
 		}
 		in := researchdiary.ParseMarkdown(body, d)
+		if imgsDir := researchdiary.ImagesDir(); imgsDir != "" {
+			if rewritten, ierr := researchdiary.ExtractAndStoreImages(in.Content, imgsDir); ierr == nil {
+				in.Content = rewritten
+			}
+		}
 		updated, err := researchdiary.Update(ctx, db, d.ID, in)
 		if errors.Is(err, researchdiary.ErrDuplicateDocumentID) {
 			return nil, fail(http.StatusConflict, "name_taken", "Document ID already exists", "MID-20261211-53")
@@ -758,7 +774,11 @@ func (b *SQLResearchBridge) MountDirs(ctx context.Context, c Caller) []Mount {
 		d := b.dir(ResearchFolderDiary)
 		if d != "" {
 			_ = os.MkdirAll(d, 0o755)
-			mounts = append(mounts, Mount{Path: d, RW: false, Name: "Research / Diary", Level: LevelView, Shared: true})
+			mounts = append(mounts, Mount{Path: d, RW: false, Name: "Research / Agent Docs", Level: LevelView, Shared: true})
+		}
+		if imgDir := researchdiary.ImagesDir(); imgDir != "" {
+			_ = os.MkdirAll(imgDir, 0o755)
+			mounts = append(mounts, Mount{Path: imgDir, RW: false, Name: "Research / Agent Doc Images", Level: LevelView, Shared: true})
 		}
 	}
 	if acc.DevPlans {

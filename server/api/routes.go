@@ -380,7 +380,7 @@ func RegisterRoutes(e *echo.Echo) error {
 		Logger:   filesLogger,
 		Research: &cloudfiles.SQLResearchBridge{
 			DB:        func() *sql.DB { return ApiTypes.ProjectDBHandle },
-			StoreDir:  func() string { return appconfig.GetCloudFilesConfig().StoreDir },
+			StoreDir:  researchdiary.StoreDir,
 			UserNames: filesUserNames,
 		},
 		// Terminal sign-in of the Cloud File driver (openspec cloud-file-driver): Kratos checks
@@ -1415,12 +1415,14 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.PUT("/diary/:id", diaryhandler.Update)
 	apiGroup.DELETE("/diary/:id", diaryhandler.Delete)
 
-	// Research Diary endpoints — backed by research.research_diaries.
+	// Research Agent Docs endpoints — backed by research.agent_docs.
 	apiGroup.GET("/research/diaries/types", researchdiary.HandleListTypes)
 	apiGroup.POST("/research/diaries/types", researchdiary.HandleCreateType)
 	apiGroup.GET("/research/diaries/actions", researchdiary.HandleListActions)
 	apiGroup.POST("/research/diaries/actions", researchdiary.HandleCreateAction)
 	apiGroup.GET("/research/diaries/next-doc-id", researchdiary.HandleNextDocumentID)
+	apiGroup.POST("/research/diaries/images", researchdiary.HandleUploadImage)
+	apiGroup.GET("/research/diaries/images/:filename", researchdiary.HandleServeImage)
 	apiGroup.GET("/research/diaries", researchdiary.HandleList)
 	apiGroup.POST("/research/diaries", researchdiary.HandleCreate)
 	apiGroup.GET("/research/diaries/:id", researchdiary.HandleGet)

@@ -310,7 +310,7 @@
 		void go({ view: 'folder', loc, entry });
 	}
 
-	function openResearch(folder: 'diary' | 'dev-plans', name: string) {
+	function openResearch(folder: 'agent_docs' | 'dev-plans', name: string) {
 		const loc: Loc = { space: 'research', root: 0, path: folder };
 		const entry = { root: 0, path: folder, name };
 		void go({ view: 'folder', loc, entry });
@@ -715,7 +715,7 @@
 				{#if top.research?.diary || top.research?.dev_plans}
 					<div class="group">{m.fexp_research()}</div>
 					{#if top.research?.diary}
-						<button type="button" class="row indent" onclick={() => openResearch('diary', m.nav_research_diary())}>
+						<button type="button" class="row indent" onclick={() => openResearch('agent_docs', m.nav_research_diary())}>
 							<BookOpenIcon size={14} /><span class="name">{m.nav_research_diary()}</span>
 						</button>
 					{/if}

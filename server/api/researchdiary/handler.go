@@ -198,6 +198,15 @@ func createWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride string) err
 		input.DocumentID = nextID.DocumentID
 	}
 
+	if imgsDir := ImagesDir(); imgsDir != "" {
+		if rewritten, ierr := ExtractAndStoreImages(input.Content, imgsDir); ierr != nil {
+			logger.Error("failed to extract embedded images on create", "loc", "MID-20261211-94", "err", ierr)
+			return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to store embedded images (MID-20261211-94)"})
+		} else {
+			input.Content = rewritten
+		}
+	}
+
 	diary, err := Create(c.Request().Context(), db, userID, input)
 	if errors.Is(err, ErrDuplicateDocumentID) {
 		logger.Warn("duplicate research diary document_id", "loc", "MID-20261211-92", "document_id", input.DocumentID)
@@ -259,6 +268,15 @@ func updateWithDB(c echo.Context, dbOverride *sql.DB) error {
 	if db == nil {
 		logger.Error("project database handle is nil", "loc", "MID-20261211-47")
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Database unavailable (MID-20261211-47)"})
+	}
+
+	if imgsDir := ImagesDir(); imgsDir != "" {
+		if rewritten, ierr := ExtractAndStoreImages(input.Content, imgsDir); ierr != nil {
+			logger.Error("failed to extract embedded images on update", "loc", "MID-20261211-62", "id", id, "err", ierr)
+			return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to store embedded images (MID-20261211-62)"})
+		} else {
+			input.Content = rewritten
+		}
 	}
 
 	prev, _ := Get(c.Request().Context(), db, id)

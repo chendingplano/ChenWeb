@@ -266,7 +266,11 @@
 			autosaveRestored = false;
 			autosaveUpdatedAt = saved?.updated_at ?? new Date().toISOString();
 			diaries = diaries.map((d) => (d.id === targetId ? { ...d, has_autosave: true } : d));
-			if (mode === 'edit' && editingId === targetId && currentDiarySnapshot() !== autosaveBaseline) {
+			if (
+				mode === 'edit' &&
+				editingId === targetId &&
+				currentDiarySnapshot() !== autosaveBaseline
+			) {
 				autosaveDirtySince = Date.now();
 				autosaveTimer = setTimeout(() => void runAutosave(), AUTOSAVE_DELAY_MS);
 			}
@@ -593,7 +597,10 @@
 		}
 
 		function onPreviewScroll() {
-			if (ignorePreviewTop !== null && Math.abs(previewScrollEl!.scrollTop - ignorePreviewTop) <= 2) {
+			if (
+				ignorePreviewTop !== null &&
+				Math.abs(previewScrollEl!.scrollTop - ignorePreviewTop) <= 2
+			) {
 				ignorePreviewTop = null;
 				return;
 			}
@@ -735,9 +742,11 @@
 			} else {
 				isEditingMarkdown = mode === 'edit' && isMarkdownContent(formContent);
 			}
-			if (typeof saved.formDiaryType === 'string' && saved.formDiaryType) formDiaryType = saved.formDiaryType;
+			if (typeof saved.formDiaryType === 'string' && saved.formDiaryType)
+				formDiaryType = saved.formDiaryType;
 			if (typeof saved.formAction === 'string' && saved.formAction) formAction = saved.formAction;
-			if (typeof saved.formDocDate === 'string' && saved.formDocDate) formDocDate = saved.formDocDate;
+			if (typeof saved.formDocDate === 'string' && saved.formDocDate)
+				formDocDate = saved.formDocDate;
 			if (typeof saved.formDocSeq === 'string' && saved.formDocSeq) formDocSeq = saved.formDocSeq;
 			if (typeof saved.hasActiveAutosave === 'boolean') hasActiveAutosave = saved.hasActiveAutosave;
 			if (typeof saved.autosaveUpdatedAt === 'string') autosaveUpdatedAt = saved.autosaveUpdatedAt;
@@ -1425,389 +1434,395 @@
 				</button>
 			</aside>
 		{:else}
-		<section
-			aria-label={m.research_diary_list_panel()}
-			class="flex h-full w-95 shrink-0 flex-col border-r"
-			style="background:{cardBg}; border-color:{borderColor};"
-		>
-			<!-- Header + Add button -->
-			<div
-				class="flex items-center justify-between gap-2 border-b px-4 py-3"
-				style="border-color:{borderColor};"
+			<section
+				aria-label={m.research_diary_list_panel()}
+				class="flex h-full w-95 shrink-0 flex-col border-r"
+				style="background:{cardBg}; border-color:{borderColor};"
 			>
-				<div class="flex min-w-0 items-center gap-2">
-					<button
-						type="button"
-						onclick={() => (listCollapsed = true)}
-						aria-label={m.research_diary_hide_list()}
-						title={m.research_diary_hide_list()}
-						aria-expanded="true"
-						class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors hover:opacity-85"
-						style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
-					>
-						<PanelLeftCloseIcon class="h-4 w-4" />
-					</button>
-					<div class="min-w-0">
-						<h1 class="truncate text-sm font-semibold" style="color:{textPrimary};">
-							{m.research_diary_title()}
-						</h1>
-						<p class="truncate text-xs" style="color:{textMuted};">
-							{m.research_diary_count({ count: filteredDiaries.length })}
-						</p>
-					</div>
-				</div>
-				<button
-					type="button"
-					onclick={startCreate}
-					class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
-					style="background:{accent};"
-				>
-					<PlusIcon class="h-3.5 w-3.5" />
-					{m.research_diary_new_diary()}
-				</button>
-			</div>
-
-			<!-- Search & Filters -->
-			<div class="flex flex-col gap-2 border-b px-3 py-2.5" style="border-color:{borderColor};">
+				<!-- Header + Add button -->
 				<div
-					class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
-					style="background:{inputBg}; border-color:{borderColor};"
+					class="flex items-center justify-between gap-2 border-b px-4 py-3"
+					style="border-color:{borderColor};"
 				>
-					<SearchIcon class="h-3.5 w-3.5 shrink-0" style="color:{textMuted};" />
-					<input
-						type="text"
-						bind:value={searchQuery}
-						placeholder={m.research_diary_search_placeholder()}
-						aria-label={m.research_diary_search_placeholder()}
-						class="w-full bg-transparent text-xs outline-none"
-						style="color:{textPrimary};"
-					/>
-					{#if searchQuery}
+					<div class="flex min-w-0 items-center gap-2">
 						<button
 							type="button"
-							onclick={() => (searchQuery = '')}
-							aria-label={m.research_diary_clear_search()}
-							class="rounded p-0.5 transition-colors hover:opacity-80"
-							style="color:{textMuted};"
+							onclick={() => (listCollapsed = true)}
+							aria-label={m.research_diary_hide_list()}
+							title={m.research_diary_hide_list()}
+							aria-expanded="true"
+							class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors hover:opacity-85"
+							style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
 						>
-							<XIcon class="h-3.5 w-3.5" />
+							<PanelLeftCloseIcon class="h-4 w-4" />
 						</button>
-					{/if}
-				</div>
-
-				<!-- By Document Type & By Time -->
-				<div class="grid grid-cols-2 gap-1.5">
-					<div class="flex min-w-0 flex-col gap-1">
-						<label
-							for="research-diary-filter-type"
-							class="text-[10px] font-medium"
-							style="color:{textMuted};"
-						>
-							{m.research_diary_filter_by_type()}
-						</label>
-						<select
-							id="research-diary-filter-type"
-							bind:value={filterType}
-							aria-label={m.research_diary_filter_by_type()}
-							class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
-							style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-						>
-							<option value="">{m.research_diary_filter_all_types()}</option>
-							{#each filterTypeOptions as opt (opt.code)}
-								<option value={opt.code}>{opt.label} ({opt.code})</option>
-							{/each}
-						</select>
-					</div>
-
-					<div class="flex min-w-0 flex-col gap-1">
-						<label
-							for="research-diary-filter-time"
-							class="text-[10px] font-medium"
-							style="color:{textMuted};"
-						>
-							{m.research_diary_filter_by_time()}
-						</label>
-						<select
-							id="research-diary-filter-time"
-							bind:value={filterTimePreset}
-							aria-label={m.research_diary_filter_by_time()}
-							class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
-							style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-						>
-							<option value="all">{m.research_diary_filter_time_all()}</option>
-							<option value="today">{m.research_diary_filter_time_today()}</option>
-							<option value="7d">{m.research_diary_filter_time_7d()}</option>
-							<option value="30d">{m.research_diary_filter_time_30d()}</option>
-							<option value="90d">{m.research_diary_filter_time_90d()}</option>
-							<option value="year">{m.research_diary_filter_time_year()}</option>
-							<option value="custom">{m.research_diary_filter_time_custom()}</option>
-						</select>
-					</div>
-				</div>
-
-				{#if filterTimePreset === 'custom'}
-					<div class="grid grid-cols-2 gap-1.5">
-						<div class="flex min-w-0 flex-col gap-1">
-							<span class="text-[10px] font-medium" style="color:{textMuted};">
-								{m.research_diary_filter_date_from()}
-							</span>
-							<div class="text-xs">
-								<DatePicker
-									bind:value={filterDateFrom}
-									max={filterDateTo || undefined}
-									{darkMode}
-									width="100%"
-									ariaLabel={m.research_diary_filter_date_from()}
-									clearLabel={m.research_diary_filter_clear_date()}
-								/>
-							</div>
-						</div>
-						<div class="flex min-w-0 flex-col gap-1">
-							<span class="text-[10px] font-medium" style="color:{textMuted};">
-								{m.research_diary_filter_date_to()}
-							</span>
-							<div class="text-xs">
-								<DatePicker
-									bind:value={filterDateTo}
-									min={filterDateFrom || undefined}
-									{darkMode}
-									width="100%"
-									ariaLabel={m.research_diary_filter_date_to()}
-									clearLabel={m.research_diary_filter_clear_date()}
-								/>
-							</div>
+						<div class="min-w-0">
+							<h1 class="truncate text-sm font-semibold" style="color:{textPrimary};">
+								{m.research_diary_title()}
+							</h1>
+							<p class="truncate text-xs" style="color:{textMuted};">
+								{m.research_diary_count({ count: filteredDiaries.length })}
+							</p>
 						</div>
 					</div>
-				{/if}
+					<button
+						type="button"
+						onclick={startCreate}
+						class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+						style="background:{accent};"
+					>
+						<PlusIcon class="h-3.5 w-3.5" />
+						{m.research_diary_new_diary()}
+					</button>
+				</div>
 
-				<!-- By Document No -->
-				<div class="flex flex-col gap-1">
-					<div class="flex items-center justify-between gap-2">
-						<label
-							for="research-diary-filter-doc-no"
-							class="text-[10px] font-medium"
-							style="color:{textMuted};"
-						>
-							{m.research_diary_filter_by_doc_no()}
-						</label>
-						{#if hasActiveFilters}
-							<button
-								type="button"
-								onclick={clearFilters}
-								class="text-[10px] font-medium hover:underline"
-								style="color:{accent};"
-							>
-								{m.research_diary_filter_clear_all()}
-							</button>
-						{/if}
-					</div>
+				<!-- Search & Filters -->
+				<div class="flex flex-col gap-2 border-b px-3 py-2.5" style="border-color:{borderColor};">
 					<div
-						class="flex items-center gap-1.5 rounded-md border px-2 py-1"
+						class="flex items-center gap-2 rounded-lg border px-2.5 py-1.5"
 						style="background:{inputBg}; border-color:{borderColor};"
 					>
-						<FileTextIcon class="h-3 w-3 shrink-0" style="color:{textMuted};" />
+						<SearchIcon class="h-3.5 w-3.5 shrink-0" style="color:{textMuted};" />
 						<input
-							id="research-diary-filter-doc-no"
 							type="text"
-							bind:value={filterDocNo}
-							placeholder={m.research_diary_filter_doc_no_placeholder()}
-							aria-label={m.research_diary_filter_by_doc_no()}
-							class="w-full min-w-0 bg-transparent font-mono text-xs outline-none"
+							bind:value={searchQuery}
+							placeholder={m.research_diary_search_placeholder()}
+							aria-label={m.research_diary_search_placeholder()}
+							class="w-full bg-transparent text-xs outline-none"
 							style="color:{textPrimary};"
 						/>
-						{#if filterDocNo}
+						{#if searchQuery}
 							<button
 								type="button"
-								onclick={() => (filterDocNo = '')}
-								aria-label={m.research_diary_filter_clear_doc_no()}
+								onclick={() => (searchQuery = '')}
+								aria-label={m.research_diary_clear_search()}
 								class="rounded p-0.5 transition-colors hover:opacity-80"
 								style="color:{textMuted};"
 							>
-								<XIcon class="h-3 w-3" />
+								<XIcon class="h-3.5 w-3.5" />
 							</button>
 						{/if}
 					</div>
-				</div>
-			</div>
 
-			<!-- Diary list -->
-			<div bind:this={listEl} onscroll={persistState} class="min-h-0 flex-1 overflow-y-auto p-2">
-				{#if loading && diaries.length === 0}
-					<div
-						class="flex flex-col items-center justify-center gap-2 py-12 text-xs"
-						style="color:{textMuted};"
-					>
-						<LoaderIcon class="h-5 w-5 animate-spin" style="color:{accent};" />
-						<span>{m.research_diary_loading()}</span>
-					</div>
-				{:else if loadError}
-					<div
-						class="m-2 flex flex-col gap-2 rounded-lg border p-3 text-xs"
-						style="background:{dangerTint}; border-color:{danger}; color:{danger};"
-					>
-						<div class="flex items-start gap-2">
-							<AlertCircleIcon class="mt-0.5 h-4 w-4 shrink-0" />
-							<span>{loadError}</span>
-						</div>
-						<button
-							type="button"
-							onclick={() => loadDiaries()}
-							class="self-start rounded px-2.5 py-1 text-xs font-medium text-white"
-							style="background:{danger};"
-						>
-							{m.research_diary_retry()}
-						</button>
-					</div>
-				{:else if filteredDiaries.length === 0}
-					<div class="flex flex-col items-center justify-center px-4 py-12 text-center">
-						<BookOpenIcon class="mb-2 h-7 w-7" style="color:{textMuted};" />
-						<p class="text-xs font-medium" style="color:{textSecondary};">
-							{diaries.length === 0 ? m.research_diary_empty() : m.research_diary_no_matches()}
-						</p>
-						<p class="mt-1 text-[11px]" style="color:{textMuted};">
-							{diaries.length === 0
-								? m.research_diary_empty_hint()
-								: m.research_diary_no_matches_hint()}
-						</p>
-					</div>
-				{:else}
-					<div class="flex flex-col gap-1.5">
-						{#each filteredDiaries as diary (diary.id)}
-							{@const isSelected = selectedId === diary.id && mode !== 'create'}
-							<div
-								role="button"
-								tabindex="0"
-								onclick={() => selectDiary(diary)}
-								onkeydown={(e) => {
-									if (e.key === 'Enter' || e.key === ' ') {
-										e.preventDefault();
-										selectDiary(diary);
-									}
-								}}
-								class="group flex cursor-pointer flex-col gap-1.5 rounded-lg border p-3 transition-colors"
-								style="background:{isSelected ? accentTint : surface2}; border-color:{isSelected
-									? accent
-									: 'transparent'};"
+					<!-- By Document Type & By Time -->
+					<div class="grid grid-cols-2 gap-1.5">
+						<div class="flex min-w-0 flex-col gap-1">
+							<label
+								for="research-diary-filter-type"
+								class="text-[10px] font-medium"
+								style="color:{textMuted};"
 							>
-								<div class="flex items-start justify-between gap-2">
-									<h2 class="flex min-w-0 items-center gap-1.5 text-xs font-semibold" style="color:{textPrimary};">
-										<span class="line-clamp-1">{diary.title}</span>
-										{#if diary.has_autosave}
-											<span
-												class="inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-medium"
-												style="background:{accentTint}; color:{accent};"
-												title={m.research_autosave_badge_hint()}
-											>
-												{m.research_autosave_badge()}
-											</span>
-										{/if}
-									</h2>
-									<div
-										class="flex shrink-0 items-center gap-1 opacity-75 transition-opacity group-hover:opacity-100"
-									>
-										<button
-											type="button"
-											onclick={(e) => {
-												e.stopPropagation();
-												startEdit(diary);
-											}}
-											title={m.research_diary_edit()}
-											aria-label={m.research_diary_edit()}
-											class="rounded p-1 transition-colors"
-											style="color:{textSecondary};"
-										>
-											<PencilIcon class="h-3.5 w-3.5" />
-										</button>
-										<button
-											type="button"
-											onclick={(e) => requestDelete(diary, e)}
-											title={m.research_diary_delete()}
-											aria-label={m.research_diary_delete()}
-											class="rounded p-1 transition-colors"
-											style="color:{danger};"
-										>
-											<Trash2Icon class="h-3.5 w-3.5" />
-										</button>
-									</div>
-								</div>
+								{m.research_diary_filter_by_type()}
+							</label>
+							<select
+								id="research-diary-filter-type"
+								bind:value={filterType}
+								aria-label={m.research_diary_filter_by_type()}
+								class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
+								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+							>
+								<option value="">{m.research_diary_filter_all_types()}</option>
+								{#each filterTypeOptions as opt (opt.code)}
+									<option value={opt.code}>{opt.label} ({opt.code})</option>
+								{/each}
+							</select>
+						</div>
 
-								{#if diary.summary}
-									<p
-										class="line-clamp-2 text-[11px] leading-relaxed"
-										style="color:{textSecondary};"
-									>
-										{diary.summary}
-									</p>
-								{/if}
+						<div class="flex min-w-0 flex-col gap-1">
+							<label
+								for="research-diary-filter-time"
+								class="text-[10px] font-medium"
+								style="color:{textMuted};"
+							>
+								{m.research_diary_filter_by_time()}
+							</label>
+							<select
+								id="research-diary-filter-time"
+								bind:value={filterTimePreset}
+								aria-label={m.research_diary_filter_by_time()}
+								class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
+								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+							>
+								<option value="all">{m.research_diary_filter_time_all()}</option>
+								<option value="today">{m.research_diary_filter_time_today()}</option>
+								<option value="7d">{m.research_diary_filter_time_7d()}</option>
+								<option value="30d">{m.research_diary_filter_time_30d()}</option>
+								<option value="90d">{m.research_diary_filter_time_90d()}</option>
+								<option value="year">{m.research_diary_filter_time_year()}</option>
+								<option value="custom">{m.research_diary_filter_time_custom()}</option>
+							</select>
+						</div>
+					</div>
 
-								{#if diary.keywords?.length}
-									<div class="flex flex-wrap gap-1">
-										{#each diary.keywords.slice(0, 4) as kw}
-											<span
-												class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
-												style="background:{surface3}; color:{textSecondary};"
-											>
-												<TagIcon class="h-2.5 w-2.5" />
-												{kw}
-											</span>
-										{/each}
-										{#if diary.keywords.length > 4}
-											<span class="text-[10px]" style="color:{textMuted};">
-												+{diary.keywords.length - 4}
-											</span>
-										{/if}
-									</div>
-								{/if}
-
-								<div class="flex flex-wrap items-center gap-1.5 text-[10px]" style="color:{textMuted};">
-									{#if diary.document_id}
-										<span
-											class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-medium"
-											style="background:{surface3}; color:{textPrimary};"
-										>
-											<FileTextIcon class="h-2.5 w-2.5 shrink-0" />
-											{diary.document_id}
-										</span>
-									{/if}
-									<span
-										class="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
-										style="background:{accentTint}; color:{accent};"
-									>
-										{getTypeLabel(diary.diary_type)}
-									</span>
-									{#if diary.action && diary.action !== 'none'}
-										<span
-											class="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
-											style="background:{surface3}; color:{textSecondary};"
-										>
-											<FlagIcon class="h-2.5 w-2.5 shrink-0" />
-											{getActionLabel(diary.action)}
-										</span>
-									{/if}
-									<span class="inline-flex items-center gap-1">
-										<HashIcon class="h-2.5 w-2.5" />
-										{m.research_diary_id()}: {diary.id}
-									</span>
-								</div>
-								<div
-									class="flex items-center justify-between text-[10px]"
-									style="color:{textMuted};"
-								>
-									<span class="inline-flex items-center gap-1 truncate">
-										<UserIcon class="h-2.5 w-2.5 shrink-0" />
-										{diary.user_name || '—'}
-									</span>
-									<span class="inline-flex shrink-0 items-center gap-1">
-										<CalendarIcon class="h-2.5 w-2.5" />
-										{formatDate(diary.updated_at)}
-									</span>
+					{#if filterTimePreset === 'custom'}
+						<div class="grid grid-cols-2 gap-1.5">
+							<div class="flex min-w-0 flex-col gap-1">
+								<span class="text-[10px] font-medium" style="color:{textMuted};">
+									{m.research_diary_filter_date_from()}
+								</span>
+								<div class="text-xs">
+									<DatePicker
+										bind:value={filterDateFrom}
+										max={filterDateTo || undefined}
+										{darkMode}
+										width="100%"
+										ariaLabel={m.research_diary_filter_date_from()}
+										clearLabel={m.research_diary_filter_clear_date()}
+									/>
 								</div>
 							</div>
-						{/each}
+							<div class="flex min-w-0 flex-col gap-1">
+								<span class="text-[10px] font-medium" style="color:{textMuted};">
+									{m.research_diary_filter_date_to()}
+								</span>
+								<div class="text-xs">
+									<DatePicker
+										bind:value={filterDateTo}
+										min={filterDateFrom || undefined}
+										{darkMode}
+										width="100%"
+										ariaLabel={m.research_diary_filter_date_to()}
+										clearLabel={m.research_diary_filter_clear_date()}
+									/>
+								</div>
+							</div>
+						</div>
+					{/if}
+
+					<!-- By Document No -->
+					<div class="flex flex-col gap-1">
+						<div class="flex items-center justify-between gap-2">
+							<label
+								for="research-diary-filter-doc-no"
+								class="text-[10px] font-medium"
+								style="color:{textMuted};"
+							>
+								{m.research_diary_filter_by_doc_no()}
+							</label>
+							{#if hasActiveFilters}
+								<button
+									type="button"
+									onclick={clearFilters}
+									class="text-[10px] font-medium hover:underline"
+									style="color:{accent};"
+								>
+									{m.research_diary_filter_clear_all()}
+								</button>
+							{/if}
+						</div>
+						<div
+							class="flex items-center gap-1.5 rounded-md border px-2 py-1"
+							style="background:{inputBg}; border-color:{borderColor};"
+						>
+							<FileTextIcon class="h-3 w-3 shrink-0" style="color:{textMuted};" />
+							<input
+								id="research-diary-filter-doc-no"
+								type="text"
+								bind:value={filterDocNo}
+								placeholder={m.research_diary_filter_doc_no_placeholder()}
+								aria-label={m.research_diary_filter_by_doc_no()}
+								class="w-full min-w-0 bg-transparent font-mono text-xs outline-none"
+								style="color:{textPrimary};"
+							/>
+							{#if filterDocNo}
+								<button
+									type="button"
+									onclick={() => (filterDocNo = '')}
+									aria-label={m.research_diary_filter_clear_doc_no()}
+									class="rounded p-0.5 transition-colors hover:opacity-80"
+									style="color:{textMuted};"
+								>
+									<XIcon class="h-3 w-3" />
+								</button>
+							{/if}
+						</div>
 					</div>
-				{/if}
-			</div>
-		</section>
+				</div>
+
+				<!-- Diary list -->
+				<div bind:this={listEl} onscroll={persistState} class="min-h-0 flex-1 overflow-y-auto p-2">
+					{#if loading && diaries.length === 0}
+						<div
+							class="flex flex-col items-center justify-center gap-2 py-12 text-xs"
+							style="color:{textMuted};"
+						>
+							<LoaderIcon class="h-5 w-5 animate-spin" style="color:{accent};" />
+							<span>{m.research_diary_loading()}</span>
+						</div>
+					{:else if loadError}
+						<div
+							class="m-2 flex flex-col gap-2 rounded-lg border p-3 text-xs"
+							style="background:{dangerTint}; border-color:{danger}; color:{danger};"
+						>
+							<div class="flex items-start gap-2">
+								<AlertCircleIcon class="mt-0.5 h-4 w-4 shrink-0" />
+								<span>{loadError}</span>
+							</div>
+							<button
+								type="button"
+								onclick={() => loadDiaries()}
+								class="self-start rounded px-2.5 py-1 text-xs font-medium text-white"
+								style="background:{danger};"
+							>
+								{m.research_diary_retry()}
+							</button>
+						</div>
+					{:else if filteredDiaries.length === 0}
+						<div class="flex flex-col items-center justify-center px-4 py-12 text-center">
+							<BookOpenIcon class="mb-2 h-7 w-7" style="color:{textMuted};" />
+							<p class="text-xs font-medium" style="color:{textSecondary};">
+								{diaries.length === 0 ? m.research_diary_empty() : m.research_diary_no_matches()}
+							</p>
+							<p class="mt-1 text-[11px]" style="color:{textMuted};">
+								{diaries.length === 0
+									? m.research_diary_empty_hint()
+									: m.research_diary_no_matches_hint()}
+							</p>
+						</div>
+					{:else}
+						<div class="flex flex-col gap-1.5">
+							{#each filteredDiaries as diary (diary.id)}
+								{@const isSelected = selectedId === diary.id && mode !== 'create'}
+								<div
+									role="button"
+									tabindex="0"
+									onclick={() => selectDiary(diary)}
+									onkeydown={(e) => {
+										if (e.key === 'Enter' || e.key === ' ') {
+											e.preventDefault();
+											selectDiary(diary);
+										}
+									}}
+									class="group flex cursor-pointer flex-col gap-1.5 rounded-lg border p-3 transition-colors"
+									style="background:{isSelected ? accentTint : surface2}; border-color:{isSelected
+										? accent
+										: 'transparent'};"
+								>
+									<div class="flex items-start justify-between gap-2">
+										<h2
+											class="flex min-w-0 items-center gap-1.5 text-xs font-semibold"
+											style="color:{textPrimary};"
+										>
+											<span class="line-clamp-1">{diary.title}</span>
+											{#if diary.has_autosave}
+												<span
+													class="inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-medium"
+													style="background:{accentTint}; color:{accent};"
+													title={m.research_autosave_badge_hint()}
+												>
+													{m.research_autosave_badge()}
+												</span>
+											{/if}
+										</h2>
+										<div
+											class="flex shrink-0 items-center gap-1 opacity-75 transition-opacity group-hover:opacity-100"
+										>
+											<button
+												type="button"
+												onclick={(e) => {
+													e.stopPropagation();
+													startEdit(diary);
+												}}
+												title={m.research_diary_edit()}
+												aria-label={m.research_diary_edit()}
+												class="rounded p-1 transition-colors"
+												style="color:{textSecondary};"
+											>
+												<PencilIcon class="h-3.5 w-3.5" />
+											</button>
+											<button
+												type="button"
+												onclick={(e) => requestDelete(diary, e)}
+												title={m.research_diary_delete()}
+												aria-label={m.research_diary_delete()}
+												class="rounded p-1 transition-colors"
+												style="color:{danger};"
+											>
+												<Trash2Icon class="h-3.5 w-3.5" />
+											</button>
+										</div>
+									</div>
+
+									{#if diary.summary}
+										<p
+											class="line-clamp-2 text-[11px] leading-relaxed"
+											style="color:{textSecondary};"
+										>
+											{diary.summary}
+										</p>
+									{/if}
+
+									{#if diary.keywords?.length}
+										<div class="flex flex-wrap gap-1">
+											{#each diary.keywords.slice(0, 4) as kw}
+												<span
+													class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+													style="background:{surface3}; color:{textSecondary};"
+												>
+													<TagIcon class="h-2.5 w-2.5" />
+													{kw}
+												</span>
+											{/each}
+											{#if diary.keywords.length > 4}
+												<span class="text-[10px]" style="color:{textMuted};">
+													+{diary.keywords.length - 4}
+												</span>
+											{/if}
+										</div>
+									{/if}
+
+									<div
+										class="flex flex-wrap items-center gap-1.5 text-[10px]"
+										style="color:{textMuted};"
+									>
+										{#if diary.document_id}
+											<span
+												class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-mono font-medium"
+												style="background:{surface3}; color:{textPrimary};"
+											>
+												<FileTextIcon class="h-2.5 w-2.5 shrink-0" />
+												{diary.document_id}
+											</span>
+										{/if}
+										<span
+											class="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
+											style="background:{accentTint}; color:{accent};"
+										>
+											{getTypeLabel(diary.diary_type)}
+										</span>
+										{#if diary.action && diary.action !== 'none'}
+											<span
+												class="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
+												style="background:{surface3}; color:{textSecondary};"
+											>
+												<FlagIcon class="h-2.5 w-2.5 shrink-0" />
+												{getActionLabel(diary.action)}
+											</span>
+										{/if}
+										<span class="inline-flex items-center gap-1">
+											<HashIcon class="h-2.5 w-2.5" />
+											{m.research_diary_id()}: {diary.id}
+										</span>
+									</div>
+									<div
+										class="flex items-center justify-between text-[10px]"
+										style="color:{textMuted};"
+									>
+										<span class="inline-flex items-center gap-1 truncate">
+											<UserIcon class="h-2.5 w-2.5 shrink-0" />
+											{diary.user_name || '—'}
+										</span>
+										<span class="inline-flex shrink-0 items-center gap-1">
+											<CalendarIcon class="h-2.5 w-2.5" />
+											{formatDate(diary.updated_at)}
+										</span>
+									</div>
+								</div>
+							{/each}
+						</div>
+					{/if}
+				</div>
+			</section>
 		{/if}
 
 		<!-- Right Panel: Diary Viewer / Create-Edit Panel -->
@@ -1835,13 +1850,19 @@
 									style="background:{cardBg}; border-color:{borderColor}; color:{textSecondary};"
 									title={m.research_diary_page_width()}
 								>
-									<span class="px-1" style="color:{textMuted};">{m.research_diary_page_width()}:</span>
+									<span class="px-1" style="color:{textMuted};"
+										>{m.research_diary_page_width()}:</span
+									>
 									{#each [{ label: '768', val: 768 }, { label: '960', val: 960 }, { label: '1280', val: 1280 }, { label: m.research_diary_width_full(), val: null }] as preset}
 										<button
 											type="button"
 											onclick={() => saveWidthPref(preset.val)}
 											class="rounded px-1.5 py-0.5 transition-colors"
-											style="background:{pageWidthPx === preset.val ? accentTint : 'transparent'}; color:{pageWidthPx === preset.val ? accent : textSecondary}; font-weight:{pageWidthPx === preset.val ? '600' : '400'};"
+											style="background:{pageWidthPx === preset.val
+												? accentTint
+												: 'transparent'}; color:{pageWidthPx === preset.val
+												? accent
+												: textSecondary}; font-weight:{pageWidthPx === preset.val ? '600' : '400'};"
 										>
 											{preset.label}
 										</button>
@@ -1876,19 +1897,27 @@
 						{#if (mode === 'edit' || mode === 'create') && (isDirty || hasActiveAutosave || autosaving || autosaveError)}
 							<div
 								class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
-								style="background:{autosaveError ? dangerTint : accentTint}; border-color:{autosaveError ? danger : accent}; color:{autosaveError ? danger : textPrimary};"
+								style="background:{autosaveError
+									? dangerTint
+									: accentTint}; border-color:{autosaveError
+									? danger
+									: accent}; color:{autosaveError ? danger : textPrimary};"
 							>
 								<span class="flex flex-wrap items-center gap-2">
 									{#if autosaveError}
 										<span>{autosaveError}</span>
 										{#if autosaveUpdatedAt}
 											<span style="color:{textSecondary};">
-												{m.research_autosave_last_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+												{m.research_autosave_last_saved({
+													time: formatTimeShort(autosaveUpdatedAt)
+												})}
 											</span>
 										{/if}
 									{:else if autosaving}
 										{autosaveUpdatedAt
-											? m.research_autosave_saving_with_last({ time: formatTimeShort(autosaveUpdatedAt) })
+											? m.research_autosave_saving_with_last({
+													time: formatTimeShort(autosaveUpdatedAt)
+												})
 											: m.research_autosave_saving()}
 									{:else if autosaveRestored && autosaveUpdatedAt}
 										{m.research_autosave_restored({ time: formatTimeShort(autosaveUpdatedAt) })}
@@ -2080,7 +2109,10 @@
 									{m.research_diary_field_document_id()}
 								</label>
 								{#if loadingNextDocId}
-									<span class="inline-flex items-center gap-1 text-[11px]" style="color:{textMuted};">
+									<span
+										class="inline-flex items-center gap-1 text-[11px]"
+										style="color:{textMuted};"
+									>
 										<LoaderIcon class="h-3 w-3 animate-spin" />
 										{m.research_diary_doc_id_loading()}
 									</span>
@@ -2232,11 +2264,15 @@
 									{#if isDirty}
 										<span style="color:{autosaveError ? danger : accent};">
 											{#if autosaving && autosaveUpdatedAt}
-												{m.research_autosave_saving_with_last({ time: formatTimeShort(autosaveUpdatedAt) })}
+												{m.research_autosave_saving_with_last({
+													time: formatTimeShort(autosaveUpdatedAt)
+												})}
 											{:else if autosaving}
 												{m.research_autosave_saving()}
 											{:else if autosaveUpdatedAt}
-												{m.research_autosave_last_saved({ time: formatTimeShort(autosaveUpdatedAt) })}
+												{m.research_autosave_last_saved({
+													time: formatTimeShort(autosaveUpdatedAt)
+												})}
 											{:else}
 												{m.research_autosave_pending()}
 											{/if}
@@ -2274,7 +2310,7 @@
 										aria-label={m.research_diary_resize_editor_panel()}
 										title={m.research_diary_resize_editor_panel()}
 										onpointerdown={(e) => startMdPanelResize('editor', e)}
-										class="select-none flex cursor-col-resize items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+										class="flex cursor-col-resize items-center justify-center opacity-70 transition-opacity select-none hover:opacity-100"
 										style={resizingMdPanel === 'editor' ? 'opacity:1;' : ''}
 									>
 										<div
@@ -2291,7 +2327,7 @@
 										</span>
 										<div
 											bind:this={mdPreviewScrollEl}
-											class="min-h-[480px] flex-1 overflow-y-auto rounded-lg border p-4"
+											class="min-h-120 flex-1 overflow-y-auto rounded-lg border p-4"
 											style="background:{cardBg}; border-color:{borderColor}; max-height:680px;"
 										>
 											<MarkdownViewer
@@ -2309,7 +2345,7 @@
 											aria-label={m.research_diary_resize_preview_panel()}
 											title={m.research_diary_resize_preview_panel()}
 											onpointerdown={(e) => startMdPanelResize('preview', e)}
-											class="select-none absolute top-0 -right-2.5 bottom-0 flex w-3 cursor-ew-resize items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+											class="absolute top-0 -right-2.5 bottom-0 flex w-3 cursor-ew-resize items-center justify-center opacity-70 transition-opacity select-none hover:opacity-100"
 											style={resizingMdPanel === 'preview' ? 'opacity:1;' : ''}
 										>
 											<div
@@ -2337,7 +2373,7 @@
 						aria-label={m.research_diary_resize_width()}
 						title={m.research_diary_resize_width()}
 						onpointerdown={startPageResize}
-						class="select-none absolute top-0 -right-2.5 bottom-0 flex w-3 cursor-ew-resize items-center justify-center opacity-0 transition-opacity hover:opacity-100"
+						class="absolute top-0 -right-2.5 bottom-0 flex w-3 cursor-ew-resize items-center justify-center opacity-0 transition-opacity select-none hover:opacity-100"
 						style={resizingWidth ? 'opacity:1;' : ''}
 					>
 						<div class="h-12 w-1 rounded-full" style="background:{accent};"></div>
@@ -2409,13 +2445,19 @@
 									style="background:{cardBg}; border-color:{borderColor}; color:{textSecondary};"
 									title={m.research_diary_page_width()}
 								>
-									<span class="px-1" style="color:{textMuted};">{m.research_diary_page_width()}:</span>
+									<span class="px-1" style="color:{textMuted};"
+										>{m.research_diary_page_width()}:</span
+									>
 									{#each [{ label: '768', val: 768 }, { label: '960', val: 960 }, { label: '1280', val: 1280 }, { label: m.research_diary_width_full(), val: null }] as preset}
 										<button
 											type="button"
 											onclick={() => saveWidthPref(preset.val)}
 											class="rounded px-1.5 py-0.5 transition-colors"
-											style="background:{pageWidthPx === preset.val ? accentTint : 'transparent'}; color:{pageWidthPx === preset.val ? accent : textSecondary}; font-weight:{pageWidthPx === preset.val ? '600' : '400'};"
+											style="background:{pageWidthPx === preset.val
+												? accentTint
+												: 'transparent'}; color:{pageWidthPx === preset.val
+												? accent
+												: textSecondary}; font-weight:{pageWidthPx === preset.val ? '600' : '400'};"
 										>
 											{preset.label}
 										</button>
@@ -2478,7 +2520,9 @@
 
 						{#if selectedDiary.keywords?.length}
 							<div class="flex flex-wrap items-center gap-1.5">
-								<span class="mr-1 text-xs font-semibold" style="color:{textMuted};">{m.research_diary_field_keywords()}:</span>
+								<span class="mr-1 text-xs font-semibold" style="color:{textMuted};"
+									>{m.research_diary_field_keywords()}:</span
+								>
 								{#each selectedDiary.keywords as kw}
 									<span
 										class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
@@ -2511,11 +2555,7 @@
 										allowHtmlTables
 									/>
 								{:else}
-									<RichTextEditor
-										value={selectedDiary.content}
-										editable={false}
-										{darkMode}
-									/>
+									<RichTextEditor value={selectedDiary.content} editable={false} {darkMode} />
 								{/if}
 							{:else}
 								<p class="text-xs italic" style="color:{textMuted};">
@@ -2530,7 +2570,7 @@
 						aria-label={m.research_diary_resize_width()}
 						title={m.research_diary_resize_width()}
 						onpointerdown={startPageResize}
-						class="select-none absolute top-0 -right-2.5 bottom-0 flex w-3 cursor-ew-resize items-center justify-center opacity-0 transition-opacity hover:opacity-100"
+						class="absolute top-0 -right-2.5 bottom-0 flex w-3 cursor-ew-resize items-center justify-center opacity-0 transition-opacity select-none hover:opacity-100"
 						style={resizingWidth ? 'opacity:1;' : ''}
 					>
 						<div class="h-12 w-1 rounded-full" style="background:{accent};"></div>
@@ -2627,7 +2667,9 @@
 		onrestored={(payload) => {
 			const restored: ResearchDiary | undefined = payload?.diary;
 			if (restored) {
-				diaries = diaries.map((d) => (d.id === restored.id ? { ...restored, has_autosave: false } : d));
+				diaries = diaries.map((d) =>
+					d.id === restored.id ? { ...restored, has_autosave: false } : d
+				);
 				if (mode === 'edit' && editingId === restored.id) {
 					clearAutosaveTimer();
 					applyDiaryToForm(restored);

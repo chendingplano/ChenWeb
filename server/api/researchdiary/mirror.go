@@ -9,18 +9,21 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	appconfig "github.com/chendingplano/deepdoc/server/cmd/config"
 )
 
-// MirrorDir returns the disk directory for mirrored research diary Markdown files,
-// or "" if [cloud_files] store_dir is not configured.
+// StoreDir returns the configured AGENT_DOC_STORE_DIR environment variable, or "" if unset.
+func StoreDir() string {
+	return strings.TrimSpace(os.Getenv("AGENT_DOC_STORE_DIR"))
+}
+
+// MirrorDir returns the disk directory for mirrored agent doc Markdown files,
+// or "" if AGENT_DOC_STORE_DIR is not configured.
 func MirrorDir() string {
-	storeDir := strings.TrimSpace(appconfig.GetCloudFilesConfig().StoreDir)
+	storeDir := StoreDir()
 	if storeDir == "" {
 		return ""
 	}
-	return filepath.Join(storeDir, "research", "diary")
+	return filepath.Join(storeDir, "research", "agent_docs")
 }
 
 // Filename returns the deterministic Markdown filename for a diary entry.

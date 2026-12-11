@@ -29,7 +29,7 @@ func TestListDiaries(t *testing.T) {
 	rows := sqlmock.NewRows(diaryColumns).
 		AddRow(1, "alice", "Retrieval Notes", "Hybrid search findings", []byte(`["rag","bm25"]`), "# Notes\nDetails", "diary", "to-read", "20261211-01-diary", now, now)
 
-	mock.ExpectQuery(`SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at\s+FROM research\.research_diaries\s+WHERE`).
+	mock.ExpectQuery(`SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at\s+FROM research\.agent_docs\s+WHERE`).
 		WithArgs("%rag%").
 		WillReturnRows(rows)
 
@@ -68,7 +68,7 @@ func TestCreateDiary(t *testing.T) {
 	rows := sqlmock.NewRows(diaryColumns).
 		AddRow(7, "bob", "New Experiment", "Test summary", []byte(`["eval","llm"]`), "Body", "rqmt", "review-later", "20261211-01-rqmt", now, now)
 
-	mock.ExpectQuery(`INSERT INTO research\.research_diaries`).
+	mock.ExpectQuery(`INSERT INTO research\.agent_docs`).
 		WithArgs("bob", "New Experiment", "Test summary", `["eval","llm"]`, "Body", "rqmt", "review-later", "20261211-01-rqmt").
 		WillReturnRows(rows)
 
@@ -104,7 +104,7 @@ func TestCreateDiaryDuplicateDocID(t *testing.T) {
 	}
 	defer db.Close()
 
-	mock.ExpectQuery(`INSERT INTO research\.research_diaries`).
+	mock.ExpectQuery(`INSERT INTO research\.agent_docs`).
 		WillReturnError(errors.New(`pq: duplicate key value violates unique constraint "idx_research_diaries_document_id_unique"`))
 
 	e := echo.New()
@@ -132,7 +132,7 @@ func TestUpdateAndDeleteDiary(t *testing.T) {
 	rows := sqlmock.NewRows(diaryColumns).
 		AddRow(7, "bob", "Updated Title", "Updated summary", []byte(`["eval"]`), "Updated body", "design", "put-on-hold", "20261211-02-design", now, now)
 
-	mock.ExpectQuery(`UPDATE research\.research_diaries`).
+	mock.ExpectQuery(`UPDATE research\.agent_docs`).
 		WithArgs(int64(7), "Updated Title", "Updated summary", `["eval"]`, "Updated body", "design", "put-on-hold", "20261211-02-design").
 		WillReturnRows(rows)
 
@@ -151,7 +151,7 @@ func TestUpdateAndDeleteDiary(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
-	mock.ExpectExec(`DELETE FROM research\.research_diaries`).
+	mock.ExpectExec(`DELETE FROM research\.agent_docs`).
 		WithArgs(int64(7)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
@@ -183,7 +183,7 @@ func TestNextDocumentID(t *testing.T) {
 		AddRow("20261211-01-diary").
 		AddRow("20261211-03-diary")
 
-	mock.ExpectQuery(`SELECT document_id\s+FROM research\.research_diaries`).
+	mock.ExpectQuery(`SELECT document_id\s+FROM research\.agent_docs`).
 		WithArgs("20261211-%-diary", int64(0)).
 		WillReturnRows(rows)
 
@@ -221,7 +221,7 @@ func TestListAndCreateTypesAndActions(t *testing.T) {
 	typeRows := sqlmock.NewRows([]string{"code", "label", "sort_order"}).
 		AddRow("diary", "Diary", 1).
 		AddRow("rqmt", "Requirement", 2)
-	mock.ExpectQuery(`SELECT code, label, sort_order\s+FROM research\.diary_types`).
+	mock.ExpectQuery(`SELECT code, label, sort_order\s+FROM research\.agent_doc_types`).
 		WillReturnRows(typeRows)
 
 	e := echo.New()
@@ -236,7 +236,7 @@ func TestListAndCreateTypesAndActions(t *testing.T) {
 
 	createTypeRow := sqlmock.NewRows([]string{"code", "label", "sort_order"}).
 		AddRow("rfc", "RFC", 100)
-	mock.ExpectQuery(`INSERT INTO research\.diary_types`).
+	mock.ExpectQuery(`INSERT INTO research\.agent_doc_types`).
 		WithArgs("rfc", "RFC").
 		WillReturnRows(createTypeRow)
 
@@ -252,7 +252,7 @@ func TestListAndCreateTypesAndActions(t *testing.T) {
 
 	createActionRow := sqlmock.NewRows([]string{"code", "label", "sort_order"}).
 		AddRow("follow-up", "follow-up", 100)
-	mock.ExpectQuery(`INSERT INTO research\.diary_actions`).
+	mock.ExpectQuery(`INSERT INTO research\.agent_doc_actions`).
 		WithArgs("follow-up", "follow-up").
 		WillReturnRows(createActionRow)
 

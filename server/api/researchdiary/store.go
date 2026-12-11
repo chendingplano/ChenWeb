@@ -1,5 +1,5 @@
 // Package researchdiary provides storage and HTTP handlers for research diaries
-// backed by the research.research_diaries PostgreSQL table.
+// backed by the research.agent_docs PostgreSQL table.
 package researchdiary
 
 import (
@@ -29,7 +29,7 @@ var (
 	validDocIDPattern = regexp.MustCompile(`^[0-9]{8}-[0-9]{2,}-[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 
-// ResearchDiary represents a row in research.research_diaries.
+// ResearchDiary represents a row in research.agent_docs.
 type ResearchDiary struct {
 	ID          int64     `json:"id"`
 	UserID      string    `json:"user_id"`
@@ -57,7 +57,7 @@ type DiaryInput struct {
 	DocumentID string   `json:"document_id"`
 }
 
-// DiaryOption represents a row in research.diary_types or research.diary_actions.
+// DiaryOption represents a row in research.agent_doc_types or research.agent_doc_actions.
 type DiaryOption struct {
 	Code      string `json:"code"`
 	Label     string `json:"label"`
@@ -175,14 +175,14 @@ func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error
 	if q == "" {
 		rows, err = db.QueryContext(ctx, `
 			SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
-			FROM research.research_diaries
+			FROM research.agent_docs
 			ORDER BY updated_at DESC, id DESC
 		`)
 	} else {
 		pattern := "%" + q + "%"
 		rows, err = db.QueryContext(ctx, `
 			SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
-			FROM research.research_diaries
+			FROM research.agent_docs
 			WHERE title ILIKE $1
 			   OR summary ILIKE $1
 			   OR content ILIKE $1
@@ -217,7 +217,7 @@ func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error
 func Get(ctx context.Context, db *sql.DB, id int64) (*ResearchDiary, error) {
 	row := db.QueryRowContext(ctx, `
 		SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
-		FROM research.research_diaries
+		FROM research.agent_docs
 		WHERE id = $1
 	`, id)
 	d, err := scanDiary(row)
@@ -238,7 +238,7 @@ func Create(ctx context.Context, db *sql.DB, userID string, input DiaryInput) (*
 	docID := strings.TrimSpace(input.DocumentID)
 
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.research_diaries (user_id, title, summary, keywords, content, diary_type, action, document_id)
+		INSERT INTO research.agent_docs (user_id, title, summary, keywords, content, diary_type, action, document_id)
 		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)
 		RETURNING id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
 	`, userID, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), input.Content, diaryType, action, docID)
@@ -263,7 +263,7 @@ func Update(ctx context.Context, db *sql.DB, id int64, input DiaryInput) (*Resea
 	docID := strings.TrimSpace(input.DocumentID)
 
 	row := db.QueryRowContext(ctx, `
-		UPDATE research.research_diaries
+		UPDATE research.agent_docs
 		SET title = $2,
 		    summary = $3,
 		    keywords = $4::jsonb,
@@ -291,7 +291,7 @@ func Update(ctx context.Context, db *sql.DB, id int64, input DiaryInput) (*Resea
 // Delete removes a research diary by ID.
 func Delete(ctx context.Context, db *sql.DB, id int64) error {
 	res, err := db.ExecContext(ctx, `
-		DELETE FROM research.research_diaries
+		DELETE FROM research.agent_docs
 		WHERE id = $1
 	`, id)
 	if err != nil {
@@ -311,7 +311,7 @@ func Delete(ctx context.Context, db *sql.DB, id int64) error {
 func ListTypes(ctx context.Context, db *sql.DB) ([]DiaryOption, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT code, label, sort_order
-		FROM research.diary_types
+		FROM research.agent_doc_types
 		ORDER BY sort_order ASC, label ASC
 	`)
 	if err != nil {
@@ -336,7 +336,7 @@ func ListTypes(ctx context.Context, db *sql.DB) ([]DiaryOption, error) {
 // CreateType inserts a new diary type option.
 func CreateType(ctx context.Context, db *sql.DB, code, label string) (*DiaryOption, error) {
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.diary_types (code, label, sort_order)
+		INSERT INTO research.agent_doc_types (code, label, sort_order)
 		VALUES ($1, $2, 100)
 		RETURNING code, label, sort_order
 	`, code, label)
@@ -354,7 +354,7 @@ func CreateType(ctx context.Context, db *sql.DB, code, label string) (*DiaryOpti
 func ListActions(ctx context.Context, db *sql.DB) ([]DiaryOption, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT code, label, sort_order
-		FROM research.diary_actions
+		FROM research.agent_doc_actions
 		ORDER BY sort_order ASC, label ASC
 	`)
 	if err != nil {
@@ -379,7 +379,7 @@ func ListActions(ctx context.Context, db *sql.DB) ([]DiaryOption, error) {
 // CreateAction inserts a new diary action option.
 func CreateAction(ctx context.Context, db *sql.DB, code, label string) (*DiaryOption, error) {
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.diary_actions (code, label, sort_order)
+		INSERT INTO research.agent_doc_actions (code, label, sort_order)
 		VALUES ($1, $2, 100)
 		RETURNING code, label, sort_order
 	`, code, label)
@@ -401,7 +401,7 @@ func NextDocumentID(ctx context.Context, db *sql.DB, dateStr, typeCode string, e
 
 	rows, err := db.QueryContext(ctx, `
 		SELECT document_id
-		FROM research.research_diaries
+		FROM research.agent_docs
 		WHERE document_id LIKE $1
 		  AND ($2 = 0 OR id <> $2)
 	`, likePattern, excludeID)

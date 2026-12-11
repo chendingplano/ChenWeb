@@ -47,10 +47,11 @@
 	const titleId = $props.id();
 
 	function sourceLabel(v: VersionItem): string {
-		const s = v.change_source || v.source || 'page';
+		const s = (v.change_source || v.source || 'page').trim();
+		if (s === 'page' || s === '') return m.research_ver_source_page();
 		if (s === 'explorer') return m.fexp_source_explorer();
 		if (s === 'restore') return m.fexp_source_restore();
-		return m.research_ver_source_page();
+		return s;
 	}
 
 	function sizeText(bytes: number): string {

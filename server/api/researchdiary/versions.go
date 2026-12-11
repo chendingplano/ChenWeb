@@ -17,7 +17,7 @@ const (
 	versionRetentionDay = 30
 )
 
-// DiaryAutosave represents a user's unsaved auto-saved draft in research.diary_autosaves.
+// DiaryAutosave represents a user's unsaved auto-saved draft in research.agent_doc_autosaves.
 type DiaryAutosave struct {
 	DiaryID    int64     `json:"diary_id"`
 	UserID     string    `json:"user_id"`
@@ -31,7 +31,7 @@ type DiaryAutosave struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-// DiaryVersion represents a historical snapshot in research.diary_versions.
+// DiaryVersion represents a historical snapshot in research.agent_doc_versions.
 type DiaryVersion struct {
 	ID         int64     `json:"id"`
 	DiaryID    int64     `json:"diary_id"`
@@ -117,7 +117,7 @@ func scanVersion(scanner interface{ Scan(dest ...any) error }) (*DiaryVersion, e
 func GetAutosave(ctx context.Context, db *sql.DB, diaryID int64, userID string) (*DiaryAutosave, error) {
 	row := db.QueryRowContext(ctx, `
 		SELECT diary_id, user_id, title, summary, keywords, content, diary_type, action, document_id, updated_at
-		FROM research.diary_autosaves
+		FROM research.agent_doc_autosaves
 		WHERE diary_id = $1 AND user_id = $2
 	`, diaryID, userID)
 	a, err := scanAutosave(row)
@@ -127,7 +127,7 @@ func GetAutosave(ctx context.Context, db *sql.DB, diaryID int64, userID string) 
 	return a, err
 }
 
-// UpsertAutosave creates or updates the user's auto-saved draft in research.diary_autosaves.
+// UpsertAutosave creates or updates the user's auto-saved draft in research.agent_doc_autosaves.
 func UpsertAutosave(ctx context.Context, db *sql.DB, diaryID int64, userID string, input DiaryInput) (*DiaryAutosave, error) {
 	kwBytes, err := json.Marshal(normalizeKeywords(input.Keywords))
 	if err != nil {
@@ -138,7 +138,7 @@ func UpsertAutosave(ctx context.Context, db *sql.DB, diaryID int64, userID strin
 	docID := strings.TrimSpace(input.DocumentID)
 
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.diary_autosaves (diary_id, user_id, title, summary, keywords, content, diary_type, action, document_id, updated_at)
+		INSERT INTO research.agent_doc_autosaves (diary_id, user_id, title, summary, keywords, content, diary_type, action, document_id, updated_at)
 		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, NOW())
 		ON CONFLICT (diary_id, user_id) DO UPDATE SET
 			title = EXCLUDED.title,
@@ -157,7 +157,7 @@ func UpsertAutosave(ctx context.Context, db *sql.DB, diaryID int64, userID strin
 // DeleteAutosave removes the user's auto-saved draft for a diary.
 func DeleteAutosave(ctx context.Context, db *sql.DB, diaryID int64, userID string) error {
 	_, err := db.ExecContext(ctx, `
-		DELETE FROM research.diary_autosaves
+		DELETE FROM research.agent_doc_autosaves
 		WHERE diary_id = $1 AND user_id = $2
 	`, diaryID, userID)
 	return err
@@ -171,7 +171,7 @@ func AutosavedDiaryIDs(ctx context.Context, db *sql.DB, userID string) (map[int6
 	}
 	rows, err := db.QueryContext(ctx, `
 		SELECT diary_id
-		FROM research.diary_autosaves
+		FROM research.agent_doc_autosaves
 		WHERE user_id = $1
 	`, userID)
 	if err != nil {
@@ -201,7 +201,7 @@ func RecordVersion(ctx context.Context, db *sql.DB, d *ResearchDiary, source, us
 	var latestNum int
 	err = db.QueryRowContext(ctx, `
 		SELECT version_num
-		FROM research.diary_versions
+		FROM research.agent_doc_versions
 		WHERE diary_id = $1
 		ORDER BY version_num DESC, id DESC
 		LIMIT 1
@@ -212,7 +212,7 @@ func RecordVersion(ctx context.Context, db *sql.DB, d *ResearchDiary, source, us
 	nextNum := latestNum + 1
 
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.diary_versions (diary_id, version_num, title, summary, keywords, content, diary_type, action, document_id, source, user_id)
+		INSERT INTO research.agent_doc_versions (diary_id, version_num, title, summary, keywords, content, diary_type, action, document_id, source, user_id)
 		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10, $11)
 		RETURNING id, diary_id, version_num, title, summary, keywords, content, diary_type, action, document_id, source, user_id, kept, created_at
 	`, d.ID, nextNum, d.Title, d.Summary, string(kwBytes), d.Content, d.DiaryType, d.Action, d.DocumentID, source, userID)
@@ -232,10 +232,10 @@ func PruneVersions(ctx context.Context, db *sql.DB, diaryID int64) error {
 		WITH ranked AS (
 			SELECT id, kept, created_at,
 			       ROW_NUMBER() OVER (ORDER BY created_at DESC, id DESC) AS rn
-			FROM research.diary_versions
+			FROM research.agent_doc_versions
 			WHERE diary_id = $1
 		)
-		DELETE FROM research.diary_versions
+		DELETE FROM research.agent_doc_versions
 		WHERE id IN (
 			SELECT id FROM ranked
 			WHERE rn > 1
@@ -250,7 +250,7 @@ func PruneVersions(ctx context.Context, db *sql.DB, diaryID int64) error {
 func ListVersions(ctx context.Context, db *sql.DB, diaryID int64) ([]DiaryVersion, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT id, diary_id, version_num, title, summary, keywords, content, diary_type, action, document_id, source, user_id, kept, created_at
-		FROM research.diary_versions
+		FROM research.agent_doc_versions
 		WHERE diary_id = $1
 		ORDER BY created_at DESC, id DESC
 	`, diaryID)
@@ -277,7 +277,7 @@ func ListVersions(ctx context.Context, db *sql.DB, diaryID int64) ([]DiaryVersio
 func GetVersion(ctx context.Context, db *sql.DB, versionID int64) (*DiaryVersion, error) {
 	row := db.QueryRowContext(ctx, `
 		SELECT id, diary_id, version_num, title, summary, keywords, content, diary_type, action, document_id, source, user_id, kept, created_at
-		FROM research.diary_versions
+		FROM research.agent_doc_versions
 		WHERE id = $1
 	`, versionID)
 	v, err := scanVersion(row)
@@ -290,7 +290,7 @@ func GetVersion(ctx context.Context, db *sql.DB, versionID int64) (*DiaryVersion
 // KeepVersion sets or clears the kept flag on a diary version.
 func KeepVersion(ctx context.Context, db *sql.DB, versionID int64, kept bool) (*DiaryVersion, error) {
 	row := db.QueryRowContext(ctx, `
-		UPDATE research.diary_versions
+		UPDATE research.agent_doc_versions
 		SET kept = $2
 		WHERE id = $1
 		RETURNING id, diary_id, version_num, title, summary, keywords, content, diary_type, action, document_id, source, user_id, kept, created_at
