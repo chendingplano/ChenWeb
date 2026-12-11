@@ -40,6 +40,7 @@ test('inserts a dropped image at the drop position after edits while reading', a
 
 import { DOMParser as ProseDOMParser, DOMSerializer } from '@tiptap/pm/model';
 import { parseHTML } from 'linkedom';
+import { plainTextToEditorHtml, serializeDocToPlainText } from './rich-text-schema';
 
 test('preserves resized image width when saving and reopening HTML', () => {
  const schema = getSchema(RICH_TEXT_EXTENSIONS);
@@ -49,4 +50,28 @@ test('preserves resized image width when saving and reopening HTML', () => {
  const container = document.createElement('div');
  container.appendChild(DOMSerializer.fromSchema(schema).serializeFragment(doc.content, { document: document as unknown as Document }));
  expect(container.querySelector('img')?.getAttribute('width')).toBe('240');
+});
+
+test('round-trips Markdown plain text with tables, inline HTML, and indentation', () => {
+ const schema = getSchema(RICH_TEXT_EXTENSIONS);
+ const source = [
+  '# Heading',
+  '',
+  '**Doc ID:** `20261211-03`',
+  '<a id="purpose"></a>',
+  '',
+  '```go',
+  '    fmt.Println("hi")',
+  '```',
+  '',
+  '| Gap | Resolution |',
+  '|---|---|',
+  '| A | B |'
+ ].join('\n');
+ const html = plainTextToEditorHtml(source);
+ const { document } = parseHTML(`<html><body>${html}</body></html>`);
+ const doc = ProseDOMParser.fromSchema(schema).parse(document.body as unknown as HTMLElement, {
+  preserveWhitespace: 'full'
+ });
+ expect(serializeDocToPlainText(doc)).toBe(source);
 });

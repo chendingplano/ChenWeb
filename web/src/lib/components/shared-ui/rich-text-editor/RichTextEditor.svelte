@@ -20,7 +20,14 @@
 	import MinusIcon from '@lucide/svelte/icons/minus';
 	import Undo2Icon from '@lucide/svelte/icons/undo-2';
 	import Redo2Icon from '@lucide/svelte/icons/redo-2';
-	import { RICH_TEXT_EXTENSIONS, normalizeLinkHref, isSafeImageSrc } from './rich-text-schema';
+	import {
+		createRichTextExtensions,
+		normalizeLinkHref,
+		isSafeImageSrc,
+		plainTextToEditorHtml,
+		serializeDocToPlainText,
+		type ImageUploadHandler
+	} from './rich-text-schema';
 
 	let {
 		value = '',
@@ -28,18 +35,26 @@
 		darkMode = true,
 		placeholder = '',
 		minHeight = '320px',
-		onChange
+		outputFormat = 'html',
+		onChange,
+		onUploadImage
 	}: {
 		value?: string;
 		editable?: boolean;
 		darkMode?: boolean;
 		placeholder?: string;
 		minHeight?: string;
-		onChange?: (html: string) => void;
+		outputFormat?: 'html' | 'text';
+		onChange?: (value: string) => void;
+		onUploadImage?: ImageUploadHandler;
 	} = $props();
 
 	let editorEl: HTMLDivElement;
 	let editor: Editor | undefined;
+
+	export function getScrollElement(): HTMLDivElement | undefined {
+		return editorEl;
+	}
 	let txVersion = $state(0);
 	let lastEmitted = '';
 	let linkPromptOpen = $state(false);
@@ -58,17 +73,13 @@
 	let codeBg = $derived(darkMode ? '#111521' : '#ECEEF2');
 
 	function normalizeIncoming(raw: string): string {
+		if (outputFormat === 'text') {
+			return plainTextToEditorHtml(raw ?? '');
+		}
 		const trimmed = (raw ?? '').trim();
 		if (!trimmed) return '<p></p>';
 		if (trimmed.startsWith('<')) return raw;
-		const escaped = raw
-			.replace(/&/g, '&amp;')
-			.replace(/</g, '&lt;')
-			.replace(/>/g, '&gt;');
-		return escaped
-			.split(/\n{2,}/)
-			.map((para) => `<p>${para.replace(/\n/g, '<br>')}</p>`)
-			.join('');
+		return plainTextToEditorHtml(raw);
 	}
 
 	onMount(() => {
@@ -76,9 +87,10 @@
 		lastEmitted = value ?? '';
 		editor = new Editor({
 			element: editorEl,
-			extensions: RICH_TEXT_EXTENSIONS,
+			extensions: createRichTextExtensions({ onUploadImage }),
 			editable,
 			content: initial,
+			parseOptions: outputFormat === 'text' ? { preserveWhitespace: 'full' } : undefined,
 			editorProps: {
 				handleClick: (_view, _pos, event) => {
 					if (!editor?.isEditable || event.button !== 0 || window.getSelection()?.toString()) return false;
@@ -90,9 +102,13 @@
 				}
 			},
 			onUpdate: ({ editor: ed }) => {
-				const html = ed.isEmpty ? '' : ed.getHTML();
-				lastEmitted = html;
-				onChange?.(html);
+				const next = ed.isEmpty
+					? ''
+					: outputFormat === 'text'
+						? serializeDocToPlainText(ed.state.doc)
+						: ed.getHTML();
+				lastEmitted = next;
+				onChange?.(next);
 			},
 			onTransaction: () => {
 				txVersion += 1;
@@ -109,9 +125,13 @@
 
 	$effect(() => {
 		const incoming = value ?? '';
+		const fmt = outputFormat;
 		if (!editor || incoming === lastEmitted) return;
 		lastEmitted = incoming;
-		editor.commands.setContent(normalizeIncoming(incoming), { emitUpdate: false });
+		editor.commands.setContent(normalizeIncoming(incoming), {
+			emitUpdate: false,
+			parseOptions: fmt === 'text' ? { preserveWhitespace: 'full' } : undefined
+		});
 	});
 
 	onDestroy(() => {
@@ -516,6 +536,7 @@
 		onerrorcapture={handleEditorImageError}
 		class="rte-body"
 		class:rte-editable={editable}
+		class:rte-plain-text={outputFormat === 'text'}
 		data-placeholder={placeholder}
 		style={editable ? `min-height:${minHeight}; height:${minHeight};` : ''}
 	></div>
@@ -534,6 +555,9 @@
 	.rte-editable :global(.ProseMirror) {
 		padding: 0.75rem 0.875rem;
 		min-height: 100%;
+	}
+	.rte-plain-text :global(.ProseMirror) {
+		white-space: pre-wrap;
 	}
 	.rte-body :global(.ProseMirror p) {
 		margin: 0.45rem 0;

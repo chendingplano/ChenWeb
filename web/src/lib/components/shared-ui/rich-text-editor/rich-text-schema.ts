@@ -385,6 +385,7 @@ export function isSafeImageSrc(src: string): boolean {
 	const trimmed = src.trim();
 	if (!trimmed) return false;
 	if (SAFE_DATA_IMAGE_RE.test(trimmed)) return true;
+	if (trimmed.startsWith('/api/') && !trimmed.startsWith('//') && !trimmed.includes('..')) return true;
 	try {
 		const url = new URL(trimmed);
 		return url.protocol === 'http:' || url.protocol === 'https:';
@@ -436,10 +437,16 @@ function readAs(file: File, as: 'dataUrl' | 'text'): Promise<string | null> {
 	});
 }
 
-/** Read one dropped file into editor nodes, or null when it cannot be read or parsed. */
-async function readDroppedFile(file: File, schema: Schema): Promise<{ content: PMNode[] } | null> {
+export type ImageUploadHandler = (file: File) => Promise<string | null>;
+
+/** Read one dropped or pasted file into editor nodes, or null when it cannot be read or parsed. */
+async function readDroppedFile(
+	file: File,
+	schema: Schema,
+	onUploadImage?: ImageUploadHandler
+): Promise<{ content: PMNode[] } | null> {
 	if (isDroppableImage(file)) {
-		const src = await readAs(file, 'dataUrl');
+		const src = onUploadImage ? await onUploadImage(file) : await readAs(file, 'dataUrl');
 		return src && isSafeImageSrc(src) ? { content: [schema.nodes.image.create({ src, alt: file.name })] } : null;
 	}
 	const kind = textFileKind(file);
@@ -454,10 +461,16 @@ async function readDroppedFile(file: File, schema: Schema): Promise<{ content: P
 	return content.length ? { content } : null;
 }
 
-const RichTextKeymap = Extension.create({
+const RichTextKeymap = Extension.create<{ onUploadImage?: ImageUploadHandler }>({
 	name: 'richTextKeymap',
+	addOptions() {
+		return {
+			onUploadImage: undefined
+		};
+	},
 	addProseMirrorPlugins() {
 		const listItemType = this.editor.schema.nodes.listItem;
+		const onUploadImage = this.options?.onUploadImage;
 		const imageDrops = new PluginKey<Map<object, number>>('imageDrops');
 		return [
 			new Plugin({
@@ -486,7 +499,26 @@ const RichTextKeymap = Extension.create({
 						const id = {};
 						view.dispatch(view.state.tr.setMeta(imageDrops, { add: id, pos: drop.pos }));
 						const schema = view.state.schema;
-						Promise.all(files.map((file) => readDroppedFile(file, schema))).then((parts) => {
+						Promise.all(files.map((file) => readDroppedFile(file, schema, onUploadImage))).then((parts) => {
+							if (view.isDestroyed) return;
+							const pos = imageDrops.getState(view.state)?.get(id);
+							if (pos === undefined) return;
+							let tr = view.state.tr.setMeta(imageDrops, { remove: id });
+							const content = parts.filter((part) => part !== null).flatMap((part) => part.content);
+							for (const node of content.reverse()) tr = tr.replaceRangeWith(pos, pos, node);
+							view.dispatch(tr);
+						});
+						return true;
+					},
+					handlePaste(view, event) {
+						if (!view.editable || !onUploadImage) return false;
+						const files = Array.from(event.clipboardData?.files ?? []).filter(isDroppableImage);
+						if (!files.length) return false;
+						event.preventDefault();
+						const id = {};
+						view.dispatch(view.state.tr.setMeta(imageDrops, { add: id, pos: view.state.selection.from }));
+						const schema = view.state.schema;
+						Promise.all(files.map((file) => readDroppedFile(file, schema, onUploadImage))).then((parts) => {
 							if (view.isDestroyed) return;
 							const pos = imageDrops.getState(view.state)?.get(id);
 							if (pos === undefined) return;
@@ -518,23 +550,74 @@ const RichTextKeymap = Extension.create({
 	}
 });
 
-export const RICH_TEXT_EXTENSIONS: Extensions = [
-	DocNode,
-	TextNode,
-	ParagraphNode,
-	HeadingNode,
-	BlockquoteNode,
-	CodeBlockNode,
-	HorizontalRuleNode,
-	HardBreakNode,
-	ImageNode,
-	ListItemNode,
-	BulletListNode,
-	OrderedListNode,
-	BoldMark,
-	ItalicMark,
-	StrikeMark,
-	CodeMark,
-	LinkMark,
-	RichTextKeymap
-];
+export function createRichTextExtensions(options?: { onUploadImage?: ImageUploadHandler }): Extensions {
+	return [
+		DocNode,
+		TextNode,
+		ParagraphNode,
+		HeadingNode,
+		BlockquoteNode,
+		CodeBlockNode,
+		HorizontalRuleNode,
+		HardBreakNode,
+		ImageNode,
+		ListItemNode,
+		BulletListNode,
+		OrderedListNode,
+		BoldMark,
+		ItalicMark,
+		StrikeMark,
+		CodeMark,
+		LinkMark,
+		RichTextKeymap.configure({ onUploadImage: options?.onUploadImage })
+	];
+}
+
+export const RICH_TEXT_EXTENSIONS: Extensions = createRichTextExtensions();
+
+/**
+ * Converts plain text (such as raw Markdown source) into escaped paragraph HTML
+ * suitable for loading into ProseMirror with preserveWhitespace: 'full'.
+ */
+export function plainTextToEditorHtml(raw: string): string {
+	const normalized = (raw ?? '').replace(/\r\n?/g, '\n');
+	if (!normalized) return '<p></p>';
+	const escaped = normalized
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;');
+	return escaped
+		.split('\n\n')
+		.map((para) => `<p>${para.replace(/\n/g, '<br>')}</p>`)
+		.join('');
+}
+
+function serializeNodeText(node: PMNode): string {
+	if (node.isText) return node.text ?? '';
+	if (node.type.name === 'hardBreak') return '\n';
+	if (node.type.name === 'horizontalRule') return '---';
+	if (node.isTextblock) {
+		let out = '';
+		node.forEach((child) => {
+			out += serializeNodeText(child);
+		});
+		return out;
+	}
+	const parts: string[] = [];
+	node.forEach((child) => {
+		parts.push(serializeNodeText(child));
+	});
+	return parts.join('\n\n');
+}
+
+/**
+ * Serializes a ProseMirror document back to plain text, preserving hard breaks
+ * as single newlines and separating top-level blocks with blank lines.
+ */
+export function serializeDocToPlainText(doc: PMNode): string {
+	const blocks: string[] = [];
+	doc.forEach((child) => {
+		blocks.push(serializeNodeText(child));
+	});
+	return blocks.join('\n\n');
+}

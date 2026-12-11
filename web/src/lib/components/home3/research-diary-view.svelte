@@ -20,6 +20,7 @@
 	import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpenIcon from '@lucide/svelte/icons/panel-left-open';
 	import RichTextEditor from '$lib/components/shared-ui/rich-text-editor/RichTextEditor.svelte';
+	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import DatePicker from '$lib/components/shared-ui/date-picker/DatePicker.svelte';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import ResearchVersionsDialog from './research-versions-dialog.svelte';
@@ -28,6 +29,13 @@
 		matchesDiaryFilters,
 		type DiaryTimePreset
 	} from './research-diary-filters';
+	import {
+		MD_SPLITTER_WIDTH,
+		MIN_MD_PANEL_WIDTH,
+		computeSplitPanelResize,
+		computeSyncedScrollTop,
+		isMarkdownContent
+	} from './research-diary-markdown';
 
 	let { darkMode = true }: { darkMode: boolean } = $props();
 
@@ -95,6 +103,7 @@
 
 	const STATE_KEY = 'research-diary-view-v1';
 	const WIDTH_KEY = 'research-diary-page-width-v1';
+	const MD_PANELS_WIDTH_KEY = 'research-diary-md-panels-width-v1';
 	const MIN_PAGE_WIDTH = 480;
 
 	// Design tokens — mirrors home3 palette
@@ -134,6 +143,7 @@
 	let formKeywords = $state<string[]>([]);
 	let kwInput = $state('');
 	let formContent = $state('');
+	let isEditingMarkdown = $state(false);
 	let formDiaryType = $state('diary');
 	let formAction = $state('none');
 	let formDocDate = $state(todayYYYYMMDD());
@@ -309,6 +319,7 @@
 		formKeywords = [...(diary.keywords ?? [])];
 		kwInput = '';
 		formContent = diary.content ?? '';
+		isEditingMarkdown = isMarkdownContent(formContent);
 		formDiaryType = diary.diary_type || 'diary';
 		formAction = diary.action || 'none';
 		const parsed = parseDocumentId(diary.document_id ?? '');
@@ -330,6 +341,27 @@
 		const d = new Date(iso);
 		if (Number.isNaN(d.getTime())) return '';
 		return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+	}
+
+	async function uploadAgentDocImage(file: File): Promise<string | null> {
+		try {
+			const form = new FormData();
+			form.append('file', file);
+			const res = await fetch('/api/v1/research/diaries/images', {
+				method: 'POST',
+				credentials: 'same-origin',
+				body: form
+			});
+			if (!res.ok) {
+				const body = await res.json().catch(() => null);
+				throw new Error(body?.error || m.research_diary_save_failed());
+			}
+			const data: { url?: string } = await res.json();
+			return data?.url ?? null;
+		} catch (e: any) {
+			saveError = `${e?.message ?? m.research_diary_save_failed()} (MID-20261211-97)`;
+			return null;
+		}
 	}
 
 	onDestroy(() => {
@@ -399,6 +431,13 @@
 	// Adjustable page/content width (null = full 100%)
 	let pageWidthPx = $state<number | null>(960);
 	let resizingWidth = $state(false);
+	let mdEditorPanelEl = $state<HTMLDivElement>();
+	let mdPreviewPanelEl = $state<HTMLDivElement>();
+	let mdEditorRef = $state<{ getScrollElement: () => HTMLDivElement | undefined }>();
+	let mdPreviewScrollEl = $state<HTMLDivElement>();
+	let mdEditorWidthPx = $state<number | null>(null);
+	let mdPreviewWidthPx = $state<number | null>(null);
+	let resizingMdPanel = $state<'editor' | 'preview' | null>(null);
 
 	let pageContainerStyle = $derived(
 		pageWidthPx === null
@@ -406,8 +445,36 @@
 			: `width:min(100%, ${pageWidthPx}px); max-width:100%;`
 	);
 
-	function saveWidthPref(width: number | null) {
+	let mdSplitGridStyle = $derived(
+		mdEditorWidthPx !== null && mdPreviewWidthPx !== null
+			? `grid-template-columns: minmax(0, ${mdEditorWidthPx}fr) ${MD_SPLITTER_WIDTH}px minmax(0, ${mdPreviewWidthPx}fr);`
+			: `grid-template-columns: minmax(0, 1fr) ${MD_SPLITTER_WIDTH}px minmax(0, 1fr);`
+	);
+
+	function saveMdPanelWidths(editorWidth: number | null, previewWidth: number | null) {
+		mdEditorWidthPx = editorWidth;
+		mdPreviewWidthPx = previewWidth;
+		if (typeof localStorage !== 'undefined') {
+			try {
+				if (editorWidth === null || previewWidth === null) {
+					localStorage.removeItem(MD_PANELS_WIDTH_KEY);
+				} else {
+					localStorage.setItem(
+						MD_PANELS_WIDTH_KEY,
+						JSON.stringify({ editor: editorWidth, preview: previewWidth })
+					);
+				}
+			} catch {
+				// Ignore storage errors.
+			}
+		}
+	}
+
+	function saveWidthPref(width: number | null, resetSplitPanels = true) {
 		pageWidthPx = width;
+		if (resetSplitPanels) {
+			saveMdPanelWidths(null, null);
+		}
 		if (typeof localStorage !== 'undefined') {
 			try {
 				localStorage.setItem(WIDTH_KEY, width === null ? 'full' : String(width));
@@ -415,6 +482,49 @@
 				// Ignore storage errors.
 			}
 		}
+	}
+
+	function startMdPanelResize(panel: 'editor' | 'preview', event: PointerEvent) {
+		if (!mdEditorPanelEl || !mdPreviewPanelEl || !viewerEl) return;
+		event.preventDefault();
+		const target = event.currentTarget as HTMLElement;
+		target.setPointerCapture(event.pointerId);
+		resizingMdPanel = panel;
+
+		const startX = event.clientX;
+		const startEditorWidth = mdEditorPanelEl.getBoundingClientRect().width;
+		const startPreviewWidth = mdPreviewPanelEl.getBoundingClientRect().width;
+		const maxTotalWidth = Math.max(
+			MIN_MD_PANEL_WIDTH * 2 + MD_SPLITTER_WIDTH,
+			viewerEl.clientWidth - 48
+		);
+
+		function onMove(ev: PointerEvent) {
+			const next = computeSplitPanelResize({
+				panel,
+				startEditorWidth,
+				startPreviewWidth,
+				dx: ev.clientX - startX,
+				maxTotalWidth
+			});
+			mdEditorWidthPx = next.editorWidth;
+			mdPreviewWidthPx = next.previewWidth;
+			pageWidthPx = next.totalWidth;
+		}
+
+		function onUp(ev: PointerEvent) {
+			resizingMdPanel = null;
+			if (target.hasPointerCapture(ev.pointerId)) {
+				target.releasePointerCapture(ev.pointerId);
+			}
+			window.removeEventListener('pointermove', onMove);
+			window.removeEventListener('pointerup', onUp);
+			saveMdPanelWidths(mdEditorWidthPx, mdPreviewWidthPx);
+			saveWidthPref(pageWidthPx, false);
+		}
+
+		window.addEventListener('pointermove', onMove);
+		window.addEventListener('pointerup', onUp);
 	}
 
 	function startPageResize(event: PointerEvent) {
@@ -448,7 +558,75 @@
 		window.addEventListener('pointerup', onUp);
 	}
 
+	// Bidirectional scroll synchronization between Markdown editor and preview panels
+	$effect(() => {
+		if (!isEditingMarkdown || (mode !== 'edit' && mode !== 'create')) return;
+		const editorScrollEl = mdEditorRef?.getScrollElement();
+		const previewScrollEl = mdPreviewScrollEl;
+		if (!editorScrollEl || !previewScrollEl) return;
+
+		let ignoreEditorTop: number | null = null;
+		let ignorePreviewTop: number | null = null;
+		let clearEditorTimer: ReturnType<typeof setTimeout> | undefined;
+		let clearPreviewTimer: ReturnType<typeof setTimeout> | undefined;
+
+		function onEditorScroll() {
+			if (ignoreEditorTop !== null && Math.abs(editorScrollEl!.scrollTop - ignoreEditorTop) <= 2) {
+				ignoreEditorTop = null;
+				return;
+			}
+			const nextTop = computeSyncedScrollTop({
+				sourceScrollTop: editorScrollEl!.scrollTop,
+				sourceScrollHeight: editorScrollEl!.scrollHeight,
+				sourceClientHeight: editorScrollEl!.clientHeight,
+				targetScrollHeight: previewScrollEl!.scrollHeight,
+				targetClientHeight: previewScrollEl!.clientHeight
+			});
+			if (Math.abs(previewScrollEl!.scrollTop - nextTop) >= 1) {
+				ignorePreviewTop = nextTop;
+				clearTimeout(clearPreviewTimer);
+				clearPreviewTimer = setTimeout(() => {
+					ignorePreviewTop = null;
+				}, 100);
+				previewScrollEl!.scrollTop = nextTop;
+			}
+		}
+
+		function onPreviewScroll() {
+			if (ignorePreviewTop !== null && Math.abs(previewScrollEl!.scrollTop - ignorePreviewTop) <= 2) {
+				ignorePreviewTop = null;
+				return;
+			}
+			const nextTop = computeSyncedScrollTop({
+				sourceScrollTop: previewScrollEl!.scrollTop,
+				sourceScrollHeight: previewScrollEl!.scrollHeight,
+				sourceClientHeight: previewScrollEl!.clientHeight,
+				targetScrollHeight: editorScrollEl!.scrollHeight,
+				targetClientHeight: editorScrollEl!.clientHeight
+			});
+			if (Math.abs(editorScrollEl!.scrollTop - nextTop) >= 1) {
+				ignoreEditorTop = nextTop;
+				clearTimeout(clearEditorTimer);
+				clearEditorTimer = setTimeout(() => {
+					ignoreEditorTop = null;
+				}, 100);
+				editorScrollEl!.scrollTop = nextTop;
+			}
+		}
+
+		editorScrollEl.addEventListener('scroll', onEditorScroll, { passive: true });
+		previewScrollEl.addEventListener('scroll', onPreviewScroll, { passive: true });
+
+		return () => {
+			clearTimeout(clearEditorTimer);
+			clearTimeout(clearPreviewTimer);
+			editorScrollEl.removeEventListener('scroll', onEditorScroll);
+			previewScrollEl.removeEventListener('scroll', onPreviewScroll);
+		};
+	});
+
 	let selectedDiary = $derived(diaries.find((d) => d.id === selectedId) ?? null);
+	let selectedIsMarkdown = $derived(isMarkdownContent(selectedDiary?.content));
 
 	let filterTypeOptions = $derived.by(() => {
 		const seen = new Set(diaryTypes.map((t) => t.code));
@@ -512,6 +690,7 @@
 					formKeywords,
 					kwInput,
 					formContent,
+					isEditingMarkdown,
 					formDiaryType,
 					formAction,
 					formDocDate,
@@ -551,6 +730,11 @@
 			if (Array.isArray(saved.formKeywords)) formKeywords = saved.formKeywords;
 			if (typeof saved.kwInput === 'string') kwInput = saved.kwInput;
 			if (typeof saved.formContent === 'string') formContent = saved.formContent;
+			if (typeof saved.isEditingMarkdown === 'boolean') {
+				isEditingMarkdown = saved.isEditingMarkdown;
+			} else {
+				isEditingMarkdown = mode === 'edit' && isMarkdownContent(formContent);
+			}
 			if (typeof saved.formDiaryType === 'string' && saved.formDiaryType) formDiaryType = saved.formDiaryType;
 			if (typeof saved.formAction === 'string' && saved.formAction) formAction = saved.formAction;
 			if (typeof saved.formDocDate === 'string' && saved.formDocDate) formDocDate = saved.formDocDate;
@@ -583,6 +767,7 @@
 		formKeywords;
 		kwInput;
 		formContent;
+		isEditingMarkdown;
 		formDiaryType;
 		formAction;
 		formDocDate;
@@ -793,6 +978,21 @@
 					const parsed = Number(rawW);
 					if (Number.isFinite(parsed) && parsed >= MIN_PAGE_WIDTH) pageWidthPx = parsed;
 				}
+				const rawPanels = localStorage.getItem(MD_PANELS_WIDTH_KEY);
+				if (rawPanels) {
+					const parsed = JSON.parse(rawPanels);
+					if (
+						typeof parsed?.editor === 'number' &&
+						typeof parsed?.preview === 'number' &&
+						Number.isFinite(parsed.editor) &&
+						Number.isFinite(parsed.preview) &&
+						parsed.editor >= MIN_MD_PANEL_WIDTH &&
+						parsed.preview >= MIN_MD_PANEL_WIDTH
+					) {
+						mdEditorWidthPx = parsed.editor;
+						mdPreviewWidthPx = parsed.preview;
+					}
+				}
 			} catch {
 				// Ignore storage errors.
 			}
@@ -868,6 +1068,7 @@
 		formKeywords = [];
 		kwInput = '';
 		formContent = '';
+		isEditingMarkdown = false;
 		formDiaryType = 'diary';
 		formAction = 'none';
 		formDocDate = todayYYYYMMDD();
@@ -941,6 +1142,7 @@
 		mode = 'view';
 		editingId = null;
 		editingOrigDocId = '';
+		isEditingMarkdown = false;
 		addingTypeFrom = null;
 		addingAction = false;
 		saveError = '';
@@ -2046,13 +2248,87 @@
 									</span>
 								</div>
 							</div>
-							<RichTextEditor
-								value={formContent}
-								{darkMode}
-								placeholder={m.research_diary_content_placeholder()}
-								minHeight="360px"
-								onChange={(html) => (formContent = html)}
-							/>
+							{#if isEditingMarkdown}
+								<div class="relative grid" style={mdSplitGridStyle}>
+									<div bind:this={mdEditorPanelEl} class="flex min-w-0 flex-col gap-1">
+										<span
+											class="text-[11px] font-medium tracking-wide uppercase"
+											style="color:{textMuted};"
+										>
+											{m.research_diary_markdown_editor()}
+										</span>
+										<RichTextEditor
+											bind:this={mdEditorRef}
+											value={formContent}
+											outputFormat="text"
+											{darkMode}
+											placeholder={m.research_diary_content_placeholder()}
+											minHeight="480px"
+											onChange={(text) => (formContent = text)}
+											onUploadImage={uploadAgentDocImage}
+										/>
+									</div>
+									<div
+										role="separator"
+										aria-orientation="vertical"
+										aria-label={m.research_diary_resize_editor_panel()}
+										title={m.research_diary_resize_editor_panel()}
+										onpointerdown={(e) => startMdPanelResize('editor', e)}
+										class="select-none flex cursor-col-resize items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+										style={resizingMdPanel === 'editor' ? 'opacity:1;' : ''}
+									>
+										<div
+											class="h-12 w-1 rounded-full transition-colors"
+											style="background:{resizingMdPanel === 'editor' ? accent : borderColor};"
+										></div>
+									</div>
+									<div bind:this={mdPreviewPanelEl} class="relative flex min-w-0 flex-col gap-1">
+										<span
+											class="text-[11px] font-medium tracking-wide uppercase"
+											style="color:{textMuted};"
+										>
+											{m.research_diary_markdown_preview()}
+										</span>
+										<div
+											bind:this={mdPreviewScrollEl}
+											class="min-h-[480px] flex-1 overflow-y-auto rounded-lg border p-4"
+											style="background:{cardBg}; border-color:{borderColor}; max-height:680px;"
+										>
+											<MarkdownViewer
+												source={formContent}
+												gfm
+												math
+												allowImages
+												allowHtmlTables
+												emptyText={m.research_diary_no_content()}
+											/>
+										</div>
+										<div
+											role="separator"
+											aria-orientation="vertical"
+											aria-label={m.research_diary_resize_preview_panel()}
+											title={m.research_diary_resize_preview_panel()}
+											onpointerdown={(e) => startMdPanelResize('preview', e)}
+											class="select-none absolute top-0 -right-2.5 bottom-0 flex w-3 cursor-ew-resize items-center justify-center opacity-70 transition-opacity hover:opacity-100"
+											style={resizingMdPanel === 'preview' ? 'opacity:1;' : ''}
+										>
+											<div
+												class="h-12 w-1 rounded-full transition-colors"
+												style="background:{resizingMdPanel === 'preview' ? accent : borderColor};"
+											></div>
+										</div>
+									</div>
+								</div>
+							{:else}
+								<RichTextEditor
+									value={formContent}
+									{darkMode}
+									placeholder={m.research_diary_content_placeholder()}
+									minHeight="360px"
+									onChange={(html) => (formContent = html)}
+									onUploadImage={uploadAgentDocImage}
+								/>
+							{/if}
 						</div>
 					</form>
 					<div
@@ -2226,11 +2502,21 @@
 								{m.research_diary_field_content()}
 							</div>
 							{#if selectedDiary.content?.trim()}
-								<RichTextEditor
-									value={selectedDiary.content}
-									editable={false}
-									{darkMode}
-								/>
+								{#if selectedIsMarkdown}
+									<MarkdownViewer
+										source={selectedDiary.content}
+										gfm
+										math
+										allowImages
+										allowHtmlTables
+									/>
+								{:else}
+									<RichTextEditor
+										value={selectedDiary.content}
+										editable={false}
+										{darkMode}
+									/>
+								{/if}
 							{:else}
 								<p class="text-xs italic" style="color:{textMuted};">
 									{m.research_diary_no_content()}
