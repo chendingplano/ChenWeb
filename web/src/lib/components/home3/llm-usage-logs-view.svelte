@@ -4,6 +4,9 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import XIcon from '@lucide/svelte/icons/x';
+	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
+	import ArrowDownIcon from '@lucide/svelte/icons/arrow-down';
+	import ArrowUpDownIcon from '@lucide/svelte/icons/arrow-up-down';
 
 	let { darkMode = true }: { darkMode: boolean } = $props();
 
@@ -51,6 +54,9 @@
 	// Column settings are scoped to this page and browser tab.
 	const columnDefaults = {"started_at": 185, "model": 140, "prompt": 220, "metadata": 100, "call_reason": 180, "call_loc": 250, "run_id": 85, "in_tok": 90, "out_tok": 90, "cache_hit": 105, "cache_miss": 110, "latency": 90, "error": 120, "input_body": 110, "output_body": 110, "details": 100};
 	type ColumnKey = keyof typeof columnDefaults;
+	const sortableColumns = new Set<ColumnKey>(['started_at', 'model', 'prompt', 'call_reason', 'call_loc', 'run_id', 'in_tok', 'out_tok', 'cache_hit', 'cache_miss', 'latency', 'error']);
+	let sortBy = $state<ColumnKey>('started_at');
+	let sortDir = $state<'asc' | 'desc'>('desc');
 	let columnWidths = $state<Record<ColumnKey, number>>({ ...columnDefaults });
 	let hiddenColumns = $state<ColumnKey[]>([]);
 	let columns = $derived([{ key: 'started_at' as const, label: m.llm_usage_logs_started_at() }, { key: 'model' as const, label: m.llm_usage_logs_model() }, { key: 'prompt' as const, label: m.llm_usage_logs_prompt() }, { key: 'metadata' as const, label: m.llm_usage_logs_metadata() }, { key: 'call_reason' as const, label: m.llm_usage_logs_call_reason() }, { key: 'call_loc' as const, label: m.llm_usage_logs_call_loc() }, { key: 'run_id' as const, label: m.llm_usage_logs_run_id() }, { key: 'in_tok' as const, label: m.llm_usage_logs_in_tok() }, { key: 'out_tok' as const, label: m.llm_usage_logs_out_tok() }, { key: 'cache_hit' as const, label: m.llm_usage_logs_cache_hit() }, { key: 'cache_miss' as const, label: m.llm_usage_logs_cache_miss() }, { key: 'latency' as const, label: m.llm_usage_logs_latency() }, { key: 'error' as const, label: m.llm_usage_logs_error() }, { key: 'input_body' as const, label: m.llm_usage_logs_input_body() }, { key: 'output_body' as const, label: m.llm_usage_logs_output_body() }, { key: 'details' as const, label: m.llm_usage_logs_details() }]);
@@ -147,7 +153,7 @@
 		loading = true;
 		error = '';
 		try {
-			const params = new URLSearchParams({ page: String(page), page_size: String(pageSize) });
+			const params = new URLSearchParams({ page: String(page), page_size: String(pageSize), sort_by: sortBy, sort_dir: sortDir });
 			if (filterModel) params.set('model', filterModel);
 			if (filterPrompt) params.set('prompt', filterPrompt);
 			if (filterCallReason) params.set('call_reason', filterCallReason);
@@ -181,6 +187,18 @@
 
 	function prevPage() { if (page > 1) { page--; load(); } }
 	function nextPage() { if (page < totalPages) { page++; load(); } }
+	function toggleSort(key: ColumnKey) {
+		if (!sortableColumns.has(key)) return;
+		if (sortBy === key) {
+			sortDir = sortDir === 'asc' ? 'desc' : 'asc';
+		} else {
+			sortBy = key;
+			sortDir = key === 'started_at' ? 'desc' : 'asc';
+		}
+		try { sessionStorage.setItem('llmUsageLogsSort', JSON.stringify({ sortBy, sortDir })); } catch { /* storage unavailable */ }
+		page = 1;
+		load();
+	}
 	function changePageSize(value: number) {
 		pageSize = value;
 		try { sessionStorage.setItem('llmUsageLogsPageSize', String(value)); } catch { /* storage unavailable */ }
@@ -202,6 +220,9 @@
 			}
 			const saved = Number(sessionStorage.getItem('llmUsageLogsPageSize'));
 			if ([20, 50, 100, 200, 500, 1000].includes(saved)) pageSize = saved;
+			const savedSort = JSON.parse(sessionStorage.getItem('llmUsageLogsSort') || '{}');
+			if (sortableColumns.has(savedSort.sortBy)) sortBy = savedSort.sortBy;
+			if (savedSort.sortDir === 'asc' || savedSort.sortDir === 'desc') sortDir = savedSort.sortDir;
 		} catch { /* storage unavailable */ }
 		load();
 		const onSelChange = () => {
@@ -621,8 +642,37 @@
 					<colgroup>{#each visibleColumns as column (column.key)}<col style="width:{columnWidths[column.key]}px;" />{/each}</colgroup>
 					<thead><tr style="background:{surface2};">
 						{#each visibleColumns as column (column.key)}
-							<th class="text-left px-4 py-3 sticky top-0 z-10 column-header" style="color:{textMuted}; background:{surface2}; border-bottom:1px solid {borderColor};">
-								<span>{column.label}</span>
+							<th
+								class="text-left px-4 py-3 sticky top-0 z-10 column-header"
+								aria-sort={sortableColumns.has(column.key) ? (sortBy === column.key ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
+								style="color:{textMuted}; background:{surface2}; border-bottom:1px solid {borderColor};"
+							>
+								{#if sortableColumns.has(column.key)}
+									<button
+										type="button"
+										onclick={() => toggleSort(column.key)}
+										class="inline-flex max-w-full cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 -ml-1.5"
+										style="
+											color:{sortBy === column.key ? textPrimary : textMuted};
+											background:{sortBy === column.key ? accent + '18' : 'transparent'};
+											border:1px solid {sortBy === column.key ? accent + '55' : 'transparent'};
+											font-weight:500;
+										"
+										title={m.llm_usage_logs_sort_by({ label: column.label })}
+										aria-label={m.llm_usage_logs_sort_by({ label: column.label })}
+									>
+										<span>{column.label}</span>
+										{#if sortBy === column.key && sortDir === 'asc'}
+											<ArrowUpIcon class="h-3.5 w-3.5 flex-shrink-0" />
+										{:else if sortBy === column.key && sortDir === 'desc'}
+											<ArrowDownIcon class="h-3.5 w-3.5 flex-shrink-0" />
+										{:else}
+											<ArrowUpDownIcon class="h-3.5 w-3.5 flex-shrink-0 opacity-60" />
+										{/if}
+									</button>
+								{:else}
+									<span>{column.label}</span>
+								{/if}
 								<button class="column-resizer" type="button" aria-label={m.llm_usage_logs_resize_column({ label: column.label })} onpointerdown={(event) => startColumnResize(event, column.key)} onkeydown={(event) => { if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') { event.preventDefault(); resizeColumn(column.key, columnWidths[column.key] + (event.key === 'ArrowLeft' ? -16 : 16)); } }}></button>
 							</th>
 						{/each}

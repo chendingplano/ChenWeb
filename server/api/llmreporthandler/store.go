@@ -555,6 +555,41 @@ type UsageEventAdminFilters struct {
 	MetaValue                string
 	ExcludeProviderBalance   bool
 	ExcludeEmbeddingNoPrompt bool
+	SortBy                   string
+	SortDir                  string
+}
+
+var usageEventAdminSortColumns = map[string]string{
+	"started_at":  "evt.request_started_at",
+	"model":       "evt.model_name",
+	"prompt":      "evt.prompt_name",
+	"call_reason": "evt.call_reason",
+	"call_loc":    "evt.call_loc",
+	"run_id":      "evt.run_id",
+	"in_tok":      "evt.input_tokens",
+	"out_tok":     "evt.output_tokens",
+	"cache_hit":   "evt.prompt_cache_hit_tokens",
+	"cache_miss":  "evt.prompt_cache_miss_tokens",
+	"latency":     "evt.latency_ms",
+	"error":       "evt.error_message",
+}
+
+func buildUsageEventAdminOrderBy(sortBy, sortDir string) string {
+	col, ok := usageEventAdminSortColumns[sortBy]
+	if !ok {
+		return "ORDER BY evt.request_started_at DESC"
+	}
+	dir := "DESC"
+	if strings.EqualFold(sortDir, "asc") {
+		dir = "ASC"
+	}
+	if sortBy == "started_at" {
+		return "ORDER BY evt.request_started_at " + dir
+	}
+	if sortBy == "run_id" {
+		return fmt.Sprintf("ORDER BY %s %s NULLS LAST, evt.request_started_at DESC", col, dir)
+	}
+	return fmt.Sprintf("ORDER BY %s %s, evt.request_started_at DESC", col, dir)
 }
 
 // buildUsageEventAdminWhere translates non-empty filters into a SQL WHERE clause
@@ -633,6 +668,7 @@ func (s *Store) ListUsageEventsAdmin(ctx context.Context, page, pageSize int, fi
 	offset := (page - 1) * pageSize
 	limitArg := len(whereArgs) + 1
 	offsetArg := len(whereArgs) + 2
+	orderBy := buildUsageEventAdminOrderBy(filters.SortBy, filters.SortDir)
 	query := fmt.Sprintf(`SELECT evt.id, evt.account_id, acct.account_name, evt.profile_id, evt.record_id, evt.run_id,
 evt.provider, evt.model_name, evt.prompt_name, evt.call_reason, evt.call_loc,
 evt.request_started_at, evt.input_tokens, evt.output_tokens, evt.total_tokens,
@@ -641,8 +677,8 @@ COALESCE(evt.input_body_ref, ''), COALESCE(evt.output_body_ref, ''), COALESCE(ev
 evt.event_kind
 FROM llm_usage_event evt
 LEFT JOIN llm_account acct ON acct.id = evt.account_id%s
-ORDER BY evt.request_started_at DESC
-LIMIT $%d OFFSET $%d`, where, limitArg, offsetArg)
+%s
+LIMIT $%d OFFSET $%d`, where, orderBy, limitArg, offsetArg)
 
 	args := append(append([]any{}, whereArgs...), pageSize, offset)
 	rows, err := s.db.QueryContext(ctx, query, args...)

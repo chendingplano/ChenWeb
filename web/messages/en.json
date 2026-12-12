@@ -9315,6 +9315,7 @@
 	"cgv_ambiguous": "Ambiguous",
 	"llm_usage_logs_columns": "Columns",
 	"llm_usage_logs_resize_column": "Resize {label} column",
+	"llm_usage_logs_sort_by": "Sort by {label}",
 	"chunk_mgmt_image_load_failed": "Unable to load image.",
 	"dep_title": "Deployment",
 	"dep_lede_build": "Build a deployment archive on this machine and upload it to the relay.",

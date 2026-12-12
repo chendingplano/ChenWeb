@@ -488,6 +488,8 @@ func ListUsageEventsAdmin(c echo.Context) error {
 		MetaValue:                c.QueryParam("meta_value"),
 		ExcludeProviderBalance:   c.QueryParam("exclude_provider_balance") == "true",
 		ExcludeEmbeddingNoPrompt: c.QueryParam("exclude_embedding_no_prompt") == "true",
+		SortBy:                   c.QueryParam("sort_by"),
+		SortDir:                  c.QueryParam("sort_dir"),
 	}
 	if v, ok := int64Param(c.QueryParam("run_id")); ok {
 		filters.RunID = &v

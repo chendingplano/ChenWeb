@@ -187,6 +187,27 @@ LIMIT $6 OFFSET $7`)).
 	}
 }
 
+func TestBuildUsageEventAdminOrderBy(t *testing.T) {
+	tests := []struct {
+		sortBy  string
+		sortDir string
+		want    string
+	}{
+		{"", "", "ORDER BY evt.request_started_at DESC"},
+		{"invalid_col", "asc", "ORDER BY evt.request_started_at DESC"},
+		{"started_at", "asc", "ORDER BY evt.request_started_at ASC"},
+		{"started_at", "desc", "ORDER BY evt.request_started_at DESC"},
+		{"latency", "desc", "ORDER BY evt.latency_ms DESC, evt.request_started_at DESC"},
+		{"in_tok", "asc", "ORDER BY evt.input_tokens ASC, evt.request_started_at DESC"},
+		{"run_id", "desc", "ORDER BY evt.run_id DESC NULLS LAST, evt.request_started_at DESC"},
+	}
+	for _, tc := range tests {
+		if got := buildUsageEventAdminOrderBy(tc.sortBy, tc.sortDir); got != tc.want {
+			t.Errorf("buildUsageEventAdminOrderBy(%q, %q) = %q, want %q", tc.sortBy, tc.sortDir, got, tc.want)
+		}
+	}
+}
+
 func TestStoreListModelActivityReports(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
