@@ -374,8 +374,8 @@ func TestBuildTopicRegistryRowsFromDBAppliesConfiguredWeightsToSearchDocument(t 
 	}
 	defer db.Close()
 
-	rows := sqlmock.NewRows([]string{"id", "topic_id", "topic_type", "topic_desc", "topic_desc_en", "keywords", "keywords_en", "category_paths", "category_paths_en", "source_line_spans", "search_document"}).
-		AddRow(int64(1), "1", "requirement", "Battery safety", "", []byte(`["battery"]`), []byte(`[]`), []byte(`["safety"]`), []byte(`[]`), []byte(`["3:5"]`), "")
+	rows := sqlmock.NewRows([]string{"id", "topic_id", "topic_type", "topic_desc", "topic_desc_en", "keywords", "keywords_en", "category_paths", "category_paths_en", "source_line_spans", "search_document", "topic_label", "topic_label_en", "topic_lang"}).
+		AddRow(int64(1), "1", "requirement", "Battery safety", "", []byte(`["battery"]`), []byte(`[]`), []byte(`["safety"]`), []byte(`[]`), []byte(`["3:5"]`), "", "", "", "")
 	mock.ExpectQuery("FROM kb.topics").WithArgs(int64(42)).WillReturnRows(rows)
 
 	got, err := buildTopicRegistryRowsFromDB(context.Background(), db, 42, "doc.pdf")
@@ -621,7 +621,13 @@ func TestReplaceTopicArtifactsForRecordDeletesThenInserts(t *testing.T) {
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = oldDB }()
 
-	mock.ExpectBegin()
+	for i := 0; i < 2; i++ {
+		if i == 1 {
+			mock.ExpectBegin()
+		}
+		mock.ExpectQuery("FROM kb.inputs").WithArgs(int64(42)).WillReturnRows(sqlmock.NewRows([]string{"tenant_id"}).AddRow("example"))
+		mock.ExpectQuery("FROM kb.topics").WithArgs(int64(42)).WillReturnRows(sqlmock.NewRows([]string{"id"}))
+	}
 	mock.ExpectExec(regexp.QuoteMeta(`DELETE FROM kb.topics WHERE input_record_id = $1`)).
 		WithArgs(int64(42)).
 		WillReturnResult(sqlmock.NewResult(0, 2))
@@ -640,7 +646,7 @@ func TestReplaceTopicArtifactsForRecordDeletesThenInserts(t *testing.T) {
 			`[{"path_keywords":null,"path_confidence":0,"category_path":[{"name":"safety","keywords":null,"confidence":0}]}]`,
 			`[]`,
 			"Battery charging safety",
-			"",
+			"", "example", nil, "", false, nil, "", "", "", "", sqlmock.AnyArg(), nil, nil,
 		).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 	mock.ExpectCommit()

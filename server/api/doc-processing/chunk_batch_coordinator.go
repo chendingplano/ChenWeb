@@ -376,7 +376,11 @@ func (s *ControlService) scheduleChunkBatch(
 				p.batchMu.Unlock()
 			case *GenerateTopicsProcessor:
 				p.batchMu.Lock()
-				counts["num_topics"] = len(p.batchTopics)
+				n := len(p.batchTopics)
+				for _, part := range p.topicsByChunk {
+					n += len(part)
+				}
+				counts["num_topics"] = n
 				p.batchMu.Unlock()
 			case *ReferencesProcessor:
 				p.mu.Lock()

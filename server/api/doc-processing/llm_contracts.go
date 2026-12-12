@@ -3,6 +3,9 @@ package docprocessing
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
+	"golang.org/x/text/language"
 
 	llmclients "github.com/chendingplano/shared/go/api/llm"
 )
@@ -10,7 +13,7 @@ import (
 const defaultStructuredContractRetries = 2
 
 func topicExtractionContract() llmclients.StructuredOutputContract {
-	return newDocProcessingContract("chenweb_topic_extraction", map[string]any{
+	contract := newDocProcessingContract("chenweb_topic_extraction", map[string]any{
 		"type": "object",
 		"properties": map[string]any{
 			"topics": schemaArrayOfObjects(
@@ -21,18 +24,54 @@ func topicExtractionContract() llmclients.StructuredOutputContract {
 					"lines":             schemaStringArray(),
 					"topic_keywords":    schemaStringArray(),
 					"topic_keywords_en": schemaStringArray(),
+					"topic_label":       schemaString(),
+					"topic_lang":        schemaString(),
+					"topic_label_en":    schemaString(),
 					"topic_desc":        schemaString(),
 					"topic_desc_en":     schemaString(),
 					"category_paths":    schemaArray(),
 					"category_paths_en": schemaArray(),
 				},
-				[]string{"topic_desc"},
+				[]string{"topic_desc", "topic_label", "topic_lang", "lines"},
 				true,
 			),
 		},
 		"required":             []string{"topics"},
 		"additionalProperties": false,
 	})
+	contract.CheckParsed = func(parsed map[string]any) error {
+		var problems []string
+		items, _ := parsed["topics"].([]any)
+		for i, raw := range items {
+			m, _ := raw.(map[string]any)
+			if issue := topicLabelIssue(asString(m["topic_label"]), asString(m["topic_lang"]), asString(m["topic_label_en"])); issue != "" {
+				problems = append(problems, fmt.Sprintf("Topic %d: %s", i+1, issue))
+			}
+			if strings.TrimSpace(asString(m["topic_desc"])) == "" {
+				problems = append(problems, fmt.Sprintf("Topic %d needs a nonempty topic_desc (MID-20261212-51)", i+1))
+			}
+		}
+		if len(problems) > 0 {
+			return fmt.Errorf("%s", strings.Join(problems, "\n"))
+		}
+		return nil
+	}
+	return contract
+}
+
+func topicLabelIssue(label, lang, english string) string {
+	if strings.TrimSpace(label) == "" {
+		return "Supply a short subject phrase in topic_label (MID-20261212-64)"
+	}
+	tag, err := language.Parse(lang)
+	if err != nil || tag == language.Und || strings.Contains(lang, "_") {
+		return "Set topic_lang to the actual BCP-47 language, for example es or en (MID-20261212-68)"
+	}
+	base, _, _ := tag.Raw()
+	if (base.String() == "en") != (strings.TrimSpace(english) == "") {
+		return "Include topic_label_en only for non-English labels and supply it for every such label (MID-20261212-72)"
+	}
+	return ""
 }
 
 func sceneExtractionContract() llmclients.StructuredOutputContract {

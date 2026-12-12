@@ -6,13 +6,13 @@ package topics
 import "time"
 
 const (
-	TermKindTopic    = "topic"
-	TermKindKeyword  = "keyword"
-	DefaultModuleID  = "topics"
-	KeywordModuleID  = "keywords"
-	DefaultTenant    = "demo"
-	DefaultLang      = "en"
-	DefaultTopK      = 10
+	TermKindTopic            = "topic"
+	TermKindKeyword          = "keyword"
+	DefaultModuleID          = "topics"
+	KeywordModuleID          = "keywords"
+	DefaultTenant            = "demo"
+	DefaultLang              = "en"
+	DefaultTopK              = 10
 	DefaultAutoLinkThreshold = 0.86
 
 	StatusProposed   = "proposed"
@@ -88,30 +88,30 @@ type TopicRevision struct {
 
 // Topic is the canonical ontology topic view returned to callers and UI.
 type Topic struct {
-	ID               int64             `json:"id"`
-	TermID           string            `json:"term_id"`
-	Version          int               `json:"version"`
-	TenantID         string            `json:"tenant_id"`
-	Status           string            `json:"status"`
-	Source           string            `json:"source"`
-	DisplayLabel     string            `json:"display_label"`
-	DisplayLang      string            `json:"display_lang"`
-	Definition       string            `json:"definition,omitempty"`
-	ScopeNote        string            `json:"scope_note,omitempty"`
+	ID                int64             `json:"id"`
+	TermID            string            `json:"term_id"`
+	Version           int               `json:"version"`
+	TenantID          string            `json:"tenant_id"`
+	Status            string            `json:"status"`
+	Source            string            `json:"source"`
+	DisplayLabel      string            `json:"display_label"`
+	DisplayLang       string            `json:"display_lang"`
+	Definition        string            `json:"definition,omitempty"`
+	ScopeNote         string            `json:"scope_note,omitempty"`
 	DefinitionsByLang map[string]string `json:"definitions_by_lang,omitempty"`
 	ScopeNotesByLang  map[string]string `json:"scope_notes_by_lang,omitempty"`
-	BroaderTermID    string            `json:"broader_term_id,omitempty"`
-	RedirectTargetID string            `json:"redirect_target_id,omitempty"`
-	Labels           []TopicLabel      `json:"labels"`
-	CandidateMatches []TopicCandidate  `json:"candidate_matches,omitempty"`
-	UsageCount       int64             `json:"usage_count"`
-	CreateTime       time.Time         `json:"create_time"`
-	CreateBy         string            `json:"create_by,omitempty"`
-	ModifyTime       time.Time         `json:"modify_time"`
-	ModifyBy         string            `json:"modify_by,omitempty"`
-	ReviewedBy       string            `json:"reviewed_by,omitempty"`
-	ReviewedAt       *time.Time        `json:"reviewed_at,omitempty"`
-	Revisions        []TopicRevision   `json:"revisions,omitempty"`
+	BroaderTermID     string            `json:"broader_term_id,omitempty"`
+	RedirectTargetID  string            `json:"redirect_target_id,omitempty"`
+	Labels            []TopicLabel      `json:"labels"`
+	CandidateMatches  []TopicCandidate  `json:"candidate_matches,omitempty"`
+	UsageCount        int64             `json:"usage_count"`
+	CreateTime        time.Time         `json:"create_time"`
+	CreateBy          string            `json:"create_by,omitempty"`
+	ModifyTime        time.Time         `json:"modify_time"`
+	ModifyBy          string            `json:"modify_by,omitempty"`
+	ReviewedBy        string            `json:"reviewed_by,omitempty"`
+	ReviewedAt        *time.Time        `json:"reviewed_at,omitempty"`
+	Revisions         []TopicRevision   `json:"revisions,omitempty"`
 }
 
 // ResolveRequest asks for Step 1 exact lookup + Step 2 hybrid candidate search.
@@ -134,12 +134,12 @@ type ResolveResult struct {
 // PickCandidateRequest binds to an existing candidate, optionally adding the
 // user's entered phrase as an opt-in altLabel alias.
 type PickCandidateRequest struct {
-	TenantID     string `json:"tenant_id"`
-	TermID       string `json:"term_id"`
-	EnteredText  string `json:"entered_text"`
-	Lang         string `json:"lang"`
-	AddAlias     bool   `json:"add_alias"`
-	Actor        string `json:"actor"`
+	TenantID    string `json:"tenant_id"`
+	TermID      string `json:"term_id"`
+	EnteredText string `json:"entered_text"`
+	Lang        string `json:"lang"`
+	AddAlias    bool   `json:"add_alias"`
+	Actor       string `json:"actor"`
 }
 
 // PickCandidateResult returns the resolved canonical topic and whether an alias was added.
@@ -183,13 +183,14 @@ type BatchResolveRequest struct {
 
 // BatchResolveResult describes how a batch-extracted topic was resolved.
 type BatchResolveResult struct {
-	CanonicalTopicID     string  `json:"canonical_topic_id"`
-	Status               string  `json:"status"`
-	MatchMethod          string  `json:"match_method"`
-	IsSemanticAutoLink   bool    `json:"is_semantic_auto_link"`
-	MatchScore           float64 `json:"match_score"`
-	ExtractedSurfaceText string  `json:"extracted_surface_text"`
-	CreatedProposed      bool    `json:"created_proposed"`
+	Candidates           []TopicCandidate `json:"candidates,omitempty"`
+	CanonicalTopicID     string           `json:"canonical_topic_id"`
+	Status               string           `json:"status"`
+	MatchMethod          string           `json:"match_method"`
+	IsSemanticAutoLink   bool             `json:"is_semantic_auto_link"`
+	MatchScore           float64          `json:"match_score"`
+	ExtractedSurfaceText string           `json:"extracted_surface_text"`
+	CreatedProposed      bool             `json:"created_proposed"`
 }
 
 // UpdateTopicRequest edits labels, translations, definition, and scope note.
@@ -240,33 +241,37 @@ type RejectTopicRequest struct {
 
 // ListTopicsFilter filters and sorts the topics list / review queue.
 type ListTopicsFilter struct {
-	TenantID        string
-	Status          string // "", "active" (proposed+approved), "proposed", "approved", "merged", "rejected", "deprecated"
-	Source          string // "", "manual", "llm", "import"
-	Search          string
-	HasCandidates   *bool
-	SortBy          string // "usage", "candidates", "created_at", "updated_at"
-	PreferredLang   string
-	Limit           int
-	Offset          int
+	TenantID      string
+	Status        string // "", "active" (proposed+approved), "proposed", "approved", "merged", "rejected", "deprecated"
+	Source        string // "", "manual", "llm", "import"
+	Search        string
+	HasCandidates *bool
+	SortBy        string // "usage", "candidates", "created_at", "updated_at"
+	PreferredLang string
+	Limit         int
+	Offset        int
 }
 
 // SemanticAutoLinkItem represents a kb.topics assignment flagged as semantically auto-linked.
 type SemanticAutoLinkItem struct {
-	ID                   int64      `json:"id"`
-	InputRecordID        int64      `json:"input_record_id"`
-	TopicID              string     `json:"topic_id"`
-	TenantID             string     `json:"tenant_id"`
-	CanonicalTopicID     string     `json:"canonical_topic_id"`
-	CanonicalLabel       string     `json:"canonical_label"`
-	CanonicalStatus      string     `json:"canonical_status"`
-	ExtractedSurfaceText string     `json:"extracted_surface_text"`
-	MatchMethod          string     `json:"match_method"`
-	MatchScore           float64    `json:"match_score"`
-	TopicDesc            string     `json:"topic_desc"`
-	ReviewedBy           string     `json:"reviewed_by,omitempty"`
-	ReviewedAt           *time.Time `json:"reviewed_at,omitempty"`
-	UpdatedAt            time.Time  `json:"updated_at"`
+	ResolutionState      string           `json:"resolution_state,omitempty"`
+	Lines                []string         `json:"lines,omitempty"`
+	Lang                 string           `json:"topic_lang,omitempty"`
+	Candidates           []TopicCandidate `json:"candidates,omitempty"`
+	ID                   int64            `json:"id"`
+	InputRecordID        int64            `json:"input_record_id"`
+	TopicID              string           `json:"topic_id"`
+	TenantID             string           `json:"tenant_id"`
+	CanonicalTopicID     string           `json:"canonical_topic_id"`
+	CanonicalLabel       string           `json:"canonical_label"`
+	CanonicalStatus      string           `json:"canonical_status"`
+	ExtractedSurfaceText string           `json:"extracted_surface_text"`
+	MatchMethod          string           `json:"match_method"`
+	MatchScore           float64          `json:"match_score"`
+	TopicDesc            string           `json:"topic_desc"`
+	ReviewedBy           string           `json:"reviewed_by,omitempty"`
+	ReviewedAt           *time.Time       `json:"reviewed_at,omitempty"`
+	UpdatedAt            time.Time        `json:"updated_at"`
 }
 
 // OverrideSemanticLinkRequest confirms or remaps a semantically auto-linked assignment.

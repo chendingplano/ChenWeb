@@ -246,6 +246,18 @@ func (s *Store) ReplaceAutoArtifactLinksForRecord(
 	}
 	defer tx.Rollback()
 
+	written, err := s.ReplaceAutoArtifactLinksTx(ctx, tx, tenant, inputRecordID, artifactTypes, links)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit replace auto artifact links tx: %w (MID-20261211-43)", err)
+	}
+	return written, nil
+}
+
+// ReplaceAutoArtifactLinksTx publishes the links in the transaction that read the evidence.
+func (s *Store) ReplaceAutoArtifactLinksTx(ctx context.Context, tx *sql.Tx, tenant string, inputRecordID int64, artifactTypes []string, links []AutoArtifactLinkInput) (int, error) {
 	affectedTopics := make(map[string]bool)
 
 	// Collect previously linked topics for count refresh and delete stale automated active rows.
@@ -264,11 +276,18 @@ func (s *Store) ReplaceAutoArtifactLinksForRecord(
 		}
 		for rows.Next() {
 			var tid string
-			if scanErr := rows.Scan(&tid); scanErr == nil && tid != "" {
+			if scanErr := rows.Scan(&tid); scanErr != nil {
+				rows.Close()
+				return 0, scanErr
+			}
+			if tid != "" {
 				affectedTopics[tid] = true
 			}
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
 	}
 
 	written := 0
@@ -283,7 +302,10 @@ func (s *Store) ReplaceAutoArtifactLinksForRecord(
 			continue
 		}
 		resolvedID, err := s.followRedirect(ctx, tx, tenant, topicID)
-		if err != nil || resolvedID == "" {
+		if err != nil {
+			return 0, err
+		}
+		if resolvedID == "" {
 			continue
 		}
 		role, err := validateBindingRole(lk.Role)
@@ -331,9 +353,6 @@ func (s *Store) ReplaceAutoArtifactLinksForRecord(
 
 	if err := s.refreshTopicArtifactCountsTx(ctx, tx, tenant, mapKeys(affectedTopics)); err != nil {
 		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, fmt.Errorf("commit replace auto artifact links tx: %w (MID-20261211-43)", err)
 	}
 	return written, nil
 }

@@ -30,6 +30,7 @@ type GenerateTopicsProcessor struct {
 	batchInputFilename string
 	batchStart         time.Time
 	batchTopics        []TopicItem
+	topicsByChunk      [][]TopicItem
 	batchMu            sync.Mutex
 }
 
@@ -139,6 +140,7 @@ func (p *GenerateTopicsProcessor) InitChunkBatch(ctx context.Context, recordID i
 	p.batchInputFilename = resolveChunkingInputFilename(rec, "")
 	p.batchStart = p.Now()
 	p.batchTopics = nil
+	p.topicsByChunk = make([][]TopicItem, len(chunks))
 	return nil
 }
 
@@ -151,12 +153,19 @@ func (p *GenerateTopicsProcessor) ProcessChunk(ctx context.Context, chunkIdx int
 		return fmt.Errorf("(MID_26070503) %w", err)
 	}
 	p.batchMu.Lock()
-	p.batchTopics = append(p.batchTopics, topics...)
+	p.topicsByChunk[chunkIdx] = topics
 	p.batchMu.Unlock()
 	return nil
 }
 
 func (p *GenerateTopicsProcessor) FinalizeChunkBatch(ctx context.Context) error {
+	p.batchMu.Lock()
+	p.batchTopics = nil
+	for _, part := range p.topicsByChunk {
+		p.batchTopics = append(p.batchTopics, part...)
+	}
+	p.topicsByChunk = nil
+	p.batchMu.Unlock()
 	if err := p.Service.(topicsChunkBatcher).FinalizeTopics(ctx, p.batchRecordID, p.batchInputFilename, p.batchStart, p.batchTopics, p.batchChunks); err != nil {
 		return fmt.Errorf("(MID_26070504) generate_topics batch finalize: %w", err)
 	}

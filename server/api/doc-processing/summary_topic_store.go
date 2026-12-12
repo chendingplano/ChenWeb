@@ -84,8 +84,10 @@ INSERT INTO kb.summaries (
 func ReplaceTopicArtifactsForRecord(ctx context.Context, recordID int64, topics []TopicItem, logger ApiTypes.JimoLogger) error {
 	db := ApiTypes.ProjectDBHandle
 	if db == nil {
-		if logger != nil {
-			logger.Warn("topic table sync skipped because project db handle is nil", "record_id", recordID)
+		for _, item := range topics {
+			if item.Label != "" {
+				return fmt.Errorf("Topic database unavailable (MID-20261212-89)")
+			}
 		}
 		return nil
 	}
@@ -93,60 +95,55 @@ func ReplaceTopicArtifactsForRecord(ctx context.Context, recordID int64, topics 
 		return fmt.Errorf("invalid record id: %d", recordID)
 	}
 
-	// Resolve tenant_id for this document record (best-effort; defaults to demo).
-	tenantID := ontologytopics.DefaultTenant
-	var resolvedTenant sql.NullString
-	if err := db.QueryRowContext(ctx, `
-		SELECT ks.tenant_id
-		FROM kb.inputs i
-		JOIN kb.knowledge_stores ks ON ks.id = i.home_knowledge_store_id
-		WHERE i.id = $1 AND COALESCE(ks.tenant_id, '') <> ''`, recordID).Scan(&resolvedTenant); err == nil && strings.TrimSpace(resolvedTenant.String) != "" {
-		tenantID = strings.TrimSpace(resolvedTenant.String)
+	tenantID, err := topicRecordTenant(ctx, db, recordID, false)
+	if err != nil {
+		return err
 	}
-
-	// Pre-resolve canonical topics before opening the write transaction so
-	// embedding calls and advisory locks stay outside the kb.topics transaction.
-	resolvedTopics := make([]*ontologytopics.BatchResolveResult, len(topics))
-	if ApiTypes.SharedDBHandle != nil {
-		topicStore := ontologytopics.NewStore(db, EmbedSearchQuery)
-		for i, item := range topics {
-			surface := strings.TrimSpace(item.Topic)
-			if surface == "" {
-				surface = strings.TrimSpace(item.TopicEn)
-			}
-			if surface == "" {
-				continue
-			}
-			lang := "en"
-			if strings.TrimSpace(item.Topic) != "" && strings.TrimSpace(item.TopicEn) != "" && strings.TrimSpace(item.Topic) != strings.TrimSpace(item.TopicEn) {
-				lang = "zh"
-			}
-			res, rerr := topicStore.ResolveBatch(ctx, ontologytopics.BatchResolveRequest{
-				TenantID:    tenantID,
-				SurfaceText: surface,
-				Lang:        lang,
-				AltText:     strings.TrimSpace(item.TopicEn),
-				AltLang:     "en",
-				Definition:  strings.TrimSpace(item.TopicType),
-				Actor:       "llm-topic-extractor",
-			})
-			if rerr != nil {
-				if logger != nil {
-					logger.Warn("canonical topic batch resolve skipped", "loc", "MID-20261211-139", "record_id", recordID, "topic", surface, "error", rerr)
-				}
-				continue
-			}
-			resCopy := res
-			resolvedTopics[i] = &resCopy
+	topics = append([]TopicItem(nil), topics...)
+	previous, err := loadTopicReviews(ctx, db, recordID, tenantID, false)
+	if err != nil {
+		return err
+	}
+	decisions := matchTopicReviews(previous, topics)
+	resolvedTopics := make([]ontologytopics.BatchResolveResult, len(topics))
+	store := newExtractionTopicStore(db)
+	for i, item := range topics {
+		if err := ctx.Err(); err != nil {
+			return err
 		}
+		if decisions[i] != nil || (item.Label == "" && item.Lang == "" && item.LabelEn == "") {
+			continue
+		}
+		if issue := topicLabelIssue(item.Label, item.Lang, item.LabelEn); issue != "" {
+			return fmt.Errorf("%s", issue)
+		}
+		res, err := store.ResolveBatch(ctx, ontologytopics.BatchResolveRequest{
+			TenantID: tenantID, SurfaceText: item.Label, Lang: item.Lang,
+			AltText: item.LabelEn, AltLang: "en",
+			Definition: item.Topic, Actor: "llm-topic-extractor",
+		})
+		if err != nil {
+			return fmt.Errorf("Resolve topic %d: %w (MID-20261212-26)", item.SeqNo, err)
+		}
+		resolvedTopics[i] = res
 	}
-
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-
+	currentTenant, err := topicRecordTenant(ctx, tx, recordID, true)
+	if err != nil {
+		return err
+	}
+	if currentTenant != tenantID {
+		return fmt.Errorf("Document ownership changed during extraction (MID-20261212-40)")
+	}
+	locked, err := loadTopicReviews(ctx, tx, recordID, tenantID, true)
+	if err != nil {
+		return err
+	}
+	decisions = matchTopicReviews(locked, topics)
 	if _, err := tx.ExecContext(ctx, `DELETE FROM kb.topics WHERE input_record_id = $1`, recordID); err != nil {
 		return err
 	}
@@ -172,26 +169,58 @@ INSERT INTO kb.topics (
     match_method,
     is_semantic_auto_link,
     match_score,
-    extracted_surface_text
+    extracted_surface_text,
+    topic_label,
+    topic_label_en,
+    topic_lang,
+    resolution_candidates,
+    reviewed_by,
+    reviewed_at
 ) VALUES (
     $1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8::jsonb, $9::jsonb, $10::jsonb,
-    $11::jsonb, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20
+    $11::jsonb, $12::jsonb, $13, $14, $15, $16, $17, $18, $19, $20,
+    $21, $22, $23, $24::jsonb, $25, $26
 )`
+	counts := make(map[string]int)
 	for i, item := range topics {
 		topicID := fmt.Sprintf("%d_tpc_%d", recordID, item.SeqNo)
-		var canonicalID any = nil
-		matchMethod := ""
-		isSemantic := false
-		var matchScore any = nil
-		surfaceText := strings.TrimSpace(item.Topic)
-		if r := resolvedTopics[i]; r != nil {
-			canonicalID = r.CanonicalTopicID
-			matchMethod = r.MatchMethod
-			isSemantic = r.IsSemanticAutoLink
-			matchScore = r.MatchScore
-			surfaceText = r.ExtractedSurfaceText
+		r := resolvedTopics[i]
+		var reviewedBy, reviewedAt, score, canonicalID any
+		statement := insertSQL
+		if decision := decisions[i]; decision != nil {
+			r = decision.result
+			reviewedBy = decision.by
+			reviewedAt = decision.at
+			if decision.id > 0 {
+				// Retain the reviewed occurrence identity even if sequence numbers moved.
+				statement = strings.Replace(statement, "kb.topics (", "kb.topics (id,", 1)
+				statement = strings.Replace(statement, "VALUES (", "VALUES ($27,", 1)
+			}
+		} else if item.Label != "" && r.MatchMethod == "" {
+			return fmt.Errorf("Review changed during processing, retry this document (MID-20261212-00)")
 		}
-		if _, err := tx.ExecContext(ctx, insertSQL,
+		if r.CanonicalTopicID != "" {
+			var live bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kb.ontology_terms_current WHERE tenant_id=$1 AND term_id=$2 AND term_kind='topic' AND status IN ('approved','proposed'))`, tenantID, r.CanonicalTopicID).Scan(&live); err != nil {
+				return err
+			}
+			if !live {
+				return fmt.Errorf("Topic changed during processing, retry this document (MID-20261212-08)")
+			}
+			canonicalID = r.CanonicalTopicID
+			if r.MatchMethod != "manual" {
+				score = r.MatchScore
+			}
+		}
+		outcome := r.MatchMethod
+		switch {
+		case r.MatchMethod == "manual" && canonicalID == nil:
+			outcome = "reviewed_unlinked"
+		case outcome == "":
+			outcome = "needs_label"
+		}
+		counts[outcome]++
+		args := []any{
 			topicID,
 			recordID,
 			item.SeqNo,
@@ -208,11 +237,13 @@ INSERT INTO kb.topics (
 			strings.TrimSpace(item.TopicEn),
 			tenantID,
 			canonicalID,
-			matchMethod,
-			isSemantic,
-			matchScore,
-			surfaceText,
-		); err != nil {
+			r.MatchMethod, r.IsSemanticAutoLink, score, r.ExtractedSurfaceText,
+			item.Label, item.LabelEn, item.Lang, mustJSONString(r.Candidates, []ontologytopics.TopicCandidate{}), reviewedBy, reviewedAt,
+		}
+		if decision := decisions[i]; decision != nil && decision.id > 0 {
+			args = append(args, decision.id)
+		}
+		if _, err := tx.ExecContext(ctx, statement, args...); err != nil {
 			return err
 		}
 	}
@@ -221,7 +252,7 @@ INSERT INTO kb.topics (
 		return err
 	}
 	if logger != nil {
-		logger.Info("topic artifacts synced to table", "record_id", recordID, "row_count", len(topics))
+		logger.Info("Saved topic assignments (MID-20261212-55)", "loc", "MID-20261212-55", "record_id", recordID, "row_count", len(topics), "outcomes", counts)
 	}
 	return nil
 }
@@ -270,6 +301,9 @@ func ReplaceTopicArtifactsFromArtifactFiles(ctx context.Context, recordID int64,
 	if err != nil {
 		return err
 	}
+	if len(paths) == 0 {
+		return os.ErrNotExist
+	}
 	topics := make([]TopicItem, 0, len(paths)*4)
 	for _, path := range paths {
 		items, err := parseTopicArtifactFile(path)
@@ -277,15 +311,18 @@ func ReplaceTopicArtifactsFromArtifactFiles(ctx context.Context, recordID int64,
 			return err
 		}
 		for _, item := range items {
-			seqNo, _ := strconv.Atoi(strings.TrimSpace(item.TopicID))
+			seqNo, err := strconv.Atoi(lastDelimitedToken(strings.TrimSpace(item.TopicID)))
+			if err != nil || seqNo <= 0 || item.TopicDesc == "" {
+				return fmt.Errorf("Invalid saved topic in %s (MID-20261212-16)", filepath.Base(path))
+			}
 			topics = append(topics, TopicItem{
 				SeqNo:      seqNo,
 				TopicType:  item.TopicType,
 				Lines:      append([]string(nil), item.Lines...),
 				Keywords:   append([]string(nil), item.Keywords...),
 				KeywordsEn: append([]string(nil), item.KeywordsEn...),
-				Topic:      item.TopicDesc,
-				TopicEn:    item.TopicDescEn,
+				Label:      item.Label, LabelEn: item.LabelEn, Lang: item.Lang, Topic: item.TopicDesc,
+				TopicEn: item.TopicDescEn,
 				CategoryPathDetail: []CategoryPathEntry{{
 					Nodes: categoryPathNodesFromNames(item.CategoryPaths),
 				}},
@@ -360,7 +397,7 @@ ORDER BY summary_level ASC, summary_seq_no ASC, id ASC`
 
 func buildTopicRegistryRowsFromDB(ctx context.Context, db *sql.DB, recordID int64, sourceTitle string) ([]kbsearch.RegistryRow, error) {
 	const q = `
-SELECT id, topic_id, topic_type, topic_desc, topic_desc_en, keywords, keywords_en, category_paths, category_paths_en, source_line_spans, search_document
+SELECT id, topic_id, topic_type, topic_desc, topic_desc_en, keywords, keywords_en, category_paths, category_paths_en, source_line_spans, search_document,topic_label,topic_label_en,topic_lang
 FROM kb.topics
 WHERE input_record_id = $1
 ORDER BY topic_seq_no ASC, id ASC`
@@ -374,25 +411,26 @@ ORDER BY topic_seq_no ASC, id ASC`
 	out := make([]kbsearch.RegistryRow, 0, 16)
 	for rows.Next() {
 		var (
-			id              int64
-			topicID         string
-			topicType       string
-			topicDesc       string
-			topicDescEn     string
-			keywords        []byte
-			keywordsEn      []byte
-			categoryPaths   []byte
-			categoryPathsEn []byte
-			sourceLineSpans []byte
-			searchDocument  string
+			id                   int64
+			topicID              string
+			label, labelEn, lang string
+			topicType            string
+			topicDesc            string
+			topicDescEn          string
+			keywords             []byte
+			keywordsEn           []byte
+			categoryPaths        []byte
+			categoryPathsEn      []byte
+			sourceLineSpans      []byte
+			searchDocument       string
 		)
-		if err := rows.Scan(&id, &topicID, &topicType, &topicDesc, &topicDescEn, &keywords, &keywordsEn, &categoryPaths, &categoryPathsEn, &sourceLineSpans, &searchDocument); err != nil {
+		if err := rows.Scan(&id, &topicID, &topicType, &topicDesc, &topicDescEn, &keywords, &keywordsEn, &categoryPaths, &categoryPathsEn, &sourceLineSpans, &searchDocument, &label, &labelEn, &lang); err != nil {
 			return nil, err
 		}
 		kw := rawJSONArrayStrings(keywords)
 		payload, _ := json.Marshal(map[string]any{
-			"topic_type":        topicType,
-			"topic_desc":        topicDesc,
+			"topic_type":  topicType,
+			"topic_label": label, "topic_label_en": labelEn, "topic_lang": lang, "topic_desc": topicDesc,
 			"topic_desc_en":     topicDescEn,
 			"keywords_en":       rawJSONArrayStrings(keywordsEn),
 			"category_paths":    rawJSONArrayStrings(categoryPaths),
@@ -413,9 +451,9 @@ ORDER BY topic_seq_no ASC, id ASC`
 			ArtifactID:      kbsearch.BuildArtifactID(recordID, searchArtifactTopic, lastDelimitedToken(topicID)),
 			InputRecordID:   recordID,
 			SourceRowID:     &id,
-			PrimaryLabel:    firstNonEmpty(topicDesc, topicDescEn, topicID),
+			PrimaryLabel:    firstNonEmpty(label, topicDesc, topicDescEn, topicID),
 			SecondaryLabel:  topicType,
-			SearchDocument:  firstNonEmpty(weightedSearchDoc, searchDocument, strings.TrimSpace(strings.Join([]string{topicType, topicDesc, topicDescEn, jsonArrayTextBytes(keywords), jsonArrayTextBytes(keywordsEn), jsonArrayTextBytes(categoryPaths), jsonArrayTextBytes(categoryPathsEn)}, " "))),
+			SearchDocument:  strings.TrimSpace(label + " " + labelEn + " " + firstNonEmpty(weightedSearchDoc, searchDocument, strings.TrimSpace(strings.Join([]string{topicType, topicDesc, topicDescEn, jsonArrayTextBytes(keywords), jsonArrayTextBytes(keywordsEn), jsonArrayTextBytes(categoryPaths), jsonArrayTextBytes(categoryPathsEn)}, " ")))),
 			SnippetBasis:    firstNonEmpty(topicDesc, topicDescEn),
 			SourceTitle:     sourceTitle,
 			SourceFilename:  sourceTitle,
@@ -485,4 +523,23 @@ func (entry CategoryPathEntry) NodeNames() []string {
 		out = append(out, name)
 	}
 	return out
+}
+
+func newExtractionTopicStore(db *sql.DB) *ontologytopics.Store {
+	store := ontologytopics.NewStore(db, nil)
+	if kbsearch.SemanticSearchEnabled() {
+		vectors := map[string][]float64{}
+		store.Embed = func(ctx context.Context, text string) ([]float64, bool) {
+			if v, ok := vectors[text]; ok {
+				return v, true
+			}
+			v, ok := EmbedSearchQuery(ctx, text)
+			if ok {
+				vectors[text] = v
+			}
+			return v, ok
+		}
+		store.RequireEmbedding = true
+	}
+	return store
 }

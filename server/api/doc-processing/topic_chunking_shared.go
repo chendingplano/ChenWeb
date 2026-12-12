@@ -74,6 +74,12 @@ func writeTopicsFile(chunkDir string, recordID int64, fileName string, topics []
 			b.WriteString(formatTopicArray(topic.KeywordsEn))
 			b.WriteByte('\n')
 		}
+		if topic.Label != "" {
+			fmt.Fprintf(&b, "topic_label: %q\ntopic_lang: %q\n", topic.Label, topic.Lang)
+			if topic.LabelEn != "" {
+				fmt.Fprintf(&b, "topic_label_en: %q\n", topic.LabelEn)
+			}
+		}
 		b.WriteString("topic_desc: ")
 		b.WriteString(strconv.Quote(sanitizeTopicText(topic.Topic)))
 		b.WriteByte('\n')
@@ -93,7 +99,7 @@ func writeTopicsFile(chunkDir string, recordID int64, fileName string, topics []
 	}
 
 	path := filepath.Join(targetDir, fileName)
-	if err := os.WriteFile(path, []byte(b.String()), 0o644); err != nil {
+	if err := writeAtomicFile(path, []byte(b.String()), 0o644); err != nil {
 		return "", err
 	}
 	return path, nil
@@ -385,7 +391,11 @@ func extractTopicsFromLinesWithLLM(
 	)
 
 	llmStart := time.Now()
-	parsed, err := extractTopicPayload(ctx, extractor, newLLMJSONInput(withLLMRecordID(ctx, record_id), promptRef, promptText, modelName, rawLinesToJSON(lines), "extract_topics", "MID-CWB-EXTRACT-TOPICS-RAW"))
+	allowed := map[int]bool{}
+	for _, l := range lines {
+		allowed[l.LineNo] = true
+	}
+	parsed, err := extractTopicPayload(ctx, extractor, allowed, newLLMJSONInput(withLLMRecordID(ctx, record_id), promptRef, promptText, modelName, rawLinesToJSON(lines), "extract_topics", "MID-CWB-EXTRACT-TOPICS-RAW"))
 	logger.Info("llm call end",
 		logScopeName, logScopeValue,
 		"model_name", modelName,
@@ -443,7 +453,11 @@ func extractTopicsFromMarkedLinesWithLLM(
 	)
 
 	llmStart := time.Now()
-	parsed, err := extractTopicPayload(ctx, extractor, newLLMJSONInput(withLLMRecordID(ctx, record_id), promptRef, promptText, modelName, inputText, "extract_topics", "MID-CWB-EXTRACT-TOPICS-MARKED"))
+	allowed := map[int]bool{}
+	for _, l := range lines {
+		allowed[l.Line.LineNo] = true
+	}
+	parsed, err := extractTopicPayload(ctx, extractor, allowed, newLLMJSONInput(withLLMRecordID(ctx, record_id), promptRef, promptText, modelName, inputText, "extract_topics", "MID-CWB-EXTRACT-TOPICS-MARKED"))
 	logger.Info("extract topics end  ",
 		"record_id", record_id,
 		logScopeName, logScopeValue,
@@ -475,14 +489,43 @@ func extractTopicsFromMarkedLinesWithLLM(
 	return normalizeExtractedTopics(rawTopics, seqStart, logger, logScopeName, logScopeValue, record_id), nil
 }
 
-func extractTopicPayload(ctx context.Context, extractor LLMJSONExtractor, in llmclients.JSONExtractionInput) (map[string]any, error) {
+func extractTopicPayload(ctx context.Context, extractor LLMJSONExtractor, allowed map[int]bool, in llmclients.JSONExtractionInput) (map[string]any, error) {
+	if isCtxStopped(ctx) {
+		return nil, ErrPipelineStopped
+	}
 	if structuredExtractor, ok := extractor.(LLMStructuredJSONExtractor); ok {
-		result, err := structuredExtractor.ExtractStructuredJSON(ctx, in, topicExtractionContract())
+		contract := topicExtractionContract()
+		check := contract.CheckParsed
+		contract.CheckParsed = func(parsed map[string]any) error {
+			if err := check(parsed); err != nil {
+				return err
+			}
+			items, _ := parsed["topics"].([]any)
+			for i, raw := range items {
+				m, _ := raw.(map[string]any)
+				spans, _ := m["lines"].([]any)
+				if len(spans) == 0 {
+					return fmt.Errorf("Topic %d needs source line numbers in lines (MID-20261212-08)", i+1)
+				}
+				for _, span := range spans {
+					a, b, ok := parseSummaryLineSpan(asString(span))
+					valid := ok && b-a < len(allowed)
+					for n := 0; valid && n <= b-a; n++ {
+						valid = allowed[a+n]
+					}
+					if !valid {
+						return fmt.Errorf("Topic %d lines contains %v. Use only supplied line numbers or ranges (MID-20261212-17)", i+1, span)
+					}
+				}
+			}
+			return nil
+		}
+		result, err := structuredExtractor.ExtractStructuredJSON(ctx, in, contract)
 		if err != nil {
 			return nil, err
 		}
-		if result == nil {
-			return map[string]any{}, nil
+		if result == nil || result.Parsed == nil {
+			return nil, fmt.Errorf("Missing topic extraction result (MID-20261212-28)")
 		}
 		return result.Parsed, nil
 	}
@@ -542,7 +585,8 @@ func normalizeExtractedTopics(rawTopics []any, seqStart int, logger ApiTypes.Jim
 		}
 
 		out = append(out, TopicItem{
-			SeqNo:                nextSeq,
+			SeqNo: nextSeq,
+			Label: strings.TrimSpace(asString(m["topic_label"])), LabelEn: strings.TrimSpace(asString(m["topic_label_en"])), Lang: strings.TrimSpace(asString(m["topic_lang"])),
 			TopicType:            topicType,
 			TopicTypeEn:          topicTypeEn,
 			Lines:                lineRanges,
@@ -734,12 +778,13 @@ func upsertTopicToLeafDir(leafDir string, recordID int64, topic TopicItem) error
 		}
 	}
 	filtered = append(filtered, topicsFileEntry{
-		RecordID:        recordID,
-		SeqNo:           topic.SeqNo,
-		TopicType:       topic.TopicType,
-		Lines:           formatTopicArray(topic.Lines),
-		Keywords:        formatTopicArray(topic.Keywords),
-		KeywordsEn:      formatTopicArray(topic.KeywordsEn),
+		RecordID:   recordID,
+		SeqNo:      topic.SeqNo,
+		TopicType:  topic.TopicType,
+		Lines:      formatTopicArray(topic.Lines),
+		Keywords:   formatTopicArray(topic.Keywords),
+		KeywordsEn: formatTopicArray(topic.KeywordsEn),
+		Label:      topic.Label, LabelEn: topic.LabelEn, Lang: topic.Lang,
 		TopicDesc:       sanitizeTopicText(topic.Topic),
 		TopicDescEn:     sanitizeTopicText(topic.TopicEn),
 		CategoryPaths:   formatCategoryPathEntries(topic.CategoryPathDetail),
@@ -789,16 +834,17 @@ func removeTopicTreeRecord(treeRootDir string, recordID int64) error {
 
 // topicsFileEntry is one topic block in a topics.txt file.
 type topicsFileEntry struct {
-	RecordID        int64
-	SeqNo           int
-	TopicType       string
-	Lines           string
-	Keywords        string
-	KeywordsEn      string
-	TopicDesc       string
-	TopicDescEn     string
-	CategoryPaths   string
-	CategoryPathsEn string
+	Label, LabelEn, Lang string
+	RecordID             int64
+	SeqNo                int
+	TopicType            string
+	Lines                string
+	Keywords             string
+	KeywordsEn           string
+	TopicDesc            string
+	TopicDescEn          string
+	CategoryPaths        string
+	CategoryPathsEn      string
 }
 
 // readTopicsFileEntries parses the multi-line topics.txt format (spec 6.5.3).
@@ -850,6 +896,12 @@ func parseTopicsFileEntries(data []byte) []topicsFileEntry {
 			cur.Keywords = val
 		case "topic_keywords_en":
 			cur.KeywordsEn = val
+		case "topic_label":
+			cur.Label = unquoteSpec(val)
+		case "topic_lang":
+			cur.Lang = unquoteSpec(val)
+		case "topic_label_en":
+			cur.LabelEn = unquoteSpec(val)
 		case "topic_desc":
 			cur.TopicDesc = unquoteSpec(val)
 		case "topic": // backward compat with old format
@@ -887,6 +939,12 @@ func writeTopicsFileEntries(path string, entries []topicsFileEntry) error {
 			b.WriteString("topic_keywords_en: ")
 			b.WriteString(e.KeywordsEn)
 			b.WriteByte('\n')
+		}
+		if e.Label != "" {
+			fmt.Fprintf(&b, "topic_label: %q\ntopic_lang: %q\n", e.Label, e.Lang)
+			if e.LabelEn != "" {
+				fmt.Fprintf(&b, "topic_label_en: %q\n", e.LabelEn)
+			}
 		}
 		b.WriteString("topic_desc: ")
 		b.WriteString(strconv.Quote(e.TopicDesc))

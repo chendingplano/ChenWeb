@@ -5,6 +5,11 @@
 	// Persists filters, active tab, lookup query, and selected topic across menu navigation.
 	const persistedState = {
 		activeTab: 'queue' as TabKey,
+		reviewFilter: 'semantic',
+		reviewOffset: 0,
+		tenant: '',
+		reviewSearch: '',
+		targets: {} as Record<number, string>,
 		detailTab: 'details' as DetailTabKey,
 		search: '',
 		statusFilter: 'active',
@@ -23,11 +28,13 @@
 
 <script lang="ts">
 	import { onMount } from 'svelte';
+	import { listKnowledgeStores } from '$lib/services/kbService';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import {
 		listCanonicalTopics,
+		selectTopicTenant,
 		getCanonicalTopic,
 		resolveCanonicalTopic,
 		pickCanonicalTopicCandidate,
@@ -94,6 +101,11 @@
 
 	$effect(() => {
 		persistedState.activeTab = activeTab;
+		persistedState.reviewSearch = reviewSearch;
+		persistedState.targets = targetById;
+		persistedState.reviewFilter = reviewFilter;
+		persistedState.reviewOffset = reviewOffset;
+		persistedState.tenant = tenantId;
 		persistedState.detailTab = detailTab;
 		persistedState.search = search;
 		persistedState.statusFilter = statusFilter;
@@ -112,7 +124,14 @@
 	let topics = $state<CanonicalTopic[]>([]);
 	let total = $state(0);
 	let isCurator = $state(false);
-	let tenantId = $state('');
+	let tenantId = $state(persistedState.tenant);
+	let tenants = $state<string[]>([]);
+	let reviewFilter = $state(persistedState.reviewFilter);
+	let reviewOffset = $state(persistedState.reviewOffset);
+	let targetById = $state<Record<number, string>>(persistedState.targets);
+	let reviewSearch = $state(persistedState.reviewSearch);
+	let choices = $state<CanonicalTopic[]>([]);
+	let reviewRequest = 0;
 	let loading = $state(false);
 	let errorMsg = $state('');
 	let statusBanner = $state('');
@@ -217,6 +236,7 @@
 	}
 
 	async function loadTopics() {
+		const owner = tenantId;
 		loading = true;
 		errorMsg = '';
 		try {
@@ -229,6 +249,7 @@
 				lang: uiLang(),
 				limit: 100
 			});
+			if (owner !== tenantId) return;
 			topics = res.results ?? [];
 			total = res.total ?? topics.length;
 			isCurator = Boolean(res.is_curator);
@@ -412,16 +433,36 @@
 	}
 
 	async function loadAutoLinks() {
+		const request = ++reviewRequest;
 		autoLinksLoading = true;
 		errorMsg = '';
 		try {
-			const res = await listSemanticAutoLinks({ lang: uiLang(), limit: 100 });
+			const res = await listSemanticAutoLinks({
+				lang: uiLang(),
+				limit: 50,
+				filter: reviewFilter,
+				offset: reviewOffset
+			});
+			if (request !== reviewRequest) return;
+			if (!res.results?.length && reviewOffset > 0) {
+				reviewOffset = Math.max(0, reviewOffset - 50);
+				return void loadAutoLinks();
+			}
+			const active = await listCanonicalTopics({
+				status: 'active',
+				search: reviewSearch.trim(),
+				limit: 100,
+				lang: uiLang()
+			});
+			if (request !== reviewRequest) return;
+			choices = active.results ?? [];
+			isCurator = Boolean(active.is_curator);
 			autoLinks = res.results ?? [];
 			autoLinksTotal = res.total ?? autoLinks.length;
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : String(e);
 		} finally {
-			autoLinksLoading = false;
+			if (request === reviewRequest) autoLinksLoading = false;
 		}
 	}
 
@@ -599,17 +640,22 @@
 
 	async function handleOverrideAutoLink(
 		id: number,
-		action: 'confirm' | 'unlink',
-		addAlias = false
+		action: 'confirm' | 'unlink' | 'remap',
+		addAlias = false,
+		target?: string
 	) {
 		errorMsg = '';
 		statusBanner = '';
 		try {
+			const owner = tenantId;
 			await overrideSemanticAutoLink(id, {
 				action,
+				new_canonical_topic_id: target,
 				add_alias_on_target: addAlias,
 				lang: uiLang()
 			});
+			if (owner !== tenantId) return;
+			delete targetById[id];
 			statusBanner = m.otop_status_link_updated();
 			await loadAutoLinks();
 		} catch (e) {
@@ -626,7 +672,36 @@
 		}
 	}
 
+	function changeTenant(id: string) {
+		reviewRequest++;
+		reviewSearch = '';
+		lookupQuery = '';
+		statusBanner = '';
+		topicArtifacts = [];
+		topicArtifactFacets = [];
+		selectTopicTenant(id);
+		tenantId = id;
+		selectedTermId = '';
+		selectedTopic = null;
+		resolveResult = null;
+		topics = [];
+		autoLinks = [];
+		choices = [];
+		targetById = {};
+		reviewOffset = 0;
+		isCurator = false;
+		if (activeTab === 'auto-links') void loadAutoLinks();
+		else void loadTopics();
+	}
 	onMount(() => {
+		selectTopicTenant(tenantId);
+		void listKnowledgeStores()
+			.then(({ results }) => {
+				tenants = [...new Set(['demo', ...results.map((s) => s.tenant_id ?? '').filter(Boolean)])];
+			})
+			.catch((e) => {
+				errorMsg = String(e);
+			});
 		if (activeTab === 'auto-links') {
 			void loadAutoLinks();
 		} else {
@@ -644,13 +719,16 @@
 		<div>
 			<div class="flex items-center gap-2">
 				<h1 class="text-lg font-semibold">{m.otop_title()}</h1>
-				{#if tenantId}
-					<span
-						class="rounded px-2 py-0.5 text-xs font-medium"
-						style="background: {surface2}; color: {textSecondary};"
+				{#if tenants.length}
+					<select
+						class="rounded border p-1 text-xs"
+						style="background:{inputBg}"
+						value={tenantId}
+						onchange={(e) => changeTenant(e.currentTarget.value)}
 					>
-						{m.otop_tenant_badge({ tenant: tenantId })}
-					</span>
+						{#each tenants as org}<option value={org}>{m.otop_tenant_badge({ tenant: org })}</option
+							>{/each}
+					</select>
 				{/if}
 			</div>
 			<p class="text-xs" style="color: {textSecondary};">{m.otop_subtitle()}</p>
@@ -851,13 +929,57 @@
 			onclick={() => switchTab('auto-links')}
 		>
 			<SparklesIcon class="h-3.5 w-3.5" />
-			{m.otop_tab_auto_links()}
+			{m.otop_reviews()}
 		</button>
 	</div>
 
 	{#if activeTab === 'auto-links'}
 		<!-- Semantic Auto-Links Audit Table -->
 		<div class="rounded-lg border p-3" style="background: {cardBg}; border-color: {borderColor};">
+			<div class="mb-3 flex items-center gap-2 text-xs">
+				<select
+					class="rounded border p-1"
+					style="background:{inputBg}"
+					bind:value={reviewFilter}
+					onchange={(e) => {
+						reviewFilter = e.currentTarget.value;
+						reviewOffset = 0;
+						void loadAutoLinks();
+					}}
+				>
+					<option value="semantic">{m.otop_tab_auto_links()}</option>
+					<option value="ambiguous">{m.otop_decide()}</option>
+					<option value="needs_label">{m.otop_legacy()}</option>
+				</select>
+				{#if isCurator}
+					<input
+						type="search"
+						class="rounded border p-1"
+						style="background:{inputBg}"
+						bind:value={reviewSearch}
+						placeholder={m.otop_search_targets()}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') void loadAutoLinks();
+						}}
+					/>
+					<button onclick={() => void loadAutoLinks()}>{m.otop_find_target()}</button>
+				{/if}
+				<button
+					disabled={reviewOffset === 0}
+					onclick={() => {
+						reviewOffset -= 50;
+						void loadAutoLinks();
+					}}>{m.otop_prev_page()}</button
+				>
+				{Math.min(reviewOffset + 1, autoLinksTotal)}–{reviewOffset + autoLinks.length} / {autoLinksTotal}
+				<button
+					disabled={reviewOffset + 50 >= autoLinksTotal}
+					onclick={() => {
+						reviewOffset += 50;
+						void loadAutoLinks();
+					}}>{m.otop_next_page()}</button
+				>
+			</div>
 			{#if autoLinksLoading}
 				<div class="py-8 text-center text-xs" style="color: {textSecondary};">
 					{m.otop_btn_resolving()}
@@ -881,8 +1003,26 @@
 							{#each autoLinks as item}
 								<tr class="border-b" style="border-color: {borderColor};">
 									<td class="px-2 py-2 font-medium"
-										>{item.extracted_surface_text || item.topic_desc}</td
-									>
+										>{item.extracted_surface_text}
+										<p class="font-normal">{item.topic_desc}</p>
+										<small>{item.input_record_id} · {item.lines?.join(', ')}</small>
+										{#each item.candidates ?? [] as candidate}
+											<div class="mt-2">
+												{#if candidate.match_type === 'previous_review'}{m.otop_previous_review()}{/if}
+												{candidate.pref_label || candidate.matched_label}
+												{candidate.definition}
+												{candidate.scope_note}
+												{#if isCurator && candidate.term_id}
+													<button
+														class="underline"
+														onclick={() =>
+															handleOverrideAutoLink(item.id, 'remap', false, candidate.term_id)}
+														>{m.otop_btn_use_candidate()}</button
+													>
+												{/if}
+											</div>
+										{/each}
+									</td>
 									<td class="px-2 py-2">
 										<div class="flex items-center gap-1.5">
 											<span>{item.canonical_label || item.canonical_topic_id}</span>
@@ -903,26 +1043,48 @@
 											{/if}
 										</div>
 									</td>
-									<td class="px-2 py-2">{Math.round(item.match_score * 100)}%</td>
+									<td class="px-2 py-2"
+										>{item.canonical_topic_id ? Math.round(item.match_score * 100) + '%' : '—'}</td
+									>
 									<td class="px-2 py-2">
 										{#if isCurator}
 											<div class="flex flex-wrap items-center gap-1.5">
-												<button
-													type="button"
-													class="rounded border px-2 py-1 text-[11px]"
-													style="border-color: #10B981; color: #10B981;"
-													onclick={() => handleOverrideAutoLink(item.id, 'confirm', false)}
+												<select
+													class="max-w-52 rounded border p-1"
+													style="background:{inputBg}"
+													bind:value={targetById[item.id]}
 												>
-													{m.otop_btn_confirm_link()}
-												</button>
+													<option value="">{m.otop_choose()}</option>
+													{#each choices as choice}
+														<option value={choice.term_id}
+															>{choice.display_label || choice.term_id}</option
+														>
+													{/each}
+												</select>
 												<button
-													type="button"
-													class="rounded border px-2 py-1 text-[11px]"
-													style="border-color: {accent}; color: {accent};"
-													onclick={() => handleOverrideAutoLink(item.id, 'confirm', true)}
+													disabled={!targetById[item.id]}
+													onclick={() =>
+														handleOverrideAutoLink(item.id, 'remap', false, targetById[item.id])}
+													>{m.otop_btn_use_candidate()}</button
 												>
-													{m.otop_btn_confirm_and_alias()}
-												</button>
+												{#if item.canonical_topic_id}
+													<button
+														type="button"
+														class="rounded border px-2 py-1 text-[11px]"
+														style="border-color: #10B981; color: #10B981;"
+														onclick={() => handleOverrideAutoLink(item.id, 'confirm', false)}
+													>
+														{m.otop_btn_confirm_link()}
+													</button>
+													<button
+														type="button"
+														class="rounded border px-2 py-1 text-[11px]"
+														style="border-color: {accent}; color: {accent};"
+														onclick={() => handleOverrideAutoLink(item.id, 'confirm', true)}
+													>
+														{m.otop_btn_confirm_and_alias()}
+													</button>
+												{/if}
 												<button
 													type="button"
 													class="rounded border px-2 py-1 text-[11px]"

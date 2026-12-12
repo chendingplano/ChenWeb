@@ -374,8 +374,8 @@ func buildTopicRegistryRowsFromFiles(recordID int64, sourceTitle string) ([]kbse
 		}
 		for _, item := range topics {
 			payload, _ := json.Marshal(map[string]any{
-				"topic_type":        item.TopicType,
-				"topic_desc":        item.TopicDesc,
+				"topic_type":  item.TopicType,
+				"topic_label": item.Label, "topic_label_en": item.LabelEn, "topic_lang": item.Lang, "topic_desc": item.TopicDesc,
 				"topic_desc_en":     item.TopicDescEn,
 				"keywords_en":       item.KeywordsEn,
 				"category_paths":    item.CategoryPaths,
@@ -395,9 +395,9 @@ func buildTopicRegistryRowsFromFiles(recordID int64, sourceTitle string) ([]kbse
 				ArtifactType:    searchArtifactTopic,
 				ArtifactID:      kbsearch.BuildArtifactID(recordID, searchArtifactTopic, lastDelimitedToken(item.TopicID)),
 				InputRecordID:   recordID,
-				PrimaryLabel:    firstNonEmpty(item.TopicDesc, item.TopicID),
+				PrimaryLabel:    firstNonEmpty(item.Label, item.TopicDesc, item.TopicID),
 				SecondaryLabel:  item.TopicType,
-				SearchDocument:  searchDoc,
+				SearchDocument:  strings.TrimSpace(item.Label + " " + item.LabelEn + " " + searchDoc),
 				SnippetBasis:    firstNonEmpty(item.TopicDesc, item.TopicDescEn),
 				SourceTitle:     sourceTitle,
 				SourceFilename:  sourceTitle,
@@ -1338,15 +1338,16 @@ func parseSummaryArtifactFile(path string) (summaryArtifactRecord, error) {
 }
 
 type topicArtifactRecord struct {
-	TopicID         string
-	TopicType       string
-	TopicDesc       string
-	TopicDescEn     string
-	Keywords        []string
-	KeywordsEn      []string
-	CategoryPaths   []string
-	CategoryPathsEn []string
-	Lines           []string
+	Label, LabelEn, Lang string
+	TopicID              string
+	TopicType            string
+	TopicDesc            string
+	TopicDescEn          string
+	Keywords             []string
+	KeywordsEn           []string
+	CategoryPaths        []string
+	CategoryPathsEn      []string
+	Lines                []string
 }
 
 func parseTopicArtifactFile(path string) ([]topicArtifactRecord, error) {
@@ -1386,6 +1387,12 @@ func parseTopicArtifactFile(path string) ([]topicArtifactRecord, error) {
 			cur.CategoryPathsEn = parseQuotedStringArraySearch(strings.TrimSpace(strings.TrimPrefix(trimmed, "category_paths_en:")))
 		case strings.HasPrefix(trimmed, "category_paths:"):
 			cur.CategoryPaths = parseQuotedStringArraySearch(strings.TrimSpace(strings.TrimPrefix(trimmed, "category_paths:")))
+		case strings.HasPrefix(trimmed, "topic_label:"):
+			cur.Label = unquoteSpec(strings.TrimSpace(strings.TrimPrefix(trimmed, "topic_label:")))
+		case strings.HasPrefix(trimmed, "topic_label_en:"):
+			cur.LabelEn = unquoteSpec(strings.TrimSpace(strings.TrimPrefix(trimmed, "topic_label_en:")))
+		case strings.HasPrefix(trimmed, "topic_lang:"):
+			cur.Lang = unquoteSpec(strings.TrimSpace(strings.TrimPrefix(trimmed, "topic_lang:")))
 		case strings.HasPrefix(trimmed, "topic_desc_en:"):
 			cur.TopicDescEn = strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "topic_desc_en:")), `"`)
 		case strings.HasPrefix(trimmed, "topic_desc:"):

@@ -37,8 +37,10 @@ type IDGenFunc func(ctx context.Context, tenantID string) (string, error)
 // Store manages per-tenant Canonical Topics backed by kb.ontology_terms,
 // kb.ontology_term_labels, kb.ontology_term_redirects, and kb.topics.
 type Store struct {
+	RefreshRecord             func(context.Context, *sql.Tx, string, int64) (int, error)
 	DB                        *sql.DB
 	Embed                     EmbedFunc
+	RequireEmbedding          bool
 	IDGen                     IDGenFunc
 	TermKind                  string
 	ModuleID                  string
@@ -309,7 +311,10 @@ func (s *Store) ExactMatch(ctx context.Context, tenantID, rawText, preferredLang
 				FROM kb.ontology_terms_current
 				WHERE tenant_id = $1 AND term_id = $2 AND term_kind = $3`,
 				tenant, targetID, s.termKind()).Scan(&status, &def, &scopeNote)
-			if err != nil || (status != StatusApproved && status != StatusProposed) {
+			if err != nil {
+				return nil, err
+			}
+			if status != StatusApproved && status != StatusProposed {
 				continue
 			}
 			canonicalID = targetID
@@ -452,7 +457,11 @@ func (s *Store) SearchCandidates(ctx context.Context, tenantID, rawText, preferr
 	}
 
 	// 2. Multilingual semantic search via pgvector cosine similarity if embedder available.
-	if vec := s.embedText(ctx, rawText); len(vec) > 0 {
+	vec := s.embedText(ctx, rawText)
+	if s.RequireEmbedding && len(vec) != 1024 {
+		return nil, fmt.Errorf("Topic comparison unavailable (MID-20261212-62)")
+	}
+	if len(vec) > 0 {
 		vecLit := formatVectorLiteral(vec)
 		semRows, err := s.DB.QueryContext(ctx, `
 			SELECT l.term_id, l.label, l.label_role, l.lang,
@@ -479,7 +488,7 @@ func (s *Store) SearchCandidates(ctx context.Context, tenantID, rawText, preferr
 					cosSim                                            float64
 				)
 				if err := semRows.Scan(&termID, &label, &role, &lang, &status, &def, &scopeNote, &cosSim); err != nil {
-					break
+					return nil, err
 				}
 				if cosSim < 0.35 {
 					continue
@@ -505,8 +514,11 @@ func (s *Store) SearchCandidates(ctx context.Context, tenantID, rawText, preferr
 					}
 				}
 			}
+			if err := semRows.Err(); err != nil {
+				return nil, err
+			}
 		} else {
-			s.logger().Warn("semantic topic candidate query skipped", "loc", "MID-20261211-443", "error", err)
+			return nil, err
 		}
 	}
 
@@ -753,10 +765,16 @@ func (s *Store) CreateTopic(ctx context.Context, req CreateTopicRequest) (Create
 
 	// Pre-compute embedding outside transaction to keep lock duration minimal.
 	primaryVec := s.embedText(ctx, label)
+	if s.RequireEmbedding && len(primaryVec) != 1024 {
+		return CreateTopicResult{}, fmt.Errorf("Subject embedding unavailable (MID-20261212-69)")
+	}
 	addVecs := make([][]float64, len(req.AdditionalLabels))
 	for i, al := range req.AdditionalLabels {
 		if strings.TrimSpace(al.Label) != "" {
 			addVecs[i] = s.embedText(ctx, al.Label)
+			if s.RequireEmbedding && len(addVecs[i]) != 1024 {
+				return CreateTopicResult{}, fmt.Errorf("Translation embedding unavailable (MID-20261212-76)")
+			}
 		}
 	}
 
@@ -900,10 +918,10 @@ func (s *Store) CreateTopic(ctx context.Context, req CreateTopicRequest) (Create
 }
 
 // ResolveBatch implements Non-Interactive / Batch Mode (§5.3):
-// 1. Exact match -> bind directly (following redirects)
-// 2. High-confidence semantic match (>= threshold) -> auto-link with explicit
-//    is_semantic_auto_link = true flag, similarity score, and original surface text
-// 3. Otherwise -> atomically create/reuse a proposed topic with top-K candidate hints.
+//  1. Exact match -> bind directly (following redirects)
+//  2. High-confidence semantic match (>= threshold) -> auto-link with explicit
+//     is_semantic_auto_link = true flag, similarity score, and original surface text
+//  3. Otherwise -> atomically create/reuse a proposed topic with top-K candidate hints.
 func (s *Store) ResolveBatch(ctx context.Context, req BatchResolveRequest) (BatchResolveResult, error) {
 	surface := strings.TrimSpace(req.SurfaceText)
 	if surface == "" {
@@ -922,6 +940,9 @@ func (s *Store) ResolveBatch(ctx context.Context, req BatchResolveRequest) (Batc
 		if err != nil {
 			return BatchResolveResult{}, err
 		}
+	}
+	if len(exact) > 1 && !s.isKeyword() {
+		return BatchResolveResult{MatchMethod: "ambiguous", ExtractedSurfaceText: surface, Candidates: exact}, nil
 	}
 	if len(exact) > 0 {
 		best := exact[0]
@@ -1001,14 +1022,14 @@ func (s *Store) GetTopic(ctx context.Context, tenantID, termID, preferredLang st
 	termID = strings.TrimSpace(termID)
 
 	var (
-		t            Topic
-		def, scope   sql.NullString
-		propsBytes   []byte
-		broader      sql.NullString
-		createBy     sql.NullString
-		modifyBy     sql.NullString
-		reviewedBy   sql.NullString
-		reviewedAt   sql.NullTime
+		t          Topic
+		def, scope sql.NullString
+		propsBytes []byte
+		broader    sql.NullString
+		createBy   sql.NullString
+		modifyBy   sql.NullString
+		reviewedBy sql.NullString
+		reviewedAt sql.NullTime
 	)
 	err := s.DB.QueryRowContext(ctx, `
 		SELECT id, term_id, version, tenant_id, status, COALESCE(source, ''),
@@ -1526,6 +1547,10 @@ func (s *Store) MergeTopic(ctx context.Context, req MergeTopicRequest) (Topic, e
 		return Topic{}, err
 	}
 
+	records, err := s.affectedTopicRecords(ctx, tx, tenant, src.TermID)
+	if err != nil {
+		return Topic{}, err
+	}
 	// (c) Re-point all existing assignments from source -> target.
 	var res sql.Result
 	if s.isKeyword() {
@@ -1555,6 +1580,11 @@ func (s *Store) MergeTopic(ctx context.Context, req MergeTopicRequest) (Topic, e
 		}
 	}
 
+	for _, id := range records {
+		if _, err = s.RefreshRecord(ctx, tx, tenant, id); err != nil {
+			return Topic{}, err
+		}
+	}
 	// (d) Mark source term and its labels as merged.
 	now := time.Now().UTC()
 	_, err = tx.ExecContext(ctx, `
@@ -1645,8 +1675,21 @@ func (s *Store) RejectTopic(ctx context.Context, req RejectTopicRequest) (Topic,
 		return Topic{}, err
 	}
 
+	records, err := s.affectedTopicRecords(ctx, tx, tenant, cur.TermID)
+	if err != nil {
+		return Topic{}, err
+	}
 	var affected int64
 	if remap := strings.TrimSpace(req.RemapToTermID); remap != "" {
+		if !s.isKeyword() {
+			var active bool
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kb.ontology_terms_current WHERE tenant_id=$1 AND term_id=$2 AND term_kind='topic' AND status IN ('approved','proposed'))`, tenant, remap).Scan(&active); err != nil {
+				return Topic{}, err
+			}
+			if !active {
+				return Topic{}, ErrInvalidInput
+			}
+		}
 		var res sql.Result
 		if s.isKeyword() {
 			res, err = tx.ExecContext(ctx, `
@@ -1657,9 +1700,10 @@ func (s *Store) RejectTopic(ctx context.Context, req RejectTopicRequest) (Topic,
 		} else {
 			res, err = tx.ExecContext(ctx, `
 				UPDATE kb.topics
-				SET canonical_topic_id = $3, updated_at = NOW()
-				WHERE tenant_id = $1 AND canonical_topic_id = $2`,
-				tenant, cur.TermID, remap)
+ SET canonical_topic_id = $3,updated_at=NOW(), reviewed_at=NOW(),reviewed_by=$4,
+ match_method='manual',is_semantic_auto_link=false,match_score=NULL
+ WHERE tenant_id=$1 AND canonical_topic_id=$2`,
+				tenant, cur.TermID, remap, nullableText(req.Actor))
 		}
 		if err != nil {
 			return Topic{}, err
@@ -1676,9 +1720,10 @@ func (s *Store) RejectTopic(ctx context.Context, req RejectTopicRequest) (Topic,
 		} else {
 			res, err = tx.ExecContext(ctx, `
 				UPDATE kb.topics
-				SET canonical_topic_id = NULL, is_semantic_auto_link = FALSE, updated_at = NOW()
-				WHERE tenant_id = $1 AND canonical_topic_id = $2`,
-				tenant, cur.TermID)
+ SET canonical_topic_id=NULL,is_semantic_auto_link=false,updated_at=NOW(),reviewed_at=NOW(),
+ reviewed_by=$3,match_method='manual',match_score=NULL
+ WHERE tenant_id=$1 AND canonical_topic_id=$2`,
+				tenant, cur.TermID, nullableText(req.Actor))
 		}
 		if err != nil {
 			return Topic{}, err
@@ -1697,6 +1742,13 @@ func (s *Store) RejectTopic(ctx context.Context, req RejectTopicRequest) (Topic,
 		}
 	}
 
+	if affected > 0 {
+		for _, id := range records {
+			if _, err = s.RefreshRecord(ctx, tx, tenant, id); err != nil {
+				return Topic{}, err
+			}
+		}
+	}
 	_ = s.recordRevision(ctx, tx, tenant, cur.TermID, targetStatus, req.Actor, req.Reason, map[string]any{
 		"from_status":          cur.Status,
 		"to_status":            targetStatus,
@@ -1711,9 +1763,33 @@ func (s *Store) RejectTopic(ctx context.Context, req RejectTopicRequest) (Topic,
 	return s.GetTopic(ctx, tenant, cur.TermID, s.defaultLang())
 }
 
+func (s *Store) affectedTopicRecords(ctx context.Context, tx *sql.Tx, tenant, term string) ([]int64, error) {
+	if s.isKeyword() || s.RefreshRecord == nil {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT input_record_id FROM kb.topics WHERE tenant_id=$1 AND canonical_topic_id=$2 ORDER BY input_record_id`, tenant, term)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // ListSemanticAutoLinks lists kb.topics assignments flagged as semantically
 // auto-linked for curator review/audit (§6).
 func (s *Store) ListSemanticAutoLinks(ctx context.Context, tenantID, preferredLang string, limit, offset int) ([]SemanticAutoLinkItem, int, error) {
+	return s.ListTopicReviews(ctx, tenantID, preferredLang, limit, offset, "semantic")
+}
+
+func (s *Store) ListTopicReviews(ctx context.Context, tenantID, preferredLang string, limit, offset int, filter string) ([]SemanticAutoLinkItem, int, error) {
 	if s.DB == nil {
 		return nil, 0, fmt.Errorf("db is nil (MID-20261211-1545)")
 	}
@@ -1749,7 +1825,7 @@ func (s *Store) ListSemanticAutoLinks(ctx context.Context, tenantID, preferredLa
 			       COALESCE(ko.field_path, ''),
 			       COALESCE(ko.reviewed_by, ''),
 			       ko.reviewed_at,
-			       ko.updated_at
+			       ko.updated_at,'[]','','[]',''
 			FROM kb.keyword_occurrences ko
 			LEFT JOIN kb.ontology_terms_current ot
 			  ON ot.term_id = ko.canonical_keyword_id
@@ -1759,9 +1835,14 @@ func (s *Store) ListSemanticAutoLinks(ctx context.Context, tenantID, preferredLa
 			ORDER BY ko.reviewed_at NULLS FIRST, ko.updated_at DESC
 			LIMIT $2 OFFSET $3`, tenant, limit, offset)
 	} else {
-		if err := s.DB.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM kb.topics
-			WHERE tenant_id = $1 AND is_semantic_auto_link = TRUE`, tenant).Scan(&total); err != nil {
+		predicate := "tp.is_semantic_auto_link"
+		switch filter {
+		case "ambiguous":
+			predicate = "tp.resolution_state IN ('ambiguous','needs_review')"
+		case "needs_label":
+			predicate = "tp.resolution_state='needs_label'"
+		}
+		if err := s.DB.QueryRowContext(ctx, `SELECT count(*) FROM kb.topics tp WHERE tp.tenant_id=$1 AND `+predicate, tenant).Scan(&total); err != nil {
 			return nil, 0, err
 		}
 		rows, err = s.DB.QueryContext(ctx, `
@@ -1774,14 +1855,14 @@ func (s *Store) ListSemanticAutoLinks(ctx context.Context, tenantID, preferredLa
 			       COALESCE(tp.topic_desc, ''),
 			       COALESCE(tp.reviewed_by, ''),
 			       tp.reviewed_at,
-			       tp.updated_at
+			       tp.updated_at,tp.resolution_candidates,tp.resolution_state,tp.source_line_spans,tp.topic_lang
 			FROM kb.topics tp
 			LEFT JOIN kb.ontology_terms_current ot
 			  ON ot.term_id = tp.canonical_topic_id
 			 AND ot.tenant_id = tp.tenant_id
 			WHERE tp.tenant_id = $1
-			  AND tp.is_semantic_auto_link = TRUE
-			ORDER BY tp.reviewed_at NULLS FIRST, tp.updated_at DESC
+			  AND `+predicate+`
+ ORDER BY tp.reviewed_at NULLS FIRST,tp.id
 			LIMIT $2 OFFSET $3`, tenant, limit, offset)
 	}
 	if err != nil {
@@ -1792,15 +1873,22 @@ func (s *Store) ListSemanticAutoLinks(ctx context.Context, tenantID, preferredLa
 	var items []SemanticAutoLinkItem
 	for rows.Next() {
 		var (
-			it         SemanticAutoLinkItem
-			reviewedAt sql.NullTime
+			it                SemanticAutoLinkItem
+			candidates, lines []byte
+			reviewedAt        sql.NullTime
 		)
 		if err := rows.Scan(
 			&it.ID, &it.InputRecordID, &it.TopicID, &it.TenantID,
 			&it.CanonicalTopicID, &it.CanonicalStatus,
 			&it.ExtractedSurfaceText, &it.MatchMethod, &it.MatchScore,
-			&it.TopicDesc, &it.ReviewedBy, &reviewedAt, &it.UpdatedAt,
+			&it.TopicDesc, &it.ReviewedBy, &reviewedAt, &it.UpdatedAt, &candidates, &it.ResolutionState, &lines, &it.Lang,
 		); err != nil {
+			return nil, 0, err
+		}
+		if err := json.Unmarshal(candidates, &it.Candidates); err != nil {
+			return nil, 0, err
+		}
+		if err := json.Unmarshal(lines, &it.Lines); err != nil {
 			return nil, 0, err
 		}
 		if reviewedAt.Valid {
@@ -1830,19 +1918,16 @@ func (s *Store) OverrideSemanticAutoLink(ctx context.Context, req OverrideSemant
 		return fmt.Errorf("%w: assignment_id is required (MID-20261211-1627)", ErrInvalidInput)
 	}
 
+	if !s.isKeyword() {
+		return s.reviewOccurrence(ctx, req, tenant)
+	}
 	var surface, currentCanonical string
 	var err error
-	if s.isKeyword() {
-		err = s.DB.QueryRowContext(ctx, `
+	err = s.DB.QueryRowContext(ctx, `
 			SELECT COALESCE(raw_name, ''), COALESCE(canonical_keyword_id, '')
 			FROM kb.keyword_occurrences
 			WHERE occurrence_id = $1 AND tenant_id = $2`, req.AssignmentID, tenant).Scan(&surface, &currentCanonical)
-	} else {
-		err = s.DB.QueryRowContext(ctx, `
-			SELECT COALESCE(extracted_surface_text, ''), COALESCE(canonical_topic_id, '')
-			FROM kb.topics
-			WHERE id = $1 AND tenant_id = $2`, req.AssignmentID, tenant).Scan(&surface, &currentCanonical)
-	}
+
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrTopicNotFound
 	}
@@ -1852,19 +1937,12 @@ func (s *Store) OverrideSemanticAutoLink(ctx context.Context, req OverrideSemant
 
 	switch req.Action {
 	case "confirm":
-		if s.isKeyword() {
-			_, err = s.DB.ExecContext(ctx, `
+		_, err = s.DB.ExecContext(ctx, `
 				UPDATE kb.keyword_occurrences
 				SET reviewed_by = $3, reviewed_at = NOW(), updated_at = NOW()
 				WHERE occurrence_id = $1 AND tenant_id = $2`,
-				req.AssignmentID, tenant, nullableText(req.Actor))
-		} else {
-			_, err = s.DB.ExecContext(ctx, `
-				UPDATE kb.topics
-				SET reviewed_by = $3, reviewed_at = NOW(), updated_at = NOW()
-				WHERE id = $1 AND tenant_id = $2`,
-				req.AssignmentID, tenant, nullableText(req.Actor))
-		}
+			req.AssignmentID, tenant, nullableText(req.Actor))
+
 		if err != nil {
 			return err
 		}
@@ -1885,21 +1963,13 @@ func (s *Store) OverrideSemanticAutoLink(ctx context.Context, req OverrideSemant
 		if newTarget == "" {
 			return fmt.Errorf("%w: new_canonical_topic_id is required for remap (MID-20261211-1667)", ErrInvalidInput)
 		}
-		if s.isKeyword() {
-			_, err = s.DB.ExecContext(ctx, `
+		_, err = s.DB.ExecContext(ctx, `
 				UPDATE kb.keyword_occurrences
 				SET canonical_keyword_id = $3, match_method = 'manual', is_semantic_auto_link = FALSE,
 				    reviewed_by = $4, reviewed_at = NOW(), updated_at = NOW()
 				WHERE occurrence_id = $1 AND tenant_id = $2`,
-				req.AssignmentID, tenant, newTarget, nullableText(req.Actor))
-		} else {
-			_, err = s.DB.ExecContext(ctx, `
-				UPDATE kb.topics
-				SET canonical_topic_id = $3, match_method = 'manual', is_semantic_auto_link = FALSE,
-				    reviewed_by = $4, reviewed_at = NOW(), updated_at = NOW()
-				WHERE id = $1 AND tenant_id = $2`,
-				req.AssignmentID, tenant, newTarget, nullableText(req.Actor))
-		}
+			req.AssignmentID, tenant, newTarget, nullableText(req.Actor))
+
 		if err != nil {
 			return err
 		}
@@ -1916,26 +1986,94 @@ func (s *Store) OverrideSemanticAutoLink(ctx context.Context, req OverrideSemant
 		return nil
 
 	case "unlink":
-		if s.isKeyword() {
-			_, err = s.DB.ExecContext(ctx, `
+		_, err = s.DB.ExecContext(ctx, `
 				UPDATE kb.keyword_occurrences
 				SET canonical_keyword_id = NULL, match_method = 'manual', is_semantic_auto_link = FALSE,
 				    reviewed_by = $3, reviewed_at = NOW(), updated_at = NOW()
 				WHERE occurrence_id = $1 AND tenant_id = $2`,
-				req.AssignmentID, tenant, nullableText(req.Actor))
-		} else {
-			_, err = s.DB.ExecContext(ctx, `
-				UPDATE kb.topics
-				SET canonical_topic_id = NULL, match_method = 'manual', is_semantic_auto_link = FALSE,
-				    reviewed_by = $3, reviewed_at = NOW(), updated_at = NOW()
-				WHERE id = $1 AND tenant_id = $2`,
-				req.AssignmentID, tenant, nullableText(req.Actor))
-		}
+			req.AssignmentID, tenant, nullableText(req.Actor))
+
 		return err
 
 	default:
 		return fmt.Errorf("%w: unsupported action %q (MID-20261211-1700)", ErrInvalidInput, req.Action)
 	}
+}
+
+func (s *Store) reviewOccurrence(ctx context.Context, req OverrideSemanticLinkRequest, tenant string) error {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var surface, target, lang string
+	var recordID int64
+	// Keep the same lock order as document replacement and Phase C.
+	if s.RefreshRecord != nil {
+		err = tx.QueryRowContext(ctx, `SELECT i.id FROM kb.inputs i JOIN kb.topics t ON t.input_record_id=i.id
+ WHERE t.id=$1 AND t.tenant_id=$2 FOR UPDATE OF i`, req.AssignmentID, tenant).Scan(&recordID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrTopicNotFound
+		}
+		if err != nil {
+			return err
+		}
+	}
+	err = tx.QueryRowContext(ctx, `SELECT input_record_id,extracted_surface_text,COALESCE(canonical_topic_id,''),topic_lang
+ FROM kb.topics WHERE id=$1 AND tenant_id=$2 FOR UPDATE`, req.AssignmentID, tenant).Scan(&recordID, &surface, &target, &lang)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ErrTopicNotFound
+	}
+	if err != nil {
+		return err
+	}
+	switch req.Action {
+	case "confirm":
+		if target == "" {
+			return ErrInvalidInput
+		}
+	case "remap":
+		target = strings.TrimSpace(req.NewCanonicalID)
+		if target == "" {
+			return ErrInvalidInput
+		}
+	case "unlink":
+		target = ""
+	default:
+		return ErrInvalidInput
+	}
+	if target != "" {
+		var active bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM kb.ontology_terms_current WHERE tenant_id=$1 AND term_id=$2 AND term_kind='topic' AND status IN ('approved','proposed'))`, tenant, target).Scan(&active); err != nil {
+			return err
+		}
+		if !active {
+			return ErrTopicNotFound
+		}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE kb.topics SET canonical_topic_id=NULLIF($3,''),
+ match_method=CASE WHEN $4 THEN match_method ELSE 'manual' END,
+ is_semantic_auto_link=is_semantic_auto_link AND $4,
+ match_score=CASE WHEN $4 THEN match_score END, reviewed_by=$5,reviewed_at=NOW(),updated_at=NOW()
+ WHERE id=$1 AND tenant_id=$2`, req.AssignmentID, tenant, target, req.Action == "confirm", nullableText(req.Actor))
+	if err != nil {
+		return err
+	}
+	if req.Action != "confirm" && s.RefreshRecord != nil {
+		if _, err = s.RefreshRecord(ctx, tx, tenant, recordID); err != nil {
+			return err
+		}
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	if req.AddAliasOnTarget && target != "" && surface != "" {
+		if lang == "" {
+			lang = req.Lang
+		}
+		_, err = s.PickCandidate(ctx, PickCandidateRequest{TenantID: tenant, TermID: target, EnteredText: surface, Lang: lang, AddAlias: true, Actor: req.Actor})
+	}
+	return err
 }
 
 func (s *Store) loadLabelsForTerm(ctx context.Context, q queryer, tenantID, termID string) ([]TopicLabel, error) {

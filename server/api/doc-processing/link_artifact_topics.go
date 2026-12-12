@@ -17,7 +17,7 @@ type artifactSpanSource struct {
 }
 
 // artifactSpanSources lists the Phase C line-span inheritance queries for each
-// document-derived artifact table. Each query takes ($1 = input_record_id) and returns:
+// document-derived artifact table. Each query takes the record and tenant IDs and returns:
 // (artifact_id, canonical_topic_id, source_kb_topic_id, overlap_lines, artifact_lines).
 var artifactSpanSources = []artifactSpanSource{
 	{
@@ -63,7 +63,7 @@ var artifactSpanSources = []artifactSpanSource{
 			FROM kb.doc_images a
 			JOIN kb.topics tp
 			  ON tp.input_record_id = a.input_record_id
-			 AND tp.canonical_topic_id IS NOT NULL
+			 AND tp.tenant_id=$2 AND tp.canonical_topic_id IS NOT NULL
 			 AND tp.line_range IS NOT NULL
 			 AND a.source_line_number IS NOT NULL
 			 AND tp.line_range @> a.source_line_number::bigint
@@ -94,7 +94,7 @@ func buildMultirangeOverlapSQL(tableName, idExpr, rangeExpr string) string {
 		FROM art_lens a
 		JOIN kb.topics tp
 		  ON tp.input_record_id = $1
-		 AND tp.canonical_topic_id IS NOT NULL
+		 AND tp.tenant_id=$2 AND tp.canonical_topic_id IS NOT NULL
 		 AND tp.line_range IS NOT NULL
 		 AND a.arange && tp.line_range
 		WHERE a.art_lines > 0
@@ -115,37 +115,52 @@ func LinkArtifactsToTopicsForRecord(
 		return 0, nil
 	}
 
-	// Determine tenant from kb.topics rows if not explicitly provided.
-	effectiveTenant := strings.TrimSpace(tenantID)
-	if effectiveTenant == "" {
-		_ = db.QueryRowContext(ctx, `
-			SELECT tenant_id FROM kb.topics
-			WHERE input_record_id = $1 AND canonical_topic_id IS NOT NULL AND tenant_id <> ''
-			LIMIT 1
-		`, recordID).Scan(&effectiveTenant)
-		if effectiveTenant == "" {
-			effectiveTenant = ontologytopics.DefaultTenant
-		}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
 	}
+	defer tx.Rollback()
+	written, err := RefreshTopicLinksTx(ctx, tx, tenantID, recordID)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	if logger != nil {
+		logger.Info("phase-c topic-artifact links refreshed",
+			"loc", "MID-20261211-20", "record_id", recordID, "tenant_id", tenantID, "links_written", written)
+	}
+	return written, nil
+}
 
+// RefreshTopicLinksTx keeps curator edits and derived counts in the same transaction.
+func RefreshTopicLinksTx(ctx context.Context, tx *sql.Tx, tenantID string, recordID int64) (int, error) {
+	effectiveTenant, err := topicRecordTenant(ctx, tx, recordID, true)
+	if err != nil {
+		return 0, err
+	}
+	if tenantID != "" && strings.TrimSpace(tenantID) != effectiveTenant {
+		return 0, ontologytopics.ErrTenantMismatch
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT id FROM kb.topics WHERE input_record_id=$1 ORDER BY id FOR SHARE`, recordID); err != nil {
+		return 0, err
+	}
 	var links []ontologytopics.AutoArtifactLinkInput
 	artifactTypes := make([]string, 0, len(artifactSpanSources)+1)
 
 	for _, src := range artifactSpanSources {
 		artifactTypes = append(artifactTypes, src.ArtifactType)
-		rows, err := db.QueryContext(ctx, src.Query, recordID)
+		rows, err := tx.QueryContext(ctx, src.Query, recordID, effectiveTenant)
 		if err != nil {
-			if logger != nil {
-				logger.Warn("phase-c topic-artifact overlap query failed; skipping artifact type",
-					"loc", "MID-20261211-34", "record_id", recordID, "artifact_type", src.ArtifactType, "error", err)
-			}
-			continue
+			return 0, fmt.Errorf("Read %s evidence: %w (MID-20261212-56)", src.ArtifactType, err)
 		}
 		for rows.Next() {
 			var artID, topicID string
 			var kbTopicID, overlapLines, artLines int64
 			if scanErr := rows.Scan(&artID, &topicID, &kbTopicID, &overlapLines, &artLines); scanErr != nil {
-				continue
+				rows.Close()
+				return 0, scanErr
 			}
 			if artLines <= 0 || overlapLines <= 0 {
 				continue
@@ -175,21 +190,31 @@ func LinkArtifactsToTopicsForRecord(
 			})
 		}
 		rows.Close()
+		if err := rows.Err(); err != nil {
+			return 0, err
+		}
 	}
 
 	// Whole-document rollup: bind artifact_type='document' to each distinct canonical topic on the document.
 	artifactTypes = append(artifactTypes, "document")
-	docRows, err := db.QueryContext(ctx, `
+	docRows, err := tx.QueryContext(ctx, `
 		SELECT canonical_topic_id, COUNT(*)::int AS occurrences
 		FROM kb.topics
-		WHERE input_record_id = $1 AND canonical_topic_id IS NOT NULL
+		WHERE input_record_id = $1 AND tenant_id=$2 AND canonical_topic_id IS NOT NULL
 		GROUP BY canonical_topic_id
-	`, recordID)
-	if err == nil {
+	`, recordID, effectiveTenant)
+	if err != nil {
+		return 0, err
+	}
+	{
 		for docRows.Next() {
 			var topicID string
 			var occ int
-			if docRows.Scan(&topicID, &occ) == nil && topicID != "" {
+			if err := docRows.Scan(&topicID, &occ); err != nil {
+				docRows.Close()
+				return 0, err
+			}
+			if topicID != "" {
 				role := ontologytopics.BindingRoleSecondary
 				if occ >= 2 {
 					role = ontologytopics.BindingRolePrimary
@@ -209,16 +234,15 @@ func LinkArtifactsToTopicsForRecord(
 			}
 		}
 		docRows.Close()
+		if err := docRows.Err(); err != nil {
+			return 0, err
+		}
 	}
 
-	store := ontologytopics.NewStore(db, nil)
-	written, err := store.ReplaceAutoArtifactLinksForRecord(ctx, effectiveTenant, recordID, artifactTypes, links)
+	store := ontologytopics.NewStore(nil, nil)
+	written, err := store.ReplaceAutoArtifactLinksTx(ctx, tx, effectiveTenant, recordID, artifactTypes, links)
 	if err != nil {
 		return 0, fmt.Errorf("replace auto topic-artifact links for record %d: %w (MID-20261211-16)", recordID, err)
-	}
-	if logger != nil {
-		logger.Info("phase-c topic-artifact links refreshed",
-			"loc", "MID-20261211-20", "record_id", recordID, "tenant_id", effectiveTenant, "links_written", written)
 	}
 	return written, nil
 }

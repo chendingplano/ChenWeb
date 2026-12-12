@@ -20,7 +20,9 @@ import (
 var ontologyTopicCuratorRoles = []string{"admin", "owner", "k_engineer", "ontology_curator"}
 
 var newOntologyTopicStore = func() *ontologytopics.Store {
-	return ontologytopics.NewStore(ApiTypes.ProjectDBHandle, docprocessing.EmbedSearchQuery)
+	store := ontologytopics.NewStore(ApiTypes.ProjectDBHandle, docprocessing.EmbedSearchQuery)
+	store.RefreshRecord = docprocessing.RefreshTopicLinksTx
+	return store
 }
 
 func resolveTopicTenantID(c echo.Context, bodyTenant string) string {
@@ -427,12 +429,12 @@ func ListOntologyTopicSemanticAutoLinks(c echo.Context) error {
 	offset, _ := strconv.Atoi(c.QueryParam("offset"))
 
 	store := newOntologyTopicStore()
-	items, total, err := store.ListSemanticAutoLinks(
+	items, total, err := store.ListTopicReviews(
 		ontologyRequestContext(c, user),
 		resolveTopicTenantID(c, ""),
 		strings.TrimSpace(c.QueryParam("lang")),
 		limit,
-		offset,
+		offset, c.QueryParam("filter"),
 	)
 	if err != nil {
 		logger.Error("list semantic auto-links failed", "loc", "MID-20261211-420", "error", err)

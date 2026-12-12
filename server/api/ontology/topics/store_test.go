@@ -263,6 +263,31 @@ func TestCanonicalTopicsEndToEndLifecycle(t *testing.T) {
 		t.Fatalf("expected merged label to resolve to %s, got %+v (err=%v)", taxTermID, redirectRes, err)
 	}
 
+	// Multiple live meanings must reach a reviewer, even when one was approved first.
+	for _, name := range []string{"Machine seal", "Official stamp"} {
+		_, err = store.CreateTopic(ctx, CreateTopicRequest{TenantID: tenantA, Label: name, Lang: "en", Definition: name, Actor: "tester",
+			AdditionalLabels: []LabelInput{{Label: "Seal", Lang: "en", LabelRole: LabelRoleAlt}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	choice, err := store.ResolveBatch(ctx, BatchResolveRequest{TenantID: tenantA, SurfaceText: "Seal", Lang: "en"})
+	if err != nil || choice.MatchMethod != "ambiguous" || len(choice.Candidates) != 2 || choice.CanonicalTopicID != "" || choice.IsSemanticAutoLink {
+		t.Fatalf("ambiguous match %+v: %v", choice, err)
+	}
+	translated, err := store.ResolveBatch(ctx, BatchResolveRequest{TenantID: tenantA, SurfaceText: "Impuesto sobre la renta personal", Lang: "es", AltText: "Personal Income Tax", AltLang: "en"})
+	if err != nil || translated.CanonicalTopicID != taxTermID || translated.MatchMethod != "exact" || translated.ExtractedSurfaceText != "Impuesto sobre la renta personal" {
+		t.Fatalf("translation match %+v: %v", translated, err)
+	}
+	strict := *store
+	strict.RequireEmbedding = true
+	if _, err := strict.ResolveBatch(ctx, BatchResolveRequest{TenantID: tenantA, SurfaceText: "Unavailable vector", Lang: "en"}); err == nil {
+		t.Fatal("embedding outage must fail before creating a proposal")
+	}
+	if hits, err := store.ExactMatch(ctx, tenantA, "Unavailable vector", "en"); err != nil || len(hits) != 0 {
+		t.Fatalf("unexpected proposal: %v %v", hits, err)
+	}
+
 	// 7. Reject a noisy topic
 	noisy, err := store.CreateTopic(ctx, CreateTopicRequest{
 		TenantID: tenantA,

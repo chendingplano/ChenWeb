@@ -75,6 +75,7 @@ type CategoryPathEntry struct {
 }
 
 type TopicItem struct {
+	Label, LabelEn, Lang string
 	SeqNo                int
 	TopicType            string
 	TopicTypeEn          string
@@ -287,8 +288,22 @@ func (s *SemanticChunkingService) handleSemanticLines(ctx context.Context, rec I
 	topics := make([]TopicItem, 0, 128)
 	seqNo := 1
 	topicsSoFar := 0
+	stop := func() error {
+		if err := s.updateStatusLocked(context.WithoutCancel(ctx), rec.ID, nil, func(current string) (string, error) {
+			return appendTopicStatus(current, topicStatusParams{RecordID: rec.ID, FileType: detectChunkStatusFileType(rec, inputFilename), InputFilename: inputFilename, NumTopics: topicsSoFar, Start: start, DurationMs: time.Since(start).Milliseconds(), ProcStatus: "stopped"})
+		}); err != nil {
+			return err
+		}
+		return ErrPipelineStopped
+	}
 	for _, block := range blocks {
+		if isCtxStopped(ctx) {
+			return stop()
+		}
 		blockTopics, blockMSUsed, blockErr := s.extractTopicsForBlock(ctx, rec.ID, block, seqNo)
+		if isCtxStopped(ctx) {
+			return stop()
+		}
 		if blockErr != nil {
 			s.failAndPersist(ctx, rec, inputFilename, start, blockErr)
 			return blockErr
@@ -307,6 +322,16 @@ func (s *SemanticChunkingService) handleSemanticLines(ctx context.Context, rec I
 	topics = dedupeTopicItemsWithStep(ctx, topics)
 
 	artifactBase := buildChunkArtifactBaseName(rec.StagingFilename, rec.ParserName)
+	saveStart := time.Now()
+	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
+	if saveErr != nil {
+		if isCtxStopped(ctx) {
+			return stop()
+		}
+		s.failAndPersist(ctx, rec, inputFilename, start, saveErr)
+		return saveErr
+	}
 	outputFilename, err := writeTopicsFile(s.ChunkDir, rec.ID, artifactBase+".topics", topics)
 	if err != nil {
 		s.failAndPersist(ctx, rec, inputFilename, start, err)
@@ -316,15 +341,11 @@ func (s *SemanticChunkingService) handleSemanticLines(ctx context.Context, rec I
 		s.failAndPersist(ctx, rec, inputFilename, start, err)
 		return err
 	}
-	saveStart := time.Now()
-	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
-	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
-	if saveErr != nil {
-		s.failAndPersist(ctx, rec, inputFilename, start, saveErr)
-		return saveErr
-	}
 	if err := ReindexTopicSearchForRecord(ctx, rec.ID, s.Logger); err != nil {
-		s.Logger.Warn("reindex topic search registry failed", "record_id", rec.ID, "error", err)
+		if ApiTypes.ProjectDBHandle != nil {
+			s.failAndPersist(ctx, rec, inputFilename, start, err)
+			return err
+		}
 	}
 	// Derive chunk -> topic "has-topic" line_overlap edges (registry-sourced ids).
 	if connErr := WriteLineOverlapConnectionsFromRegistry(ctx, rec.ID, searchArtifactTopic, RelationHasTopic, semanticBlocksToBlocks(blocks)); connErr != nil {
@@ -1058,7 +1079,7 @@ func dedupeTopicItems(in []TopicItem) []TopicItem {
 	out := make([]TopicItem, 0, len(in))
 	seen := make(map[string]struct{}, len(in))
 	for _, item := range in {
-		key := strings.ToLower(strings.TrimSpace(item.TopicType)) + "|" +
+		key := item.Label + "|" + item.Lang + "|" + strings.ToLower(strings.TrimSpace(item.TopicType)) + "|" +
 			strings.Join(item.CategoryPath, "/") + "|" +
 			formatTopicArray(item.Lines) + "|" +
 			sanitizeTopicText(item.Topic)

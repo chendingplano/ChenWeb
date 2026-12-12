@@ -756,6 +756,7 @@ func (s *FixedSizeChunkingService) handleGenerateTopicsLines(ctx context.Context
 		s.Logger.Warn("(MID-20260528-02) failed to persist initial topic progress", "record_id", rec.ID, "error", updateErr)
 	}
 
+	var extracted, finished atomic.Int64
 	type chunkTopicsResult struct {
 		chunk        Chunk
 		topics       []TopicItem
@@ -781,7 +782,13 @@ func (s *FixedSizeChunkingService) handleGenerateTopicsLines(ctx context.Context
 					chunk.Lines, 1, "chunk_seqno", chunk.SeqNo,
 				)
 				chunkMSUsed = s.Now().Sub(fbStart).Milliseconds()
-				if fbErr != nil || len(fbTopics) == 0 {
+				if fbErr != nil {
+					return chunkTopicsResult{}, fbErr
+				}
+				if len(fbTopics) == 0 && chunkErr != nil {
+					return chunkTopicsResult{}, chunkErr
+				}
+				if len(fbTopics) == 0 {
 					s.Logger.Warn("topic generation empty for both primary and fallback, continuing",
 						"record_id", rec.ID, "chunk_seqno", chunk.SeqNo,
 						"primary_error", chunkErr, "fallback_error", fbErr,
@@ -798,7 +805,8 @@ func (s *FixedSizeChunkingService) handleGenerateTopicsLines(ctx context.Context
 				return chunkTopicsResult{}, fmt.Errorf("(MID-20260420-16) %w", chunkErr)
 			}
 		}
-		chunkProgress := extractTopicsProgressFull(chunk.SeqNo, totalChunks)
+		extracted.Add(int64(len(chunkTopics)))
+		chunkProgress := extractTopicsProgressFull(int(finished.Add(1)), totalChunks)
 		if updateErr := s.updateInputStatusLocked(ctx, rec.ID, nil, func(current string) (string, error) {
 			return updateTopicChunkStatusProgress(current, chunkProgress)
 		}); updateErr != nil {
@@ -809,7 +817,7 @@ func (s *FixedSizeChunkingService) handleGenerateTopicsLines(ctx context.Context
 	})
 	if runErr != nil {
 		if isCtxStopped(ctx) {
-			s.stopAndPersistTopics(context.Background(), rec, inputFilename, start, 0)
+			s.stopAndPersistTopics(context.Background(), rec, inputFilename, start, int(extracted.Load()))
 			return ErrPipelineStopped
 		}
 		s.failAndPersistTopics(ctx, rec, inputFilename, start, 0, runErr)
@@ -826,6 +834,17 @@ func (s *FixedSizeChunkingService) handleGenerateTopicsLines(ctx context.Context
 	}
 	topics = dedupeTopicItemsWithStep(ctx, topics)
 
+	saveStart := time.Now()
+	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
+	if saveErr != nil {
+		if isCtxStopped(ctx) {
+			s.stopAndPersistTopics(context.WithoutCancel(ctx), rec, inputFilename, start, len(topics))
+			return ErrPipelineStopped
+		}
+		s.failAndPersistTopics(ctx, rec, inputFilename, start, len(topics), saveErr)
+		return saveErr
+	}
 	outputFilename, err := writeTopicsFile(s.ChunkDir, rec.ID, artifactBase+".topics", topics)
 	if err != nil {
 		s.failAndPersistTopics(ctx, rec, inputFilename, start, len(topics), err)
@@ -839,15 +858,11 @@ func (s *FixedSizeChunkingService) handleGenerateTopicsLines(ctx context.Context
 		s.failAndPersistTopics(ctx, rec, inputFilename, start, len(topics), err)
 		return err
 	}
-	saveStart := time.Now()
-	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
-	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
-	if saveErr != nil {
-		s.failAndPersistTopics(ctx, rec, inputFilename, start, len(topics), saveErr)
-		return saveErr
-	}
 	if err := ReindexTopicSearchForRecord(ctx, rec.ID, s.Logger); err != nil {
-		s.Logger.Warn("reindex topic search registry failed", "record_id", rec.ID, "error", err)
+		if ApiTypes.ProjectDBHandle != nil {
+			s.failAndPersistTopics(ctx, rec, inputFilename, start, len(topics), err)
+			return err
+		}
 	}
 	// Derive chunk -> topic "has-topic" line_overlap edges (registry-sourced ids).
 	if connErr := WriteLineOverlapConnectionsFromRegistry(ctx, rec.ID, searchArtifactTopic, RelationHasTopic, chunksToBlocks(chunks)); connErr != nil {
@@ -1530,7 +1545,11 @@ func (s *FixedSizeChunkingService) ExtractTopicsForChunk(ctx context.Context, re
 	callStart := s.Now()
 	in := newLLMJSONInput(ctx, s.PromptRef, s.PromptText, s.ModelName, inputText, "extract_topics", "MID-CWB-EXTRACT-TOPICS-BATCH")
 	s.Logger.Info("topics start (batch)", "record_id", recordID, "model", s.ModelName, "prompt", s.PromptRef, "seq", chunk.SeqNo)
-	parsed, primaryErr := extractTopicPayload(ctx, s.Extractor, in)
+	allowed := map[int]bool{}
+	for _, l := range chunk.Lines {
+		allowed[l.Line.LineNo] = true
+	}
+	parsed, primaryErr := extractTopicPayload(ctx, s.Extractor, allowed, in)
 	usedFallback := false
 	var topics []TopicItem
 	if primaryErr == nil {
@@ -1539,14 +1558,17 @@ func (s *FixedSizeChunkingService) ExtractTopicsForChunk(ctx context.Context, re
 	}
 	if (primaryErr != nil || len(topics) == 0) && s.FallbackExtractor != nil {
 		fbIn := newLLMJSONInput(withLLMRecordID(ctx, recordID), s.PromptRef, s.PromptText, s.FallbackModelName, inputText, "extract_topics", "MID-CWB-EXTRACT-TOPICS-BATCH")
-		fbParsed, fbErr := extractTopicPayload(ctx, s.FallbackExtractor, fbIn)
+		fbParsed, fbErr := extractTopicPayload(ctx, s.FallbackExtractor, allowed, fbIn)
 		if fbErr != nil {
 			s.Logger.Warn("batch topics: primary and fallback both failed", "record_id", recordID, "chunk", chunk.SeqNo, "primary_error", primaryErr, "fallback_error", fbErr)
-			primaryErr = nil
+			primaryErr = fbErr
 			topics = nil
 		} else {
 			rawTopics, _ := fbParsed["topics"].([]any)
 			topics = normalizeExtractedTopics(rawTopics, 1, s.Logger, "chunk_seqno", chunk.SeqNo, recordID)
+			if primaryErr != nil && len(topics) == 0 {
+				return nil, primaryErr
+			}
 			if primaryErr != nil {
 				recovery.record(s.Logger, "extract_topics", s.PromptRef, s.ModelName, s.FallbackModelName, primaryErr)
 			}
@@ -1577,6 +1599,12 @@ func (s *FixedSizeChunkingService) FinalizeTopics(ctx context.Context, recordID 
 	beforeDedup := len(topics)
 	topics = dedupeTopicItems(topics)
 	recordProcessorStep(ctx, "4_deduplicate", dedupStart, nil, map[string]int{"num_candidates": beforeDedup, "num_remaining": len(topics)})
+	saveStart := time.Now()
+	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
+	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
+	if saveErr != nil {
+		return fmt.Errorf("(MID-20260703-14) batch replace topic artifacts: %w", saveErr)
+	}
 	outputFilename, err := writeTopicsFile(s.ChunkDir, rec.ID, artifactBase+".topics", topics)
 	if err != nil {
 		return fmt.Errorf("(MID-20260703-11) batch write topics file: %w", err)
@@ -1587,14 +1615,10 @@ func (s *FixedSizeChunkingService) FinalizeTopics(ctx context.Context, recordID 
 	if err := s.embedAndWriteTopics(ctx, rec.ID, artifactBase, topics); err != nil {
 		return fmt.Errorf("(MID-20260703-13) batch embed and write topics: %w", err)
 	}
-	saveStart := time.Now()
-	saveErr := ReplaceTopicArtifactsForRecord(ctx, rec.ID, topics, s.Logger)
-	recordProcessorStep(ctx, "5_save_artifacts", saveStart, saveErr, map[string]int{"num_artifacts": len(topics)})
-	if saveErr != nil {
-		return fmt.Errorf("(MID-20260703-14) batch replace topic artifacts: %w", saveErr)
-	}
 	if err := ReindexTopicSearchForRecord(ctx, rec.ID, s.Logger); err != nil {
-		s.Logger.Warn("batch reindex topic search registry failed", "record_id", rec.ID, "error", err)
+		if ApiTypes.ProjectDBHandle != nil {
+			return err
+		}
 	}
 	if connErr := WriteLineOverlapConnectionsFromRegistry(ctx, rec.ID, searchArtifactTopic, RelationHasTopic, chunksToBlocks(chunks)); connErr != nil {
 		s.Logger.Warn("batch write has-topic connections failed", "record_id", rec.ID, "error", connErr)

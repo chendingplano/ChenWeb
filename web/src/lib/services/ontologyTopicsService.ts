@@ -81,6 +81,10 @@ export interface ResolveTopicResult {
 }
 
 export interface SemanticAutoLinkItem {
+	candidates?: TopicCandidate[];
+	resolution_state?: string;
+	lines?: string[];
+	topic_lang?: string;
 	id: number;
 	input_record_id: number;
 	topic_id: string;
@@ -107,6 +111,15 @@ export interface ListTopicsResponse {
 }
 
 const BASE = '/api/v1/kb/ontology/topics';
+let topicTenant = '';
+export function selectTopicTenant(id: string) {
+	topicTenant = id;
+}
+function topicFetch(url: string, options: RequestInit) {
+	const headers = new Headers(options.headers);
+	if (topicTenant) headers.set('X-Tenant-ID', topicTenant);
+	return fetch(url, { ...options, headers });
+}
 
 async function parseJSON<T>(res: Response): Promise<T> {
 	const data = await res.json().catch(() => ({}));
@@ -135,13 +148,18 @@ export async function listCanonicalTopics(params: {
 	if (params.has_candidates !== undefined) qs.set('has_candidates', String(params.has_candidates));
 	if (params.limit) qs.set('limit', String(params.limit));
 	if (params.offset) qs.set('offset', String(params.offset));
-	const res = await fetch(`${BASE}?${qs.toString()}`, { credentials: 'include' });
+	const res = await topicFetch(`${BASE}?${qs.toString()}`, { credentials: 'include' });
 	return parseJSON<ListTopicsResponse>(res);
 }
 
-export async function getCanonicalTopic(termId: string, lang?: string): Promise<{ topic: CanonicalTopic; is_curator: boolean }> {
+export async function getCanonicalTopic(
+	termId: string,
+	lang?: string
+): Promise<{ topic: CanonicalTopic; is_curator: boolean }> {
 	const qs = lang ? `?lang=${encodeURIComponent(lang)}` : '';
-	const res = await fetch(`${BASE}/${encodeURIComponent(termId)}${qs}`, { credentials: 'include' });
+	const res = await topicFetch(`${BASE}/${encodeURIComponent(termId)}${qs}`, {
+		credentials: 'include'
+	});
 	return parseJSON<{ status: boolean; topic: CanonicalTopic; is_curator: boolean }>(res);
 }
 
@@ -150,7 +168,7 @@ export async function resolveCanonicalTopic(payload: {
 	lang?: string;
 	top_k?: number;
 }): Promise<ResolveTopicResult> {
-	const res = await fetch(`${BASE}/resolve`, {
+	const res = await topicFetch(`${BASE}/resolve`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -166,7 +184,7 @@ export async function pickCanonicalTopicCandidate(payload: {
 	lang?: string;
 	add_alias: boolean;
 }): Promise<{ topic: CanonicalTopic; alias_added: boolean }> {
-	const res = await fetch(`${BASE}/pick`, {
+	const res = await topicFetch(`${BASE}/pick`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -183,7 +201,7 @@ export async function createCanonicalTopic(payload: {
 	direct_approve?: boolean;
 	candidate_matches?: TopicCandidate[];
 }): Promise<{ topic: CanonicalTopic; created: boolean }> {
-	const res = await fetch(BASE, {
+	const res = await topicFetch(BASE, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -201,7 +219,7 @@ export async function updateCanonicalTopic(
 		reason?: string;
 	}
 ): Promise<CanonicalTopic> {
-	const res = await fetch(`${BASE}/${encodeURIComponent(termId)}`, {
+	const res = await topicFetch(`${BASE}/${encodeURIComponent(termId)}`, {
 		method: 'PUT',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -220,7 +238,7 @@ export async function approveCanonicalTopic(
 		reason?: string;
 	}
 ): Promise<CanonicalTopic> {
-	const res = await fetch(`${BASE}/${encodeURIComponent(termId)}/approve`, {
+	const res = await topicFetch(`${BASE}/${encodeURIComponent(termId)}/approve`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -234,7 +252,7 @@ export async function mergeCanonicalTopic(
 	sourceTermId: string,
 	payload: { target_term_id: string; reason?: string }
 ): Promise<CanonicalTopic> {
-	const res = await fetch(`${BASE}/${encodeURIComponent(sourceTermId)}/merge`, {
+	const res = await topicFetch(`${BASE}/${encodeURIComponent(sourceTermId)}/merge`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -253,7 +271,7 @@ export async function rejectCanonicalTopic(
 		reason?: string;
 	}
 ): Promise<CanonicalTopic> {
-	const res = await fetch(`${BASE}/${encodeURIComponent(termId)}/reject`, {
+	const res = await topicFetch(`${BASE}/${encodeURIComponent(termId)}/reject`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -264,6 +282,7 @@ export async function rejectCanonicalTopic(
 }
 
 export async function listSemanticAutoLinks(params?: {
+	filter?: string;
 	lang?: string;
 	limit?: number;
 	offset?: number;
@@ -272,7 +291,10 @@ export async function listSemanticAutoLinks(params?: {
 	if (params?.lang) qs.set('lang', params.lang);
 	if (params?.limit) qs.set('limit', String(params.limit));
 	if (params?.offset) qs.set('offset', String(params.offset));
-	const res = await fetch(`${BASE}/semantic-auto-links?${qs.toString()}`, { credentials: 'include' });
+	if (params?.filter) qs.set('filter', params.filter);
+	const res = await topicFetch(`${BASE}/semantic-auto-links?${qs.toString()}`, {
+		credentials: 'include'
+	});
 	return parseJSON<{ status: boolean; results: SemanticAutoLinkItem[]; total: number }>(res);
 }
 
@@ -285,7 +307,7 @@ export async function overrideSemanticAutoLink(
 		lang?: string;
 	}
 ): Promise<void> {
-	const res = await fetch(`${BASE}/semantic-auto-links/${assignmentId}/override`, {
+	const res = await topicFetch(`${BASE}/semantic-auto-links/${assignmentId}/override`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -392,7 +414,7 @@ export async function listTopicArtifacts(
 	if (params?.lang) qs.set('lang', params.lang);
 	if (params?.limit) qs.set('limit', String(params.limit));
 	if (params?.offset) qs.set('offset', String(params.offset));
-	const res = await fetch(`${BASE}/${encodeURIComponent(termId)}/artifacts?${qs.toString()}`, {
+	const res = await topicFetch(`${BASE}/${encodeURIComponent(termId)}/artifacts?${qs.toString()}`, {
 		credentials: 'include'
 	});
 	return parseJSON<TopicCollectionResponse>(res);
@@ -402,7 +424,7 @@ export async function updateTopicArtifactLink(
 	linkId: number,
 	payload: { role?: string; status?: 'active' | 'suppressed'; confirm?: boolean }
 ): Promise<TopicArtifactLink> {
-	const res = await fetch(`${ONTOLOGY_BASE}/topic-artifact-links/${linkId}`, {
+	const res = await topicFetch(`${ONTOLOGY_BASE}/topic-artifact-links/${linkId}`, {
 		method: 'PATCH',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -432,10 +454,15 @@ export async function listTopicRelations(
 	if (params?.blended) qs.set('blended', 'true');
 	if (params?.lang) qs.set('lang', params.lang);
 	if (params?.limit) qs.set('limit', String(params.limit));
-	const res = await fetch(`${BASE}/${encodeURIComponent(termId)}/relations?${qs.toString()}`, {
+	const res = await topicFetch(`${BASE}/${encodeURIComponent(termId)}/relations?${qs.toString()}`, {
 		credentials: 'include'
 	});
-	return parseJSON<{ status: boolean; results: TopicRelationItem[]; total: number; is_curator: boolean }>(res);
+	return parseJSON<{
+		status: boolean;
+		results: TopicRelationItem[];
+		total: number;
+		is_curator: boolean;
+	}>(res);
 }
 
 export async function createTopicRelation(
@@ -447,7 +474,7 @@ export async function createTopicRelation(
 		weight?: number;
 	}
 ): Promise<TopicRelationItem> {
-	const res = await fetch(`${BASE}/${encodeURIComponent(subjectTermId)}/relations`, {
+	const res = await topicFetch(`${BASE}/${encodeURIComponent(subjectTermId)}/relations`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -461,7 +488,7 @@ export async function updateTopicRelation(
 	relationId: number,
 	payload: { status?: 'active' | 'proposed' | 'suppressed'; confirm?: boolean; weight?: number }
 ): Promise<TopicRelationItem> {
-	const res = await fetch(`${ONTOLOGY_BASE}/topic-relations/${relationId}`, {
+	const res = await topicFetch(`${ONTOLOGY_BASE}/topic-relations/${relationId}`, {
 		method: 'PATCH',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -472,7 +499,7 @@ export async function updateTopicRelation(
 }
 
 export async function deleteTopicRelation(relationId: number): Promise<void> {
-	const res = await fetch(`${ONTOLOGY_BASE}/topic-relations/${relationId}`, {
+	const res = await topicFetch(`${ONTOLOGY_BASE}/topic-relations/${relationId}`, {
 		method: 'DELETE',
 		credentials: 'include'
 	});
@@ -482,7 +509,7 @@ export async function deleteTopicRelation(relationId: number): Promise<void> {
 export async function recomputeTopicRelations(payload?: {
 	include_behavioral?: boolean;
 }): Promise<ComputeRelationsReport> {
-	const res = await fetch(`${BASE}/recompute-relations`, {
+	const res = await topicFetch(`${BASE}/recompute-relations`, {
 		method: 'POST',
 		credentials: 'include',
 		headers: { 'Content-Type': 'application/json' },
@@ -500,7 +527,7 @@ export async function recordTopicInteractionEvent(payload: {
 	dwell_ms?: number;
 }): Promise<void> {
 	try {
-		await fetch(`${BASE}/events`, {
+		await topicFetch(`${BASE}/events`, {
 			method: 'POST',
 			credentials: 'include',
 			headers: { 'Content-Type': 'application/json' },

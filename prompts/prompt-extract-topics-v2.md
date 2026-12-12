@@ -58,6 +58,9 @@ Use one of the following values:
 * "lines": the line numbers of the lines from which the metric is extracted, such as ["38-45", "47"],
 * "topic_keywords": ["keyword", "keyword"...] in the input language,
 * "topic_keywords_en": ["keyword", "keyword"...], the accurate English translation of `topic_keywords` if the input language is not English,
+* "topic_label": one short reusable noun phrase naming the subject in its original language. Keep dates, limits and passage-specific claims in the description. Name the underlying subject of a cover or foreword when it is given. Avoid generic section titles. Never assign an ontology ID.
+* "topic_lang": BCP-47 language tag of that phrase, such as "es", "zh" or "en".
+* "topic_label_en": accurate English noun phrase for a non-English subject. Omit for English.
 * "topic_desc": the topic description in the input language,
 * "topic_desc_en": the accurate English translation of `topic_desc` if the input language is not English,
 
@@ -102,6 +105,9 @@ Return **strict JSON only** in the following format:
       "lines": ["38-45", "47"],
       "topic_keywords": ["keyword", "keyword",...],
       "topic_keywords_en": ["keyword", "keyword",...],
+      "topic_label": "轴承润滑",
+      "topic_lang": "zh",
+      "topic_label_en": "Bearing lubrication",
       "topic_desc": "topic description",
       "topic_desc_en": "topic description, present only when its input language is not English",
     }

@@ -97,7 +97,7 @@ func (p *GenerateTopicsProcessor) PostProcessIndex(ctx context.Context, recordID
 	}
 
 	if reindexErr := ReindexTopicSearchForRecord(ctx, recordID, p.Logger); reindexErr != nil {
-		p.Logger.Warn("reindex topic search registry failed", "record_id", recordID, "error", reindexErr)
+		return reindexErr
 	}
 	IndexTopicsForRecord(ctx, recordID, chunks, p.Logger)
 	// Line-overlap artifact edges: topic <- {entity, metric, provision, inventory_item,
@@ -113,6 +113,7 @@ func (p *GenerateTopicsProcessor) PostProcessIndex(ctx context.Context, recordID
 		if p.Logger != nil {
 			p.Logger.Warn("phase-c topic-artifact linking failed", "loc", "MID-20261211-14", "record_id", recordID, "error", linkErr)
 		}
+		return linkErr
 	} else if p.Logger != nil {
 		p.Logger.Info("phase-c topic-artifact linking completed", "loc", "MID-20261211-18", "record_id", recordID, "links", linked)
 	}
