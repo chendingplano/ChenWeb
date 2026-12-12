@@ -98,26 +98,41 @@
 		}
 	});
 
-	onMount(() => {
-		contentConfigLang = getLocale();
-		getPageConfig('semos-workspace', contentConfigLang)
+	$effect(() => {
+		const lang = getLocale();
+		contentConfigLang = lang;
+		let cancelled = false;
+
+		getPageConfig('semos-workspace', lang)
 			.then((cfg) => {
-				pageConfig = cfg;
+				if (!cancelled) pageConfig = cfg;
 			})
 			.catch(() => {
 				// Keep the full page, with default labels/descriptions, on failure.
 			});
 
-		fetchAnnouncements(contentConfigLang)
-			.then((a) => (announcements = a))
+		fetchAnnouncements(lang)
+			.then((a) => {
+				if (!cancelled) announcements = a;
+			})
 			.catch(() => {
 				// Keep the empty-state rendering on failure.
 			});
-		fetchRecentActivities(contentConfigLang)
-			.then((a) => (recentActivities = a))
+
+		fetchRecentActivities(lang)
+			.then((a) => {
+				if (!cancelled) recentActivities = a;
+			})
 			.catch(() => {
 				// Keep the empty-state rendering on failure.
 			});
+
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	onMount(() => {
 		fetchAlarms()
 			.then((a) => (alarms = a))
 			.catch(() => {
@@ -245,13 +260,13 @@
 	<img src={cfg.workspace.banner_image} alt="" class="absolute inset-0 h-full w-full object-cover" />
 	<div class="absolute inset-0 bg-[#faf9f7]/70 dark:bg-[#101216]/70"></div>
 	<div
-		class="absolute inset-0 bg-gradient-to-r from-[#faf9f7] via-[#faf9f7]/55 to-transparent dark:from-[#101216] dark:via-[#101216]/55"
+		class="absolute inset-0 bg-linear-to-r from-[#faf9f7] via-[#faf9f7]/55 to-transparent dark:from-[#101216] dark:via-[#101216]/55"
 	></div>
 
 	<!-- Watermark: the ornament's diamond at architectural scale, kin to About -->
 	<div
 		aria-hidden="true"
-		class="pointer-events-none absolute top-1/2 right-[-4rem] hidden -translate-y-1/2 lg:block"
+		class="pointer-events-none absolute top-1/2 -right-16 hidden -translate-y-1/2 lg:block"
 	>
 		<div class="h-64 w-64 rotate-45 border border-[#b08d57]/30"></div>
 		<div
@@ -364,7 +379,7 @@
 								<span class="text-xs tabular-nums text-[#6f6c66] dark:text-[#a5a29b]">
 									{formatDateTime(item.occurred_at)}
 								</span>
-								<span class="text-xs font-bold tracking-[0.1em] uppercase text-[#b08d57]">
+								<span class="text-xs font-bold tracking-widest uppercase text-[#b08d57]">
 									{item.importance}
 								</span>
 								<span>{item.text}</span>
@@ -404,7 +419,7 @@
 					href={app.href}
 					target="_blank"
 					rel="noopener noreferrer"
-					class="group relative grid min-h-44 grid-cols-[3.25rem_1fr_auto] items-baseline gap-y-2.5 rounded-sm border border-[#17181c]/10 bg-white/70 px-5 py-6 transition duration-200 hover:-translate-y-0.5 hover:border-[#b08d57]/45 hover:bg-white dark:border-white/10 dark:bg-white/[0.025] dark:hover:bg-white/[0.055] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#b08d57]/60 sm:px-7 sm:py-7"
+					class="group relative grid min-h-44 grid-cols-[3.25rem_1fr_auto] items-baseline gap-y-2.5 rounded-sm border border-[#17181c]/10 bg-white/70 px-5 py-6 transition duration-200 hover:-translate-y-0.5 hover:border-[#b08d57]/45 hover:bg-white dark:border-white/10 dark:bg-white/2.5 dark:hover:bg-white/5.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#b08d57]/60 sm:px-7 sm:py-7"
 				>
 					<span
 						class="text-lg font-bold tabular-nums text-[#b08d57]/50 transition-colors duration-200 group-hover:text-[#b08d57]"
@@ -472,7 +487,7 @@
 									class="grid grid-cols-[6rem_5rem_1fr] items-baseline gap-x-3 border-b border-[#17181c]/10 py-3.5 leading-[1.8] text-[#6f6c66] dark:border-white/10 dark:text-[#a5a29b]"
 								>
 									<span class="text-xs tabular-nums">{row.time}</span>
-									<span class="text-xs font-bold uppercase tracking-[0.1em] text-[#b08d57]"
+									<span class="text-xs font-bold uppercase tracking-widest text-[#b08d57]"
 										>{row.label}</span
 									>
 									<span>{row.text}</span>
