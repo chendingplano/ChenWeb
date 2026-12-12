@@ -16,6 +16,7 @@
 	import KbImportView from '$lib/components/home3/kb-import-view.svelte';
 	import MetricMgmtView from '$lib/components/home3/metric-mgmt-view.svelte';
 	import SummaryGoldView from '$lib/components/home3/summary-gold-view.svelte';
+	import TopicGoldView from '$lib/components/home3/topic-gold-view.svelte';
 	import ComplianceGoldView from '$lib/components/home3/compliance-gold-view.svelte';
 	import ReferencesMgmtView from '$lib/components/home3/references-mgmt-view.svelte';
 	import DocGenView from '$lib/components/home3/doc-gen-view.svelte';
@@ -270,7 +271,7 @@
 		{ id: 'kb-import', component: KbImportView },
 		{ id: 'sysadmin-resources-sync-data', component: SyncDataView },
 		{ id: 'sysadmin-llm-compliance-gold', component: ComplianceGoldView },
-		{ id: 'sysadmin-llm-topics-gold', component: SummaryGoldView },
+		{ id: 'sysadmin-llm-topics-gold', component: TopicGoldView },
 		{ id: 'sysadmin-jetstream-events', component: JetStreamEventsView },
 		{ id: 'sysadmin-jetstream-subjects', component: JetStreamSubjectsView },
 		{ id: 'sysadmin-alert-logs', component: AlertLogsView },
@@ -503,9 +504,7 @@
 					hidden={activeMenu?.childId !== retained.id}
 					inert={activeMenu?.childId !== retained.id}
 				>
-					{#if retained.id === 'sysadmin-llm-topics-gold'}
-						<SummaryGoldView {darkMode} kind="topics" />
-					{:else if retained.component === DocumentReviewView}
+					{#if retained.component === DocumentReviewView}
 						<DocumentReviewView
 							{darkMode}
 							complianceOnly={retained.id in compliancePageTitles}
