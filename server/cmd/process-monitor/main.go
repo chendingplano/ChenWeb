@@ -27,8 +27,8 @@ func main() {
 	flag.StringVar(&stateDir, "state", "", "persistent monitor state directory")
 	flag.StringVar(&config, "services", "", "root-owned service allowlist JSON file")
 	flag.StringVar(&appDir, "app-dir", "", "application directory holding .env and config.toml; when set, incidents are also written to the alert table")
-	flag.IntVar(&parent, "parent", 0, "stop when this process (the server) is no longer running (macOS)")
-	flag.StringVar(&agentPlist, "agent-plist", "", "launchd job file to unload when the parent is gone (macOS)")
+	flag.IntVar(&parent, "parent", 0, "deprecated no-op; process-monitor is independent of any parent process")
+	flag.StringVar(&agentPlist, "agent-plist", "", "deprecated no-op; process-monitor never unloads itself")
 	flag.DurationVar(&policy.RepeatInterval, "repeat", policy.RepeatInterval, "alarm repeat interval")
 	flag.DurationVar(&policy.StaleAfter, "stale", policy.StaleAfter, "health report expiry")
 	flag.DurationVar(&policy.StartupGrace, "startup-grace", policy.StartupGrace, "startup allowance")
@@ -37,13 +37,9 @@ func main() {
 		logger.Error("process-monitor requires directories, service allowlist and positive policy durations")
 		os.Exit(2)
 	}
-	// On a development machine the monitor exists for the server's sake: with the server gone
-	// its checks would only raise false alarms, so it unloads itself and checks nothing.
-	if parent > 0 && !processAlive(parent) {
-		logger.Info("server process is not running; process monitor stops (MID-20261210-42)", "parent", parent)
-		stopAgentIfOwned(context.Background(), agentPlist, parent, logger)
-		return
-	}
+	// process-monitor is independent of any parent process (including ChenWeb during dev
+	// restarts) and must never exit or unload itself when another process stops.
+	_, _ = parent, agentPlist
 	if err := os.MkdirAll(stateDir, 0755); err != nil {
 		logger.Error("create monitor state directory", "error", err)
 		os.Exit(1)
@@ -178,9 +174,4 @@ func observe(ctx context.Context, dir string, s processhealth.Service) processhe
 	o, reportPID := observeUnit(ctx, dir, s)
 	o.Report, o.ReportError = processhealth.ReadReport(dir, s.Name, reportPID)
 	return o
-}
-
-// loggerLike is the part of the logger the platform files use.
-type loggerLike interface {
-	Error(msg string, args ...any)
 }

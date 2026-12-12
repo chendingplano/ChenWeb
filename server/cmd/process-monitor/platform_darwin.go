@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/chendingplano/deepdoc/server/processhealth"
@@ -65,23 +63,6 @@ func observeUnit(ctx context.Context, reportsDir string, s processhealth.Service
 		o.RunningFor = populateRunningFor(ctx, o.PID)
 	}
 	return o, o.PID
-}
-
-// stopAgentIfOwned unloads this monitor's own launchd job when the job file still names the
-// dead parent. A newer server rewrites the file with its own PID before loading, so a job
-// that has been replaced is left alone.
-func stopAgentIfOwned(ctx context.Context, plistPath string, parent int, logger loggerLike) {
-	if plistPath == "" {
-		return
-	}
-	data, err := os.ReadFile(plistPath)
-	if err != nil || !strings.Contains(string(data), fmt.Sprintf("<string>--parent</string><string>%d</string>", parent)) {
-		return
-	}
-	label := strings.TrimSuffix(filepath.Base(plistPath), ".plist")
-	if err := exec.CommandContext(ctx, "launchctl", "bootout", launchdTarget(label)).Run(); err != nil {
-		logger.Error("could not unload the process monitor job (MID-20261210-78)", "label", label, "error", err)
-	}
 }
 
 // restartUnit kills and restarts the job; kickstart returns without waiting for the new process.

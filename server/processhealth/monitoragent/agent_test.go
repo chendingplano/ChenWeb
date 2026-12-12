@@ -147,21 +147,24 @@ func TestEnsureReportsBootstrapFailure(t *testing.T) {
 	}
 }
 
-func TestPlistNamesTheServerAndReloadsWhenItChanges(t *testing.T) {
+func TestPlistIsIndependentOfServerPIDAndReloadsWhenAppDirChanges(t *testing.T) {
 	f := &fakeLaunchctl{}
 	c := testConfig(t, f)
-	c.ParentPID, c.AppDir = 4242, filepath.Join(t.TempDir(), "app")
+	c.AppDir = filepath.Join(t.TempDir(), "app")
 	if _, err := Ensure(context.Background(), c); err != nil {
 		t.Fatal(err)
 	}
 	plist, _ := os.ReadFile(filepath.Join(c.AgentDir, Label+".plist"))
-	for _, want := range []string{"<string>--parent</string><string>4242</string>", "--agent-plist", filepath.Join(c.AgentDir, Label+".plist"), "<string>--app-dir</string><string>" + c.AppDir + "</string>"} {
-		if !strings.Contains(string(plist), want) {
-			t.Errorf("plist lacks %q:\n%s", want, plist)
+	if !strings.Contains(string(plist), "<string>--app-dir</string><string>"+c.AppDir+"</string>") {
+		t.Errorf("plist lacks --app-dir:\n%s", plist)
+	}
+	for _, absent := range []string{"--parent", "--agent-plist"} {
+		if strings.Contains(string(plist), absent) {
+			t.Errorf("plist must not couple monitor to server PID (%q):\n%s", absent, plist)
 		}
 	}
-	// A new server process has a new ID, so the job is replaced.
-	c.ParentPID = 4243
+	// Reloads when configuration actually changes.
+	c.AppDir = filepath.Join(t.TempDir(), "app2")
 	f.calls = nil
 	changed, err := Ensure(context.Background(), c)
 	if err != nil || !changed || f.verbs() != "print,bootout,bootstrap" {
@@ -176,7 +179,7 @@ func TestPlistOmitsParentAndAppDirWhenUnset(t *testing.T) {
 		t.Fatal(err)
 	}
 	plist, _ := os.ReadFile(filepath.Join(c.AgentDir, Label+".plist"))
-	for _, absent := range []string{"--parent", "--app-dir"} {
+	for _, absent := range []string{"--parent", "--agent-plist", "--app-dir"} {
 		if strings.Contains(string(plist), absent) {
 			t.Errorf("plist has %q", absent)
 		}

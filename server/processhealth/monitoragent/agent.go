@@ -1,9 +1,9 @@
 // Package monitoragent keeps the process monitor running on macOS without any manual step.
 // The server calls Start when it launches. Start installs the monitor as a per-user
-// LaunchAgent that launchd runs every 15 seconds, and loads it when it is not loaded. The job
-// file names the server's process ID: when that process is gone the monitor unloads itself,
-// so a stopped server never leaves a checker raising false alarms. Linux does not need this
-// package: systemd timers run the monitor there, and it must keep running when the server is down.
+// LaunchAgent that launchd runs every 15 seconds, and loads it when it is not loaded. The
+// monitor is completely independent of the server's process ID and stays running across
+// ChenWeb restarts. Linux does not need this package: systemd timers run the monitor there,
+// and it must keep running when the server is down.
 package monitoragent
 
 import (
@@ -16,12 +16,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"text/template"
 	"time"
 
-	"github.com/chendingplano/deepdoc/server/processhealth"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
+	"github.com/chendingplano/deepdoc/server/processhealth"
 )
 
 // Label is the launchd label of the monitor agent.
@@ -39,7 +38,6 @@ type Config struct {
 	MonitorBin    string // the built process-monitor executable
 	AgentDir      string // normally ~/Library/LaunchAgents
 	UID           int
-	ParentPID     int               // the server's process ID; the monitor stops when it is gone
 	AppDir        string            // application directory with .env and config.toml; enables alert table delivery
 	ClickHouseEnv map[string]string // optional remote endpoint; plist is private
 	Run           Runner
@@ -73,7 +71,7 @@ func DefaultConfig() (Config, error) {
 	if _, err := os.Stat(filepath.Join(appDir, ".env")); err != nil {
 		appDir = ""
 	}
-	return Config{HealthRoot: root, MonitorBin: bin, AgentDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(), ParentPID: os.Getpid(), AppDir: appDir, ClickHouseEnv: clickHouseEnvironment(), Run: execRunner}, nil
+	return Config{HealthRoot: root, MonitorBin: bin, AgentDir: filepath.Join(home, "Library", "LaunchAgents"), UID: os.Getuid(), AppDir: appDir, ClickHouseEnv: clickHouseEnvironment(), Run: execRunner}, nil
 }
 
 var plistTemplate = template.Must(template.New("plist").Parse(`<?xml version="1.0" encoding="UTF-8"?>
@@ -87,10 +85,6 @@ var plistTemplate = template.Must(template.New("plist").Parse(`<?xml version="1.
     <string>--reports</string><string>{{.Reports}}</string>
     <string>--state</string><string>{{.State}}</string>
     <string>--services</string><string>{{.Services}}</string>
-{{- if .ParentPID}}
-    <string>--parent</string><string>{{.ParentPID}}</string>
-    <string>--agent-plist</string><string>{{.Plist}}</string>
-{{- end}}
 {{- if .AppDir}}
     <string>--app-dir</string><string>{{.AppDir}}</string>
 {{- end}}
@@ -113,13 +107,6 @@ var plistTemplate = template.Must(template.New("plist").Parse(`<?xml version="1.
 </plist>
 `))
 
-func parentArg(pid int) string {
-	if pid <= 0 {
-		return ""
-	}
-	return strconv.Itoa(pid)
-}
-
 func (c Config) renderPlist() ([]byte, error) {
 	esc := html.EscapeString
 	var b bytes.Buffer
@@ -132,9 +119,7 @@ func (c Config) renderPlist() ([]byte, error) {
 		"Services":      esc(filepath.Join(c.HealthRoot, "process-monitor.json")),
 		"LibConfig":     esc(filepath.Join(c.HealthRoot, "libconfig.toml")),
 		"Logs":          esc(filepath.Join(c.HealthRoot, "monitor", "logs")),
-		"Plist":         esc(filepath.Join(c.AgentDir, Label+".plist")),
 		"AppDir":        esc(c.AppDir),
-		"ParentPID":     parentArg(c.ParentPID),
 	})
 	return b.Bytes(), err
 }

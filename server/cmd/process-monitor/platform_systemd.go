@@ -77,10 +77,6 @@ func observeUnit(ctx context.Context, reportsDir string, s processhealth.Service
 	return o, reportPID
 }
 
-// stopAgentIfOwned does nothing here: on Linux the monitor must keep running when the server is
-// down, because that is a failure it exists to report.
-func stopAgentIfOwned(context.Context, string, int, loggerLike) {}
-
 // restartUnit schedules a restart. --no-block avoids waiting through service drain.
 func restartUnit(ctx context.Context, unit string) error {
 	return exec.CommandContext(ctx, "systemctl", "--no-block", "restart", unit).Run()
