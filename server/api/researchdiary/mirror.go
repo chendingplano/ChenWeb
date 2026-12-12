@@ -26,17 +26,44 @@ func MirrorDir() string {
 	return filepath.Join(storeDir, "research", "agent_docs")
 }
 
-// Filename returns the deterministic Markdown filename for a diary entry.
+func slugifyFilename(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	prevDash := false
+	for _, r := range s {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			prevDash = false
+		case r == '-' || r == '_' || r == ' ' || r == '/':
+			if !prevDash && b.Len() > 0 {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+		if b.Len() >= 64 {
+			break
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+// Filename returns the deterministic Markdown filename for a diary entry:
+// <document_id>-<title-slug>.md (or diary-<id>-<title-slug>.md when document_id is empty).
 func Filename(d *ResearchDiary) string {
 	if d == nil {
 		return ""
 	}
+	base := fmt.Sprintf("diary-%d", d.ID)
 	if docID := strings.TrimSpace(d.DocumentID); docID != "" {
 		safe := strings.ReplaceAll(docID, "/", "-")
 		safe = strings.ReplaceAll(safe, "\\", "-")
-		return safe + ".md"
+		base = safe
 	}
-	return fmt.Sprintf("diary-%d.md", d.ID)
+	if slug := slugifyFilename(d.Title); slug != "" {
+		return base + "-" + slug + ".md"
+	}
+	return base + ".md"
 }
 
 func yamlQuote(s string) string {

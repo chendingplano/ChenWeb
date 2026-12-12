@@ -23,8 +23,8 @@ func TestMarkdownRoundTrip(t *testing.T) {
 		UpdatedAt:  time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC),
 	}
 
-	if got := Filename(orig); got != "20261211-01-design.md" {
-		t.Fatalf("Filename = %q, want 20261211-01-design.md", got)
+	if got := Filename(orig); got != "20261211-01-design-scaling-notes.md" {
+		t.Fatalf("Filename = %q, want 20261211-01-design-scaling-notes.md", got)
 	}
 
 	md := RenderMarkdown(orig)
@@ -68,7 +68,7 @@ func TestMirrorWriteAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MirrorWrite: %v", err)
 	}
-	if filepath.Base(p) != "20261211-02-diary.md" {
+	if filepath.Base(p) != "20261211-02-diary-test-diary.md" {
 		t.Fatalf("unexpected path %q", p)
 	}
 	raw, err := os.ReadFile(p)
@@ -81,5 +81,52 @@ func TestMirrorWriteAndDelete(t *testing.T) {
 	MirrorDelete(dir, d)
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Fatalf("expected file to be deleted, stat err = %v", err)
+	}
+}
+
+func TestFilenameFormats(t *testing.T) {
+	cases := []struct {
+		name string
+		in   *ResearchDiary
+		want string
+	}{
+		{
+			name: "doc id and em-dash title",
+			in: &ResearchDiary{
+				ID:         12,
+				DocumentID: "20261211-01-devdoc",
+				Title:      "Canonical Topics Ontology — Developer Guide",
+			},
+			want: "20261211-01-devdoc-canonical-topics-ontology-developer-guide.md",
+		},
+		{
+			name: "doc id with empty title",
+			in: &ResearchDiary{
+				ID:         5,
+				DocumentID: "20261211-03-review",
+				Title:      "",
+			},
+			want: "20261211-03-review.md",
+		},
+		{
+			name: "empty doc id with title",
+			in: &ResearchDiary{
+				ID:    9,
+				Title: "Langfuse Notes",
+			},
+			want: "diary-9-langfuse-notes.md",
+		},
+		{
+			name: "empty doc id and empty title",
+			in:   &ResearchDiary{ID: 9},
+			want: "diary-9.md",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := Filename(tc.in); got != tc.want {
+				t.Fatalf("Filename() = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }

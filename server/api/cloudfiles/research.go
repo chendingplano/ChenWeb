@@ -636,7 +636,7 @@ func (b *SQLResearchBridge) VersionContent(ctx context.Context, c Caller, folder
 		if err != nil {
 			return "", "", fail(500, "internal", "The version could not be read", "MID-20261211-14")
 		}
-		fname := researchdiary.Filename(&researchdiary.ResearchDiary{ID: v.DiaryID, DocumentID: v.DocumentID})
+		fname := researchdiary.Filename(&researchdiary.ResearchDiary{ID: v.DiaryID, DocumentID: v.DocumentID, Title: v.Title})
 		return researchdiary.RenderVersionMarkdown(v), fname, nil
 	case ResearchFolderDevPlans:
 		v, err := devplan.GetVersion(ctx, db, versionID)
@@ -664,12 +664,23 @@ func (b *SQLResearchBridge) RestoreVersion(ctx context.Context, c Caller, folder
 	dir := b.dir(folder)
 	switch folder {
 	case ResearchFolderDiary:
-		updated, newVer, err := researchdiary.RestoreVersion(ctx, db, versionID, c.UserID)
+		v, err := researchdiary.GetVersion(ctx, db, versionID)
 		if errors.Is(err, researchdiary.ErrVersionNotFound) {
-			return nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261211-48")
+			return nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261212-69")
 		}
 		if err != nil {
-			return nil, fail(500, "internal", "The version could not be restored", "MID-20261211-51")
+			return nil, fail(500, "internal", "The version could not be restored", "MID-20261212-72")
+		}
+		prev, _ := researchdiary.Get(ctx, db, v.DiaryID)
+		updated, newVer, err := researchdiary.RestoreVersion(ctx, db, versionID, c.UserID)
+		if errors.Is(err, researchdiary.ErrVersionNotFound) {
+			return nil, fail(http.StatusNotFound, "not_found", "This version does not exist", "MID-20261212-77")
+		}
+		if err != nil {
+			return nil, fail(500, "internal", "The version could not be restored", "MID-20261212-80")
+		}
+		if prev != nil && researchdiary.Filename(prev) != researchdiary.Filename(updated) {
+			researchdiary.MirrorDelete(dir, prev)
 		}
 		_, _ = researchdiary.MirrorWrite(dir, updated)
 		var vid int64
