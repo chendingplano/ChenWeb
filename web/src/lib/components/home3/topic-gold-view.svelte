@@ -778,6 +778,9 @@
 								{/if}
 							</div>
 
+							{#if (showZh && selectedTopic.topic_label) || (showEn && selectedTopic.topic_label_en)}
+								<div class="tgv-detail-label-heading">{m.tgv_topic_label()}</div>
+							{/if}
 							{#if showZh && selectedTopic.topic_label}
 								<h3 class="tgv-detail-label-zh">{selectedTopic.topic_label}</h3>
 							{/if}
@@ -1755,6 +1758,7 @@
 		gap: 8px;
 	}
 
+	.tgv-detail-label-heading,
 	.tgv-detail-section h4 {
 		margin: 0;
 		font-size: 11px;
@@ -1762,6 +1766,10 @@
 		letter-spacing: 0.06em;
 		text-transform: uppercase;
 		color: var(--tgv-text-muted);
+	}
+
+	.tgv-detail-label-heading {
+		margin-top: 4px;
 	}
 
 	.tgv-section-head {
