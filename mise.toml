@@ -118,15 +118,42 @@ run = "colima stop"
 [tasks.docker-status]
 run = "colima status"
 
+[tasks.obs-install]
+description = "Install the pinned native OpenTelemetry Collector and build its user-service manager."
+run = "go build -buildvcs=false -o ./.cache/otel-service ./server/cmd/otel-service && ./.cache/otel-service install"
+
+[tasks.obs-run]
+description = "Run one native collector for traces, metrics and local backend logs."
+run = '''
+. ./scripts/system-monitor-env.sh
+exec ./.cache/otel-service run
+'''
+
+[tasks.obs-validate]
+description = "Validate the unified native collector configuration."
+depends = ["obs-install"]
+run = '''
+. ./scripts/system-monitor-env.sh
+exec ./.cache/otel-service validate
+'''
+
 [tasks.obs-up]
-description = "Start telemetry collectors using the configured remote ClickHouse (native port defaults to 9000)."
-run = "docker compose -f observability/docker-compose.yml up -d"
+description = "Start the single native collector as a user service (launchd or systemd)."
+depends = ["obs-validate"]
+run = '''
+. ./scripts/system-monitor-env.sh
+exec ./.cache/otel-service up
+'''
 
 [tasks.obs-down]
-run = "docker compose -f observability/docker-compose.yml down"
+description = "Stop the native collector and disable its automatic user-session startup."
+run = "./.cache/otel-service down"
+
+[tasks.obs-status]
+run = "./.cache/otel-service status"
 
 [tasks.obs-logs]
-run = "docker compose -f observability/docker-compose.yml logs -f"
+run = "./.cache/otel-service logs"
 
 [tasks.clickhouse-status]
 description = "Check the configured ClickHouse with an authenticated SQL query."

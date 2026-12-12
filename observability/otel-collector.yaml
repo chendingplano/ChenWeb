@@ -1,0 +1,70 @@
+extensions:
+  health_check:
+    endpoint: 127.0.0.1:13134
+  file_storage:
+    directory: ${env:OTEL_COLLECTOR_STATE_DIR}/checkpoints
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 127.0.0.1:14317
+      http:
+        endpoint: 127.0.0.1:14318
+        cors:
+          allowed_origins: ["*"]
+          allowed_headers: ["*"]
+  file_log:
+    include: ["${env:OTEL_LOG_FILE}"]
+    start_at: end
+    storage: file_storage
+    operators:
+      - type: json_parser
+        id: parse_json_log
+        on_error: send_quiet
+
+processors:
+  batch:
+    timeout: 2s
+    send_batch_size: 10000
+  resource/logs:
+    attributes:
+      - key: service.name
+        value: chenweb
+        action: upsert
+      - key: telemetry.source
+        value: chenweb-filelog
+        action: upsert
+
+exporters:
+  clickhouse:
+    endpoint: tcp://${env:CLICKHOUSE_HOST}:${env:CLICKHOUSE_NATIVE_PORT}?dial_timeout=10s
+    database: default
+    username: ${env:CLICKHOUSE_USERNAME}
+    password: ${env:CLICKHOUSE_PASSWORD}
+    ttl: 720h
+    create_schema: false
+    sending_queue:
+      enabled: true
+      storage: file_storage
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 30s
+      max_elapsed_time: 0s
+
+service:
+  extensions: [health_check, file_storage]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [clickhouse]
+    metrics:
+      receivers: [otlp]
+      processors: [batch]
+      exporters: [clickhouse]
+    logs:
+      receivers: [file_log]
+      processors: [resource/logs, batch]
+      exporters: [clickhouse]

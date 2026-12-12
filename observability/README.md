@@ -1,40 +1,58 @@
 # ChenWeb Observability
 
-ChenWeb sends traces, metrics and JSON logs through local OpenTelemetry Collectors
-to the configured remote ClickHouse. The compose stack runs collectors only.
+ChenWeb uses one native OpenTelemetry Collector Contrib process for traces,
+metrics and JSON logs. It forwards all three signals to the configured ClickHouse.
+The collector runs directly on macOS or Linux as a user service.
 
-## Startup
+## Startup and commands
 
-Set `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`, `CLICKHOUSE_USERNAME`, and
-`CLICKHOUSE_PASSWORD` in the untracked `mise.local.toml` `[env]` section.
-`CLICKHOUSE_PORT` is the HTTP port (normally `8123`); telemetry exporters use
-`CLICKHOUSE_NATIVE_PORT` (normally `9000`). Existing telemetry tables must exist
-on the destination because automatic schema creation is disabled.
+Configure `CLICKHOUSE_HOST`, `CLICKHOUSE_USERNAME` and `CLICKHOUSE_PASSWORD` in
+the untracked `mise.local.toml` `[env]` section. Telemetry uses
+`CLICKHOUSE_NATIVE_PORT` (default `9000`); `CLICKHOUSE_PORT` remains the HTTP port.
+The destination telemetry tables must already exist (`create_schema: false`).
 
 ```bash
-mise clickhouse-status
-mise obs-up
+mise obs-up        # install, validate, and start/restart the native user service
+mise obs-status    # check service readiness
+mise obs-logs      # follow the collector's diagnostic logs
+mise obs-down      # stop and disable automatic startup
 ```
 
-Run ChenWeb with `OBSERVABILITY_ENABLED=true`, an appropriate `OTEL_SERVICE_NAME`,
-and `OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318`. The local collectors do
-not require a ClickStack ingestion key. JSON log collection expects
-`JIMO_LOG_FORMAT=json`, `FILE_LOGGER=lumberjack`, and the configured log directory.
-The log mount prefers `GO_BACKEND_LOG_DIR`, then `CHENWEB_LOG_DIR`, then the existing default.
+`mise obs-install` installs the pinned official Collector Contrib release
+`0.153.0`, verifying its archive SHA-256, and builds the small service manager.
+`mise obs-validate` validates `observability/otel-collector.yaml` without starting
+listeners. `mise obs-run` runs the collector in the foreground after installation.
 
-## Endpoints and monitoring
+macOS uses a per-user LaunchAgent; Linux uses a systemd user service. Both launch
+`mise obs-run` from this project, so credentials come from the existing local
+configuration rather than service definitions or command arguments. These are
+user-session services; Linux boot startup before login requires user lingering.
+macOS may request Local Network permission for `otelcol-contrib`.
 
-- OTLP HTTP: `http://localhost:14318`.
-- OTLP gRPC: `localhost:14317`.
-- Database: the configured remote ClickHouse; no local database or HyperDX UI is started.
-- System Admin → System → System Monitor: ClickHouse appears when configured,
-  with SQL health, version and uptime. Process health monitoring checks the same endpoint.
+## Configuration and data flow
 
-Use `mise obs-logs` and `mise obs-down` to inspect or stop the collectors.
-A separate HyperDX deployment may still be used to query the destination.
-Keep document content, prompts, tokens, cookies, and secrets out of logs. Prefer
-IDs, counts, durations, statuses and error categories. Operator migration details
-are in private machine documentation; no credentials belong in this repository.
+- OTLP HTTP: `http://localhost:14318`; OTLP gRPC: `localhost:14317`, bound to loopback.
+- Logs: `OTEL_LOG_FILE`, defaulting to the configured backend `app.log` through
+  `scripts/system-monitor-env.sh` and `GO_BACKEND_LOG_DIR`.
+- State: `OTEL_COLLECTOR_STATE_DIR`, default `~/.local/state/chenweb-otel`.
+  File-reading checkpoints and exporter queues persist across restarts.
+- Readiness: `http://127.0.0.1:13134/`. This verifies collector readiness; use
+  `mise clickhouse-status` to check authenticated database availability.
+- Diagnostics: `collector.log` in the state directory on macOS, user journal on Linux.
+
+The unified configuration receives traces and metrics over OTLP and reads JSON log
+files directly. It batches all signals and retries failed exports with a persistent
+queue. File reading starts at the end on its first run and resumes from saved
+checkpoints afterward. Delivery is at least once; interruptions can cause duplicates.
+
+ChenWeb keeps `OBSERVABILITY_ENABLED=true`, an appropriate `OTEL_SERVICE_NAME`, and
+`OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:14318`. JSON file logging uses
+`JIMO_LOG_FORMAT=json` and `FILE_LOGGER=lumberjack`. Existing application ports and
+ClickHouse settings are unchanged by the switch to the native collector.
+
+System Admin → System → System Monitor conditionally displays ClickHouse SQL
+health, version and uptime. A separate HyperDX deployment can query stored telemetry.
+Keep document content, prompts, tokens, cookies and secrets out of telemetry.
 
 ## Agent Run Trace Normalization
 
