@@ -1461,6 +1461,8 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.POST("/research/diaries/types", researchdiary.HandleCreateType)
 	apiGroup.GET("/research/diaries/actions", researchdiary.HandleListActions)
 	apiGroup.POST("/research/diaries/actions", researchdiary.HandleCreateAction)
+	apiGroup.GET("/research/diaries/statuses", researchdiary.HandleListStatuses)
+	apiGroup.POST("/research/diaries/statuses", researchdiary.HandleCreateStatus)
 	apiGroup.GET("/research/diaries/next-doc-id", researchdiary.HandleNextDocumentID)
 	apiGroup.POST("/research/diaries/images", researchdiary.HandleUploadImage)
 	apiGroup.GET("/research/diaries/images/:filename", researchdiary.HandleServeImage)

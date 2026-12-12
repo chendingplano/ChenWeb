@@ -362,6 +362,7 @@
 		content: string;
 		diary_type: string;
 		action: string;
+		status?: string;
 		document_id: string;
 	}) {
 		formTitle = diary.title;
@@ -478,10 +479,7 @@
 		if (!formStatus || diaryStatuses.some((s) => s.code === formStatus)) {
 			return diaryStatuses;
 		}
-		return [
-			...diaryStatuses,
-			{ code: formStatus, labels: {}, descriptions: {}, sort_order: 999 }
-		];
+		return [...diaryStatuses, { code: formStatus, labels: {}, descriptions: {}, sort_order: 999 }];
 	});
 
 	function getStatusLabel(code: string): string {
@@ -1154,7 +1152,9 @@
 				const loaded: DiaryOption[] = await actionsRes.json();
 				if (Array.isArray(loaded) && loaded.length > 0) diaryActions = loaded;
 			}
-			const statusesRes = await fetch('/api/v1/research/diaries/statuses', { credentials: 'same-origin' });
+			const statusesRes = await fetch('/api/v1/research/diaries/statuses', {
+				credentials: 'same-origin'
+			});
 			if (statusesRes.ok) {
 				const loaded: DiaryStatusOption[] = await statusesRes.json();
 				if (Array.isArray(loaded)) diaryStatuses = loaded;
@@ -1975,273 +1975,273 @@
 					</div>
 					{#if !searchCollapsed}
 						<div class="flex flex-col gap-2 px-3 pb-2.5">
-					<div class="flex items-center gap-1.5">
-						<div
-							class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5"
-							style="background:{inputBg}; border-color:{borderColor};"
-						>
-							<SearchIcon class="h-3.5 w-3.5 shrink-0" style="color:{textMuted};" />
-							<input
-								type="text"
-								bind:value={searchQuery}
-								placeholder={m.research_diary_search_placeholder()}
-								aria-label={m.research_diary_search_placeholder()}
-								class="w-full bg-transparent text-xs outline-none"
-								style="color:{textPrimary};"
-							/>
-							{#if searchQuery}
+							<div class="flex items-center gap-1.5">
+								<div
+									class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5"
+									style="background:{inputBg}; border-color:{borderColor};"
+								>
+									<SearchIcon class="h-3.5 w-3.5 shrink-0" style="color:{textMuted};" />
+									<input
+										type="text"
+										bind:value={searchQuery}
+										placeholder={m.research_diary_search_placeholder()}
+										aria-label={m.research_diary_search_placeholder()}
+										class="w-full bg-transparent text-xs outline-none"
+										style="color:{textPrimary};"
+									/>
+									{#if searchQuery}
+										<button
+											type="button"
+											onclick={() => (searchQuery = '')}
+											aria-label={m.research_diary_clear_search()}
+											class="rounded p-0.5 transition-colors hover:opacity-80"
+											style="color:{textMuted};"
+										>
+											<XIcon class="h-3.5 w-3.5" />
+										</button>
+									{/if}
+								</div>
 								<button
 									type="button"
-									onclick={() => (searchQuery = '')}
-									aria-label={m.research_diary_clear_search()}
-									class="rounded p-0.5 transition-colors hover:opacity-80"
-									style="color:{textMuted};"
+									onclick={clearFilters}
+									disabled={!hasActiveFilters}
+									class="shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45"
+									style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
 								>
-									<XIcon class="h-3.5 w-3.5" />
+									{m.research_diary_filter_reset()}
 								</button>
-							{/if}
-						</div>
-						<button
-							type="button"
-							onclick={clearFilters}
-							disabled={!hasActiveFilters}
-							class="shrink-0 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-45"
-							style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
-						>
-							{m.research_diary_filter_reset()}
-						</button>
-					</div>
-
-					<!-- By Document Type & By Time -->
-					<div class="grid grid-cols-2 gap-1.5">
-						<div class="flex min-w-0 flex-col gap-1">
-							<label
-								for="research-diary-filter-type"
-								class="text-[10px] font-medium"
-								style="color:{textMuted};"
-							>
-								{m.research_diary_filter_by_type()}
-							</label>
-							<select
-								id="research-diary-filter-type"
-								bind:value={filterType}
-								aria-label={m.research_diary_filter_by_type()}
-								class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
-								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-							>
-								<option value="">{m.research_diary_filter_all_types()}</option>
-								{#each filterTypeOptions as opt (opt.code)}
-									<option value={opt.code}>{opt.label} ({opt.code})</option>
-								{/each}
-							</select>
-						</div>
-
-						<div class="flex min-w-0 flex-col gap-1">
-							<label
-								for="research-diary-filter-time"
-								class="text-[10px] font-medium"
-								style="color:{textMuted};"
-							>
-								{m.research_diary_filter_by_time()}
-							</label>
-							<select
-								id="research-diary-filter-time"
-								bind:value={filterTimePreset}
-								aria-label={m.research_diary_filter_by_time()}
-								class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
-								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-							>
-								<option value="all">{m.research_diary_filter_time_all()}</option>
-								<option value="today">{m.research_diary_filter_time_today()}</option>
-								<option value="3d">{m.research_diary_filter_time_3d()}</option>
-								<option value="7d">{m.research_diary_filter_time_7d()}</option>
-								<option value="14d">{m.research_diary_filter_time_14d()}</option>
-								<option value="since">{m.research_diary_filter_time_since()}</option>
-								<option value="before">{m.research_diary_filter_time_before()}</option>
-								<option value="custom">{m.research_diary_filter_time_custom()}</option>
-							</select>
-						</div>
-					</div>
-
-					{#if filterTimePreset === 'since'}
-						<div class="flex min-w-0 flex-col gap-1">
-							<span class="text-[10px] font-medium" style="color:{textMuted};">
-								{m.research_diary_filter_date_from()}
-							</span>
-							<div class="text-xs">
-								<DatePicker
-									bind:value={filterDateFrom}
-									max={maxFilterDate}
-									{darkMode}
-									width="100%"
-									ariaLabel={m.research_diary_filter_date_from()}
-									clearLabel={m.research_diary_filter_clear_date()}
-								/>
 							</div>
-						</div>
-					{:else if filterTimePreset === 'before'}
-						<div class="flex min-w-0 flex-col gap-1">
-							<span class="text-[10px] font-medium" style="color:{textMuted};">
-								{m.research_diary_filter_date_to()}
-							</span>
-							<div class="text-xs">
-								<DatePicker
-									bind:value={filterDateTo}
-									max={maxFilterDate}
-									{darkMode}
-									width="100%"
-									ariaLabel={m.research_diary_filter_date_to()}
-									clearLabel={m.research_diary_filter_clear_date()}
-								/>
-							</div>
-						</div>
-					{:else if filterTimePreset === 'custom'}
-						<div class="grid grid-cols-2 gap-1.5">
-							<div class="flex min-w-0 flex-col gap-1">
-								<span class="text-[10px] font-medium" style="color:{textMuted};">
-									{m.research_diary_filter_date_from()}
-								</span>
-								<div class="text-xs">
-									<DatePicker
-										bind:value={filterDateFrom}
-										max={filterDateTo && filterDateTo < maxFilterDate
-											? filterDateTo
-											: maxFilterDate}
-										{darkMode}
-										width="100%"
-										ariaLabel={m.research_diary_filter_date_from()}
-										clearLabel={m.research_diary_filter_clear_date()}
-									/>
-								</div>
-							</div>
-							<div class="flex min-w-0 flex-col gap-1">
-								<span class="text-[10px] font-medium" style="color:{textMuted};">
-									{m.research_diary_filter_date_to()}
-								</span>
-								<div class="text-xs">
-									<DatePicker
-										bind:value={filterDateTo}
-										min={filterDateFrom || undefined}
-										max={maxFilterDate}
-										{darkMode}
-										width="100%"
-										ariaLabel={m.research_diary_filter_date_to()}
-										clearLabel={m.research_diary_filter_clear_date()}
-									/>
-								</div>
-							</div>
-						</div>
-					{/if}
 
-					<!-- By Title & By Keywords -->
-					<div class="grid grid-cols-2 gap-1.5">
-						<div class="flex min-w-0 flex-col gap-1">
-							<label
-								for="research-diary-filter-title"
-								class="text-[10px] font-medium"
-								style="color:{textMuted};"
-							>
-								{m.research_diary_filter_by_title()}
-							</label>
-							<div
-								class="flex items-center gap-1.5 rounded-md border px-2 py-1"
-								style="background:{inputBg}; border-color:{borderColor};"
-							>
-								<input
-									id="research-diary-filter-title"
-									type="text"
-									bind:value={filterTitle}
-									placeholder={m.research_diary_filter_title_placeholder()}
-									aria-label={m.research_diary_filter_by_title()}
-									class="w-full min-w-0 bg-transparent text-xs outline-none"
-									style="color:{textPrimary};"
-								/>
-								{#if filterTitle}
-									<button
-										type="button"
-										onclick={() => (filterTitle = '')}
-										aria-label={m.research_diary_filter_clear_title()}
-										class="rounded p-0.5 transition-colors hover:opacity-80"
+							<!-- By Document Type & By Time -->
+							<div class="grid grid-cols-2 gap-1.5">
+								<div class="flex min-w-0 flex-col gap-1">
+									<label
+										for="research-diary-filter-type"
+										class="text-[10px] font-medium"
 										style="color:{textMuted};"
 									>
-										<XIcon class="h-3 w-3" />
-									</button>
-								{/if}
-							</div>
-						</div>
+										{m.research_diary_filter_by_type()}
+									</label>
+									<select
+										id="research-diary-filter-type"
+										bind:value={filterType}
+										aria-label={m.research_diary_filter_by_type()}
+										class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
+										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+									>
+										<option value="">{m.research_diary_filter_all_types()}</option>
+										{#each filterTypeOptions as opt (opt.code)}
+											<option value={opt.code}>{opt.label} ({opt.code})</option>
+										{/each}
+									</select>
+								</div>
 
-						<div class="flex min-w-0 flex-col gap-1">
-							<label
-								for="research-diary-filter-keywords"
-								class="text-[10px] font-medium"
-								style="color:{textMuted};"
-							>
-								{m.research_diary_filter_by_keywords()}
-							</label>
-							<div
-								class="flex items-center gap-1.5 rounded-md border px-2 py-1"
-								style="background:{inputBg}; border-color:{borderColor};"
-							>
-								<input
-									id="research-diary-filter-keywords"
-									type="text"
-									bind:value={filterKeywords}
-									placeholder={m.research_diary_filter_keywords_placeholder()}
-									aria-label={m.research_diary_filter_by_keywords()}
-									class="w-full min-w-0 bg-transparent text-xs outline-none"
-									style="color:{textPrimary};"
-								/>
-								{#if filterKeywords}
-									<button
-										type="button"
-										onclick={() => (filterKeywords = '')}
-										aria-label={m.research_diary_filter_clear_keywords()}
-										class="rounded p-0.5 transition-colors hover:opacity-80"
+								<div class="flex min-w-0 flex-col gap-1">
+									<label
+										for="research-diary-filter-time"
+										class="text-[10px] font-medium"
 										style="color:{textMuted};"
 									>
-										<XIcon class="h-3 w-3" />
-									</button>
-								{/if}
+										{m.research_diary_filter_by_time()}
+									</label>
+									<select
+										id="research-diary-filter-time"
+										bind:value={filterTimePreset}
+										aria-label={m.research_diary_filter_by_time()}
+										class="w-full min-w-0 rounded-md border px-2 py-1 text-xs outline-none"
+										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+									>
+										<option value="all">{m.research_diary_filter_time_all()}</option>
+										<option value="today">{m.research_diary_filter_time_today()}</option>
+										<option value="3d">{m.research_diary_filter_time_3d()}</option>
+										<option value="7d">{m.research_diary_filter_time_7d()}</option>
+										<option value="14d">{m.research_diary_filter_time_14d()}</option>
+										<option value="since">{m.research_diary_filter_time_since()}</option>
+										<option value="before">{m.research_diary_filter_time_before()}</option>
+										<option value="custom">{m.research_diary_filter_time_custom()}</option>
+									</select>
+								</div>
 							</div>
-						</div>
-					</div>
 
-					<!-- By Document No -->
-					<div class="flex flex-col gap-1">
-						<label
-							for="research-diary-filter-doc-no"
-							class="text-[10px] font-medium"
-							style="color:{textMuted};"
-						>
-							{m.research_diary_filter_by_doc_no()}
-						</label>
-						<div
-							class="flex items-center gap-1.5 rounded-md border px-2 py-1"
-							style="background:{inputBg}; border-color:{borderColor};"
-						>
-							<FileTextIcon class="h-3 w-3 shrink-0" style="color:{textMuted};" />
-							<input
-								id="research-diary-filter-doc-no"
-								type="text"
-								bind:value={filterDocNo}
-								placeholder={m.research_diary_filter_doc_no_placeholder()}
-								aria-label={m.research_diary_filter_by_doc_no()}
-								class="w-full min-w-0 bg-transparent font-mono text-xs outline-none"
-								style="color:{textPrimary};"
-							/>
-							{#if filterDocNo}
-								<button
-									type="button"
-									onclick={() => (filterDocNo = '')}
-									aria-label={m.research_diary_filter_clear_doc_no()}
-									class="rounded p-0.5 transition-colors hover:opacity-80"
+							{#if filterTimePreset === 'since'}
+								<div class="flex min-w-0 flex-col gap-1">
+									<span class="text-[10px] font-medium" style="color:{textMuted};">
+										{m.research_diary_filter_date_from()}
+									</span>
+									<div class="text-xs">
+										<DatePicker
+											bind:value={filterDateFrom}
+											max={maxFilterDate}
+											{darkMode}
+											width="100%"
+											ariaLabel={m.research_diary_filter_date_from()}
+											clearLabel={m.research_diary_filter_clear_date()}
+										/>
+									</div>
+								</div>
+							{:else if filterTimePreset === 'before'}
+								<div class="flex min-w-0 flex-col gap-1">
+									<span class="text-[10px] font-medium" style="color:{textMuted};">
+										{m.research_diary_filter_date_to()}
+									</span>
+									<div class="text-xs">
+										<DatePicker
+											bind:value={filterDateTo}
+											max={maxFilterDate}
+											{darkMode}
+											width="100%"
+											ariaLabel={m.research_diary_filter_date_to()}
+											clearLabel={m.research_diary_filter_clear_date()}
+										/>
+									</div>
+								</div>
+							{:else if filterTimePreset === 'custom'}
+								<div class="grid grid-cols-2 gap-1.5">
+									<div class="flex min-w-0 flex-col gap-1">
+										<span class="text-[10px] font-medium" style="color:{textMuted};">
+											{m.research_diary_filter_date_from()}
+										</span>
+										<div class="text-xs">
+											<DatePicker
+												bind:value={filterDateFrom}
+												max={filterDateTo && filterDateTo < maxFilterDate
+													? filterDateTo
+													: maxFilterDate}
+												{darkMode}
+												width="100%"
+												ariaLabel={m.research_diary_filter_date_from()}
+												clearLabel={m.research_diary_filter_clear_date()}
+											/>
+										</div>
+									</div>
+									<div class="flex min-w-0 flex-col gap-1">
+										<span class="text-[10px] font-medium" style="color:{textMuted};">
+											{m.research_diary_filter_date_to()}
+										</span>
+										<div class="text-xs">
+											<DatePicker
+												bind:value={filterDateTo}
+												min={filterDateFrom || undefined}
+												max={maxFilterDate}
+												{darkMode}
+												width="100%"
+												ariaLabel={m.research_diary_filter_date_to()}
+												clearLabel={m.research_diary_filter_clear_date()}
+											/>
+										</div>
+									</div>
+								</div>
+							{/if}
+
+							<!-- By Title & By Keywords -->
+							<div class="grid grid-cols-2 gap-1.5">
+								<div class="flex min-w-0 flex-col gap-1">
+									<label
+										for="research-diary-filter-title"
+										class="text-[10px] font-medium"
+										style="color:{textMuted};"
+									>
+										{m.research_diary_filter_by_title()}
+									</label>
+									<div
+										class="flex items-center gap-1.5 rounded-md border px-2 py-1"
+										style="background:{inputBg}; border-color:{borderColor};"
+									>
+										<input
+											id="research-diary-filter-title"
+											type="text"
+											bind:value={filterTitle}
+											placeholder={m.research_diary_filter_title_placeholder()}
+											aria-label={m.research_diary_filter_by_title()}
+											class="w-full min-w-0 bg-transparent text-xs outline-none"
+											style="color:{textPrimary};"
+										/>
+										{#if filterTitle}
+											<button
+												type="button"
+												onclick={() => (filterTitle = '')}
+												aria-label={m.research_diary_filter_clear_title()}
+												class="rounded p-0.5 transition-colors hover:opacity-80"
+												style="color:{textMuted};"
+											>
+												<XIcon class="h-3 w-3" />
+											</button>
+										{/if}
+									</div>
+								</div>
+
+								<div class="flex min-w-0 flex-col gap-1">
+									<label
+										for="research-diary-filter-keywords"
+										class="text-[10px] font-medium"
+										style="color:{textMuted};"
+									>
+										{m.research_diary_filter_by_keywords()}
+									</label>
+									<div
+										class="flex items-center gap-1.5 rounded-md border px-2 py-1"
+										style="background:{inputBg}; border-color:{borderColor};"
+									>
+										<input
+											id="research-diary-filter-keywords"
+											type="text"
+											bind:value={filterKeywords}
+											placeholder={m.research_diary_filter_keywords_placeholder()}
+											aria-label={m.research_diary_filter_by_keywords()}
+											class="w-full min-w-0 bg-transparent text-xs outline-none"
+											style="color:{textPrimary};"
+										/>
+										{#if filterKeywords}
+											<button
+												type="button"
+												onclick={() => (filterKeywords = '')}
+												aria-label={m.research_diary_filter_clear_keywords()}
+												class="rounded p-0.5 transition-colors hover:opacity-80"
+												style="color:{textMuted};"
+											>
+												<XIcon class="h-3 w-3" />
+											</button>
+										{/if}
+									</div>
+								</div>
+							</div>
+
+							<!-- By Document No -->
+							<div class="flex flex-col gap-1">
+								<label
+									for="research-diary-filter-doc-no"
+									class="text-[10px] font-medium"
 									style="color:{textMuted};"
 								>
-									<XIcon class="h-3 w-3" />
-								</button>
-							{/if}
-						</div>
-					</div>
+									{m.research_diary_filter_by_doc_no()}
+								</label>
+								<div
+									class="flex items-center gap-1.5 rounded-md border px-2 py-1"
+									style="background:{inputBg}; border-color:{borderColor};"
+								>
+									<FileTextIcon class="h-3 w-3 shrink-0" style="color:{textMuted};" />
+									<input
+										id="research-diary-filter-doc-no"
+										type="text"
+										bind:value={filterDocNo}
+										placeholder={m.research_diary_filter_doc_no_placeholder()}
+										aria-label={m.research_diary_filter_by_doc_no()}
+										class="w-full min-w-0 bg-transparent font-mono text-xs outline-none"
+										style="color:{textPrimary};"
+									/>
+									{#if filterDocNo}
+										<button
+											type="button"
+											onclick={() => (filterDocNo = '')}
+											aria-label={m.research_diary_filter_clear_doc_no()}
+											class="rounded p-0.5 transition-colors hover:opacity-80"
+											style="color:{textMuted};"
+										>
+											<XIcon class="h-3 w-3" />
+										</button>
+									{/if}
+								</div>
+							</div>
 						</div>
 					{/if}
 				</div>
@@ -2462,7 +2462,7 @@
 							>
 								<ChevronLeftIcon class="h-3.5 w-3.5" />
 							</button>
-							<span class="min-w-[3.25rem] text-center text-[11px]" style="color:{textSecondary};">
+							<span class="min-w-13 text-center text-[11px]" style="color:{textSecondary};">
 								{m.research_diary_page_of({ page: effectivePage, totalPages })}
 							</span>
 							<button
@@ -2802,7 +2802,9 @@
 									</button>
 								</div>
 								{#if formStatus && getStatusDescription(formStatus)}
-									<p class="text-[11px]" style="color:{textMuted};">{getStatusDescription(formStatus)}</p>
+									<p class="text-[11px]" style="color:{textMuted};">
+										{getStatusDescription(formStatus)}
+									</p>
 								{/if}
 								{#if addingStatus}
 									<div
@@ -2842,7 +2844,9 @@
 											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
 										></textarea>
 										{#if addStatusError}
-											<p class="text-[11px] sm:col-span-2" style="color:{danger};">{addStatusError}</p>
+											<p class="text-[11px] sm:col-span-2" style="color:{danger};">
+												{addStatusError}
+											</p>
 										{/if}
 										<div class="flex justify-end gap-1.5 sm:col-span-2">
 											<button

@@ -40,6 +40,7 @@ type ResearchDiary struct {
 	Content     string    `json:"content"`
 	DiaryType   string    `json:"diary_type"`
 	Action      string    `json:"action"`
+	Status      string    `json:"status"`
 	DocumentID  string    `json:"document_id"`
 	HasAutosave bool      `json:"has_autosave"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -54,6 +55,7 @@ type DiaryInput struct {
 	Content    string   `json:"content"`
 	DiaryType  string   `json:"diary_type"`
 	Action     string   `json:"action"`
+	Status     string   `json:"status"`
 	DocumentID string   `json:"document_id"`
 }
 
@@ -149,6 +151,7 @@ func scanDiary(scanner interface{ Scan(dest ...any) error }) (*ResearchDiary, er
 		&d.Content,
 		&d.DiaryType,
 		&d.Action,
+		&d.Status,
 		&d.DocumentID,
 		&d.CreatedAt,
 		&d.UpdatedAt,
@@ -175,7 +178,7 @@ func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error
 
 	if len(words) == 0 {
 		rows, err = db.QueryContext(ctx, `
-			SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
+			SELECT id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
 			FROM research.agent_docs
 			ORDER BY updated_at DESC, id DESC
 		`)
@@ -194,7 +197,7 @@ func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error
 			colClauses[i] = "(" + strings.Join(wordClauses, " AND ") + ")"
 		}
 		sqlQuery := `
-			SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
+			SELECT id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
 			FROM research.agent_docs
 			WHERE ` + strings.Join(colClauses, "\n\t\t\t   OR ") + `
 			ORDER BY updated_at DESC, id DESC
@@ -223,7 +226,7 @@ func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error
 // Get fetches a single research diary by ID.
 func Get(ctx context.Context, db *sql.DB, id int64) (*ResearchDiary, error) {
 	row := db.QueryRowContext(ctx, `
-		SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
+		SELECT id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
 		FROM research.agent_docs
 		WHERE id = $1
 	`, id)
@@ -245,14 +248,17 @@ func Create(ctx context.Context, db *sql.DB, userID string, input DiaryInput) (*
 	docID := strings.TrimSpace(input.DocumentID)
 
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.agent_docs (user_id, title, summary, keywords, content, diary_type, action, document_id)
-		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8)
-		RETURNING id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
-	`, userID, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), input.Content, diaryType, action, docID)
+		INSERT INTO research.agent_docs (user_id, title, summary, keywords, content, diary_type, action, document_id, status)
+		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, NULLIF($9, ''))
+		RETURNING id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
+	`, userID, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), input.Content, diaryType, action, docID, normalizeStatus(input.Status))
 	d, err := scanDiary(row)
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrDuplicateDocumentID
+		}
+		if isForeignKeyViolation(err) {
+			return nil, ErrUnknownStatus
 		}
 		return nil, err
 	}
@@ -278,10 +284,11 @@ func Update(ctx context.Context, db *sql.DB, id int64, input DiaryInput) (*Resea
 		    diary_type = $6,
 		    action = $7,
 		    document_id = $8,
+		    status = NULLIF($9, ''),
 		    updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
-	`, id, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), input.Content, diaryType, action, docID)
+		RETURNING id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
+	`, id, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), input.Content, diaryType, action, docID, normalizeStatus(input.Status))
 	d, err := scanDiary(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -289,6 +296,9 @@ func Update(ctx context.Context, db *sql.DB, id int64, input DiaryInput) (*Resea
 	if err != nil {
 		if isUniqueViolation(err) {
 			return nil, ErrDuplicateDocumentID
+		}
+		if isForeignKeyViolation(err) {
+			return nil, ErrUnknownStatus
 		}
 		return nil, err
 	}

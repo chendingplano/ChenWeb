@@ -178,6 +178,10 @@ func createWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride string) err
 	if !validCodePattern.MatchString(input.Action) {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Invalid action code (MID-20261211-67)"})
 	}
+	input.Status = normalizeStatus(input.Status)
+	if input.Status != "" && !validCodePattern.MatchString(input.Status) {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Invalid status code (MID-20261212-01)"})
+	}
 	input.DocumentID = strings.TrimSpace(input.DocumentID)
 	if input.DocumentID != "" && !validDocIDPattern.MatchString(input.DocumentID) {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Invalid document ID format (MID-20261211-71)"})
@@ -208,6 +212,9 @@ func createWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride string) err
 	}
 
 	diary, err := Create(c.Request().Context(), db, userID, input)
+	if errors.Is(err, ErrUnknownStatus) {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Unknown status (MID-20261212-02)"})
+	}
 	if errors.Is(err, ErrDuplicateDocumentID) {
 		logger.Warn("duplicate research diary document_id", "loc", "MID-20261211-92", "document_id", input.DocumentID)
 		return c.JSON(http.StatusConflict, errorResponse{Error: "Document ID already exists (MID-20261211-92)"})
@@ -259,6 +266,10 @@ func updateWithDB(c echo.Context, dbOverride *sql.DB) error {
 	if !validCodePattern.MatchString(input.Action) {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Invalid action code (MID-20261211-37)"})
 	}
+	input.Status = normalizeStatus(input.Status)
+	if input.Status != "" && !validCodePattern.MatchString(input.Status) {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Invalid status code (MID-20261212-03)"})
+	}
 	input.DocumentID = strings.TrimSpace(input.DocumentID)
 	if input.DocumentID != "" && !validDocIDPattern.MatchString(input.DocumentID) {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Invalid document ID format (MID-20261211-41)"})
@@ -283,6 +294,9 @@ func updateWithDB(c echo.Context, dbOverride *sql.DB) error {
 	diary, err := Update(c.Request().Context(), db, id, input)
 	if errors.Is(err, ErrNotFound) {
 		return c.JSON(http.StatusNotFound, errorResponse{Error: "Research diary not found (MID-20261211-52)"})
+	}
+	if errors.Is(err, ErrUnknownStatus) {
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Unknown status (MID-20261212-04)"})
 	}
 	if errors.Is(err, ErrDuplicateDocumentID) {
 		logger.Warn("duplicate research diary document_id on update", "loc", "MID-20261211-56", "id", id, "document_id", input.DocumentID)

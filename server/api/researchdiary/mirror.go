@@ -117,6 +117,9 @@ func RenderMarkdown(d *ResearchDiary) string {
 	fmt.Fprintf(&b, "title: %s\n", yamlQuote(d.Title))
 	fmt.Fprintf(&b, "diary_type: %s\n", yamlQuote(d.DiaryType))
 	fmt.Fprintf(&b, "action: %s\n", yamlQuote(d.Action))
+	if d.Status != "" {
+		fmt.Fprintf(&b, "status: %s\n", yamlQuote(d.Status))
+	}
 	fmt.Fprintf(&b, "summary: %s\n", yamlQuote(d.Summary))
 	if len(d.Keywords) > 0 {
 		quoted := make([]string, len(d.Keywords))
@@ -188,6 +191,7 @@ func ParseMarkdown(text string, existing *ResearchDiary) DiaryInput {
 			Content:    existing.Content,
 			DiaryType:  existing.DiaryType,
 			Action:     existing.Action,
+			Status:     existing.Status,
 			DocumentID: existing.DocumentID,
 		}
 	}
@@ -235,6 +239,8 @@ func ParseMarkdown(text string, existing *ResearchDiary) DiaryInput {
 			if u := yamlUnquote(val); u != "" {
 				in.DiaryType = u
 			}
+		case "status":
+			in.Status = yamlUnquote(val)
 		case "action":
 			if u := yamlUnquote(val); u != "" {
 				in.Action = u

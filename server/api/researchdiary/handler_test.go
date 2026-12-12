@@ -15,7 +15,7 @@ import (
 
 var diaryColumns = []string{
 	"id", "user_id", "title", "summary", "keywords", "content",
-	"diary_type", "action", "document_id", "created_at", "updated_at",
+	"diary_type", "action", "status", "document_id", "created_at", "updated_at",
 }
 
 func TestListDiaries(t *testing.T) {
@@ -27,9 +27,9 @@ func TestListDiaries(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows(diaryColumns).
-		AddRow(1, "alice", "Retrieval Notes", "Hybrid search findings", []byte(`["rag","bm25"]`), "# Notes\nDetails", "diary", "to-read", "20261211-01-diary", now, now)
+		AddRow(1, "alice", "Retrieval Notes", "Hybrid search findings", []byte(`["rag","bm25"]`), "# Notes\nDetails", "diary", "to-read", "", "20261211-01-diary", now, now)
 
-	mock.ExpectQuery(`SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at\s+FROM research\.agent_docs\s+WHERE`).
+	mock.ExpectQuery(`SELECT id, user_id, title, summary, keywords, content, diary_type, action, COALESCE\(status, ''\), document_id, created_at, updated_at\s+FROM research\.agent_docs\s+WHERE`).
 		WithArgs("%rag%").
 		WillReturnRows(rows)
 
@@ -66,10 +66,10 @@ func TestCreateDiary(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows(diaryColumns).
-		AddRow(7, "bob", "New Experiment", "Test summary", []byte(`["eval","llm"]`), "Body", "rqmt", "review-later", "20261211-01-rqmt", now, now)
+		AddRow(7, "bob", "New Experiment", "Test summary", []byte(`["eval","llm"]`), "Body", "rqmt", "review-later", "", "20261211-01-rqmt", now, now)
 
 	mock.ExpectQuery(`INSERT INTO research\.agent_docs`).
-		WithArgs("bob", "New Experiment", "Test summary", `["eval","llm"]`, "Body", "rqmt", "review-later", "20261211-01-rqmt").
+		WithArgs("bob", "New Experiment", "Test summary", `["eval","llm"]`, "Body", "rqmt", "review-later", "20261211-01-rqmt", "").
 		WillReturnRows(rows)
 
 	e := echo.New()
@@ -130,10 +130,10 @@ func TestUpdateAndDeleteDiary(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows(diaryColumns).
-		AddRow(7, "bob", "Updated Title", "Updated summary", []byte(`["eval"]`), "Updated body", "design", "put-on-hold", "20261211-02-design", now, now)
+		AddRow(7, "bob", "Updated Title", "Updated summary", []byte(`["eval"]`), "Updated body", "design", "put-on-hold", "", "20261211-02-design", now, now)
 
 	mock.ExpectQuery(`UPDATE research\.agent_docs`).
-		WithArgs(int64(7), "Updated Title", "Updated summary", `["eval"]`, "Updated body", "design", "put-on-hold", "20261211-02-design").
+		WithArgs(int64(7), "Updated Title", "Updated summary", `["eval"]`, "Updated body", "design", "put-on-hold", "20261211-02-design", "").
 		WillReturnRows(rows)
 
 	e := echo.New()
@@ -280,7 +280,7 @@ func TestListWithDBMultiWordQuery(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows(diaryColumns).
-		AddRow(10, "cding", "Ontology - Topics", "Summary", []byte(`["ontology","topics"]`), "Content", "rqmt", "none", "20261211-01-rqmt", now, now)
+		AddRow(10, "cding", "Ontology - Topics", "Summary", []byte(`["ontology","topics"]`), "Content", "rqmt", "none", "", "20261211-01-rqmt", now, now)
 
 	mock.ExpectQuery(`WHERE \(title ILIKE \$1 AND title ILIKE \$2\)`).
 		WithArgs("%topics%", "%ontology%").
