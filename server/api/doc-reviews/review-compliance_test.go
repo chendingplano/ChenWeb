@@ -1501,3 +1501,76 @@ func TestComplianceRetryUsageLinks(t *testing.T) {
 		})
 	}
 }
+
+func TestComplianceQuoteNormalizationAndTableRowMatch(t *testing.T) {
+	lines := []complianceInputLine{
+		{LineNumber: 10, Content: `Noise level shall not exceed $+3\mathrm{dB(A)}$ under rated load.`},
+		{LineNumber: 20, Content: "20#h0: Mode | Air Temp | Water Flow\n20#r1: Mode: Cooling | Air Temp: 35 | Water Flow: 1.5"},
+		{LineNumber: 30, Content: "30#h0: Capacity W | Noise dB(A)\n30#r1: 7000 | 60"},
+	}
+	s := &complianceUnitState{
+		unit: &complianceUnit{Members: []*complianceMember{{ID: "a1"}}},
+		pool: map[string]*complianceCandidate{
+			"chunk/1":  {Key: "chunk/1", Text: "[10] 4.1 Types:\n[11] -- single;\n[12] -- dual."},
+			"chunk/2":  {Key: "chunk/2", Text: `[20 eq] \mathrm{COP}_{\mathrm{bin}} = \frac{\mathrm{COP}_{\mathrm{DC}}}{C_D}\tag{B.1}`},
+			"metric/1": {Key: "metric/1", Text: "Table 2\n[r3] Type: A | Mode: Cooling | COP: 2.50"},
+		},
+		kept: map[string][]string{"a1": {"chunk/1", "chunk/2", "metric/1"}},
+	}
+
+	parsed := map[string]any{
+		"verdicts": []any{
+			map[string]any{
+				"activity_id": "a1", "artifact_key": "chunk/1", "verdict": "compliant", "binding": "mandatory",
+				"summary": "matches", "candidate_quote": "4.1 Types:\n-- single;\n-- dual.",
+				"document_quote": "Noise level shall not exceed +3dB(A) under rated load.", "document_line_start": 10, "document_line_end": 10,
+			},
+			map[string]any{
+				"activity_id": "a1", "artifact_key": "chunk/2", "verdict": "compatible", "binding": "mandatory",
+				"summary": "formula matches", "candidate_quote": `COP_{bin} = \frac{COP_{DC}}{C_D}`,
+				"document_quote": "20#r1: Mode: Cooling | Water Flow: 1.5",
+			},
+			map[string]any{
+				"activity_id": "a1", "artifact_key": "metric/1", "verdict": "compliant", "binding": "mandatory",
+				"summary": "table subset and header prefix match", "candidate_quote": "[r3] Type: A | COP: 2.50",
+				"document_quote": "30#r1: 7000 | Noise dB(A): 60", "document_line_start": 30, "document_line_end": 30,
+			},
+		},
+	}
+	verdicts, err := checkComplianceJudgement(parsed, s, []string{"a1\x00chunk/1", "a1\x00chunk/2", "a1\x00metric/1"}, lines)
+	if err != nil {
+		t.Fatalf("expected all normalized/table quotes to pass, got: %v", err)
+	}
+	if verdicts[1].DocumentLineStart != 20 || verdicts[1].DocumentLineEnd != 20 {
+		t.Errorf("expected compatible document_quote lines resolved to 20-20, got %d-%d", verdicts[1].DocumentLineStart, verdicts[1].DocumentLineEnd)
+	}
+
+	// Fabricated cell value must still be rejected.
+	bad := map[string]any{
+		"verdicts": []any{
+			map[string]any{
+				"activity_id": "a1", "artifact_key": "metric/1", "verdict": "compliant", "binding": "mandatory",
+				"summary": "wrong value", "candidate_quote": "[r3] Type: A | COP: 9.99",
+				"document_quote": "30#r1: 7000 | Noise dB(A): 60", "document_line_start": 30, "document_line_end": 30,
+			},
+		},
+	}
+	if _, err := checkComplianceJudgement(bad, s, []string{"a1\x00metric/1"}, lines); err == nil {
+		t.Fatal("expected fabricated table cell value to be rejected")
+	}
+}
+
+func TestComplianceRelevanceIgnoresExtraKeyWhenComplete(t *testing.T) {
+	parsed := map[string]any{
+		"c1": map[string]any{"relevant": "yes", "score": float64(8)},
+		"c2": map[string]any{"relevant": "no", "score": float64(1)},
+		"c3": map[string]any{"relevant": "no", "score": float64(0)},
+	}
+	ans, err := checkComplianceRelevance(parsed, []string{"c1", "c2"})
+	if err != nil {
+		t.Fatalf("expected extra key c3 to be ignored when c1..c2 are valid, got: %v", err)
+	}
+	if len(ans) != 2 || ans["c1"].Score != 8 || ans["c2"].Relevant != "no" {
+		t.Fatalf("unexpected answers: %+v", ans)
+	}
+}

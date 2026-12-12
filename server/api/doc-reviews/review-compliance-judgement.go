@@ -326,7 +326,7 @@ func checkComplianceJudgement(parsed map[string]any, s *complianceUnitState, ord
 			continue
 		}
 		got[pair] = true
-		problems = append(problems, checkComplianceVerdict(where, v, s.pool[v.ArtifactKey], lines)...)
+		problems = append(problems, checkComplianceVerdict(where, &verdicts[i], s.pool[v.ArtifactKey], lines)...)
 		if verdicts[i].Binding == "" {
 			verdicts[i].Binding = "none"
 		}
@@ -343,7 +343,7 @@ func checkComplianceJudgement(parsed map[string]any, s *complianceUnitState, ord
 	return verdicts, nil
 }
 
-func checkComplianceVerdict(where string, v complianceVerdict, c *complianceCandidate, lines []complianceInputLine) []string {
+func checkComplianceVerdict(where string, v *complianceVerdict, c *complianceCandidate, lines []complianceInputLine) []string {
 	var problems []string
 	if !complianceOneOf(v.Verdict, verdictCompliant, verdictCompatible, verdictNotCompliant, verdictUndetermined, verdictUnqualified) {
 		problems = append(problems, fmt.Sprintf("%s: verdict %q is not one of compliant, compatible, not_compliant, undetermined, unqualified", where, v.Verdict))
@@ -377,12 +377,21 @@ func checkComplianceVerdict(where string, v complianceVerdict, c *complianceCand
 			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q is only the candidate's name, which states no requirement; quote the text that states the duty or limit, or set binding none and verdict unqualified", where, complianceCap(q, 120)))
 		}
 	}
-	if q := strings.TrimSpace(v.CandidateQuote); q != "" && c != nil && !strings.Contains(complianceLooseText(c.Text), complianceLooseText(q)) {
-		problems = append(problems, fmt.Sprintf("%s: candidate_quote %q does not occur in the candidate's text; copy it exactly from the candidate", where, complianceCap(q, 120)))
+	if q := strings.TrimSpace(v.CandidateQuote); q != "" && c != nil && !complianceCandidateQuoteMatches(c.Text, q) {
+		problems = append(problems, fmt.Sprintf("%s: candidate_quote %q does not occur in the candidate's text; copy it exactly from the candidate (ChenWeb#130)", where, complianceCap(q, 120)))
 	}
 	if q := strings.TrimSpace(v.DocumentQuote); q != "" {
+		if !strong && v.DocumentLineStart <= 0 && v.DocumentLineEnd <= 0 {
+			for _, l := range lines {
+				if complianceQuoteInLines([]complianceInputLine{l}, l.LineNumber, l.LineNumber, q, true) == nil {
+					v.DocumentLineStart = l.LineNumber
+					v.DocumentLineEnd = l.LineNumber
+					break
+				}
+			}
+		}
 		if err := complianceQuoteInLines(lines, v.DocumentLineStart, v.DocumentLineEnd, q, true); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: document_quote %v; copy it exactly from the evidence lines and give their numbers", where, err))
+			problems = append(problems, fmt.Sprintf("%s: document_quote %v; copy it exactly from the evidence lines and give their numbers (ChenWeb#130)", where, err))
 		}
 	}
 	return problems

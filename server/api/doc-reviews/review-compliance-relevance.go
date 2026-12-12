@@ -142,17 +142,17 @@ func checkComplianceRelevance(parsed map[string]any, keys []string) (map[string]
 			answers[key] = a
 		}
 	}
-	var extra []string
-	for key := range parsed {
-		if !expected[key] {
-			extra = append(extra, key)
-		}
-	}
-	sort.Strings(extra)
-	for _, key := range extra {
-		problems = append(problems, fmt.Sprintf("%s is not a candidate key; answer only %s through %s", key, keys[0], keys[len(keys)-1]))
-	}
 	if len(problems) > 0 {
+		var extra []string
+		for key := range parsed {
+			if !expected[key] {
+				extra = append(extra, key)
+			}
+		}
+		sort.Strings(extra)
+		for _, key := range extra {
+			problems = append(problems, fmt.Sprintf("%s is not a candidate key; answer only %s through %s (ChenWeb#130)", key, keys[0], keys[len(keys)-1]))
+		}
 		return nil, errors.New(strings.Join(problems, "\n"))
 	}
 	return answers, nil
