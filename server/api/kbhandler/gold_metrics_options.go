@@ -22,6 +22,7 @@ var goldRunTables = map[string]string{
 	"references":   "testbed.reference_benchmark_runs",
 	"provisions":   "testbed.provision_benchmark_runs",
 	"products":     "testbed.product_benchmark_runs",
+	"topics":       "testbed.topic_benchmark_runs",
 	"summaries":    "testbed.summary_benchmark_runs",
 	"summary_rows": "testbed.summaries",
 	"compliance": `(SELECT DISTINCT a.input_record_id, r.rules_version AS skill_version,

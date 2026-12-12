@@ -1,18 +1,21 @@
 <script lang="ts">
-	import { onDestroy, type Snippet } from 'svelte';
+	import { untrack, onDestroy, type Snippet } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import KbInputRecordBrowser from '$lib/components/home3/kb-input-record-browser.svelte';
 	import GoldRunFilters from '$lib/components/home3/gold-run-filters.svelte';
 	import PdfViewWindow from '$lib/components/home3/pdf-view-window.svelte';
 	import { GoldRunFilter, goldRunBadges } from './gold-run-filter.svelte';
 	import { kbInputRecordKey, metricBenchmarkSelection } from './metric-benchmark-record';
-	import { getRawLines, listGoldSummaries, type GoldSummaryRecord, type KbInputRecord, type RawLine } from '$lib/services/kbService';
+	import { getRawLines, listGoldTopics, type GoldTopicRecord, listGoldSummaries, type GoldSummaryRecord, type KbInputRecord, type RawLine } from '$lib/services/kbService';
 	import type { PdfPageViewport } from '$lib/components/home3/shared-pdf-viewer.svelte';
 	import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
 	import PanelLeftOpenIcon from '@lucide/svelte/icons/panel-left-open';
 
-	let { darkMode = true, onSummaryDetailsChange }: { darkMode: boolean; onSummaryDetailsChange?: (details: Snippet | null) => void } = $props();
-	const gold = new GoldRunFilter('summaries');
+	let { kind = 'summaries', darkMode = true, onSummaryDetailsChange }: { kind?: 'summaries' | 'topics'; darkMode: boolean; onSummaryDetailsChange?: (details: Snippet | null) => void } = $props();
+	const gold = new GoldRunFilter(untrack(() => kind));
+	const isTopics = gold.kind === 'topics';
+	let topics = $state<GoldTopicRecord[]>([]);
+	const selectedTopic = $derived(topics.find((item) => item.topic_seq_no === selectedSummaryId));
 	let browserFolded = $state(false);
 	let searchPanelWidth = $state(330);
 	let searchPanelResizing = $state(false);
@@ -27,7 +30,7 @@
 	let pdfZoom = $state(0.5);
 	let pdfNumPages = $state(0);
 	const selectedSummary = $derived(summaries.find((item) => item.id === selectedSummaryId) ?? null);
-	const selectedSourceLineNumbers = $derived(parseSummaryLineSpans(selectedSummary?.source_line_spans));
+	const selectedSourceLineNumbers = $derived(parseSummaryLineSpans(selectedTopic?.source_line_spans ?? selectedSummary?.source_line_spans));
 	const selectedLinesByPage = $derived.by(() => {
 		const wanted = new Set(selectedSourceLineNumbers);
 		const byPage = new Map<number, RawLine[]>();
@@ -114,6 +117,7 @@
 	function clearBenchmarkRecord() {
 		requestVersion++;
 		currentInput = null;
+		topics = [];
 		summaries = [];
 		rawLines = [];
 		selectedSummaryId = null;
@@ -127,6 +131,7 @@
 		if (currentInput && kbInputRecordKey(currentInput) === kbInputRecordKey(record)) return;
 		const version = ++requestVersion;
 		currentInput = record;
+		topics = [];
 		summaries = [];
 		rawLines = [];
 		selectedSummaryId = null;
@@ -137,15 +142,16 @@
 		try {
 			const filters = metricBenchmarkSelection(record, gold.skillVersion, gold.modelName);
 			const [result, lineResult] = await Promise.all([
-				listGoldSummaries(record.id, filters),
+				isTopics ? listGoldTopics(record.id, filters.runId ?? '') : listGoldSummaries(record.id, filters),
 				getRawLines(record.id).catch(() => null)
 			]);
 			if (version !== requestVersion) return;
-			summaries = result.summaries ?? [];
+			if ('topics' in result) topics = result.topics;
+			else summaries = result.summaries ?? [];
 			rawLines = lineResult?.lines ?? [];
-			selectedSummaryId = summaries[0]?.id ?? null;
+			selectedSummaryId = topics[0]?.topic_seq_no ?? summaries[0]?.id ?? null;
 		} catch (err) {
-			if (version === requestVersion) error = err instanceof Error ? err.message : m.sgv_load_failed();
+			if (version === requestVersion) error = err instanceof Error ? err.message : isTopics ? m.tgv_failed() : m.sgv_load_failed();
 		} finally {
 			if (version === requestVersion) loading = false;
 		}
@@ -209,7 +215,7 @@
 </script>
 
 <svelte:head>
-	<title>{m.sgv_title()}</title>
+	<title>{isTopics ? m.nav_sysadmin_llm_topics_gold() : m.sgv_title()}</title>
 </svelte:head>
 
 <!-- Bound the PDF scroll pane to the content slot; min-height alone lets it grow to fit every page. -->
@@ -218,12 +224,12 @@
 	style="--page-bg:{bg};--panel-bg:{panel};--panel-bg-alt:{panelAlt};--ink-line:{line};--ink-line-soft:{line};--text-primary:{text};--text-secondary:{muted};--text-muted:{muted};--brass:{brass};--brass-faint:color-mix(in srgb, {brass} 12%, transparent);--crimson:{red};--crimson-faint:color-mix(in srgb, {red} 14%, transparent);--teal:#5DAFA8;--font-serif:'Cormorant Garamond','Playfair Display',Georgia,serif;--font-mono:'JetBrains Mono','IBM Plex Mono',monospace;--font-sans:'Inter Tight',system-ui,sans-serif;"
 >
 	<header class="benchmark-header">
-		<div class="header-left"><h1>{m.sgv_title()}</h1></div>
+		<div class="header-left"><h1>{isTopics ? m.nav_sysadmin_llm_topics_gold() : m.sgv_title()}</h1></div>
 		<div class="header-meta">
 			<span>{m.metric_mgmt_record()}</span><strong>{currentInput?.id ?? '—'}</strong>
 			<span>{m.metric_mgmt_version_label()}</span><strong>{gold.skillVersion || '—'}</strong>
 			<span>{m.metric_mgmt_model_label()}</span><strong>{gold.modelName || '—'}</strong>
-			<span>{m.sgv_summary_records()}</span><strong>{summaries.length.toString().padStart(3, '0')}</strong>
+			<span>{isTopics ? m.nav_sysadmin_llm_topics() : m.sgv_summary_records()}</span><strong>{(isTopics ? topics.length : summaries.length).toString().padStart(3, '0')}</strong>
 		</div>
 	</header>
 
@@ -239,12 +245,12 @@
 				<KbInputRecordBrowser
 					{darkMode}
 					fitPanel
-					instanceKey="gold-summary-record-browser"
+					instanceKey={isTopics ? 'gold-topic-record-browser' : 'gold-summary-record-browser'}
 					title={m.metric_mgmt_kb_inputs()}
 					subtitle={m.metric_mgmt_search_filter_and_select_input()}
 					emptyTitle={m.metric_mgmt_no_records_yet()}
 					emptySubtitle={m.metric_mgmt_use_search_or_retrieve_to()}
-					autoSelectFirstRecord={false}
+					autoSelectFirstRecord={isTopics}
 					selectedRecordId={currentInput?.id ?? null}
 					selectedRecordKey={currentInput ? kbInputRecordKey(currentInput) : null}
 					listPausedMessage={gold.pausedMessage}
@@ -266,12 +272,28 @@
 		{/if}
 
 		<aside class="summary-sidebar">
-			<div class="sidebar-heading"><h2>{m.sgv_summary_records()}</h2><span>{summaries.length} {m.sgv_found()}</span></div>
+			<div class="sidebar-heading"><h2>{isTopics ? m.nav_sysadmin_llm_topics() : m.sgv_summary_records()}</h2><span>{isTopics ? topics.length : summaries.length} {m.sgv_found()}</span></div>
 			{#if error}<div class="error">{error}</div>{/if}
 			{#if loading}
-				<div class="empty-state">{m.sgv_loading_summaries()}</div>
+				<div class="empty-state">{isTopics ? m.tgv_loading() : m.sgv_loading_summaries()}</div>
 			{:else if !currentInput}
 				<div class="empty-state">{m.sgv_select_document()}</div>
+			{:else if isTopics}
+				<div class="summary-list topic-list">
+					{#each topics as item (item.topic_seq_no)}
+						<button type="button" class="summary-card" class:selected={selectedSummaryId === item.topic_seq_no} onclick={() => (selectedSummaryId = item.topic_seq_no)}>
+							<div class="card-top"><span class="sequence">#{item.topic_seq_no} · {item.topic_type}</span><span>{m.sgv_source_line_spans()} {item.source_line_spans.join(', ')}</span></div>
+							<strong>{item.topic_label}</strong>
+							{#if item.topic_label_en}<div>{item.topic_label_en}</div>{/if}
+							<div class="card-text">{item.topic_desc}</div>
+							{#if item.topic_desc_en}<div class="card-text">{item.topic_desc_en}</div>{/if}
+							<div class="topic-tags">{item.topic_keywords.join(' · ')}</div>
+							<div class="topic-tags">{item.topic_keywords_en.join(' · ')}</div>
+						</button>
+					{:else}
+						<div class="empty-state">{m.tgv_empty()}</div>
+					{/each}
+				</div>
 			{:else if summaries.length === 0}
 				<div class="empty-state">{m.sgv_no_summaries()}</div>
 			{:else}
@@ -369,6 +391,8 @@
 	.card-top,.card-footer { display:flex; justify-content:space-between; gap:8px; color:var(--text-muted); font:9px var(--font-mono); }
 	.sequence { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 	.language { color:var(--brass); text-transform:uppercase; }
+	.topic-tags { color:var(--text-secondary); font:12px/1.5 var(--font-sans); }
+	.topic-list .card-text { display:block; overflow:visible; }
 	.card-text { display:-webkit-box; overflow:hidden; margin:8px 0; color:var(--text-primary); font:12px/1.45 var(--font-sans); line-clamp:3; -webkit-box-orient:vertical; -webkit-line-clamp:3; }
 	.card-footer { justify-content:flex-start; flex-wrap:wrap; color:var(--text-secondary); }
 	.error { margin:8px 10px; padding:8px 10px; border-left:3px solid var(--crimson); background:var(--crimson-faint); color:var(--crimson); font:11px var(--font-mono); overflow-wrap:anywhere; }

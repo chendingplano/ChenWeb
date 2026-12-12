@@ -156,3 +156,43 @@ func TestListInputsSeparateBenchmarkEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestGoldTopicsRequireMatchingDocumentAndRun(t *testing.T) {
+	if table, ok := goldRunTable("topics"); !ok || table != "testbed.topic_benchmark_runs" {
+		t.Fatal(table)
+	}
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	old := ApiTypes.ProjectDBHandle
+	ApiTypes.ProjectDBHandle = db
+	defer func() { ApiTypes.ProjectDBHandle = old }()
+	const query = "SELECT topics FROM testbed.topic_benchmark_runs WHERE input_record_id=$1 AND run_id=$2"
+	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs(int64(8), "r").WillReturnRows(sqlmock.NewRows([]string{"topics"}))
+	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs(int64(7), "r").WillReturnRows(sqlmock.NewRows([]string{"topics"}).AddRow([]byte(`[{"topic_label":"Rainfall","source_line_spans":["1-4"]}]`)))
+	for _, tc := range []struct {
+		params string
+		code   int
+	}{{"input_record_id=7", 400}, {"input_record_id=8&run_id=r", 404}, {"input_record_id=7&run_id=r", 200}} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/kb/topics/gold?"+tc.params, nil)
+		if err := ListGoldTopics(echo.New().NewContext(req, rec)); err != nil || rec.Code != tc.code {
+			t.Fatalf("%v %d %s", err, rec.Code, rec.Body.String())
+		}
+		if tc.code == 200 {
+			var result struct {
+				Topics []struct {
+					Label string `json:"topic_label"`
+				}
+			}
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || len(result.Topics) != 1 || result.Topics[0].Label != "Rainfall" {
+				t.Fatal(rec.Body.String())
+			}
+		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}

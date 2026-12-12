@@ -138,6 +138,7 @@
 			activeMenu?.childId !== 'apps-product-review' &&
 			activeMenu?.childId !== 'sysadmin-llm-review-metrics' &&
 			activeMenu?.childId !== 'sysadmin-llm-products-gold' &&
+			activeMenu?.childId !== 'sysadmin-llm-topics-gold' &&
 			activeMenu?.childId !== 'sysadmin-llm-compliance-gold'
 	);
 	let settingsHydrated = $state(false);

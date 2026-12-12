@@ -446,8 +446,25 @@ export type GoldMetricOptionsResponse = {
 };
 
 // Which gold benchmark set a gold view reads: testbed.metrics or the
-// testbed reference, summary, provision or product tables.
-export type GoldKind = 'metrics' | 'references' | 'summaries' | 'provisions' | 'products' | 'compliance';
+// other testbed benchmark tables.
+export type GoldKind = 'metrics' | 'references' | 'summaries' | 'topics' | 'provisions' | 'products' | 'compliance';
+
+export type GoldTopicRecord = {
+	topic_seq_no: number;
+	topic_type: string;
+	topic_keywords: string[];
+	topic_keywords_en: string[];
+	topic_label: string;
+	topic_label_en: string;
+	topic_desc: string;
+	topic_desc_en: string;
+	source_line_spans: string[];
+};
+
+export async function listGoldTopics(inputRecordId: number, runId: string) {
+	const params = new URLSearchParams({ input_record_id: String(inputRecordId), run_id: runId });
+	return fetchOrThrow<{ topics: GoldTopicRecord[] }>(`${BASE}/topics/gold?${params}`, m.tgv_failed());
+}
 
 export type ComplianceGoldLabel = 'governs' | 'topical' | 'unrelated' | 'ambiguous';
 export type ComplianceGoldJudgement = {
@@ -480,7 +497,7 @@ export async function getGoldCompliance(inputRecordId: number, runId: string): P
 export async function listGoldOptions(kind: GoldKind): Promise<GoldMetricOptionsResponse> {
 	return fetchOrThrow<GoldMetricOptionsResponse>(
 		`${BASE}/${kind}/gold-options`,
-		kind === 'metrics'
+		kind === 'topics' ? m.tgv_failed() : kind === 'metrics'
 			? 'Failed to list gold metric options'
 			: kind === 'references'
 				? 'Failed to list gold reference options'

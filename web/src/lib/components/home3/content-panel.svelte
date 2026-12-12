@@ -270,6 +270,7 @@
 		{ id: 'kb-import', component: KbImportView },
 		{ id: 'sysadmin-resources-sync-data', component: SyncDataView },
 		{ id: 'sysadmin-llm-compliance-gold', component: ComplianceGoldView },
+		{ id: 'sysadmin-llm-topics-gold', component: SummaryGoldView },
 		{ id: 'sysadmin-jetstream-events', component: JetStreamEventsView },
 		{ id: 'sysadmin-jetstream-subjects', component: JetStreamSubjectsView },
 		{ id: 'sysadmin-alert-logs', component: AlertLogsView },
@@ -382,6 +383,7 @@
 			activeMenu?.childId !== 'sysadmin-llm-review-metrics' &&
 			activeMenu?.childId !== 'sysadmin-llm-metrics-gold' &&
 			activeMenu?.childId !== 'sysadmin-llm-summaries-gold' &&
+			activeMenu?.childId !== 'sysadmin-llm-topics-gold' &&
 			activeMenu?.childId !== 'sysadmin-llm-compliance-gold' &&
 			activeMenu?.childId !== 'sysadmin-llm-metrics-benchmark' &&
 			activeMenu?.childId !== 'sysadmin-llm-summaries-benchmark' &&
@@ -495,13 +497,15 @@
 		{#each retainedPages as retained (retained.id)}
 			{#if visitedPages.includes(retained.id)}
 				<div
-					class:h-full={retained.id === 'sysadmin-failed-llm-calls' || retained.id === 'sysadmin-alert-logs' || retained.id === 'sysadmin-system-logs' || retained.id === 'sysadmin-llm-compliance-gold'}
+					class:h-full={retained.id === 'sysadmin-failed-llm-calls' || retained.id === 'sysadmin-alert-logs' || retained.id === 'sysadmin-system-logs' || retained.id === 'sysadmin-llm-compliance-gold' || retained.id === 'sysadmin-llm-topics-gold'}
 					class:select-text={retained.component === DocumentReviewView}
 					data-retained-page={retained.id}
 					hidden={activeMenu?.childId !== retained.id}
 					inert={activeMenu?.childId !== retained.id}
 				>
-					{#if retained.component === DocumentReviewView}
+					{#if retained.id === 'sysadmin-llm-topics-gold'}
+						<SummaryGoldView {darkMode} kind="topics" />
+					{:else if retained.component === DocumentReviewView}
 						<DocumentReviewView
 							{darkMode}
 							complianceOnly={retained.id in compliancePageTitles}

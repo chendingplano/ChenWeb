@@ -389,6 +389,11 @@
 										]
 									},
 									{
+										id: 'sysadmin-llm-topics',
+										label: m.nav_sysadmin_llm_topics(),
+										children: [{ id: 'sysadmin-llm-topics-gold', label: m.nav_sysadmin_llm_topics_gold() }]
+									},
+									{
 										id: 'sysadmin-llm-summaries',
 										label: m.nav_sysadmin_llm_summaries(),
 										children: [
