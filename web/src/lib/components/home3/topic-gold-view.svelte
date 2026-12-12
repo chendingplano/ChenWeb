@@ -70,6 +70,7 @@
 			if (activeType && (item.topic_type?.trim() || 'other') !== activeType) return false;
 			if (!q) return true;
 			const haystack = [
+				item.topic_id,
 				`#${item.topic_seq_no}`,
 				item.topic_type,
 				item.topic_label,
@@ -596,7 +597,7 @@
 					aria-label={m.nav_sysadmin_llm_topics()}
 					onkeydown={handleTopicListKeydown}
 				>
-					{#each filteredTopics as item (item.topic_seq_no)}
+					{#each filteredTopics as item (item.topic_id)}
 						{@const isSelected = selectedTopicSeq === item.topic_seq_no}
 						{@const tags = previewTags(item)}
 						<button
@@ -720,7 +721,7 @@
 					<div class="tgv-detail-header-left">
 						<h2>{m.tgv_detail_title()}</h2>
 						{#if selectedTopic}
-							<span class="tgv-seq tgv-seq-lg">#{String(selectedTopic.topic_seq_no).padStart(2, '0')}</span>
+							<span class="tgv-seq tgv-seq-lg">{selectedTopic.topic_id}</span>
 						{/if}
 					</div>
 
@@ -862,6 +863,10 @@
 						<section class="tgv-detail-section">
 							<h4>{m.tgv_metadata()}</h4>
 							<dl class="tgv-meta-grid">
+								<div>
+									<dt>{m.topic_category_tab_topic_id()}</dt>
+									<dd>{selectedTopic.topic_id}</dd>
+								</div>
 								<div>
 									<dt>{m.tgv_field_seq()}</dt>
 									<dd>#{selectedTopic.topic_seq_no}</dd>

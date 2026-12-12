@@ -450,6 +450,7 @@ export type GoldMetricOptionsResponse = {
 export type GoldKind = 'metrics' | 'references' | 'summaries' | 'topics' | 'provisions' | 'products' | 'compliance';
 
 export type GoldTopicRecord = {
+	topic_id: string;
 	topic_seq_no: number;
 	topic_type: string;
 	topic_keywords: string[];

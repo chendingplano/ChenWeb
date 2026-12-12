@@ -169,9 +169,9 @@ func TestGoldTopicsRequireMatchingDocumentAndRun(t *testing.T) {
 	old := ApiTypes.ProjectDBHandle
 	ApiTypes.ProjectDBHandle = db
 	defer func() { ApiTypes.ProjectDBHandle = old }()
-	const query = "SELECT topics FROM testbed.topic_benchmark_runs WHERE input_record_id=$1 AND run_id=$2"
+	const query = goldTopicsQuery
 	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs(int64(8), "r").WillReturnRows(sqlmock.NewRows([]string{"topics"}))
-	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs(int64(7), "r").WillReturnRows(sqlmock.NewRows([]string{"topics"}).AddRow([]byte(`[{"topic_label":"Rainfall","source_line_spans":["1-4"]}]`)))
+	mock.ExpectQuery(regexp.QuoteMeta(query)).WithArgs(int64(7), "r").WillReturnRows(sqlmock.NewRows([]string{"topics"}).AddRow([]byte(`[{"topic_id":"7-topic-1","topic_label":"Rainfall","source_line_spans":["1-4"]}]`)))
 	for _, tc := range []struct {
 		params string
 		code   int
@@ -184,10 +184,11 @@ func TestGoldTopicsRequireMatchingDocumentAndRun(t *testing.T) {
 		if tc.code == 200 {
 			var result struct {
 				Topics []struct {
+					ID    string `json:"topic_id"`
 					Label string `json:"topic_label"`
 				}
 			}
-			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || len(result.Topics) != 1 || result.Topics[0].Label != "Rainfall" {
+			if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || len(result.Topics) != 1 || result.Topics[0].ID != "7-topic-1" || result.Topics[0].Label != "Rainfall" {
 				t.Fatal(rec.Body.String())
 			}
 		}
