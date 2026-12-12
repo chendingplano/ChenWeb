@@ -128,7 +128,7 @@ func (b *SQLResearchBridge) List(ctx context.Context, c Caller, rel string) (*Li
 		return nil, fail(500, "internal", "Database unavailable", "MID-20261211-28")
 	}
 	folder, name := splitResearchRel(rel)
-	if name != "" {
+	if name != "" && (folder != ResearchFolderDiary || strings.Contains(name, "/")) {
 		return nil, badRequest("not_folder", "This item is not a folder", "MID-20261211-32")
 	}
 	if folder == "" {
@@ -176,32 +176,71 @@ func (b *SQLResearchBridge) List(ctx context.Context, c Caller, rel string) (*Li
 	}
 	items := []Item{}
 
+	locPath := folder
+	listDir := dir
 	switch folder {
 	case ResearchFolderDiary:
 		diaries, err := researchdiary.SyncAllMirror(ctx, db, dir)
 		if err != nil {
 			return nil, fail(500, "internal", "Research diaries could not be listed", "MID-20261211-80")
 		}
-		drafts, _ := researchdiary.AutosavedDiaryIDs(ctx, db, c.UserID)
-		for i := range diaries {
-			d := &diaries[i]
-			fname := researchdiary.Filename(d)
-			disk := filepath.Join(dir, fname)
-			size := int64(len(researchdiary.RenderMarkdown(d)))
-			if info, serr := os.Stat(disk); serr == nil {
-				size = info.Size()
+		if name == "" {
+			seen := map[string]time.Time{}
+			if types, terr := researchdiary.ListTypes(ctx, db); terr == nil {
+				for _, t := range types {
+					sub := researchdiary.TypeSubdir(t.Code)
+					if _, ok := seen[sub]; !ok {
+						seen[sub] = time.Time{}
+					}
+				}
 			}
-			items = append(items, Item{
-				Name:          fname,
-				Path:          joinRel(ResearchFolderDiary, fname),
-				IsFolder:      false,
-				Size:          size,
-				Modified:      d.UpdatedAt,
-				Kind:          "markdown",
-				HasDraft:      drafts[d.ID],
-				CanEdit:       true,
-				AssistantPath: disk,
-			})
+			for i := range diaries {
+				sub := researchdiary.TypeSubdir(diaries[i].DiaryType)
+				if prev, ok := seen[sub]; !ok || diaries[i].UpdatedAt.After(prev) {
+					seen[sub] = diaries[i].UpdatedAt
+				}
+			}
+			now := time.Now()
+			for sub, mod := range seen {
+				if mod.IsZero() {
+					mod = now
+				}
+				items = append(items, Item{
+					Name:          sub,
+					Path:          joinRel(ResearchFolderDiary, sub),
+					IsFolder:      true,
+					Modified:      mod,
+					CanEdit:       false,
+					AssistantPath: assistantPath(filepath.Join(dir, sub), true),
+				})
+			}
+		} else {
+			locPath = joinRel(ResearchFolderDiary, name)
+			listDir = filepath.Join(dir, name)
+			drafts, _ := researchdiary.AutosavedDiaryIDs(ctx, db, c.UserID)
+			for i := range diaries {
+				d := &diaries[i]
+				if researchdiary.TypeSubdir(d.DiaryType) != name {
+					continue
+				}
+				fname := researchdiary.Filename(d)
+				disk := filepath.Join(dir, name, fname)
+				size := int64(len(researchdiary.RenderMarkdown(d)))
+				if info, serr := os.Stat(disk); serr == nil {
+					size = info.Size()
+				}
+				items = append(items, Item{
+					Name:          fname,
+					Path:          joinRel(locPath, fname),
+					IsFolder:      false,
+					Size:          size,
+					Modified:      d.UpdatedAt,
+					Kind:          "markdown",
+					HasDraft:      drafts[d.ID],
+					CanEdit:       true,
+					AssistantPath: disk,
+				})
+			}
 		}
 	case ResearchFolderDevPlans:
 		plans, err := devplan.SyncAllMirror(ctx, db, dir)
@@ -235,12 +274,12 @@ func (b *SQLResearchBridge) List(ctx context.Context, c Caller, rel string) (*Li
 		return strings.ToLower(items[i].Name) < strings.ToLower(items[j].Name)
 	})
 	return &Listing{
-		Location:      Location{Space: "research", Path: folder},
+		Location:      Location{Space: "research", Path: locPath},
 		Items:         items,
 		Total:         len(items),
 		Level:         LevelEdit.String(),
 		CanEdit:       false,
-		AssistantPath: assistantPath(dir, true),
+		AssistantPath: assistantPath(listDir, true),
 	}, nil
 }
 
@@ -253,7 +292,7 @@ func (b *SQLResearchBridge) ResolveFile(ctx context.Context, c Caller, rel strin
 	if err := b.checkFolderAccess(ctx, c, folder); err != nil {
 		return "", "", "", err
 	}
-	if name == "" || strings.Contains(name, "/") {
+	if name == "" || strings.Count(name, "/") > 1 || (folder != ResearchFolderDiary && strings.Contains(name, "/")) || (folder == ResearchFolderDiary && !strings.Contains(name, "/") && !strings.HasSuffix(name, ".md")) {
 		return "", "", "", badRequest("not_file", "This item is a folder", "MID-20261211-55")
 	}
 	dir := b.dir(folder)
@@ -474,7 +513,7 @@ func (b *SQLResearchBridge) Sync(ctx context.Context, c Caller, rel, body string
 		}
 		_ = researchdiary.DeleteAutosave(ctx, db, updated.ID, c.UserID)
 		ver, _ := researchdiary.RecordVersion(ctx, db, updated, "explorer", c.UserID)
-		if researchdiary.Filename(d) != researchdiary.Filename(updated) {
+		if researchdiary.RelPath(d) != researchdiary.RelPath(updated) {
 			researchdiary.MirrorDelete(dir, d)
 		}
 		_, _ = researchdiary.MirrorWrite(dir, updated)
@@ -486,7 +525,7 @@ func (b *SQLResearchBridge) Sync(ctx context.Context, c Caller, rel, body string
 		return &SyncResult{
 			Fingerprint: fingerprintBytes([]byte(md)),
 			VersionID:   vid,
-			Location:    Location{Space: "research", Path: joinRel(ResearchFolderDiary, researchdiary.Filename(updated))},
+			Location:    Location{Space: "research", Path: joinRel(ResearchFolderDiary, researchdiary.RelPath(updated))},
 		}, nil
 	case ResearchFolderDevPlans:
 		p, err := devplan.ResolveByFilename(ctx, db, name)
@@ -679,7 +718,7 @@ func (b *SQLResearchBridge) RestoreVersion(ctx context.Context, c Caller, folder
 		if err != nil {
 			return nil, fail(500, "internal", "The version could not be restored", "MID-20261212-80")
 		}
-		if prev != nil && researchdiary.Filename(prev) != researchdiary.Filename(updated) {
+		if prev != nil && researchdiary.RelPath(prev) != researchdiary.RelPath(updated) {
 			researchdiary.MirrorDelete(dir, prev)
 		}
 		_, _ = researchdiary.MirrorWrite(dir, updated)
@@ -691,7 +730,7 @@ func (b *SQLResearchBridge) RestoreVersion(ctx context.Context, c Caller, folder
 		return &SyncResult{
 			Fingerprint: fingerprintBytes([]byte(md)),
 			VersionID:   vid,
-			Location:    Location{Space: "research", Path: joinRel(ResearchFolderDiary, researchdiary.Filename(updated))},
+			Location:    Location{Space: "research", Path: joinRel(ResearchFolderDiary, researchdiary.RelPath(updated))},
 		}, nil
 	case ResearchFolderDevPlans:
 		updated, newVer, err := devplan.RestoreVersion(ctx, db, versionID, c.UserID)

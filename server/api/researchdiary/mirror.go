@@ -48,6 +48,22 @@ func slugifyFilename(raw string) string {
 	return strings.Trim(b.String(), "-")
 }
 
+// TypeSubdir returns the disk subdirectory name for a diary_type code.
+// Known irregular plurals (e.g. "diary" -> "diaries") are mapped explicitly;
+// other type codes are pluralized by appending "s" unless already ending in "s".
+func TypeSubdir(diaryType string) string {
+	t := strings.ToLower(strings.TrimSpace(diaryType))
+	t = strings.ReplaceAll(t, "/", "-")
+	t = strings.ReplaceAll(t, "\\", "-")
+	if t == "" || t == "diary" {
+		return "diaries"
+	}
+	if strings.HasSuffix(t, "s") {
+		return t
+	}
+	return t + "s"
+}
+
 // Filename returns the deterministic Markdown filename for a diary entry:
 // <document_id>-<title-slug>.md (or diary-<id>-<title-slug>.md when document_id is empty).
 func Filename(d *ResearchDiary) string {
@@ -64,6 +80,15 @@ func Filename(d *ResearchDiary) string {
 		return base + "-" + slug + ".md"
 	}
 	return base + ".md"
+}
+
+// RelPath returns the relative path of a diary entry within the agent_docs mirror directory:
+// <type_subdir>/<filename> (using forward slashes).
+func RelPath(d *ResearchDiary) string {
+	if d == nil {
+		return ""
+	}
+	return TypeSubdir(d.DiaryType) + "/" + Filename(d)
 }
 
 func yamlQuote(s string) string {
@@ -271,20 +296,21 @@ func parseYAMLStringList(raw string) []string {
 	return out
 }
 
-// MirrorWrite writes a diary entry to dir as a Markdown file. Returns the written file path.
-// If dir is empty, it is a no-op and returns ("", nil).
+// MirrorWrite writes a diary entry to dir/<type_subdir>/<filename> as a Markdown file.
+// Returns the written file path. If dir is empty, it is a no-op and returns ("", nil).
 func MirrorWrite(dir string, d *ResearchDiary) (string, error) {
 	if dir == "" || d == nil {
 		return "", nil
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	subDir := filepath.Join(dir, TypeSubdir(d.DiaryType))
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
 		return "", err
 	}
 	name := Filename(d)
-	target := filepath.Join(dir, name)
+	target := filepath.Join(subDir, name)
 	content := RenderMarkdown(d)
 
-	tmp, err := os.CreateTemp(dir, ".diary-mirror-*")
+	tmp, err := os.CreateTemp(subDir, ".diary-mirror-*")
 	if err != nil {
 		return "", err
 	}
@@ -312,7 +338,7 @@ func MirrorWrite(dir string, d *ResearchDiary) (string, error) {
 	return target, nil
 }
 
-// MirrorDelete removes a diary entry's mirrored Markdown file from dir.
+// MirrorDelete removes a diary entry's mirrored Markdown file from dir/<type_subdir>/<filename>.
 func MirrorDelete(dir string, d *ResearchDiary) {
 	if dir == "" || d == nil {
 		return
@@ -321,10 +347,11 @@ func MirrorDelete(dir string, d *ResearchDiary) {
 	if name == "" {
 		return
 	}
-	_ = os.Remove(filepath.Join(dir, name))
+	_ = os.Remove(filepath.Join(dir, TypeSubdir(d.DiaryType), name))
 }
 
-// SyncAllMirror ensures every diary in DB is materialized in dir and removes stale .md files.
+// SyncAllMirror ensures every diary in DB is materialized in dir/<type_subdir>/
+// and removes stale .md files (including legacy flat .md files in dir root).
 func SyncAllMirror(ctx context.Context, db *sql.DB, dir string) ([]ResearchDiary, error) {
 	diaries, err := List(ctx, db, "")
 	if err != nil {
@@ -338,16 +365,32 @@ func SyncAllMirror(ctx context.Context, db *sql.DB, dir string) ([]ResearchDiary
 	}
 	wanted := make(map[string]struct{}, len(diaries))
 	for i := range diaries {
-		name := Filename(&diaries[i])
-		wanted[name] = struct{}{}
+		rel := RelPath(&diaries[i])
+		wanted[rel] = struct{}{}
 		_, _ = MirrorWrite(dir, &diaries[i])
 	}
 	if entries, err := os.ReadDir(dir); err == nil {
 		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			if e.IsDir() {
+				subName := e.Name()
+				subPath := filepath.Join(dir, subName)
+				subEntries, serr := os.ReadDir(subPath)
+				if serr != nil {
+					continue
+				}
+				for _, se := range subEntries {
+					if se.IsDir() || !strings.HasSuffix(se.Name(), ".md") {
+						continue
+					}
+					rel := subName + "/" + se.Name()
+					if _, ok := wanted[rel]; !ok {
+						_ = os.Remove(filepath.Join(subPath, se.Name()))
+					}
+				}
+				_ = os.Remove(subPath) // remove if now empty
 				continue
 			}
-			if _, ok := wanted[e.Name()]; !ok {
+			if strings.HasSuffix(e.Name(), ".md") {
 				_ = os.Remove(filepath.Join(dir, e.Name()))
 			}
 		}
@@ -355,14 +398,19 @@ func SyncAllMirror(ctx context.Context, db *sql.DB, dir string) ([]ResearchDiary
 	return diaries, nil
 }
 
-// ResolveByFilename finds the diary whose mirrored filename matches name.
+// ResolveByFilename finds the diary whose mirrored relative path (<type_subdir>/<filename>)
+// or bare filename (<filename>) matches name.
 func ResolveByFilename(ctx context.Context, db *sql.DB, name string) (*ResearchDiary, error) {
+	name = strings.Trim(filepath.ToSlash(strings.TrimSpace(name)), "/")
+	if name == "" {
+		return nil, ErrNotFound
+	}
 	diaries, err := List(ctx, db, "")
 	if err != nil {
 		return nil, err
 	}
 	for i := range diaries {
-		if Filename(&diaries[i]) == name {
+		if RelPath(&diaries[i]) == name || Filename(&diaries[i]) == name {
 			return &diaries[i], nil
 		}
 	}

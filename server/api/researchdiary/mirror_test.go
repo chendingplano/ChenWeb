@@ -68,8 +68,9 @@ func TestMirrorWriteAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MirrorWrite: %v", err)
 	}
-	if filepath.Base(p) != "20261211-02-diary-test-diary.md" {
-		t.Fatalf("unexpected path %q", p)
+	wantPath := filepath.Join(dir, "diaries", "20261211-02-diary-test-diary.md")
+	if p != wantPath {
+		t.Fatalf("unexpected path %q, want %q", p, wantPath)
 	}
 	raw, err := os.ReadFile(p)
 	if err != nil {
@@ -81,6 +82,40 @@ func TestMirrorWriteAndDelete(t *testing.T) {
 	MirrorDelete(dir, d)
 	if _, err := os.Stat(p); !os.IsNotExist(err) {
 		t.Fatalf("expected file to be deleted, stat err = %v", err)
+	}
+}
+
+func TestTypeSubdirAndRelPath(t *testing.T) {
+	cases := []struct {
+		diaryType string
+		want      string
+	}{
+		{"diary", "diaries"},
+		{"", "diaries"},
+		{"devdoc", "devdocs"},
+		{"bug", "bugs"},
+		{"rqmt", "rqmts"},
+		{"design", "designs"},
+		{"user-manual", "user-manuals"},
+		{"resource", "resources"},
+		{"review", "reviews"},
+		{"table", "tables"},
+		{"notes", "notes"},
+	}
+	for _, tc := range cases {
+		if got := TypeSubdir(tc.diaryType); got != tc.want {
+			t.Errorf("TypeSubdir(%q) = %q, want %q", tc.diaryType, got, tc.want)
+		}
+	}
+
+	d := &ResearchDiary{
+		ID:         1,
+		DocumentID: "20261212-01-devdoc",
+		Title:      "Guide",
+		DiaryType:  "devdoc",
+	}
+	if got := RelPath(d); got != "devdocs/20261212-01-devdoc-guide.md" {
+		t.Fatalf("RelPath() = %q, want devdocs/20261212-01-devdoc-guide.md", got)
 	}
 }
 

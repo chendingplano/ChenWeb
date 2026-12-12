@@ -287,7 +287,7 @@ func restoreVersionWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride str
 	}
 
 	dir := MirrorDir()
-	if prev != nil && Filename(prev) != Filename(updated) {
+	if prev != nil && RelPath(prev) != RelPath(updated) {
 		MirrorDelete(dir, prev)
 	}
 	_, _ = MirrorWrite(dir, updated)

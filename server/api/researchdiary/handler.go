@@ -302,7 +302,7 @@ func updateWithDB(c echo.Context, dbOverride *sql.DB) error {
 	diary.UserName = authorDiary[0].UserName
 	_, _ = RecordVersion(c.Request().Context(), db, diary, "page", userID)
 	dir := MirrorDir()
-	if prev != nil && Filename(prev) != Filename(diary) {
+	if prev != nil && RelPath(prev) != RelPath(diary) {
 		MirrorDelete(dir, prev)
 	}
 	_, _ = MirrorWrite(dir, diary)
