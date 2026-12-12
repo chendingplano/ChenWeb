@@ -21,9 +21,11 @@
 	import PanelLeftOpenIcon from '@lucide/svelte/icons/panel-left-open';
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import RichTextEditor from '$lib/components/shared-ui/rich-text-editor/RichTextEditor.svelte';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import DatePicker from '$lib/components/shared-ui/date-picker/DatePicker.svelte';
+	import { getLocale } from '$lib/paraglide/runtime';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import ResearchVersionsDialog from './research-versions-dialog.svelte';
 	import {
@@ -62,6 +64,7 @@
 		content: string;
 		diary_type: string;
 		action: string;
+		status?: string;
 		document_id: string;
 		has_autosave?: boolean;
 		created_at: string;
@@ -81,6 +84,13 @@
 		{ code: 'devdoc', label: 'Development Document', sort_order: 4 },
 		{ code: 'user-manual', label: "User's Manual", sort_order: 5 }
 	];
+
+	interface DiaryStatusOption {
+		code: string;
+		labels: Record<string, string>;
+		descriptions: Record<string, string>;
+		sort_order: number;
+	}
 
 	const DEFAULT_DIARY_ACTIONS: DiaryOption[] = [
 		{ code: 'none', label: 'none', sort_order: 1 },
@@ -152,8 +162,12 @@
 	let filterDateFrom = $state('');
 	let filterDateTo = $state('');
 	let filterDocNo = $state('');
+	const PAGE_SIZE_OPTIONS = [20, 50, 100, 200, 500, 1000] as const;
 	let selectedId = $state<number | null>(null);
 	let listCollapsed = $state(false);
+	let searchCollapsed = $state(false);
+	let pageSize = $state<number>(50);
+	let currentPage = $state(1);
 	let openTabs = $state<AgentDocTab[]>([]);
 	let activeTabDiaryId = $state<number | null>(null);
 	let extraDiariesById = $state<Record<number, ResearchDiary>>({});
@@ -202,6 +216,7 @@
 		diary_type?: string;
 		action?: string;
 		document_id?: string;
+		status?: string;
 	}): string {
 		return JSON.stringify({
 			title: diary.title ?? '',
@@ -210,6 +225,7 @@
 			content: diary.content ?? '',
 			diary_type: diary.diary_type || 'diary',
 			action: diary.action || 'none',
+			status: diary.status || '',
 			document_id: diary.document_id ?? ''
 		});
 	}
@@ -222,6 +238,7 @@
 			content: formContent,
 			diary_type: formDiaryType,
 			action: formAction,
+			status: formStatus,
 			document_id: assembledDocumentId
 		});
 	}
@@ -280,6 +297,7 @@
 					content: formContent,
 					diary_type: formDiaryType.trim() || 'diary',
 					action: formAction.trim() || 'none',
+					status: formStatus.trim(),
 					document_id: assembledDocumentId
 				})
 			});
@@ -354,6 +372,7 @@
 		isEditingMarkdown = isMarkdownContent(formContent);
 		formDiaryType = diary.diary_type || 'diary';
 		formAction = diary.action || 'none';
+		formStatus = diary.status || '';
 		const parsed = parseDocumentId(diary.document_id ?? '');
 		if (parsed) {
 			formDocDate = parsed.date;
@@ -412,6 +431,15 @@
 	let newActionLabel = $state('');
 	let addingActionBusy = $state(false);
 	let addActionError = $state('');
+	let formStatus = $state('');
+	let diaryStatuses = $state<DiaryStatusOption[]>([]);
+	let addingStatus = $state(false);
+	let newStatusLabelEn = $state('');
+	let newStatusLabelZh = $state('');
+	let newStatusDescEn = $state('');
+	let newStatusDescZh = $state('');
+	let addingStatusBusy = $state(false);
+	let addStatusError = $state('');
 	let docIdReqCounter = 0;
 
 	let assembledDocumentId = $derived.by(() => {
@@ -439,6 +467,32 @@
 	function getTypeLabel(code: string): string {
 		const found = diaryTypes.find((t) => t.code === code);
 		return found ? `${found.label} (${found.code})` : code || 'diary';
+	}
+
+	// Status text follows the current language, falling back to English.
+	function localized(texts: Record<string, string>, fallback: string): string {
+		return texts[getLocale()] || texts['en'] || fallback;
+	}
+
+	let availableStatuses = $derived.by(() => {
+		if (!formStatus || diaryStatuses.some((s) => s.code === formStatus)) {
+			return diaryStatuses;
+		}
+		return [
+			...diaryStatuses,
+			{ code: formStatus, labels: {}, descriptions: {}, sort_order: 999 }
+		];
+	});
+
+	function getStatusLabel(code: string): string {
+		if (!code) return '';
+		const found = diaryStatuses.find((s) => s.code === code);
+		return found ? localized(found.labels, code) : code;
+	}
+
+	function getStatusDescription(code: string): string {
+		const found = diaryStatuses.find((s) => s.code === code);
+		return found ? localized(found.descriptions, '') : '';
 	}
 
 	function getActionLabel(code: string): string {
@@ -792,6 +846,41 @@
 		return diaries.filter((d) => matchesDiaryFilters(d, criteria, getTypeLabel));
 	});
 
+	let filterSignature = $derived(
+		JSON.stringify([
+			searchQuery,
+			filterTitle,
+			filterKeywords,
+			filterType,
+			filterTimePreset,
+			filterDateFrom,
+			filterDateTo,
+			filterDocNo
+		])
+	);
+	let lastFilterSignature = '';
+
+	let totalPages = $derived(Math.max(1, Math.ceil(filteredDiaries.length / pageSize)));
+	let effectivePage = $derived(Math.min(Math.max(1, currentPage), totalPages));
+	let pagedDiaries = $derived.by(() => {
+		const start = (effectivePage - 1) * pageSize;
+		return filteredDiaries.slice(start, start + pageSize);
+	});
+
+	function changePageSize(nextSize: number) {
+		if (!PAGE_SIZE_OPTIONS.includes(nextSize as (typeof PAGE_SIZE_OPTIONS)[number])) return;
+		pageSize = nextSize;
+		currentPage = 1;
+		listEl?.scrollTo({ top: 0 });
+	}
+
+	function goToPage(nextPage: number) {
+		const clamped = Math.min(Math.max(1, nextPage), totalPages);
+		if (clamped === effectivePage) return;
+		currentPage = clamped;
+		listEl?.scrollTo({ top: 0 });
+	}
+
 	function persistState() {
 		if (!mounted || typeof sessionStorage === 'undefined') return;
 		try {
@@ -810,6 +899,9 @@
 					openTabs,
 					activeTabDiaryId,
 					listCollapsed,
+					searchCollapsed,
+					pageSize,
+					currentPage: effectivePage,
 					mode,
 					editingId,
 					editingOrigDocId,
@@ -821,6 +913,7 @@
 					isEditingMarkdown,
 					formDiaryType,
 					formAction,
+					formStatus,
 					formDocDate,
 					formDocSeq,
 					hasActiveAutosave,
@@ -868,6 +961,17 @@
 				}
 			}
 			if (typeof saved.listCollapsed === 'boolean') listCollapsed = saved.listCollapsed;
+			if (typeof saved.searchCollapsed === 'boolean') searchCollapsed = saved.searchCollapsed;
+			if (
+				typeof saved.pageSize === 'number' &&
+				PAGE_SIZE_OPTIONS.includes(saved.pageSize as (typeof PAGE_SIZE_OPTIONS)[number])
+			) {
+				pageSize = saved.pageSize;
+			}
+			if (typeof saved.currentPage === 'number' && saved.currentPage >= 1) {
+				currentPage = Math.floor(saved.currentPage);
+			}
+			lastFilterSignature = filterSignature;
 			if (saved.mode === 'view' || saved.mode === 'create' || saved.mode === 'edit') {
 				mode = saved.mode;
 			}
@@ -886,6 +990,7 @@
 			if (typeof saved.formDiaryType === 'string' && saved.formDiaryType)
 				formDiaryType = saved.formDiaryType;
 			if (typeof saved.formAction === 'string' && saved.formAction) formAction = saved.formAction;
+			if (typeof saved.formStatus === 'string') formStatus = saved.formStatus;
 			if (typeof saved.formDocDate === 'string' && saved.formDocDate)
 				formDocDate = saved.formDocDate;
 			if (typeof saved.formDocSeq === 'string' && saved.formDocSeq) formDocSeq = saved.formDocSeq;
@@ -913,6 +1018,15 @@
 		openTabs;
 		activeTabDiaryId;
 		listCollapsed;
+		searchCollapsed;
+		pageSize;
+		currentPage;
+		if (mounted) {
+			if (lastFilterSignature !== '' && filterSignature !== lastFilterSignature) {
+				currentPage = 1;
+			}
+			lastFilterSignature = filterSignature;
+		}
 		mode;
 		editingId;
 		editingOrigDocId;
@@ -924,6 +1038,7 @@
 		isEditingMarkdown;
 		formDiaryType;
 		formAction;
+		formStatus;
 		formDocDate;
 		formDocSeq;
 		if (mounted && mode === 'create') {
@@ -987,6 +1102,44 @@
 		}
 	}
 
+	async function submitNewStatus() {
+		const labelEn = newStatusLabelEn.trim();
+		const labelZh = newStatusLabelZh.trim();
+		const descEn = newStatusDescEn.trim();
+		const descZh = newStatusDescZh.trim();
+		if (!labelEn || !labelZh || !descEn || !descZh) return;
+		addingStatusBusy = true;
+		addStatusError = '';
+		try {
+			const res = await fetch('/api/v1/research/diaries/statuses', {
+				method: 'POST',
+				credentials: 'same-origin',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					labels: { en: labelEn, 'zh-cn': labelZh },
+					descriptions: { en: descEn, 'zh-cn': descZh }
+				})
+			});
+			if (!res.ok) {
+				const body = await res.json().catch(() => null);
+				throw new Error(body?.error || `HTTP ${res.status}`);
+			}
+			const created: DiaryStatusOption = await res.json();
+			diaryStatuses = [...diaryStatuses.filter((s) => s.code !== created.code), created];
+			formStatus = created.code;
+			addingStatus = false;
+			newStatusLabelEn = '';
+			newStatusLabelZh = '';
+			newStatusDescEn = '';
+			newStatusDescZh = '';
+		} catch (err) {
+			const detail = err instanceof Error ? err.message : '';
+			addStatusError = `${detail || m.research_diary_add_status_failed()} (MID-20261212-20)`;
+		} finally {
+			addingStatusBusy = false;
+		}
+	}
+
 	async function loadOptions() {
 		try {
 			const [typesRes, actionsRes] = await Promise.all([
@@ -1000,6 +1153,11 @@
 			if (actionsRes.ok) {
 				const loaded: DiaryOption[] = await actionsRes.json();
 				if (Array.isArray(loaded) && loaded.length > 0) diaryActions = loaded;
+			}
+			const statusesRes = await fetch('/api/v1/research/diaries/statuses', { credentials: 'same-origin' });
+			if (statusesRes.ok) {
+				const loaded: DiaryStatusOption[] = await statusesRes.json();
+				if (Array.isArray(loaded)) diaryStatuses = loaded;
 			}
 		} catch {
 			// Keep defaults if option loading fails.
@@ -1180,6 +1338,7 @@
 							content: draft.content ?? '',
 							diary_type: draft.diary_type || orig?.diary_type || 'diary',
 							action: draft.action || orig?.action || 'none',
+							status: draft.status || orig?.status || '',
 							document_id: draft.document_id ?? orig?.document_id ?? ''
 						});
 					}
@@ -1341,6 +1500,7 @@
 		isEditingMarkdown = false;
 		formDiaryType = 'diary';
 		formAction = 'none';
+		formStatus = '';
 		formDocDate = todayYYYYMMDD();
 		formDocSeq = '01';
 		addingTypeFrom = null;
@@ -1388,6 +1548,7 @@
 						content: draft.content ?? '',
 						diary_type: draft.diary_type || diary.diary_type || 'diary',
 						action: draft.action || diary.action || 'none',
+						status: draft.status || diary.status || '',
 						document_id: draft.document_id ?? diary.document_id ?? ''
 					});
 					hasActiveAutosave = true;
@@ -1465,6 +1626,7 @@
 			content: formContent,
 			diary_type: formDiaryType.trim() || 'diary',
 			action: formAction.trim() || 'none',
+			status: formStatus.trim(),
 			document_id: docId
 		};
 
@@ -1774,8 +1936,45 @@
 					</button>
 				</div>
 
-				<!-- Search & Filters -->
-				<div class="flex flex-col gap-2 border-b px-3 py-2.5" style="border-color:{borderColor};">
+				<!-- Search & Filters (foldable) -->
+				<div class="flex flex-col border-b" style="border-color:{borderColor};">
+					<div class="flex items-center justify-between gap-2 px-3 py-2">
+						<button
+							type="button"
+							onclick={() => (searchCollapsed = !searchCollapsed)}
+							aria-expanded={!searchCollapsed}
+							class="flex min-w-0 flex-1 items-center gap-1.5 text-left text-xs font-medium transition-opacity hover:opacity-80"
+							style="color:{textSecondary};"
+						>
+							{#if searchCollapsed}
+								<ChevronRightIcon class="h-3.5 w-3.5 shrink-0" />
+							{:else}
+								<ChevronDownIcon class="h-3.5 w-3.5 shrink-0" />
+							{/if}
+							<SearchIcon class="h-3.5 w-3.5 shrink-0" style="color:{textMuted};" />
+							<span class="truncate">{m.research_diary_search_filters()}</span>
+							{#if searchCollapsed && hasActiveFilters}
+								<span
+									class="inline-flex shrink-0 items-center rounded px-1.5 py-0.5 text-[10px] font-medium"
+									style="background:{accentTint}; color:{accent};"
+								>
+									{m.research_diary_filters_active()}
+								</span>
+							{/if}
+						</button>
+						{#if hasActiveFilters}
+							<button
+								type="button"
+								onclick={clearFilters}
+								class="shrink-0 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-85"
+								style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
+							>
+								{m.research_diary_filter_reset()}
+							</button>
+						{/if}
+					</div>
+					{#if !searchCollapsed}
+						<div class="flex flex-col gap-2 px-3 pb-2.5">
 					<div class="flex items-center gap-1.5">
 						<div
 							class="flex min-w-0 flex-1 items-center gap-2 rounded-lg border px-2.5 py-1.5"
@@ -2043,6 +2242,8 @@
 							{/if}
 						</div>
 					</div>
+						</div>
+					{/if}
 				</div>
 
 				<!-- Diary list -->
@@ -2087,7 +2288,7 @@
 						</div>
 					{:else}
 						<div class="flex flex-col gap-1.5">
-							{#each filteredDiaries as diary (diary.id)}
+							{#each pagedDiaries as diary (diary.id)}
 								{@const isSelected = selectedId === diary.id && mode !== 'create'}
 								<div
 									role="button"
@@ -2228,6 +2429,56 @@
 						</div>
 					{/if}
 				</div>
+
+				<!-- Paging control -->
+				{#if filteredDiaries.length > 0}
+					<div
+						class="flex items-center justify-between gap-2 border-t px-3 py-2 text-xs"
+						style="border-color:{borderColor}; background:{cardBg};"
+					>
+						<label class="flex items-center gap-1.5" style="color:{textSecondary};">
+							<span class="text-[11px]">{m.research_diary_page_size()}</span>
+							<select
+								value={pageSize}
+								onchange={(e) => changePageSize(Number(e.currentTarget.value))}
+								aria-label={m.research_diary_page_size()}
+								class="rounded border px-1.5 py-0.5 text-xs outline-none"
+								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+							>
+								{#each PAGE_SIZE_OPTIONS as size (size)}
+									<option value={size}>{size}</option>
+								{/each}
+							</select>
+						</label>
+						<div class="flex items-center gap-1.5">
+							<button
+								type="button"
+								onclick={() => goToPage(effectivePage - 1)}
+								disabled={effectivePage <= 1}
+								aria-label={m.research_diary_prev_page()}
+								title={m.research_diary_prev_page()}
+								class="inline-flex h-6 w-6 items-center justify-center rounded border transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
+								style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
+							>
+								<ChevronLeftIcon class="h-3.5 w-3.5" />
+							</button>
+							<span class="min-w-[3.25rem] text-center text-[11px]" style="color:{textSecondary};">
+								{m.research_diary_page_of({ page: effectivePage, totalPages })}
+							</span>
+							<button
+								type="button"
+								onclick={() => goToPage(effectivePage + 1)}
+								disabled={effectivePage >= totalPages}
+								aria-label={m.research_diary_next_page()}
+								title={m.research_diary_next_page()}
+								class="inline-flex h-6 w-6 items-center justify-center rounded border transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
+								style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
+							>
+								<ChevronRightIcon class="h-3.5 w-3.5" />
+							</button>
+						</div>
+					</div>
+				{/if}
 			</section>
 		{/if}
 
@@ -2513,6 +2764,117 @@
 										</div>
 									{/if}
 								</div>
+							</div>
+
+							<!-- Status -->
+							<div class="flex flex-col gap-1.5">
+								<label
+									for="research-diary-status"
+									class="text-xs font-semibold"
+									style="color:{textSecondary};"
+								>
+									{m.research_diary_field_status()}
+								</label>
+								<div class="flex items-center gap-1.5">
+									<select
+										id="research-diary-status"
+										bind:value={formStatus}
+										class="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none"
+										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+									>
+										<option value="">{m.research_diary_status_none()}</option>
+										{#each availableStatuses as opt (opt.code)}
+											<option value={opt.code}>{localized(opt.labels, opt.code)}</option>
+										{/each}
+									</select>
+									<button
+										type="button"
+										onclick={() => {
+											addingStatus = !addingStatus;
+											addStatusError = '';
+										}}
+										title={m.research_diary_add_status()}
+										aria-label={m.research_diary_add_status()}
+										class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+										style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
+									>
+										<PlusIcon class="h-3.5 w-3.5" />
+									</button>
+								</div>
+								{#if formStatus && getStatusDescription(formStatus)}
+									<p class="text-[11px]" style="color:{textMuted};">{getStatusDescription(formStatus)}</p>
+								{/if}
+								{#if addingStatus}
+									<div
+										class="mt-1 grid grid-cols-1 gap-2 rounded-lg border p-2.5 sm:grid-cols-2"
+										style="background:{surface2}; border-color:{borderColor};"
+									>
+										<input
+											type="text"
+											bind:value={newStatusLabelEn}
+											placeholder={m.research_diary_new_status_label_en()}
+											aria-label={m.research_diary_new_status_label_en()}
+											class="rounded-md border px-2 py-1 text-xs outline-none"
+											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+										/>
+										<input
+											type="text"
+											bind:value={newStatusLabelZh}
+											placeholder={m.research_diary_new_status_label_zh()}
+											aria-label={m.research_diary_new_status_label_zh()}
+											class="rounded-md border px-2 py-1 text-xs outline-none"
+											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+										/>
+										<textarea
+											bind:value={newStatusDescEn}
+											rows="2"
+											placeholder={m.research_diary_new_status_desc_en()}
+											aria-label={m.research_diary_new_status_desc_en()}
+											class="rounded-md border px-2 py-1 text-xs outline-none"
+											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+										></textarea>
+										<textarea
+											bind:value={newStatusDescZh}
+											rows="2"
+											placeholder={m.research_diary_new_status_desc_zh()}
+											aria-label={m.research_diary_new_status_desc_zh()}
+											class="rounded-md border px-2 py-1 text-xs outline-none"
+											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+										></textarea>
+										{#if addStatusError}
+											<p class="text-[11px] sm:col-span-2" style="color:{danger};">{addStatusError}</p>
+										{/if}
+										<div class="flex justify-end gap-1.5 sm:col-span-2">
+											<button
+												type="button"
+												onclick={() => {
+													addingStatus = false;
+													addStatusError = '';
+												}}
+												class="rounded-md border px-2.5 py-1 text-[11px] font-medium"
+												style="border-color:{borderColor}; color:{textSecondary}; background:{cardBg};"
+											>
+												{m.research_diary_cancel()}
+											</button>
+											<button
+												type="button"
+												onclick={submitNewStatus}
+												disabled={addingStatusBusy ||
+													!newStatusLabelEn.trim() ||
+													!newStatusLabelZh.trim() ||
+													!newStatusDescEn.trim() ||
+													!newStatusDescZh.trim()}
+												class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+												style="background:{accent};"
+											>
+												{#if addingStatusBusy}
+													<LoaderIcon class="h-3 w-3 animate-spin" />
+												{/if}
+												{m.research_diary_status_submit()}
+											</button>
+										</div>
+									</div>
+								{/if}
 							</div>
 
 							<!-- Document ID -->
@@ -2948,6 +3310,14 @@
 											<FlagIcon class="h-3 w-3" />
 											{m.research_diary_field_action()}: {getActionLabel(activeDiary.action)}
 										</span>
+										{#if activeDiary.status}
+											<span
+												class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
+												style="background:{accentTint}; color:{accent};"
+											>
+												{m.research_diary_field_status()}: {getStatusLabel(activeDiary.status)}
+											</span>
+										{/if}
 									</div>
 									<span class="inline-flex items-center gap-1.5">
 										<HashIcon class="h-3.5 w-3.5" />
