@@ -10650,6 +10650,8 @@
 	"rte_convert_table_err_invalid_cols": "Please enter a valid number of columns (1–20).",
 	"rte_convert_table_err_empty": "No non-empty lines found in the selected text.",
 	"rte_convert_table_err_not_divisible": "Cannot convert {cells} non-empty lines into a {cols}-column table: {cells} is not divisible by {cols}.",
+	"rte_fullscreen": "Full screen",
+	"rte_exit_fullscreen": "Exit full screen (Esc)",
 	"sysdash_eyebrow": "System Operations",
 	"sysdash_title": "System Dashboard",
 	"sysdash_subtitle": "Live release metadata, alert counts, and monitored process health",
@@ -11091,7 +11093,7 @@
 	"otop_rel_kind_governs": "Governs",
 	"otop_rel_kind_supersedes": "Supersedes",
 	"otop_rel_kind_contradicts": "Contradicts",
-  "sm_clickhouse_health_ok": "Connected to {url} · ClickHouse {version} · uptime {uptime}s · checked {time} (MID-20261211-75)",
-  "sm_clickhouse_health_down": "ClickHouse at {url} is unavailable: {error} (MID-20261211-76)",
-  "sm_clickhouse_no_log": "Server logs are available on the database host. (MID-20261211-77)"
+	"sm_clickhouse_health_ok": "Connected to {url} · ClickHouse {version} · uptime {uptime}s · checked {time} (MID-20261211-75)",
+	"sm_clickhouse_health_down": "ClickHouse at {url} is unavailable: {error} (MID-20261211-76)",
+	"sm_clickhouse_no_log": "Server logs are available on the database host. (MID-20261211-77)"
 }

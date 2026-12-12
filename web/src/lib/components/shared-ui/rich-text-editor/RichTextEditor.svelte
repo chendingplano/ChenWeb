@@ -33,6 +33,8 @@
 	import MinusIcon from '@lucide/svelte/icons/minus';
 	import Undo2Icon from '@lucide/svelte/icons/undo-2';
 	import Redo2Icon from '@lucide/svelte/icons/redo-2';
+	import Maximize2Icon from '@lucide/svelte/icons/maximize-2';
+	import Minimize2Icon from '@lucide/svelte/icons/minimize-2';
 	import XIcon from '@lucide/svelte/icons/x';
 	import {
 		convertSelectionToTable,
@@ -55,6 +57,8 @@
 		placeholder = '',
 		minHeight = '320px',
 		outputFormat = 'html',
+		fullScreen = undefined,
+		onFullScreenChange,
 		onChange,
 		onUploadImage
 	}: {
@@ -64,6 +68,8 @@
 		placeholder?: string;
 		minHeight?: string;
 		outputFormat?: 'html' | 'text';
+		fullScreen?: boolean;
+		onFullScreenChange?: (fullScreen: boolean) => void;
 		onChange?: (value: string) => void;
 		onUploadImage?: ImageUploadHandler;
 	} = $props();
@@ -83,6 +89,10 @@
 	let tablePromptOpen = $state(false);
 	let tableRows = $state(3);
 	let tableCols = $state(3);
+	let internalFullScreen = $state(false);
+	let isFullScreen = $derived(onFullScreenChange ? Boolean(fullScreen) : internalFullScreen);
+	let useOverlayFullScreen = $derived(isFullScreen && !onFullScreenChange);
+	let fillContainer = $derived(isFullScreen && Boolean(onFullScreenChange));
 	let contextMenuOpen = $state(false);
 	let contextMenuPos = $state({ x: 0, y: 0 });
 	let contextMenuEl = $state<HTMLDivElement | undefined>(undefined);
@@ -126,7 +136,8 @@
 			parseOptions: outputFormat === 'text' ? { preserveWhitespace: 'full' } : undefined,
 			editorProps: {
 				handleClick: (_view, _pos, event) => {
-					if (!editor?.isEditable || event.button !== 0 || window.getSelection()?.toString()) return false;
+					if (!editor?.isEditable || event.button !== 0 || window.getSelection()?.toString())
+						return false;
 					const target = event.target instanceof Element ? event.target.closest('a[href]') : null;
 					const href = target && normalizeLinkHref(target.getAttribute('href') ?? '');
 					if (!href) return false;
@@ -314,10 +325,7 @@
 			editor
 				.chain()
 				.focus()
-				.insertContent([
-					{ type: 'image', attrs: { src, alt } },
-					{ type: 'paragraph' }
-				])
+				.insertContent([{ type: 'image', attrs: { src, alt } }, { type: 'paragraph' }])
 				.run();
 		}
 		imagePromptOpen = false;
@@ -360,7 +368,8 @@
 
 	async function openConvertTableDialog(event: MouseEvent) {
 		const btn = event.currentTarget as HTMLElement | null;
-		const rect = btn?.getBoundingClientRect() ?? new DOMRect(contextMenuPos.x, contextMenuPos.y, 1, 1);
+		const rect =
+			btn?.getBoundingClientRect() ?? new DOMRect(contextMenuPos.x, contextMenuPos.y, 1, 1);
 		contextMenuOpen = false;
 		convertError = '';
 		convertColsInput = tableCols;
@@ -397,11 +406,11 @@
 		});
 		if (!result.ok) {
 			if (result.reason === 'invalid_cols') {
-				convertError = `${m.rte_convert_table_err_invalid_cols()} (MID-20261212-00)`;
+				convertError = `${m.rte_convert_table_err_invalid_cols()} (MID-20261212-10)`;
 			} else if (result.reason === 'empty') {
-				convertError = `${m.rte_convert_table_err_empty()} (MID-20261212-02)`;
+				convertError = `${m.rte_convert_table_err_empty()} (MID-20261212-12)`;
 			} else {
-				convertError = `${m.rte_convert_table_err_not_divisible({ cells: result.cellCount, cols: result.cols })} (MID-20261212-04)`;
+				convertError = `${m.rte_convert_table_err_not_divisible({ cells: result.cellCount, cols: result.cols })} (MID-20261212-14)`;
 			}
 			return;
 		}
@@ -428,11 +437,65 @@
 			window.removeEventListener('scroll', closeContextMenu, true);
 		};
 	});
+
+	function setFullScreen(next: boolean) {
+		if (onFullScreenChange) {
+			onFullScreenChange(next);
+		} else {
+			internalFullScreen = next;
+		}
+	}
+
+	function toggleFullScreen() {
+		setFullScreen(!isFullScreen);
+		editor?.view.focus();
+	}
+
+	$effect(() => {
+		if (!editable && isFullScreen) {
+			setFullScreen(false);
+		}
+	});
+
+	$effect(() => {
+		if (!isFullScreen) return;
+		const prevOverflow = useOverlayFullScreen ? document.body.style.overflow : null;
+		if (useOverlayFullScreen) {
+			document.body.style.overflow = 'hidden';
+		}
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key !== 'Escape') return;
+			if (
+				linkPromptOpen ||
+				imagePromptOpen ||
+				tablePromptOpen ||
+				contextMenuOpen ||
+				convertDialogAnchor
+			) {
+				return;
+			}
+			e.preventDefault();
+			setFullScreen(false);
+		};
+		window.addEventListener('keydown', onKeyDown, true);
+		return () => {
+			if (prevOverflow !== null) {
+				document.body.style.overflow = prevOverflow;
+			}
+			window.removeEventListener('keydown', onKeyDown, true);
+		};
+	});
 </script>
 
 <div
-	class="rte-root select-text flex flex-col overflow-hidden rounded-lg border"
-	style="background:{editable ? surfaceBg : 'transparent'}; border-color:{editable ? borderColor : 'transparent'}; color:{textPrimary}; --rte-code-bg:{codeBg}; --rte-border:{borderColor}; --rte-accent:{accent}; --rte-active-bg:{activeBg}; --rte-muted:{textMuted};"
+	class="rte-root flex flex-col overflow-hidden select-text"
+	class:rounded-lg={!useOverlayFullScreen}
+	class:border={!useOverlayFullScreen}
+	class:rte-fullscreen={useOverlayFullScreen}
+	class:rte-fill={fillContainer}
+	style="background:{editable ? surfaceBg : 'transparent'}; border-color:{editable
+		? borderColor
+		: 'transparent'}; color:{textPrimary}; --rte-code-bg:{codeBg}; --rte-border:{borderColor}; --rte-accent:{accent}; --rte-active-bg:{activeBg}; --rte-muted:{textMuted};"
 >
 	{#if editable}
 		<div
@@ -447,7 +510,9 @@
 				title={m.rte_bold()}
 				aria-label={m.rte_bold()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('bold') ? activeBg : 'transparent'}; color:{isActive('bold') ? accent : textSecondary};"
+				style="background:{isActive('bold') ? activeBg : 'transparent'}; color:{isActive('bold')
+					? accent
+					: textSecondary};"
 			>
 				<BoldIcon class="h-3.5 w-3.5" />
 			</button>
@@ -457,7 +522,9 @@
 				title={m.rte_italic()}
 				aria-label={m.rte_italic()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('italic') ? activeBg : 'transparent'}; color:{isActive('italic') ? accent : textSecondary};"
+				style="background:{isActive('italic') ? activeBg : 'transparent'}; color:{isActive('italic')
+					? accent
+					: textSecondary};"
 			>
 				<ItalicIcon class="h-3.5 w-3.5" />
 			</button>
@@ -467,7 +534,9 @@
 				title={m.rte_strike()}
 				aria-label={m.rte_strike()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('strike') ? activeBg : 'transparent'}; color:{isActive('strike') ? accent : textSecondary};"
+				style="background:{isActive('strike') ? activeBg : 'transparent'}; color:{isActive('strike')
+					? accent
+					: textSecondary};"
 			>
 				<StrikethroughIcon class="h-3.5 w-3.5" />
 			</button>
@@ -477,7 +546,9 @@
 				title={m.rte_inline_code()}
 				aria-label={m.rte_inline_code()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('code') ? activeBg : 'transparent'}; color:{isActive('code') ? accent : textSecondary};"
+				style="background:{isActive('code') ? activeBg : 'transparent'}; color:{isActive('code')
+					? accent
+					: textSecondary};"
 			>
 				<CodeIcon class="h-3.5 w-3.5" />
 			</button>
@@ -490,7 +561,9 @@
 				title={m.rte_h1()}
 				aria-label={m.rte_h1()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('heading', { level: 1 }) ? activeBg : 'transparent'}; color:{isActive('heading', { level: 1 }) ? accent : textSecondary};"
+				style="background:{isActive('heading', { level: 1 })
+					? activeBg
+					: 'transparent'}; color:{isActive('heading', { level: 1 }) ? accent : textSecondary};"
 			>
 				<Heading1Icon class="h-3.5 w-3.5" />
 			</button>
@@ -500,7 +573,9 @@
 				title={m.rte_h2()}
 				aria-label={m.rte_h2()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('heading', { level: 2 }) ? activeBg : 'transparent'}; color:{isActive('heading', { level: 2 }) ? accent : textSecondary};"
+				style="background:{isActive('heading', { level: 2 })
+					? activeBg
+					: 'transparent'}; color:{isActive('heading', { level: 2 }) ? accent : textSecondary};"
 			>
 				<Heading2Icon class="h-3.5 w-3.5" />
 			</button>
@@ -510,7 +585,9 @@
 				title={m.rte_h3()}
 				aria-label={m.rte_h3()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('heading', { level: 3 }) ? activeBg : 'transparent'}; color:{isActive('heading', { level: 3 }) ? accent : textSecondary};"
+				style="background:{isActive('heading', { level: 3 })
+					? activeBg
+					: 'transparent'}; color:{isActive('heading', { level: 3 }) ? accent : textSecondary};"
 			>
 				<Heading3Icon class="h-3.5 w-3.5" />
 			</button>
@@ -523,7 +600,11 @@
 				title={m.rte_bullet_list()}
 				aria-label={m.rte_bullet_list()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('bulletList') ? activeBg : 'transparent'}; color:{isActive('bulletList') ? accent : textSecondary};"
+				style="background:{isActive('bulletList') ? activeBg : 'transparent'}; color:{isActive(
+					'bulletList'
+				)
+					? accent
+					: textSecondary};"
 			>
 				<ListIcon class="h-3.5 w-3.5" />
 			</button>
@@ -533,7 +614,11 @@
 				title={m.rte_ordered_list()}
 				aria-label={m.rte_ordered_list()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('orderedList') ? activeBg : 'transparent'}; color:{isActive('orderedList') ? accent : textSecondary};"
+				style="background:{isActive('orderedList') ? activeBg : 'transparent'}; color:{isActive(
+					'orderedList'
+				)
+					? accent
+					: textSecondary};"
 			>
 				<ListOrderedIcon class="h-3.5 w-3.5" />
 			</button>
@@ -553,7 +638,11 @@
 				title={m.rte_blockquote()}
 				aria-label={m.rte_blockquote()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('blockquote') ? activeBg : 'transparent'}; color:{isActive('blockquote') ? accent : textSecondary};"
+				style="background:{isActive('blockquote') ? activeBg : 'transparent'}; color:{isActive(
+					'blockquote'
+				)
+					? accent
+					: textSecondary};"
 			>
 				<QuoteIcon class="h-3.5 w-3.5" />
 			</button>
@@ -563,7 +652,11 @@
 				title={m.rte_code_block()}
 				aria-label={m.rte_code_block()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('codeBlock') ? activeBg : 'transparent'}; color:{isActive('codeBlock') ? accent : textSecondary};"
+				style="background:{isActive('codeBlock') ? activeBg : 'transparent'}; color:{isActive(
+					'codeBlock'
+				)
+					? accent
+					: textSecondary};"
 			>
 				<Code2Icon class="h-3.5 w-3.5" />
 			</button>
@@ -573,7 +666,9 @@
 				title={m.rte_link()}
 				aria-label={m.rte_link()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{isActive('link') ? activeBg : 'transparent'}; color:{isActive('link') ? accent : textSecondary};"
+				style="background:{isActive('link') ? activeBg : 'transparent'}; color:{isActive('link')
+					? accent
+					: textSecondary};"
 			>
 				<LinkIcon class="h-3.5 w-3.5" />
 			</button>
@@ -593,7 +688,9 @@
 				title={m.rte_table()}
 				aria-label={m.rte_table()}
 				class="rounded p-1.5 transition-colors"
-				style="background:{tablePromptOpen || inTable() ? activeBg : 'transparent'}; color:{tablePromptOpen || inTable() ? accent : textSecondary};"
+				style="background:{tablePromptOpen || inTable()
+					? activeBg
+					: 'transparent'}; color:{tablePromptOpen || inTable() ? accent : textSecondary};"
 			>
 				<TableIcon class="h-3.5 w-3.5" />
 			</button>
@@ -629,6 +726,24 @@
 				style="color:{textSecondary};"
 			>
 				<Redo2Icon class="h-3.5 w-3.5" />
+			</button>
+
+			<button
+				type="button"
+				onclick={toggleFullScreen}
+				title={isFullScreen ? m.rte_exit_fullscreen() : m.rte_fullscreen()}
+				aria-label={isFullScreen ? m.rte_exit_fullscreen() : m.rte_fullscreen()}
+				aria-pressed={isFullScreen}
+				class="ml-auto rounded p-1.5 transition-colors"
+				style="background:{isFullScreen ? activeBg : 'transparent'}; color:{isFullScreen
+					? accent
+					: textSecondary};"
+			>
+				{#if isFullScreen}
+					<Minimize2Icon class="h-3.5 w-3.5" />
+				{:else}
+					<Maximize2Icon class="h-3.5 w-3.5" />
+				{/if}
 			</button>
 		</div>
 
@@ -837,6 +952,8 @@
 		{/if}
 	{/if}
 
+	<!-- The editable element is the ProseMirror node mounted inside this host; the host only relays the native contextmenu event. -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		bind:this={editorEl}
 		onerrorcapture={handleEditorImageError}
@@ -845,7 +962,7 @@
 		class:rte-editable={editable}
 		class:rte-plain-text={outputFormat === 'text'}
 		data-placeholder={placeholder}
-		style={editable ? `min-height:${minHeight}; height:${minHeight};` : ''}
+		style={editable && !isFullScreen ? `min-height:${minHeight}; height:${minHeight};` : ''}
 	></div>
 </div>
 
@@ -853,7 +970,7 @@
 	<div
 		bind:this={contextMenuEl}
 		role="menu"
-		class="fixed z-50 min-w-44 rounded-lg border py-1 shadow-xl"
+		class="fixed z-70 min-w-44 rounded-lg border py-1 shadow-xl"
 		style="left:{contextMenuPos.x}px; top:{contextMenuPos.y}px; background:{toolbarBg}; border-color:{borderColor}; color:{textPrimary};"
 	>
 		<button
@@ -940,6 +1057,22 @@
 {/if}
 
 <style>
+	.rte-fullscreen {
+		position: fixed;
+		inset: 0;
+		z-index: 60;
+	}
+	.rte-fill {
+		flex: 1 1 0%;
+		min-height: 0;
+	}
+	.rte-fullscreen .rte-editable,
+	.rte-fill .rte-editable {
+		flex: 1 1 0%;
+		min-height: 0;
+		height: auto;
+		resize: none;
+	}
 	.rte-body :global(.ProseMirror) {
 		outline: none;
 		font-size: 0.875rem;

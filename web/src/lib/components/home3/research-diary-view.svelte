@@ -462,6 +462,13 @@
 	let mdEditorWidthPx = $state<number | null>(null);
 	let mdPreviewWidthPx = $state<number | null>(null);
 	let resizingMdPanel = $state<'editor' | 'preview' | null>(null);
+	let editorFullScreen = $state(false);
+
+	$effect(() => {
+		if (mode !== 'create' && mode !== 'edit' && editorFullScreen) {
+			editorFullScreen = false;
+		}
+	});
 
 	let pageContainerStyle = $derived(
 		pageWidthPx === null
@@ -2095,11 +2102,20 @@
 			aria-label={m.research_diary_viewer_panel()}
 			bind:this={viewerEl}
 			onscroll={persistState}
-			class="min-w-0 flex-1 overflow-y-auto p-6"
+			class="min-w-0 flex-1 p-6 {editorFullScreen && (mode === 'create' || mode === 'edit')
+				? 'flex flex-col overflow-hidden'
+				: 'overflow-y-auto'}"
 		>
 			{#if mode === 'create' || mode === 'edit'}
-				<div class="relative mx-auto" style={pageContainerStyle} bind:this={pageContainerEl}>
-					<form onsubmit={handleSave} class="flex flex-col gap-4">
+				<div
+					class="relative mx-auto {editorFullScreen ? 'flex min-h-0 flex-1 flex-col' : ''}"
+					style={pageContainerStyle}
+					bind:this={pageContainerEl}
+				>
+					<form
+						onsubmit={handleSave}
+						class="flex flex-col gap-4 {editorFullScreen ? 'min-h-0 flex-1' : ''}"
+					>
 						<div
 							class="flex flex-wrap items-center justify-between gap-2 border-b pb-3"
 							style="border-color:{borderColor};"
@@ -2159,7 +2175,7 @@
 							</div>
 						</div>
 
-						{#if (mode === 'edit' || mode === 'create') && (isDirty || hasActiveAutosave || autosaving || autosaveError)}
+						{#if !editorFullScreen && (mode === 'edit' || mode === 'create') && (isDirty || hasActiveAutosave || autosaving || autosaveError)}
 							<div
 								class="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
 								style="background:{autosaveError
@@ -2215,53 +2231,226 @@
 							</div>
 						{/if}
 
-						<!-- Title -->
-						<div class="flex flex-col gap-1.5">
-							<label
-								for="research-diary-title"
-								class="text-xs font-semibold"
-								style="color:{textSecondary};"
-							>
-								{m.research_diary_field_title()} <span style="color:{danger};">*</span>
-							</label>
-							<input
-								id="research-diary-title"
-								type="text"
-								bind:value={formTitle}
-								required
-								placeholder={m.research_diary_title_placeholder()}
-								class="rounded-lg border px-3 py-2 text-sm outline-none"
-								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-							/>
-						</div>
-
-						<!-- Type & Action -->
-						<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-							<!-- Type -->
+						{#if !editorFullScreen}
+							<!-- Title -->
 							<div class="flex flex-col gap-1.5">
 								<label
-									for="research-diary-type"
+									for="research-diary-title"
 									class="text-xs font-semibold"
 									style="color:{textSecondary};"
 								>
-									{m.research_diary_field_type()}
+									{m.research_diary_field_title()} <span style="color:{danger};">*</span>
 								</label>
-								<div class="flex items-center gap-1.5">
+								<input
+									id="research-diary-title"
+									type="text"
+									bind:value={formTitle}
+									required
+									placeholder={m.research_diary_title_placeholder()}
+									class="rounded-lg border px-3 py-2 text-sm outline-none"
+									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+								/>
+							</div>
+
+							<!-- Type & Action -->
+							<div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
+								<!-- Type -->
+								<div class="flex flex-col gap-1.5">
+									<label
+										for="research-diary-type"
+										class="text-xs font-semibold"
+										style="color:{textSecondary};"
+									>
+										{m.research_diary_field_type()}
+									</label>
+									<div class="flex items-center gap-1.5">
+										<select
+											id="research-diary-type"
+											value={formDiaryType}
+											onchange={(e) =>
+												handleTypeChange((e.currentTarget as HTMLSelectElement).value)}
+											class="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none"
+											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+										>
+											{#each availableTypes as opt (opt.code)}
+												<option value={opt.code}>{opt.label} / {opt.code}</option>
+											{/each}
+										</select>
+										<button
+											type="button"
+											onclick={() => {
+												addingTypeFrom = addingTypeFrom === 'type' ? null : 'type';
+												addTypeError = '';
+											}}
+											title={m.research_diary_add_type()}
+											aria-label={m.research_diary_add_type()}
+											class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+											style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
+										>
+											<PlusIcon class="h-3.5 w-3.5" />
+										</button>
+									</div>
+									{#if addingTypeFrom === 'type'}
+										{@render addTypeForm()}
+									{/if}
+								</div>
+
+								<!-- Action -->
+								<div class="flex flex-col gap-1.5">
+									<label
+										for="research-diary-action"
+										class="text-xs font-semibold"
+										style="color:{textSecondary};"
+									>
+										{m.research_diary_field_action()}
+									</label>
+									<div class="flex items-center gap-1.5">
+										<select
+											id="research-diary-action"
+											bind:value={formAction}
+											class="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none"
+											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+										>
+											{#each availableActions as opt (opt.code)}
+												<option value={opt.code}>{opt.label}</option>
+											{/each}
+										</select>
+										<button
+											type="button"
+											onclick={() => {
+												addingAction = !addingAction;
+												addActionError = '';
+											}}
+											title={m.research_diary_add_action()}
+											aria-label={m.research_diary_add_action()}
+											class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+											style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
+										>
+											<PlusIcon class="h-3.5 w-3.5" />
+										</button>
+									</div>
+									{#if addingAction}
+										<div
+											class="mt-1 flex flex-col gap-2 rounded-lg border p-2.5"
+											style="background:{surface2}; border-color:{borderColor};"
+										>
+											<input
+												type="text"
+												bind:value={newActionLabel}
+												placeholder={m.research_diary_new_action_placeholder()}
+												aria-label={m.research_diary_new_action_placeholder()}
+												onkeydown={(e) => {
+													if (e.key === 'Enter') {
+														e.preventDefault();
+														void submitNewAction();
+													}
+												}}
+												class="rounded-md border px-2 py-1 text-xs outline-none"
+												style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+											/>
+											{#if addActionError}
+												<p class="text-[11px]" style="color:{danger};">{addActionError}</p>
+											{/if}
+											<div class="flex justify-end gap-1.5">
+												<button
+													type="button"
+													onclick={() => {
+														addingAction = false;
+														addActionError = '';
+													}}
+													class="rounded-md border px-2.5 py-1 text-[11px] font-medium"
+													style="border-color:{borderColor}; color:{textSecondary}; background:{cardBg};"
+												>
+													{m.research_diary_cancel()}
+												</button>
+												<button
+													type="button"
+													onclick={submitNewAction}
+													disabled={addingActionBusy || !newActionLabel.trim()}
+													class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
+													style="background:{accent};"
+												>
+													{#if addingActionBusy}
+														<LoaderIcon class="h-3 w-3 animate-spin" />
+													{/if}
+													{m.research_diary_add_keyword()}
+												</button>
+											</div>
+										</div>
+									{/if}
+								</div>
+							</div>
+
+							<!-- Document ID -->
+							<div class="flex flex-col gap-1.5">
+								<div class="flex items-center justify-between gap-2">
+									<label
+										for="research-diary-doc-id-date"
+										class="text-xs font-semibold"
+										style="color:{textSecondary};"
+									>
+										{m.research_diary_field_document_id()}
+									</label>
+									{#if loadingNextDocId}
+										<span
+											class="inline-flex items-center gap-1 text-[11px]"
+											style="color:{textMuted};"
+										>
+											<LoaderIcon class="h-3 w-3 animate-spin" />
+											{m.research_diary_doc_id_loading()}
+										</span>
+									{:else if assembledDocumentId}
+										<span
+											class="rounded px-2 py-0.5 font-mono text-xs font-medium"
+											style="background:{accentTint}; color:{accent};"
+										>
+											{assembledDocumentId}
+										</span>
+									{/if}
+								</div>
+								<div class="flex flex-wrap items-center gap-1.5">
+									<input
+										id="research-diary-doc-id-date"
+										type="text"
+										inputmode="numeric"
+										maxlength={8}
+										value={formDocDate}
+										oninput={(e) => handleDocDateInput((e.currentTarget as HTMLInputElement).value)}
+										aria-label={m.research_diary_doc_id_date_label()}
+										title={m.research_diary_doc_id_date_label()}
+										class="w-28 rounded-lg border px-2.5 py-2 font-mono text-xs outline-none"
+										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+									/>
+									<span class="font-mono text-xs font-semibold" style="color:{textMuted};">-</span>
+									<input
+										id="research-diary-doc-id-seq"
+										type="text"
+										inputmode="numeric"
+										maxlength={4}
+										bind:value={formDocSeq}
+										aria-label={m.research_diary_doc_id_seq_label()}
+										title={m.research_diary_doc_id_seq_label()}
+										class="w-16 rounded-lg border px-2.5 py-2 text-center font-mono text-xs outline-none"
+										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+									/>
+									<span class="font-mono text-xs font-semibold" style="color:{textMuted};">-</span>
 									<select
-										id="research-diary-type"
+										id="research-diary-doc-id-type"
 										value={formDiaryType}
 										onchange={(e) => handleTypeChange((e.currentTarget as HTMLSelectElement).value)}
-										class="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none"
+										aria-label={m.research_diary_doc_id_type_label()}
+										title={m.research_diary_doc_id_type_label()}
+										class="min-w-36 rounded-lg border px-2.5 py-2 font-mono text-xs outline-none"
 										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
 									>
 										{#each availableTypes as opt (opt.code)}
-											<option value={opt.code}>{opt.label} / {opt.code}</option>
+											<option value={opt.code}>{opt.code}</option>
 										{/each}
 									</select>
 									<button
 										type="button"
 										onclick={() => {
-											addingTypeFrom = addingTypeFrom === 'type' ? null : 'type';
+											addingTypeFrom = addingTypeFrom === 'docId' ? null : 'docId';
 											addTypeError = '';
 										}}
 										title={m.research_diary_add_type()}
@@ -2272,255 +2461,85 @@
 										<PlusIcon class="h-3.5 w-3.5" />
 									</button>
 								</div>
-								{#if addingTypeFrom === 'type'}
+								{#if addingTypeFrom === 'docId'}
 									{@render addTypeForm()}
 								{/if}
 							</div>
 
-							<!-- Action -->
+							<!-- Summary -->
 							<div class="flex flex-col gap-1.5">
 								<label
-									for="research-diary-action"
+									for="research-diary-summary"
 									class="text-xs font-semibold"
 									style="color:{textSecondary};"
 								>
-									{m.research_diary_field_action()}
+									{m.research_diary_field_summary()}
 								</label>
-								<div class="flex items-center gap-1.5">
-									<select
-										id="research-diary-action"
-										bind:value={formAction}
-										class="min-w-0 flex-1 rounded-lg border px-2.5 py-2 text-xs outline-none"
+								<textarea
+									id="research-diary-summary"
+									bind:this={summaryEl}
+									rows={4}
+									bind:value={formSummary}
+									oninput={(e) => autoResizeSummary(e.currentTarget)}
+									placeholder={m.research_diary_summary_placeholder()}
+									class="resize-none overflow-hidden rounded-lg border px-3 py-2 text-xs leading-relaxed outline-none"
+									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
+								></textarea>
+							</div>
+
+							<!-- Keywords -->
+							<div class="flex flex-col gap-1.5">
+								<label
+									for="research-diary-keywords"
+									class="text-xs font-semibold"
+									style="color:{textSecondary};"
+								>
+									{m.research_diary_field_keywords()}
+								</label>
+								<div class="flex gap-2">
+									<input
+										id="research-diary-keywords"
+										type="text"
+										bind:value={kwInput}
+										onkeydown={handleKeywordKeydown}
+										placeholder={m.research_diary_keywords_placeholder()}
+										class="flex-1 rounded-lg border px-3 py-1.5 text-xs outline-none"
 										style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-									>
-										{#each availableActions as opt (opt.code)}
-											<option value={opt.code}>{opt.label}</option>
-										{/each}
-									</select>
+									/>
 									<button
 										type="button"
-										onclick={() => {
-											addingAction = !addingAction;
-											addActionError = '';
-										}}
-										title={m.research_diary_add_action()}
-										aria-label={m.research_diary_add_action()}
-										class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors"
+										onclick={addKeyword}
+										class="rounded-lg border px-3 py-1.5 text-xs font-medium"
 										style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
 									>
-										<PlusIcon class="h-3.5 w-3.5" />
+										{m.research_diary_add_keyword()}
 									</button>
 								</div>
-								{#if addingAction}
-									<div
-										class="mt-1 flex flex-col gap-2 rounded-lg border p-2.5"
-										style="background:{surface2}; border-color:{borderColor};"
-									>
-										<input
-											type="text"
-											bind:value={newActionLabel}
-											placeholder={m.research_diary_new_action_placeholder()}
-											aria-label={m.research_diary_new_action_placeholder()}
-											onkeydown={(e) => {
-												if (e.key === 'Enter') {
-													e.preventDefault();
-													void submitNewAction();
-												}
-											}}
-											class="rounded-md border px-2 py-1 text-xs outline-none"
-											style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-										/>
-										{#if addActionError}
-											<p class="text-[11px]" style="color:{danger};">{addActionError}</p>
-										{/if}
-										<div class="flex justify-end gap-1.5">
-											<button
-												type="button"
-												onclick={() => {
-													addingAction = false;
-													addActionError = '';
-												}}
-												class="rounded-md border px-2.5 py-1 text-[11px] font-medium"
-												style="border-color:{borderColor}; color:{textSecondary}; background:{cardBg};"
+								{#if formKeywords.length > 0}
+									<div class="mt-1 flex flex-wrap gap-1.5">
+										{#each formKeywords as kw}
+											<span
+												class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
+												style="background:{accentTint}; color:{accent};"
 											>
-												{m.research_diary_cancel()}
-											</button>
-											<button
-												type="button"
-												onclick={submitNewAction}
-												disabled={addingActionBusy || !newActionLabel.trim()}
-												class="inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
-												style="background:{accent};"
-											>
-												{#if addingActionBusy}
-													<LoaderIcon class="h-3 w-3 animate-spin" />
-												{/if}
-												{m.research_diary_add_keyword()}
-											</button>
-										</div>
+												{kw}
+												<button
+													type="button"
+													onclick={() => removeKeyword(kw)}
+													aria-label={m.research_diary_remove_keyword({ keyword: kw })}
+													class="rounded-full p-0.5 hover:opacity-75"
+												>
+													<XIcon class="h-3 w-3" />
+												</button>
+											</span>
+										{/each}
 									</div>
 								{/if}
 							</div>
-						</div>
-
-						<!-- Document ID -->
-						<div class="flex flex-col gap-1.5">
-							<div class="flex items-center justify-between gap-2">
-								<label
-									for="research-diary-doc-id-date"
-									class="text-xs font-semibold"
-									style="color:{textSecondary};"
-								>
-									{m.research_diary_field_document_id()}
-								</label>
-								{#if loadingNextDocId}
-									<span
-										class="inline-flex items-center gap-1 text-[11px]"
-										style="color:{textMuted};"
-									>
-										<LoaderIcon class="h-3 w-3 animate-spin" />
-										{m.research_diary_doc_id_loading()}
-									</span>
-								{:else if assembledDocumentId}
-									<span
-										class="rounded px-2 py-0.5 font-mono text-xs font-medium"
-										style="background:{accentTint}; color:{accent};"
-									>
-										{assembledDocumentId}
-									</span>
-								{/if}
-							</div>
-							<div class="flex flex-wrap items-center gap-1.5">
-								<input
-									id="research-diary-doc-id-date"
-									type="text"
-									inputmode="numeric"
-									maxlength={8}
-									value={formDocDate}
-									oninput={(e) => handleDocDateInput((e.currentTarget as HTMLInputElement).value)}
-									aria-label={m.research_diary_doc_id_date_label()}
-									title={m.research_diary_doc_id_date_label()}
-									class="w-28 rounded-lg border px-2.5 py-2 font-mono text-xs outline-none"
-									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-								/>
-								<span class="font-mono text-xs font-semibold" style="color:{textMuted};">-</span>
-								<input
-									id="research-diary-doc-id-seq"
-									type="text"
-									inputmode="numeric"
-									maxlength={4}
-									bind:value={formDocSeq}
-									aria-label={m.research_diary_doc_id_seq_label()}
-									title={m.research_diary_doc_id_seq_label()}
-									class="w-16 rounded-lg border px-2.5 py-2 text-center font-mono text-xs outline-none"
-									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-								/>
-								<span class="font-mono text-xs font-semibold" style="color:{textMuted};">-</span>
-								<select
-									id="research-diary-doc-id-type"
-									value={formDiaryType}
-									onchange={(e) => handleTypeChange((e.currentTarget as HTMLSelectElement).value)}
-									aria-label={m.research_diary_doc_id_type_label()}
-									title={m.research_diary_doc_id_type_label()}
-									class="min-w-36 rounded-lg border px-2.5 py-2 font-mono text-xs outline-none"
-									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-								>
-									{#each availableTypes as opt (opt.code)}
-										<option value={opt.code}>{opt.code}</option>
-									{/each}
-								</select>
-								<button
-									type="button"
-									onclick={() => {
-										addingTypeFrom = addingTypeFrom === 'docId' ? null : 'docId';
-										addTypeError = '';
-									}}
-									title={m.research_diary_add_type()}
-									aria-label={m.research_diary_add_type()}
-									class="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors"
-									style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
-								>
-									<PlusIcon class="h-3.5 w-3.5" />
-								</button>
-							</div>
-							{#if addingTypeFrom === 'docId'}
-								{@render addTypeForm()}
-							{/if}
-						</div>
-
-						<!-- Summary -->
-						<div class="flex flex-col gap-1.5">
-							<label
-								for="research-diary-summary"
-								class="text-xs font-semibold"
-								style="color:{textSecondary};"
-							>
-								{m.research_diary_field_summary()}
-							</label>
-							<textarea
-								id="research-diary-summary"
-								bind:this={summaryEl}
-								rows={4}
-								bind:value={formSummary}
-								oninput={(e) => autoResizeSummary(e.currentTarget)}
-								placeholder={m.research_diary_summary_placeholder()}
-								class="resize-none overflow-hidden rounded-lg border px-3 py-2 text-xs leading-relaxed outline-none"
-								style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-							></textarea>
-						</div>
-
-						<!-- Keywords -->
-						<div class="flex flex-col gap-1.5">
-							<label
-								for="research-diary-keywords"
-								class="text-xs font-semibold"
-								style="color:{textSecondary};"
-							>
-								{m.research_diary_field_keywords()}
-							</label>
-							<div class="flex gap-2">
-								<input
-									id="research-diary-keywords"
-									type="text"
-									bind:value={kwInput}
-									onkeydown={handleKeywordKeydown}
-									placeholder={m.research_diary_keywords_placeholder()}
-									class="flex-1 rounded-lg border px-3 py-1.5 text-xs outline-none"
-									style="background:{inputBg}; border-color:{borderColor}; color:{textPrimary};"
-								/>
-								<button
-									type="button"
-									onclick={addKeyword}
-									class="rounded-lg border px-3 py-1.5 text-xs font-medium"
-									style="background:{surface2}; border-color:{borderColor}; color:{textPrimary};"
-								>
-									{m.research_diary_add_keyword()}
-								</button>
-							</div>
-							{#if formKeywords.length > 0}
-								<div class="mt-1 flex flex-wrap gap-1.5">
-									{#each formKeywords as kw}
-										<span
-											class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
-											style="background:{accentTint}; color:{accent};"
-										>
-											{kw}
-											<button
-												type="button"
-												onclick={() => removeKeyword(kw)}
-												aria-label={m.research_diary_remove_keyword({ keyword: kw })}
-												class="rounded-full p-0.5 hover:opacity-75"
-											>
-												<XIcon class="h-3 w-3" />
-											</button>
-										</span>
-									{/each}
-								</div>
-							{/if}
-						</div>
+						{/if}
 
 						<!-- Content (Rich Text Editor) -->
-						<div class="flex flex-col gap-1.5">
+						<div class="flex flex-col gap-1.5 {editorFullScreen ? 'min-h-0 flex-1' : ''}">
 							<div class="flex items-center justify-between gap-2">
 								<span class="text-xs font-semibold" style="color:{textSecondary};">
 									{m.research_diary_field_content()}
@@ -2550,8 +2569,14 @@
 								</div>
 							</div>
 							{#if isEditingMarkdown}
-								<div class="relative grid" style={mdSplitGridStyle}>
-									<div bind:this={mdEditorPanelEl} class="flex min-w-0 flex-col gap-1">
+								<div
+									class="relative grid {editorFullScreen ? 'min-h-0 flex-1' : ''}"
+									style={mdSplitGridStyle}
+								>
+									<div
+										bind:this={mdEditorPanelEl}
+										class="flex min-w-0 flex-col gap-1 {editorFullScreen ? 'min-h-0' : ''}"
+									>
 										<span
 											class="text-[11px] font-medium tracking-wide uppercase"
 											style="color:{textMuted};"
@@ -2565,6 +2590,8 @@
 											{darkMode}
 											placeholder={m.research_diary_content_placeholder()}
 											minHeight="480px"
+											fullScreen={editorFullScreen}
+											onFullScreenChange={(v) => (editorFullScreen = v)}
 											onChange={(text) => (formContent = text)}
 											onUploadImage={uploadAgentDocImage}
 										/>
@@ -2583,7 +2610,10 @@
 											style="background:{resizingMdPanel === 'editor' ? accent : borderColor};"
 										></div>
 									</div>
-									<div bind:this={mdPreviewPanelEl} class="relative flex min-w-0 flex-col gap-1">
+									<div
+										bind:this={mdPreviewPanelEl}
+										class="relative flex min-w-0 flex-col gap-1 {editorFullScreen ? 'min-h-0' : ''}"
+									>
 										<span
 											class="text-[11px] font-medium tracking-wide uppercase"
 											style="color:{textMuted};"
@@ -2592,8 +2622,12 @@
 										</span>
 										<div
 											bind:this={mdPreviewScrollEl}
-											class="min-h-120 flex-1 overflow-y-auto rounded-lg border p-4"
-											style="background:{cardBg}; border-color:{borderColor}; max-height:680px;"
+											class="{editorFullScreen
+												? 'min-h-0'
+												: 'min-h-120'} flex-1 overflow-y-auto rounded-lg border p-4"
+											style="background:{cardBg}; border-color:{borderColor};{editorFullScreen
+												? ''
+												: ' max-height:680px;'}"
 										>
 											<MarkdownViewer
 												source={formContent}
@@ -2626,6 +2660,8 @@
 									{darkMode}
 									placeholder={m.research_diary_content_placeholder()}
 									minHeight="360px"
+									fullScreen={editorFullScreen}
+									onFullScreenChange={(v) => (editorFullScreen = v)}
 									onChange={(html) => (formContent = html)}
 									onUploadImage={uploadAgentDocImage}
 								/>
@@ -2665,7 +2701,9 @@
 									ondragend={handleTabDragEnd}
 									title={`${tab.documentId} — ${tab.title}`}
 									class="group flex shrink-0 items-center gap-1 rounded-t-lg border border-b-0 px-2.5 py-1.5 text-xs transition-colors"
-									style="background:{isActive ? cardBg : surface2}; border-color:{dragOverTabIndex === idx
+									style="background:{isActive
+										? cardBg
+										: surface2}; border-color:{dragOverTabIndex === idx
 										? accent
 										: borderColor}; color:{isActive ? textPrimary : textSecondary}; {isActive
 										? `box-shadow: inset 0 2px 0 ${accent}; font-weight: 600;`
@@ -2674,7 +2712,7 @@
 									<button
 										type="button"
 										onclick={() => selectTab(tab.diaryId)}
-										class="flex max-w-[200px] items-center gap-1.5 truncate text-left"
+										class="flex max-w-50 items-center gap-1.5 truncate text-left"
 									>
 										{#if tab.isOriginal}
 											<span

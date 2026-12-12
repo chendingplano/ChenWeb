@@ -10650,6 +10650,8 @@
 	"rte_convert_table_err_invalid_cols": "请输入有效的列数（1–20）。",
 	"rte_convert_table_err_empty": "选中内容中没有非空行。",
 	"rte_convert_table_err_not_divisible": "无法将 {cells} 行非空内容转换为 {cols} 列表格：{cells} 不能被 {cols} 整除。",
+	"rte_fullscreen": "全屏",
+	"rte_exit_fullscreen": "退出全屏（Esc）",
 	"sysdash_eyebrow": "系统运维",
 	"sysdash_title": "系统仪表盘",
 	"sysdash_subtitle": "实时版本信息、告警计数与受监控进程状态",
@@ -11091,7 +11093,7 @@
 	"otop_rel_kind_governs": "约束/管辖",
 	"otop_rel_kind_supersedes": "替代旧版本",
 	"otop_rel_kind_contradicts": "冲突/矛盾",
-  "sm_clickhouse_health_ok": "已连接 {url} · ClickHouse {version} · 已运行 {uptime} 秒 · 检查时间 {time} (MID-20261211-75)",
-  "sm_clickhouse_health_down": "无法访问 {url} 上的 ClickHouse：{error} (MID-20261211-76)",
-  "sm_clickhouse_no_log": "服务器日志可在数据库所在主机上查看。 (MID-20261211-77)"
+	"sm_clickhouse_health_ok": "已连接 {url} · ClickHouse {version} · 已运行 {uptime} 秒 · 检查时间 {time} (MID-20261211-75)",
+	"sm_clickhouse_health_down": "无法访问 {url} 上的 ClickHouse：{error} (MID-20261211-76)",
+	"sm_clickhouse_no_log": "服务器日志可在数据库所在主机上查看。 (MID-20261211-77)"
 }
