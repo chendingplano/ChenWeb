@@ -3,9 +3,9 @@ import { baseKeymap } from '@tiptap/pm/commands';
 import { dropCursor } from '@tiptap/pm/dropcursor';
 import { history, redo, undo } from '@tiptap/pm/history';
 import { keymap } from '@tiptap/pm/keymap';
-import { liftListItem, sinkListItem, splitListItem } from '@tiptap/pm/schema-list';
-import { DOMParser as PMDOMParser, type Node as PMNode, type Schema } from '@tiptap/pm/model';
-import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { liftListItem, sinkListItem, splitListItem, wrapInList } from '@tiptap/pm/schema-list';
+import { DOMParser as PMDOMParser, type Node as PMNode, type NodeType, type Schema } from '@tiptap/pm/model';
+import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
 import { renderVisualBlocks } from './html-visual-blocks';
 import { MAX_TEXT_FILE_BYTES, textFileKind, textFileToHtml } from './text-file-import';
 import { m } from '../../../paraglide/messages.js';
@@ -550,6 +550,172 @@ const RichTextKeymap = Extension.create<{ onUploadImage?: ImageUploadHandler }>(
 	}
 });
 
+const MAX_INDENT = 10;
+const INDENT_STEP_REM = 1.5;
+const INDENTABLE_BLOCK_TYPES = new Set(['paragraph', 'heading', 'codeBlock', 'bulletList', 'orderedList']);
+
+function clampIndent(value: unknown): number {
+	const num = typeof value === 'number' ? value : Number(value);
+	if (!Number.isFinite(num) || num <= 0) return 0;
+	return Math.min(MAX_INDENT, Math.round(num));
+}
+
+const IndentExtension = Extension.create({
+	name: 'indent',
+	addGlobalAttributes() {
+		return [
+			{
+				types: Array.from(INDENTABLE_BLOCK_TYPES),
+				attributes: {
+					indent: {
+						default: 0,
+						parseHTML: (element: HTMLElement) => {
+							const dataIndent = element.getAttribute('data-indent');
+							if (dataIndent !== null) return clampIndent(dataIndent);
+							const marginLeft = element.style?.marginLeft ?? '';
+							const remMatch = /^([\d.]+)rem$/i.exec(marginLeft.trim());
+							if (remMatch) return clampIndent(Number(remMatch[1]) / INDENT_STEP_REM);
+							return 0;
+						},
+						renderHTML: (attributes: Record<string, unknown>) => {
+							const indent = clampIndent(attributes.indent);
+							if (indent <= 0) return {};
+							return {
+								'data-indent': String(indent),
+								style: `margin-left: ${indent * INDENT_STEP_REM}rem`
+							};
+						}
+					}
+				}
+			}
+		];
+	}
+});
+
+/** Indents the block(s) at the cursor or selection, or sinks list items when inside a list. */
+export function indentRichTextSelection(
+	state: EditorState,
+	dispatch?: (tr: Transaction) => void,
+	outputFormat: 'html' | 'text' = 'html'
+): boolean {
+	if (outputFormat === 'text') {
+		return indentPlainTextLines(state, dispatch);
+	}
+	const { selection, schema } = state;
+	const listItemType = schema.nodes.listItem;
+	if (listItemType && selection.$from.sameParent(selection.$to)) {
+		let inListItem = false;
+		for (let d = selection.$from.depth; d > 0; d -= 1) {
+			if (selection.$from.node(d).type === listItemType) {
+				inListItem = true;
+				break;
+			}
+		}
+		if (inListItem && sinkListItem(listItemType)(state, dispatch)) {
+			return true;
+		}
+	}
+
+	const tr = state.tr;
+	state.doc.nodesBetween(selection.from, selection.to, (node, pos) => {
+		if (!INDENTABLE_BLOCK_TYPES.has(node.type.name)) return true;
+		const current = clampIndent(node.attrs.indent);
+		const next = Math.min(MAX_INDENT, current + 1);
+		if (next !== current) {
+			tr.setNodeMarkup(pos, undefined, { ...node.attrs, indent: next });
+		}
+		return node.type.name !== 'bulletList' && node.type.name !== 'orderedList';
+	});
+	if (!tr.docChanged) return false;
+	dispatch?.(tr);
+	return true;
+}
+
+function indentPlainTextLines(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+	const { from, to } = state.selection;
+	const lineStarts = new Set<number>();
+
+	state.doc.nodesBetween(from, to, (node, pos) => {
+		if (!node.isTextblock) return true;
+		const contentStart = pos + 1;
+		const blockEnd = pos + node.nodeSize - 1;
+		let lineStart = contentStart;
+		const segments: Array<{ start: number; end: number }> = [];
+
+		node.forEach((child, offset) => {
+			const childPos = contentStart + offset;
+			if (child.type.name === 'hardBreak') {
+				segments.push({ start: lineStart, end: childPos });
+				lineStart = childPos + child.nodeSize;
+			}
+		});
+		segments.push({ start: lineStart, end: blockEnd });
+
+		for (const seg of segments) {
+			const matches =
+				from === to
+					? from >= seg.start && from <= seg.end
+					: seg.end > from && seg.start < to;
+			if (matches) lineStarts.add(seg.start);
+		}
+		return false;
+	});
+
+	if (!lineStarts.size) return false;
+	const tr = state.tr;
+	const sorted = Array.from(lineStarts).sort((a, b) => b - a);
+	for (const pos of sorted) {
+		tr.insertText('  ', pos);
+	}
+	dispatch?.(tr);
+	return true;
+}
+
+function findNearestList(state: EditorState): { node: PMNode; pos: number } | null {
+	const { $from } = state.selection;
+	const { bulletList, orderedList } = state.schema.nodes;
+	for (let d = $from.depth; d > 0; d -= 1) {
+		const node = $from.node(d);
+		if (node.type === bulletList || node.type === orderedList) {
+			return { node, pos: $from.before(d) };
+		}
+	}
+	return null;
+}
+
+/** Toggles a bullet or ordered list: wraps selection when off, lifts out to normal paragraphs when on. */
+export function toggleRichTextList(
+	state: EditorState,
+	dispatch: ((tr: Transaction) => void) | undefined,
+	listTypeName: 'bulletList' | 'orderedList'
+): boolean {
+	const targetType: NodeType | undefined = state.schema.nodes[listTypeName];
+	const listItemType = state.schema.nodes.listItem;
+	if (!targetType) return false;
+
+	const nearest = findNearestList(state);
+	if (nearest && nearest.node.type === targetType && listItemType) {
+		let currentState = state;
+		const applyTr = (tr: Transaction) => {
+			currentState = currentState.apply(tr);
+			dispatch?.(tr);
+		};
+		for (let i = 0; i < 20; i += 1) {
+			const currentNearest = findNearestList(currentState);
+			if (!currentNearest || currentNearest.node.type !== targetType) break;
+			if (!liftListItem(listItemType)(currentState, applyTr)) break;
+		}
+		return currentState !== state;
+	}
+
+	if (nearest && nearest.node.type !== targetType) {
+		dispatch?.(state.tr.setNodeMarkup(nearest.pos, targetType, nearest.node.attrs));
+		return true;
+	}
+
+	return wrapInList(targetType)(state, dispatch);
+}
+
 export function createRichTextExtensions(options?: { onUploadImage?: ImageUploadHandler }): Extensions {
 	return [
 		DocNode,
@@ -569,6 +735,7 @@ export function createRichTextExtensions(options?: { onUploadImage?: ImageUpload
 		StrikeMark,
 		CodeMark,
 		LinkMark,
+		IndentExtension,
 		RichTextKeymap.configure({ onUploadImage: options?.onUploadImage })
 	];
 }

@@ -10619,6 +10619,7 @@
 	"rte_h3": "三级标题",
 	"rte_bullet_list": "无序列表",
 	"rte_ordered_list": "有序列表",
+	"rte_indent": "增加缩进",
 	"rte_blockquote": "引用",
 	"rte_code_block": "代码块",
 	"rte_link": "链接",

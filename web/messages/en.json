@@ -10619,6 +10619,7 @@
 	"rte_h3": "Heading 3",
 	"rte_bullet_list": "Bullet list",
 	"rte_ordered_list": "Ordered list",
+	"rte_indent": "Indent",
 	"rte_blockquote": "Blockquote",
 	"rte_code_block": "Code block",
 	"rte_link": "Link",

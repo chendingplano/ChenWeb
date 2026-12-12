@@ -39,8 +39,14 @@ test('inserts a dropped image at the drop position after edits while reading', a
 });
 
 import { DOMParser as ProseDOMParser, DOMSerializer } from '@tiptap/pm/model';
+import { TextSelection } from '@tiptap/pm/state';
 import { parseHTML } from 'linkedom';
-import { plainTextToEditorHtml, serializeDocToPlainText } from './rich-text-schema';
+import {
+	indentRichTextSelection,
+	plainTextToEditorHtml,
+	serializeDocToPlainText,
+	toggleRichTextList
+} from './rich-text-schema';
 
 test('preserves resized image width when saving and reopening HTML', () => {
  const schema = getSchema(RICH_TEXT_EXTENSIONS);
@@ -74,4 +80,115 @@ test('round-trips Markdown plain text with tables, inline HTML, and indentation'
   preserveWhitespace: 'full'
  });
  expect(serializeDocToPlainText(doc)).toBe(source);
+});
+
+test('indents block at cursor and indents further on repeat, preserving HTML round-trip', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const doc = schema.node('doc', null, [
+		schema.node('paragraph', null, schema.text('First')),
+		schema.node('paragraph', null, schema.text('Second'))
+	]);
+	let state = EditorState.create({ schema, doc, selection: TextSelection.create(doc, 3) });
+	const dispatch = (tr: any) => {
+		state = state.apply(tr);
+	};
+
+	expect(indentRichTextSelection(state, dispatch, 'html')).toBe(true);
+	expect(state.doc.child(0).attrs.indent).toBe(1);
+	expect(state.doc.child(1).attrs.indent).toBe(0);
+
+	expect(indentRichTextSelection(state, dispatch, 'html')).toBe(true);
+	expect(state.doc.child(0).attrs.indent).toBe(2);
+
+	const { document } = parseHTML('<html><body></body></html>');
+	const container = document.createElement('div');
+	container.appendChild(
+		DOMSerializer.fromSchema(schema).serializeFragment(state.doc.content, { document: document as unknown as Document })
+	);
+	const firstP = container.querySelector('p');
+	expect(firstP?.getAttribute('data-indent')).toBe('2');
+	expect(firstP?.getAttribute('style')).toContain('margin-left: 3rem');
+
+	const reparsed = ProseDOMParser.fromSchema(schema).parse(container as unknown as HTMLElement);
+	expect(reparsed.child(0).attrs.indent).toBe(2);
+	expect(reparsed.child(1).attrs.indent).toBe(0);
+});
+
+test('indents all highlighted blocks and sinks list items', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const doc = schema.node('doc', null, [
+		schema.node('heading', { level: 2 }, schema.text('Title')),
+		schema.node('paragraph', null, schema.text('Body')),
+		schema.node('bulletList', null, [
+			schema.node('listItem', null, schema.node('paragraph', null, schema.text('One'))),
+			schema.node('listItem', null, schema.node('paragraph', null, schema.text('Two')))
+		])
+	]);
+	let state = EditorState.create({ schema, doc, selection: TextSelection.create(doc, 2, 11) });
+	const dispatch = (tr: any) => {
+		state = state.apply(tr);
+	};
+
+	expect(indentRichTextSelection(state, dispatch, 'html')).toBe(true);
+	expect(state.doc.child(0).attrs.indent).toBe(1);
+	expect(state.doc.child(1).attrs.indent).toBe(1);
+
+	expect(indentRichTextSelection(state, dispatch, 'html')).toBe(true);
+	expect(state.doc.child(0).attrs.indent).toBe(2);
+	expect(state.doc.child(1).attrs.indent).toBe(2);
+
+	const twoPos = state.doc.content.size - 4;
+	state = EditorState.create({ schema, doc: state.doc, selection: TextSelection.create(state.doc, twoPos) });
+	expect(indentRichTextSelection(state, dispatch, 'html')).toBe(true);
+	const list = state.doc.child(2);
+	expect(list.childCount).toBe(1);
+	expect(list.child(0).childCount).toBe(2);
+});
+
+test('indents plain text lines at cursor or selection and indents further on repeat', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const html = plainTextToEditorHtml('alpha\nbeta\ngamma');
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	const doc = ProseDOMParser.fromSchema(schema).parse(document.body as unknown as HTMLElement, {
+		preserveWhitespace: 'full'
+	});
+	let state = EditorState.create({ schema, doc, selection: TextSelection.create(doc, 2, 9) });
+	const dispatch = (tr: any) => {
+		state = state.apply(tr);
+	};
+
+	expect(indentRichTextSelection(state, dispatch, 'text')).toBe(true);
+	expect(serializeDocToPlainText(state.doc)).toBe('  alpha\n  beta\ngamma');
+
+	expect(indentRichTextSelection(state, dispatch, 'text')).toBe(true);
+	expect(serializeDocToPlainText(state.doc)).toBe('    alpha\n    beta\ngamma');
+});
+
+test('toggles bullet list and ordered list on and off back to normal paragraphs', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const doc = schema.node('doc', null, [
+		schema.node('paragraph', null, schema.text('First')),
+		schema.node('paragraph', null, schema.text('Second'))
+	]);
+	let state = EditorState.create({ schema, doc, selection: TextSelection.create(doc, 2, 10) });
+	const dispatch = (tr: any) => {
+		state = state.apply(tr);
+	};
+
+	// Toggle bullet list on
+	expect(toggleRichTextList(state, dispatch, 'bulletList')).toBe(true);
+	expect(state.doc.child(0).type.name).toBe('bulletList');
+	expect(state.doc.child(0).childCount).toBe(2);
+
+	// Toggle bullet list off -> back to normal paragraphs
+	expect(toggleRichTextList(state, dispatch, 'bulletList')).toBe(true);
+	expect(state.doc.child(0).type.name).toBe('paragraph');
+	expect(state.doc.child(1).type.name).toBe('paragraph');
+
+	// Toggle ordered list on, then off -> back to normal paragraphs
+	expect(toggleRichTextList(state, dispatch, 'orderedList')).toBe(true);
+	expect(state.doc.child(0).type.name).toBe('orderedList');
+	expect(toggleRichTextList(state, dispatch, 'orderedList')).toBe(true);
+	expect(state.doc.child(0).type.name).toBe('paragraph');
+	expect(state.doc.child(1).type.name).toBe('paragraph');
 });

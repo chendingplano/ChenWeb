@@ -2,7 +2,6 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import { onDestroy, onMount } from 'svelte';
 	import { Editor } from '@tiptap/core';
-	import { wrapInList } from '@tiptap/pm/schema-list';
 	import { redo, undo } from '@tiptap/pm/history';
 	import BoldIcon from '@lucide/svelte/icons/bold';
 	import ItalicIcon from '@lucide/svelte/icons/italic';
@@ -14,6 +13,7 @@
 	import Heading3Icon from '@lucide/svelte/icons/heading-3';
 	import ListIcon from '@lucide/svelte/icons/list';
 	import ListOrderedIcon from '@lucide/svelte/icons/list-ordered';
+	import IndentIncreaseIcon from '@lucide/svelte/icons/indent-increase';
 	import QuoteIcon from '@lucide/svelte/icons/quote';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import ImageIcon from '@lucide/svelte/icons/image';
@@ -22,10 +22,12 @@
 	import Redo2Icon from '@lucide/svelte/icons/redo-2';
 	import {
 		createRichTextExtensions,
+		indentRichTextSelection,
 		normalizeLinkHref,
 		isSafeImageSrc,
 		plainTextToEditorHtml,
 		serializeDocToPlainText,
+		toggleRichTextList,
 		type ImageUploadHandler
 	} from './rich-text-schema';
 
@@ -155,22 +157,20 @@
 
 	function toggleBulletList() {
 		if (!editor) return;
-		const { state, dispatch } = editor.view;
-		const bulletList = editor.schema.nodes.bulletList;
-		if (bulletList) {
-			wrapInList(bulletList)(state, dispatch);
-			editor.view.focus();
-		}
+		toggleRichTextList(editor.view.state, editor.view.dispatch, 'bulletList');
+		editor.view.focus();
 	}
 
 	function toggleOrderedList() {
 		if (!editor) return;
-		const { state, dispatch } = editor.view;
-		const orderedList = editor.schema.nodes.orderedList;
-		if (orderedList) {
-			wrapInList(orderedList)(state, dispatch);
-			editor.view.focus();
-		}
+		toggleRichTextList(editor.view.state, editor.view.dispatch, 'orderedList');
+		editor.view.focus();
+	}
+
+	function runIndent() {
+		if (!editor) return;
+		indentRichTextSelection(editor.view.state, editor.view.dispatch, outputFormat);
+		editor.view.focus();
 	}
 
 	function toggleBlockquote() {
@@ -377,6 +377,16 @@
 				style="background:{isActive('orderedList') ? activeBg : 'transparent'}; color:{isActive('orderedList') ? accent : textSecondary};"
 			>
 				<ListOrderedIcon class="h-3.5 w-3.5" />
+			</button>
+			<button
+				type="button"
+				onclick={runIndent}
+				title={m.rte_indent()}
+				aria-label={m.rte_indent()}
+				class="rounded p-1.5 transition-colors"
+				style="color:{textSecondary};"
+			>
+				<IndentIncreaseIcon class="h-3.5 w-3.5" />
 			</button>
 			<button
 				type="button"
