@@ -10,6 +10,8 @@ import {
 
 const BASE_CRITERIA: DiaryFilterCriteria = {
 	searchQuery: '',
+	titleQuery: '',
+	keywordsQuery: '',
 	docType: '',
 	timePreset: 'all',
 	dateFrom: '',
@@ -62,15 +64,23 @@ describe('matchesTimeFilter', () => {
 	it('handles presets relative to local today', () => {
 		expect(matchesTimeFilter('2026-12-11T08:00:00', 'today', '', '', now)).toBe(true);
 		expect(matchesTimeFilter('2026-12-10T23:59:59', 'today', '', '', now)).toBe(false);
+		expect(matchesTimeFilter('2026-12-09T00:00:00', '3d', '', '', now)).toBe(true);
+		expect(matchesTimeFilter('2026-12-08T23:59:59', '3d', '', '', now)).toBe(false);
 		expect(matchesTimeFilter('2026-12-05T00:00:00', '7d', '', '', now)).toBe(true);
 		expect(matchesTimeFilter('2026-12-04T23:59:59', '7d', '', '', now)).toBe(false);
-		expect(matchesTimeFilter('2026-11-12T00:00:00', '30d', '', '', now)).toBe(true);
-		expect(matchesTimeFilter('2026-11-11T23:59:59', '30d', '', '', now)).toBe(false);
-		expect(matchesTimeFilter('2026-01-01T00:00:00', 'year', '', '', now)).toBe(true);
-		expect(matchesTimeFilter('2025-12-31T23:59:59', 'year', '', '', now)).toBe(false);
+		expect(matchesTimeFilter('2026-11-28T00:00:00', '14d', '', '', now)).toBe(true);
+		expect(matchesTimeFilter('2026-11-27T23:59:59', '14d', '', '', now)).toBe(false);
 	});
 
-	it('handles custom inclusive date ranges', () => {
+	it('handles since, before, and custom inclusive date ranges', () => {
+		expect(matchesTimeFilter('2026-12-08T00:00:00', 'since', '2026-12-08', '', now)).toBe(true);
+		expect(matchesTimeFilter('2026-12-07T23:59:59', 'since', '2026-12-08', '', now)).toBe(false);
+		expect(matchesTimeFilter('2026-12-08T12:00:00', 'since', '', '', now)).toBe(true);
+
+		expect(matchesTimeFilter('2026-12-09T23:59:59', 'before', '', '2026-12-10', now)).toBe(true);
+		expect(matchesTimeFilter('2026-12-10T00:00:00', 'before', '', '2026-12-10', now)).toBe(false);
+		expect(matchesTimeFilter('2026-12-08T12:00:00', 'before', '', '', now)).toBe(true);
+
 		expect(matchesTimeFilter('2026-12-08T12:00:00', 'custom', '2026-12-08', '2026-12-10', now)).toBe(true);
 		expect(matchesTimeFilter('2026-12-10T23:59:59', 'custom', '2026-12-08', '2026-12-10', now)).toBe(true);
 		expect(matchesTimeFilter('2026-12-07T23:59:59', 'custom', '2026-12-08', '2026-12-10', now)).toBe(false);
@@ -110,8 +120,91 @@ describe('matchesDiaryFilters', () => {
 	});
 
 	it('validates time presets', () => {
+		expect(isDiaryTimePreset('3d')).toBe(true);
 		expect(isDiaryTimePreset('7d')).toBe(true);
+		expect(isDiaryTimePreset('14d')).toBe(true);
+		expect(isDiaryTimePreset('since')).toBe(true);
+		expect(isDiaryTimePreset('before')).toBe(true);
 		expect(isDiaryTimePreset('custom')).toBe(true);
 		expect(isDiaryTimePreset('invalid')).toBe(false);
+	});
+
+	it('matches multi-word queries in any order within a single attribute', () => {
+		const diary = makeDiary({
+			title: 'Ontology - Topics',
+			summary: 'Canonical topic requirements',
+			user_name: 'Chen Ding',
+			content: '<p>Canonical ontology objects for topics</p>',
+			keywords: ['ontology', 'topics']
+		});
+
+		expect(
+			matchesDiaryFilters(diary, { ...BASE_CRITERIA, searchQuery: 'topics ontology' }, getLabel, now)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(diary, { ...BASE_CRITERIA, searchQuery: '  ding   chen ' }, getLabel, now)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, searchQuery: 'requirements canonical' },
+				getLabel,
+				now
+			)
+		).toBe(true);
+	});
+
+	it('requires all words to appear in the same attribute', () => {
+		const diary = makeDiary({
+			title: 'Topics Guide',
+			summary: 'Ontology overview',
+			user_name: 'Chen Ding',
+			content: '<p>Unrelated body</p>',
+			keywords: ['guide']
+		});
+
+		expect(
+			matchesDiaryFilters(diary, { ...BASE_CRITERIA, searchQuery: 'topics ontology' }, getLabel, now)
+		).toBe(false);
+	});
+
+	it('filters by title only using multi-word matching', () => {
+		const diary = makeDiary({
+			title: 'Ontology - Topics',
+			summary: 'Unrelated summary',
+			content: '<p>Unrelated body</p>',
+			keywords: ['other']
+		});
+
+		expect(
+			matchesDiaryFilters(diary, { ...BASE_CRITERIA, titleQuery: 'topics ontology' }, getLabel, now)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(diary, { ...BASE_CRITERIA, titleQuery: 'unrelated' }, getLabel, now)
+		).toBe(false);
+		expect(
+			matchesDiaryFilters(diary, { ...BASE_CRITERIA, titleQuery: 'other' }, getLabel, now)
+		).toBe(false);
+	});
+
+	it('filters by keywords only using multi-word matching', () => {
+		const diary = makeDiary({
+			title: 'Unrelated Title',
+			summary: 'Unrelated summary',
+			content: '<p>Unrelated body</p>',
+			keywords: ['canonical topics', 'ontology']
+		});
+
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, keywordsQuery: 'ontology topics' },
+				getLabel,
+				now
+			)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(diary, { ...BASE_CRITERIA, keywordsQuery: 'unrelated' }, getLabel, now)
+		).toBe(false);
 	});
 });

@@ -169,30 +169,37 @@ func scanDiary(scanner interface{ Scan(dest ...any) error }) (*ResearchDiary, er
 // List returns research diaries ordered by updated_at DESC, filtered by query if non-empty.
 func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error) {
 	q := strings.TrimSpace(query)
+	words := strings.Fields(q)
 	var rows *sql.Rows
 	var err error
 
-	if q == "" {
+	if len(words) == 0 {
 		rows, err = db.QueryContext(ctx, `
 			SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
 			FROM research.agent_docs
 			ORDER BY updated_at DESC, id DESC
 		`)
 	} else {
-		pattern := "%" + q + "%"
-		rows, err = db.QueryContext(ctx, `
+		cols := []string{"title", "summary", "content", "user_id", "keywords::text", "diary_type", "action", "document_id"}
+		args := make([]any, len(words))
+		for i, w := range words {
+			args[i] = "%" + w + "%"
+		}
+		colClauses := make([]string, len(cols))
+		for i, col := range cols {
+			wordClauses := make([]string, len(words))
+			for j := range words {
+				wordClauses[j] = fmt.Sprintf("%s ILIKE $%d", col, j+1)
+			}
+			colClauses[i] = "(" + strings.Join(wordClauses, " AND ") + ")"
+		}
+		sqlQuery := `
 			SELECT id, user_id, title, summary, keywords, content, diary_type, action, document_id, created_at, updated_at
 			FROM research.agent_docs
-			WHERE title ILIKE $1
-			   OR summary ILIKE $1
-			   OR content ILIKE $1
-			   OR user_id ILIKE $1
-			   OR keywords::text ILIKE $1
-			   OR diary_type ILIKE $1
-			   OR action ILIKE $1
-			   OR document_id ILIKE $1
+			WHERE ` + strings.Join(colClauses, "\n\t\t\t   OR ") + `
 			ORDER BY updated_at DESC, id DESC
-		`, pattern)
+		`
+		rows, err = db.QueryContext(ctx, sqlQuery, args...)
 	}
 	if err != nil {
 		return nil, err

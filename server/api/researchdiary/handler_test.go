@@ -270,3 +270,34 @@ func TestListAndCreateTypesAndActions(t *testing.T) {
 		t.Fatalf("unmet sqlmock expectations: %v", err)
 	}
 }
+
+func TestListWithDBMultiWordQuery(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	now := time.Now().UTC()
+	rows := sqlmock.NewRows(diaryColumns).
+		AddRow(10, "cding", "Ontology - Topics", "Summary", []byte(`["ontology","topics"]`), "Content", "rqmt", "none", "20261211-01-rqmt", now, now)
+
+	mock.ExpectQuery(`WHERE \(title ILIKE \$1 AND title ILIKE \$2\)`).
+		WithArgs("%topics%", "%ontology%").
+		WillReturnRows(rows)
+
+	e := echo.New()
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/research/diaries?q=topics+ontology", nil)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	if err := listWithDB(c, db); err != nil {
+		t.Fatalf("listWithDB error: %v", err)
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet sqlmock expectations: %v", err)
+	}
+}

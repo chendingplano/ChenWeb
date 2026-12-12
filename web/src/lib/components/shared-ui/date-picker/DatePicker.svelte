@@ -60,8 +60,9 @@
 		{/if}
 	</span>
 	<Popover.Portal>
-		<Popover.Content class="dp-content" style={theme} sideOffset={4} align="start">
-			<Calendar.Root
+		<Popover.Content class="dp-content" sideOffset={4} align="start">
+			<div class="dp-panel" style={theme}>
+				<Calendar.Root
 				type="single"
 				locale={getLocale()}
 				weekdayFormat="short"
@@ -104,6 +105,7 @@
 					{/each}
 				{/snippet}
 			</Calendar.Root>
+			</div>
 		</Popover.Content>
 	</Popover.Portal>
 </Popover.Root>
@@ -144,10 +146,12 @@
 	}
 	:global(.dp-content) {
 		z-index: 1000;
+	}
+	.dp-panel {
 		padding: 10px;
 		border-radius: 8px;
 		border: 1px solid var(--dp-border);
-		background: var(--dp-bg);
+		background-color: var(--dp-bg);
 		color: var(--dp-text);
 		font-size: 12px;
 		box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);

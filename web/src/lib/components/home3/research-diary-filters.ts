@@ -1,4 +1,4 @@
-export type DiaryTimePreset = 'all' | 'today' | '7d' | '30d' | '90d' | 'year' | 'custom';
+export type DiaryTimePreset = 'all' | 'today' | '3d' | '7d' | '14d' | 'since' | 'before' | 'custom';
 
 export interface DiaryFilterTarget {
 	title: string;
@@ -16,6 +16,8 @@ export interface DiaryFilterTarget {
 
 export interface DiaryFilterCriteria {
 	searchQuery: string;
+	titleQuery?: string;
+	keywordsQuery?: string;
 	docType: string;
 	timePreset: DiaryTimePreset;
 	dateFrom: string;
@@ -23,7 +25,16 @@ export interface DiaryFilterCriteria {
 	docNoPattern: string;
 }
 
-const VALID_TIME_PRESETS = new Set<string>(['all', 'today', '7d', '30d', '90d', 'year', 'custom']);
+const VALID_TIME_PRESETS = new Set<string>([
+	'all',
+	'today',
+	'3d',
+	'7d',
+	'14d',
+	'since',
+	'before',
+	'custom'
+]);
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export function isDiaryTimePreset(value: unknown): value is DiaryTimePreset {
@@ -67,6 +78,8 @@ export function matchesTimeFilter(
 ): boolean {
 	if (preset === 'all') return true;
 	if (preset === 'custom' && !dateFrom.trim() && !dateTo.trim()) return true;
+	if (preset === 'since' && !dateFrom.trim()) return true;
+	if (preset === 'before' && !dateTo.trim()) return true;
 
 	const parsed = new Date(isoTimestamp);
 	const ts = parsed.getTime();
@@ -76,14 +89,20 @@ export function matchesTimeFilter(
 	switch (preset) {
 		case 'today':
 			return ts >= startOfToday && ts < startOfToday + DAY_MS;
+		case '3d':
+			return ts >= startOfToday - 2 * DAY_MS;
 		case '7d':
 			return ts >= startOfToday - 6 * DAY_MS;
-		case '30d':
-			return ts >= startOfToday - 29 * DAY_MS;
-		case '90d':
-			return ts >= startOfToday - 89 * DAY_MS;
-		case 'year':
-			return ts >= new Date(now.getFullYear(), 0, 1).getTime();
+		case '14d':
+			return ts >= startOfToday - 13 * DAY_MS;
+		case 'since': {
+			const fromMs = parseLocalDateBoundary(dateFrom, false);
+			return fromMs === null || ts >= fromMs;
+		}
+		case 'before': {
+			const toMs = parseLocalDateBoundary(dateTo, false);
+			return toMs === null || ts < toMs;
+		}
 		case 'custom': {
 			const fromMs = dateFrom.trim() ? parseLocalDateBoundary(dateFrom, false) : null;
 			const toMs = dateTo.trim() ? parseLocalDateBoundary(dateTo, true) : null;
@@ -92,6 +111,15 @@ export function matchesTimeFilter(
 			return true;
 		}
 	}
+}
+
+function splitSearchWords(query: string): string[] {
+	return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function containsAllWords(text: string, words: string[]): boolean {
+	const lower = text.toLowerCase();
+	return words.every((w) => lower.includes(w));
 }
 
 export function matchesDiaryFilters(
@@ -118,19 +146,30 @@ export function matchesDiaryFilters(
 		}
 	}
 
-	const q = criteria.searchQuery.trim().toLowerCase();
-	if (!q) return true;
+	const titleWords = splitSearchWords(criteria.titleQuery ?? '');
+	if (titleWords.length > 0 && !containsAllWords(diary.title, titleWords)) {
+		return false;
+	}
 
-	return (
-		diary.title.toLowerCase().includes(q) ||
-		diary.summary.toLowerCase().includes(q) ||
-		diary.user_id.toLowerCase().includes(q) ||
-		(diary.user_name ?? '').toLowerCase().includes(q) ||
-		(diary.document_id ?? '').toLowerCase().includes(q) ||
-		(diary.diary_type ?? '').toLowerCase().includes(q) ||
-		getTypeLabel(diary.diary_type ?? '').toLowerCase().includes(q) ||
-		(diary.action ?? '').toLowerCase().includes(q) ||
-		diary.content.toLowerCase().includes(q) ||
-		(diary.keywords ?? []).some((k) => k.toLowerCase().includes(q))
-	);
+	const keywordWords = splitSearchWords(criteria.keywordsQuery ?? '');
+	if (keywordWords.length > 0 && !containsAllWords((diary.keywords ?? []).join(' '), keywordWords)) {
+		return false;
+	}
+
+	const words = splitSearchWords(criteria.searchQuery);
+	if (words.length === 0) return true;
+
+	const candidates = [
+		diary.title,
+		diary.summary,
+		diary.user_id,
+		diary.user_name ?? '',
+		diary.document_id ?? '',
+		diary.diary_type ?? '',
+		getTypeLabel(diary.diary_type ?? ''),
+		diary.action ?? '',
+		diary.content,
+		(diary.keywords ?? []).join(' ')
+	];
+	return candidates.some((field) => containsAllWords(field, words));
 }
