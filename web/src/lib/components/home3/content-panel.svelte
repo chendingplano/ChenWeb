@@ -94,6 +94,7 @@
 	import SkillMgmtView from '$lib/components/home3/skill-mgmt-view.svelte';
 	import DocFacetsView from '$lib/components/home3/doc-facets-view.svelte';
 	import OntologyTopicsView from '$lib/components/home3/ontology-topics-view.svelte';
+	import OntologyFeaturesView from '$lib/components/home3/ontology-features-view.svelte';
 	import OntologyKeywordsView from '$lib/components/home3/ontology-keywords-view.svelte';
 	import ScientificPaperConfigView from '$lib/components/home3/scientific-paper-config-view.svelte';
 	import DocProcessorDefaultsView from '$lib/components/home3/doc-processor-defaults-view.svelte';
@@ -699,6 +700,8 @@
 			<OntologyTopicsView {darkMode} />
 		{:else if activeMenu?.childId === 'ontology-keywords'}
 			<OntologyKeywordsView {darkMode} />
+		{:else if activeMenu?.childId === 'ontology-features'}
+			<OntologyFeaturesView {darkMode} />
 		{:else if activeMenu?.childId === 'ontology-doc-facets'}
 			<DocFacetsView {darkMode} />
 		{:else if activeMenu?.itemId === 'skills' && activeMenu?.childId === 'skills-active'}

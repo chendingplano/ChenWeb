@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/chendingplano/deepdoc/server/api/llmrun"
+	ontologyfeatures "github.com/chendingplano/deepdoc/server/api/ontology/features"
 	ontologytopics "github.com/chendingplano/deepdoc/server/api/ontology/topics"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/ApiUtils"
@@ -1098,6 +1099,9 @@ func RunMigrations(ctx context.Context, logger ApiTypes.JimoLogger) error {
 		return err
 	}
 	if err := ontologytopics.ProvisionTopicSequence(ctx, ApiTypes.SharedDBHandle); err != nil {
+		return err
+	}
+	if err := ontologyfeatures.ProvisionFeatureSequence(ctx, ApiTypes.SharedDBHandle, ontologyfeatures.DefaultTenant); err != nil {
 		return err
 	}
 

@@ -1,11 +1,16 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { Chart } from 'svelte-echarts';
 	import type { EChartsOption } from 'echarts';
-	import { BarChart, PieChart } from 'echarts/charts';
-	import { GridComponent, LegendComponent, TooltipComponent } from 'echarts/components';
+	import { BarChart, LineChart, PieChart } from 'echarts/charts';
+	import {
+		GridComponent,
+		LegendComponent,
+		MarkLineComponent,
+		TooltipComponent
+	} from 'echarts/components';
 	import { init, use } from 'echarts/core';
 	import { CanvasRenderer } from 'echarts/renderers';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
@@ -14,8 +19,18 @@
 	import CircleAlertIcon from '@lucide/svelte/icons/circle-alert';
 	import AlertTriangleIcon from '@lucide/svelte/icons/triangle-alert';
 	import ActivityIcon from '@lucide/svelte/icons/activity';
+	import DatabaseIcon from '@lucide/svelte/icons/database';
 
-	use([BarChart, PieChart, GridComponent, LegendComponent, TooltipComponent, CanvasRenderer]);
+	use([
+		BarChart,
+		LineChart,
+		PieChart,
+		GridComponent,
+		LegendComponent,
+		MarkLineComponent,
+		TooltipComponent,
+		CanvasRenderer
+	]);
 
 	let { darkMode = true }: { darkMode?: boolean } = $props();
 
@@ -48,6 +63,31 @@
 		error_msg?: string;
 	};
 
+	type DBServer = { max: number; reserved: number; used: number };
+	type DBByDatabase = {
+		database: string;
+		total: number;
+		active: number;
+		idle: number;
+		idle_in_transaction: number;
+		other: number;
+	};
+	type DBPool = { name: string; max_open: number; open: number; in_use: number; idle: number };
+	type DBPayload = {
+		status: boolean;
+		sampled_at: string;
+		server: DBServer;
+		by_database: DBByDatabase[];
+		pools: DBPool[];
+		error_msg?: string;
+	};
+	type DBSample = { time: string; used: number };
+
+	const DB_INTERVAL_DEFAULT_SEC = 30;
+	const DB_INTERVAL_MIN_SEC = 5;
+	const DB_INTERVAL_MAX_SEC = 3600;
+	const DB_HISTORY_LIMIT = 120;
+
 	const processNames: Record<string, () => string> = {
 		chenweb: () => 'ChenWeb',
 		'doc-processor': () => m.nav_doc_processor_dashboard(),
@@ -75,6 +115,16 @@
 	let warnings = $state<AlertCounts>({ open: 0, total: 0 });
 	let alertTrend = $state<TrendPoint[]>([]);
 	let processes = $state<MonitorProcess[]>([]);
+
+	let dbIntervalSec = $state(DB_INTERVAL_DEFAULT_SEC);
+	let dbMonitoring = $state(true);
+	let dbRefreshing = $state(false);
+	let dbError = $state('');
+	let dbServer = $state<DBServer>({ max: 0, reserved: 0, used: 0 });
+	let dbByDatabase = $state<DBByDatabase[]>([]);
+	let dbPools = $state<DBPool[]>([]);
+	let dbHistory = $state<DBSample[]>([]);
+	let dbLastSampled = $state('');
 
 	// Design tokens matching home3
 	let pageBg = $derived(darkMode ? '#171B26' : '#F2F4F7');
@@ -191,6 +241,103 @@
 	let failedCount = $derived(processes.filter((p) => !p.healthy).length);
 	let pausedCount = $derived(processes.filter((p) => p.healthy && p.processing_paused).length);
 	let activeHealthyCount = $derived(healthyCount - pausedCount);
+
+	function clampDbInterval(n: number): number {
+		if (!Number.isFinite(n)) return DB_INTERVAL_DEFAULT_SEC;
+		return Math.min(DB_INTERVAL_MAX_SEC, Math.max(DB_INTERVAL_MIN_SEC, Math.round(n)));
+	}
+
+	async function loadDbConnections(isBackground = false) {
+		if (isBackground && (!rootEl || rootEl.closest('[hidden]'))) return;
+		if (dbRefreshing) return;
+		dbRefreshing = true;
+		try {
+			const res = await fetch('/api/v1/system-admin/db-connections', {
+				credentials: 'same-origin'
+			});
+			const body = (await res.json().catch(() => ({}))) as DBPayload;
+			if (!res.ok || !body.status) {
+				throw new Error(body.error_msg || m.sysdash_db_load_error());
+			}
+			dbServer = body.server;
+			dbByDatabase = body.by_database ?? [];
+			dbPools = body.pools ?? [];
+			const time = new Intl.DateTimeFormat(getLocale() === 'zh-cn' ? 'zh-CN' : 'en-US', {
+				timeStyle: 'medium'
+			}).format(new Date(body.sampled_at));
+			dbLastSampled = time;
+			dbHistory = [...dbHistory, { time, used: body.server.used }].slice(-DB_HISTORY_LIMIT);
+			dbError = '';
+		} catch (err) {
+			dbError = err instanceof Error ? err.message : m.sysdash_db_load_error();
+		} finally {
+			dbRefreshing = false;
+		}
+	}
+
+	// Sample now, then every dbIntervalSec seconds while monitoring is on.
+	// The loader runs untracked: it reads and writes state (dbRefreshing,
+	// dbHistory), which would otherwise re-run this effect after every sample.
+	$effect(() => {
+		if (!dbMonitoring) return;
+		const sec = clampDbInterval(dbIntervalSec);
+		untrack(() => void loadDbConnections(false));
+		const timer = setInterval(() => void loadDbConnections(true), sec * 1000);
+		return () => clearInterval(timer);
+	});
+
+	let dbUsedPct = $derived(dbServer.max > 0 ? Math.round((dbServer.used / dbServer.max) * 100) : 0);
+	let dbColor = $derived(dbUsedPct >= 90 ? colorDanger : dbUsedPct >= 70 ? colorWarning : colorSuccess);
+
+	// animation is off: each sample rebuilds the options, and a replayed
+	// fade-in made the max-line label flash.
+	let dbChartOption = $derived<EChartsOption>({
+		animation: false,
+		tooltip: {
+			trigger: 'axis',
+			backgroundColor: darkMode ? '#141824' : '#FFFFFF',
+			borderColor,
+			textStyle: { color: textPrimary }
+		},
+		grid: { top: 16, left: 42, right: 16, bottom: 28 },
+		xAxis: {
+			type: 'category',
+			data: dbHistory.map((pt) => pt.time),
+			axisLabel: { color: textMuted, fontSize: 11 },
+			axisLine: { lineStyle: { color: borderColor } }
+		},
+		yAxis: {
+			type: 'value',
+			min: 0,
+			max: Math.max(dbServer.max, 1),
+			axisLabel: { color: textMuted, fontSize: 11 },
+			splitLine: { lineStyle: { color: borderColor, type: 'dashed' } }
+		},
+		series: [
+			{
+				name: m.sysdash_db_used(),
+				type: 'line',
+				smooth: true,
+				showSymbol: dbHistory.length < 40,
+				lineStyle: { color: accent, width: 2 },
+				itemStyle: { color: accent },
+				areaStyle: { color: accentTint },
+				data: dbHistory.map((pt) => pt.used),
+				markLine: {
+					silent: true,
+					animation: false,
+					symbol: 'none',
+					lineStyle: { color: colorDanger, type: 'dashed' },
+					label: {
+						position: 'insideEndTop',
+						color: colorDanger,
+						formatter: m.sysdash_db_max_line({ max: dbServer.max })
+					},
+					data: [{ yAxis: dbServer.max }]
+				}
+			}
+		]
+	});
 
 	let healthChartOption = $derived<EChartsOption>({
 		tooltip: {
@@ -469,6 +616,136 @@
 				{/if}
 			</div>
 		</div>
+	</section>
+
+	<!-- Database connections monitor -->
+	<section class="panel-card" style="background:{cardBg}; border:1px solid {borderColor};">
+		<div class="panel-head">
+			<div>
+				<h2 class="panel-title">{m.sysdash_db_title()}</h2>
+				<p class="panel-sub" style="color:{textSecondary};">{m.sysdash_db_subtitle()}</p>
+			</div>
+			<div class="panel-actions">
+				{#if dbLastSampled}
+					<span class="updated-pill" style="background:{surface2}; color:{textSecondary};">
+						{m.sysdash_panel_last_updated({ time: dbLastSampled })}
+					</span>
+				{/if}
+				<label class="auto-toggle" style="color:{textSecondary};">
+					<input type="checkbox" bind:checked={dbMonitoring} />
+					<span>{m.sysdash_db_monitor_toggle()}</span>
+				</label>
+				<label class="auto-toggle" style="color:{textSecondary};">
+					<span>{m.sysdash_db_interval_label()}</span>
+					<input
+						type="number"
+						class="interval-input"
+						min={DB_INTERVAL_MIN_SEC}
+						max={DB_INTERVAL_MAX_SEC}
+						bind:value={dbIntervalSec}
+						onchange={() => (dbIntervalSec = clampDbInterval(dbIntervalSec))}
+						style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
+					/>
+					<span>{m.sysdash_db_interval_unit()}</span>
+				</label>
+				<button
+					type="button"
+					class="refresh-btn refresh-btn-sm"
+					onclick={() => loadDbConnections(false)}
+					disabled={dbRefreshing}
+					style="background:{accentTint}; color:{accent}; border:1px solid {accent}44;"
+				>
+					<RefreshCwIcon class="h-3.5 w-3.5 {dbRefreshing ? 'animate-spin' : ''}" />
+					<span>{dbRefreshing ? m.sysdash_refreshing() : m.sysdash_refresh()}</span>
+				</button>
+			</div>
+		</div>
+
+		{#if dbError}
+			<div
+				class="error-banner"
+				role="alert"
+				style="background:{colorDangerTint}; border:1px solid {colorDangerBorder}; color:{colorDanger};"
+			>
+				<CircleAlertIcon class="h-4 w-4 shrink-0" />
+				<span>{dbError}</span>
+			</div>
+		{/if}
+
+		<div class="db-summary">
+			<div class="db-meter">
+				<div class="kpi-head">
+					<span class="kpi-label" style="color:{textSecondary};">{m.sysdash_db_server_label()}</span>
+					<span class="kpi-icon" style="background:{accentTint}; color:{accent};">
+						<DatabaseIcon class="h-4 w-4" />
+					</span>
+				</div>
+				<div class="kpi-value" style="color:{dbColor};">
+					{dbServer.used} / {dbServer.max}
+				</div>
+				<div class="meter-track" style="background:{surface2};">
+					<div class="meter-fill" style="width:{Math.min(dbUsedPct, 100)}%; background:{dbColor};"></div>
+				</div>
+				<div class="kpi-sub" style="color:{textMuted};">
+					{m.sysdash_db_server_sub({ pct: dbUsedPct, reserved: dbServer.reserved })}
+				</div>
+			</div>
+
+			{#each dbPools as pool (pool.name)}
+				<div class="db-meter">
+					<div class="kpi-head">
+						<span class="kpi-label" style="color:{textSecondary};">
+							{m.sysdash_db_pool_label({ name: pool.name })}
+						</span>
+					</div>
+					<div class="kpi-value">
+						{pool.open} / {pool.max_open > 0 ? pool.max_open : m.sysdash_db_unlimited()}
+					</div>
+					<div class="meter-track" style="background:{surface2};">
+						<div
+							class="meter-fill"
+							style="width:{pool.max_open > 0 ? Math.min(100, (pool.open / pool.max_open) * 100) : 0}%; background:{accent};"
+						></div>
+					</div>
+					<div class="kpi-sub" style="color:{textMuted};">
+						{m.sysdash_db_pool_sub({ inUse: pool.in_use, idle: pool.idle })}
+					</div>
+				</div>
+			{/each}
+		</div>
+
+		<div class="chart-box">
+			{#if dbHistory.length > 0}
+				<Chart {init} options={dbChartOption} style="width:100%;height:100%;" />
+			{/if}
+		</div>
+
+		{#if dbByDatabase.length > 0}
+			<table class="db-table" style="border-color:{borderColor};">
+				<thead>
+					<tr style="color:{textSecondary};">
+						<th>{m.sysdash_db_col_database()}</th>
+						<th>{m.sysdash_db_col_total()}</th>
+						<th>{m.sysdash_db_col_active()}</th>
+						<th>{m.sysdash_db_col_idle()}</th>
+						<th>{m.sysdash_db_col_idle_txn()}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each dbByDatabase as row (row.database)}
+						<tr style="border-top:1px solid {borderColor};">
+							<td>{row.database || m.sysdash_unspecified()}</td>
+							<td>{row.total}</td>
+							<td>{row.active}</td>
+							<td>{row.idle}</td>
+							<td style="color:{row.idle_in_transaction > 0 ? colorWarning : 'inherit'};">
+								{row.idle_in_transaction}
+							</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		{/if}
 	</section>
 
 	<!-- Monitored Processes Cube Grid -->
@@ -807,5 +1084,42 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+	}
+	.interval-input {
+		width: 64px;
+		font-size: 12px;
+		padding: 3px 6px;
+		border-radius: 6px;
+	}
+	.db-summary {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+		gap: 16px;
+	}
+	.db-meter {
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+	.meter-track {
+		height: 8px;
+		border-radius: 999px;
+		overflow: hidden;
+	}
+	.meter-fill {
+		height: 100%;
+		border-radius: 999px;
+		transition: width 0.3s ease;
+	}
+	.db-table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+	.db-table th,
+	.db-table td {
+		text-align: left;
+		padding: 6px 8px;
 	}
 </style>

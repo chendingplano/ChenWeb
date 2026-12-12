@@ -97,6 +97,7 @@ var AllowedArtifactTypes = map[string]bool{
 	"document":  true,
 	"agent_doc": true,
 	"knowledge": true,
+	"feature":   true,
 	// Forward-compatible proposed doc-processor artifacts
 	"identifier":        true,
 	"fact":              true,

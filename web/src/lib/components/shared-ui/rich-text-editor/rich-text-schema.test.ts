@@ -331,7 +331,7 @@ test('converts highlighted non-empty lines into an HTML or Markdown table when d
 	const doc = schema.node(
 		'doc',
 		null,
-		pastedLines.map((line) => schema.node('paragraph', null, line ? schema.text(line) : null))
+		pastedLines.map((line) => schema.node('paragraph', null, line ? schema.text(line) : undefined))
 	);
 
 	// Divisibility error when cols = 5 (18 % 5 !== 0)

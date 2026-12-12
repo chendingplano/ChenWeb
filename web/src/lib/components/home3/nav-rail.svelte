@@ -236,6 +236,7 @@
 			children: [
 				{ id: 'ontology-topics', label: m.nav_ontology_topics() },
 				{ id: 'ontology-keywords', label: m.nav_ontology_keywords() },
+				{ id: 'ontology-features', label: m.nav_ontology_features() },
 				{ id: 'ontology-doc-facets', label: m.nav_ontology_doc_facets() }
 			]
 		},
