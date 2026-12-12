@@ -1,8 +1,20 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { onDestroy, onMount } from 'svelte';
+	import { onDestroy, onMount, tick } from 'svelte';
+	import { movableDialog } from '../movable-dialog';
 	import { Editor } from '@tiptap/core';
 	import { redo, undo } from '@tiptap/pm/history';
+	import {
+		addColumnAfter,
+		addColumnBefore,
+		addRowAfter,
+		addRowBefore,
+		deleteColumn,
+		deleteRow,
+		deleteTable,
+		isInTable
+	} from '@tiptap/pm/tables';
+	import type { Command } from '@tiptap/pm/state';
 	import BoldIcon from '@lucide/svelte/icons/bold';
 	import ItalicIcon from '@lucide/svelte/icons/italic';
 	import StrikethroughIcon from '@lucide/svelte/icons/strikethrough';
@@ -17,12 +29,17 @@
 	import QuoteIcon from '@lucide/svelte/icons/quote';
 	import LinkIcon from '@lucide/svelte/icons/link';
 	import ImageIcon from '@lucide/svelte/icons/image';
+	import TableIcon from '@lucide/svelte/icons/table';
 	import MinusIcon from '@lucide/svelte/icons/minus';
 	import Undo2Icon from '@lucide/svelte/icons/undo-2';
 	import Redo2Icon from '@lucide/svelte/icons/redo-2';
+	import XIcon from '@lucide/svelte/icons/x';
 	import {
+		convertSelectionToTable,
 		createRichTextExtensions,
+		extractSelectionTableCells,
 		indentRichTextSelection,
+		insertRichTextTable,
 		normalizeLinkHref,
 		isSafeImageSrc,
 		plainTextToEditorHtml,
@@ -63,6 +80,20 @@
 	let linkUrl = $state('');
 	let imagePromptOpen = $state(false);
 	let imageUrl = $state('');
+	let tablePromptOpen = $state(false);
+	let tableRows = $state(3);
+	let tableCols = $state(3);
+	let contextMenuOpen = $state(false);
+	let contextMenuPos = $state({ x: 0, y: 0 });
+	let contextMenuEl = $state<HTMLDivElement | undefined>(undefined);
+	let convertSelection = $state<{ from: number; to: number } | null>(null);
+	let convertCellCount = $state(0);
+	let convertDialogAnchor = $state<DOMRect | null>(null);
+	let convertDialogEl = $state<HTMLDialogElement | undefined>(undefined);
+	let convertColsInput = $state<number | string>(3);
+	let convertError = $state('');
+	let convertInputEl = $state<HTMLInputElement | undefined>(undefined);
+	const convertTitleId = `rte-convert-table-${Math.random().toString(36).slice(2, 8)}`;
 
 	let surfaceBg = $derived(darkMode ? '#161B28' : '#F9FAFB');
 	let toolbarBg = $derived(darkMode ? '#1F2333' : '#F3F4F6');
@@ -146,6 +177,11 @@
 		return editor ? editor.isActive(name, attrs) : false;
 	}
 
+	function inTable(): boolean {
+		void txVersion;
+		return editor ? isInTable(editor.state) : false;
+	}
+
 	function toggleHeading(level: 1 | 2 | 3) {
 		if (!editor) return;
 		if (editor.isActive('heading', { level })) {
@@ -211,6 +247,7 @@
 			return;
 		}
 		imagePromptOpen = false;
+		tablePromptOpen = false;
 		linkUrl = '';
 		linkPromptOpen = true;
 	}
@@ -240,8 +277,33 @@
 	function openImagePrompt() {
 		if (!editor) return;
 		linkPromptOpen = false;
+		tablePromptOpen = false;
 		imageUrl = '';
 		imagePromptOpen = true;
+	}
+
+	function openTablePrompt() {
+		if (!editor) return;
+		linkPromptOpen = false;
+		imagePromptOpen = false;
+		tablePromptOpen = !tablePromptOpen;
+	}
+
+	function applyTable() {
+		if (!editor) return;
+		insertRichTextTable(editor.view.state, editor.view.dispatch, {
+			rows: Number(tableRows),
+			cols: Number(tableCols),
+			outputFormat
+		});
+		editor.view.focus();
+		tablePromptOpen = false;
+	}
+
+	function runTableCommand(cmd: Command) {
+		if (!editor) return;
+		cmd(editor.view.state, editor.view.dispatch, editor.view);
+		editor.view.focus();
 	}
 
 	function applyImage() {
@@ -269,11 +331,108 @@
 			target.title = m.rte_image_load_failed();
 		}
 	}
+
+	function closeContextMenu() {
+		contextMenuOpen = false;
+	}
+
+	function handleEditorContextMenu(event: MouseEvent) {
+		if (!editable || !editor || editor.state.selection.empty) {
+			contextMenuOpen = false;
+			return;
+		}
+		const { from, to } = editor.state.selection;
+		const cells = extractSelectionTableCells(editor.state.doc, from, to);
+		if (cells.length === 0) {
+			contextMenuOpen = false;
+			return;
+		}
+		event.preventDefault();
+		convertSelection = { from, to };
+		convertCellCount = cells.length;
+		const menuWidth = 180;
+		const menuHeight = 44;
+		const x = Math.max(8, Math.min(event.clientX, window.innerWidth - menuWidth - 8));
+		const y = Math.max(8, Math.min(event.clientY, window.innerHeight - menuHeight - 8));
+		contextMenuPos = { x, y };
+		contextMenuOpen = true;
+	}
+
+	async function openConvertTableDialog(event: MouseEvent) {
+		const btn = event.currentTarget as HTMLElement | null;
+		const rect = btn?.getBoundingClientRect() ?? new DOMRect(contextMenuPos.x, contextMenuPos.y, 1, 1);
+		contextMenuOpen = false;
+		convertError = '';
+		convertColsInput = tableCols;
+		convertDialogAnchor = rect;
+		await tick();
+		if (convertDialogEl && !convertDialogEl.open) {
+			convertDialogEl.showModal();
+		}
+		convertInputEl?.focus();
+		convertInputEl?.select();
+	}
+
+	function closeConvertTableDialog() {
+		if (convertDialogEl?.open) {
+			convertDialogEl.close();
+		}
+		convertDialogAnchor = null;
+		convertError = '';
+	}
+
+	function submitConvertToTable(event?: Event) {
+		event?.preventDefault();
+		if (!editor || !convertSelection) {
+			closeConvertTableDialog();
+			return;
+		}
+		const rawCols = String(convertColsInput ?? '').trim();
+		const parsedCols = rawCols ? Number(rawCols) : NaN;
+		const result = convertSelectionToTable(editor.view.state, editor.view.dispatch, {
+			from: convertSelection.from,
+			to: convertSelection.to,
+			cols: parsedCols,
+			outputFormat
+		});
+		if (!result.ok) {
+			if (result.reason === 'invalid_cols') {
+				convertError = `${m.rte_convert_table_err_invalid_cols()} (MID-20261212-00)`;
+			} else if (result.reason === 'empty') {
+				convertError = `${m.rte_convert_table_err_empty()} (MID-20261212-02)`;
+			} else {
+				convertError = `${m.rte_convert_table_err_not_divisible({ cells: result.cellCount, cols: result.cols })} (MID-20261212-04)`;
+			}
+			return;
+		}
+		tableCols = parsedCols;
+		closeConvertTableDialog();
+		editor.view.focus();
+	}
+
+	$effect(() => {
+		if (!contextMenuOpen) return;
+		const onPointerDown = (e: PointerEvent) => {
+			if (contextMenuEl && e.target instanceof Node && contextMenuEl.contains(e.target)) return;
+			closeContextMenu();
+		};
+		const onKeyDown = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') closeContextMenu();
+		};
+		window.addEventListener('pointerdown', onPointerDown, true);
+		window.addEventListener('keydown', onKeyDown);
+		window.addEventListener('scroll', closeContextMenu, true);
+		return () => {
+			window.removeEventListener('pointerdown', onPointerDown, true);
+			window.removeEventListener('keydown', onKeyDown);
+			window.removeEventListener('scroll', closeContextMenu, true);
+		};
+	});
 </script>
 
 <div
 	class="rte-root select-text flex flex-col overflow-hidden rounded-lg border"
-	style="background:{editable ? surfaceBg : 'transparent'}; border-color:{editable ? borderColor : 'transparent'}; color:{textPrimary}; --rte-code-bg:{codeBg}; --rte-border:{borderColor}; --rte-accent:{accent}; --rte-muted:{textMuted};"
+	style="background:{editable ? surfaceBg : 'transparent'}; border-color:{editable ? borderColor : 'transparent'}; color:{textPrimary}; --rte-code-bg:{codeBg}; --rte-border:{borderColor}; --rte-accent:{accent}; --rte-active-bg:{activeBg}; --rte-muted:{textMuted};"
 >
 	{#if editable}
 		<div
@@ -430,6 +589,16 @@
 			</button>
 			<button
 				type="button"
+				onclick={openTablePrompt}
+				title={m.rte_table()}
+				aria-label={m.rte_table()}
+				class="rounded p-1.5 transition-colors"
+				style="background:{tablePromptOpen || inTable() ? activeBg : 'transparent'}; color:{tablePromptOpen || inTable() ? accent : textSecondary};"
+			>
+				<TableIcon class="h-3.5 w-3.5" />
+			</button>
+			<button
+				type="button"
 				onclick={insertHorizontalRule}
 				title={m.rte_hr()}
 				aria-label={m.rte_hr()}
@@ -539,11 +708,139 @@
 				</button>
 			</div>
 		{/if}
+		{#if tablePromptOpen}
+			<div
+				class="flex flex-wrap items-center gap-2 border-b px-3 py-1.5 text-xs"
+				style="background:{toolbarBg}; border-color:{borderColor};"
+			>
+				<label class="flex items-center gap-1.5" style="color:{textSecondary};">
+					<span>{m.rte_table_rows()}</span>
+					<input
+						type="number"
+						min="1"
+						max="50"
+						bind:value={tableRows}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') {
+								e.preventDefault();
+								applyTable();
+							} else if (e.key === 'Escape') {
+								tablePromptOpen = false;
+							}
+						}}
+						class="w-16 rounded border px-2 py-1 text-xs outline-none"
+						style="background:{surfaceBg}; border-color:{borderColor}; color:{textPrimary};"
+					/>
+				</label>
+				<span aria-hidden="true" style="color:{textMuted};">×</span>
+				<label class="flex items-center gap-1.5" style="color:{textSecondary};">
+					<span>{m.rte_table_cols()}</span>
+					<input
+						type="number"
+						min="1"
+						max="20"
+						bind:value={tableCols}
+						onkeydown={(e) => {
+							if (e.key === 'Enter') {
+								e.preventDefault();
+								applyTable();
+							} else if (e.key === 'Escape') {
+								tablePromptOpen = false;
+							}
+						}}
+						class="w-16 rounded border px-2 py-1 text-xs outline-none"
+						style="background:{surfaceBg}; border-color:{borderColor}; color:{textPrimary};"
+					/>
+				</label>
+				<button
+					type="button"
+					onclick={applyTable}
+					class="rounded px-2.5 py-1 text-xs font-medium text-white"
+					style="background:{accent};"
+				>
+					{m.rte_table_insert()}
+				</button>
+				<button
+					type="button"
+					onclick={() => (tablePromptOpen = false)}
+					class="rounded border px-2 py-1 text-xs"
+					style="border-color:{borderColor}; color:{textSecondary};"
+				>
+					{m.research_diary_cancel()}
+				</button>
+			</div>
+		{/if}
+		{#if outputFormat === 'html' && inTable()}
+			<div
+				class="flex flex-wrap items-center gap-1 border-b px-3 py-1 text-xs"
+				style="background:{toolbarBg}; border-color:{borderColor};"
+			>
+				<button
+					type="button"
+					onclick={() => runTableCommand(addRowBefore)}
+					class="rounded border px-2 py-0.5 text-xs transition-colors"
+					style="border-color:{borderColor}; color:{textSecondary};"
+				>
+					{m.rte_table_add_row_before()}
+				</button>
+				<button
+					type="button"
+					onclick={() => runTableCommand(addRowAfter)}
+					class="rounded border px-2 py-0.5 text-xs transition-colors"
+					style="border-color:{borderColor}; color:{textSecondary};"
+				>
+					{m.rte_table_add_row_after()}
+				</button>
+				<button
+					type="button"
+					onclick={() => runTableCommand(deleteRow)}
+					class="rounded border px-2 py-0.5 text-xs transition-colors"
+					style="border-color:{borderColor}; color:{textSecondary};"
+				>
+					{m.rte_table_delete_row()}
+				</button>
+				<span class="mx-1 h-3.5 w-px" style="background:{borderColor};"></span>
+				<button
+					type="button"
+					onclick={() => runTableCommand(addColumnBefore)}
+					class="rounded border px-2 py-0.5 text-xs transition-colors"
+					style="border-color:{borderColor}; color:{textSecondary};"
+				>
+					{m.rte_table_add_col_before()}
+				</button>
+				<button
+					type="button"
+					onclick={() => runTableCommand(addColumnAfter)}
+					class="rounded border px-2 py-0.5 text-xs transition-colors"
+					style="border-color:{borderColor}; color:{textSecondary};"
+				>
+					{m.rte_table_add_col_after()}
+				</button>
+				<button
+					type="button"
+					onclick={() => runTableCommand(deleteColumn)}
+					class="rounded border px-2 py-0.5 text-xs transition-colors"
+					style="border-color:{borderColor}; color:{textSecondary};"
+				>
+					{m.rte_table_delete_col()}
+				</button>
+				<span class="mx-1 h-3.5 w-px" style="background:{borderColor};"></span>
+				<button
+					type="button"
+					onclick={() => runTableCommand(deleteTable)}
+					class="rounded border px-2 py-0.5 text-xs transition-colors"
+					style="border-color:{borderColor}; color:#ef4444;"
+				>
+					{m.rte_table_delete()}
+				</button>
+			</div>
+		{/if}
 	{/if}
 
 	<div
 		bind:this={editorEl}
 		onerrorcapture={handleEditorImageError}
+		oncontextmenu={handleEditorContextMenu}
 		class="rte-body"
 		class:rte-editable={editable}
 		class:rte-plain-text={outputFormat === 'text'}
@@ -551,6 +848,96 @@
 		style={editable ? `min-height:${minHeight}; height:${minHeight};` : ''}
 	></div>
 </div>
+
+{#if contextMenuOpen}
+	<div
+		bind:this={contextMenuEl}
+		role="menu"
+		class="fixed z-50 min-w-44 rounded-lg border py-1 shadow-xl"
+		style="left:{contextMenuPos.x}px; top:{contextMenuPos.y}px; background:{toolbarBg}; border-color:{borderColor}; color:{textPrimary};"
+	>
+		<button
+			type="button"
+			role="menuitem"
+			onclick={openConvertTableDialog}
+			class="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:opacity-90"
+			style="color:{textPrimary};"
+		>
+			<TableIcon class="h-3.5 w-3.5" />
+			<span>{m.rte_convert_to_table()}</span>
+		</button>
+	</div>
+{/if}
+
+{#if convertDialogAnchor}
+	<dialog
+		bind:this={convertDialogEl}
+		aria-labelledby={convertTitleId}
+		onclose={closeConvertTableDialog}
+		class="fixed m-0 max-w-105 min-w-72 resize overflow-auto rounded-xl border p-0 shadow-2xl"
+		style="background:{surfaceBg}; border-color:{borderColor}; color:{textPrimary};"
+	>
+		<header
+			use:movableDialog={convertDialogAnchor}
+			class="flex cursor-move items-center justify-between border-b px-4 py-2.5"
+			style="background:{toolbarBg}; border-color:{borderColor}; touch-action:none;"
+		>
+			<h2 id={convertTitleId} class="text-sm font-semibold" style="color:{textPrimary};">
+				{m.rte_convert_table_title()}
+			</h2>
+			<button
+				type="button"
+				onclick={closeConvertTableDialog}
+				aria-label={m.research_diary_cancel()}
+				class="rounded p-1"
+				style="color:{textMuted};"
+			>
+				<XIcon class="h-4 w-4" />
+			</button>
+		</header>
+		<form onsubmit={submitConvertToTable} class="flex flex-col gap-3 p-4">
+			<p class="text-xs leading-relaxed" style="color:{textSecondary};">
+				{m.rte_convert_table_hint({ count: convertCellCount })}
+			</p>
+			<label class="flex flex-col gap-1 text-xs" style="color:{textSecondary};">
+				<span>{m.rte_convert_table_cols_label()}</span>
+				<input
+					bind:this={convertInputEl}
+					type="number"
+					min="1"
+					max="20"
+					step="1"
+					bind:value={convertColsInput}
+					oninput={() => (convertError = '')}
+					class="rounded-md border px-2.5 py-1.5 text-xs outline-none"
+					style="background:{toolbarBg}; border-color:{borderColor}; color:{textPrimary};"
+				/>
+			</label>
+			{#if convertError}
+				<p class="text-xs leading-relaxed" style="color:#ef4444;" role="alert">
+					{convertError}
+				</p>
+			{/if}
+			<div class="flex justify-end gap-2 pt-1">
+				<button
+					type="button"
+					onclick={closeConvertTableDialog}
+					class="rounded-lg border px-3 py-1.5 text-xs font-medium"
+					style="border-color:{borderColor}; color:{textSecondary};"
+				>
+					{m.research_diary_cancel()}
+				</button>
+				<button
+					type="submit"
+					class="rounded-lg px-3 py-1.5 text-xs font-medium text-white"
+					style="background:{accent};"
+				>
+					{m.rte_convert_to_table()}
+				</button>
+			</div>
+		</form>
+	</dialog>
+{/if}
 
 <style>
 	.rte-body :global(.ProseMirror) {
@@ -625,6 +1012,52 @@
 		border: none;
 		border-top: 1px solid var(--rte-border);
 		margin: 0.9rem 0;
+	}
+	.rte-body :global(.ProseMirror .tableWrapper) {
+		overflow-x: auto;
+		margin: 0.65rem 0;
+	}
+	.rte-body :global(.ProseMirror table) {
+		border-collapse: collapse;
+		width: 100%;
+		margin: 0;
+		table-layout: fixed;
+		overflow: hidden;
+	}
+	.rte-body :global(.ProseMirror th),
+	.rte-body :global(.ProseMirror td) {
+		position: relative;
+		box-sizing: border-box;
+		border: 1px solid var(--rte-border);
+		padding: 0.4rem 0.6rem;
+		text-align: left;
+		vertical-align: top;
+		min-width: 3rem;
+		overflow-wrap: break-word;
+	}
+	.rte-body :global(.ProseMirror th) {
+		background: var(--rte-code-bg);
+		font-weight: 600;
+	}
+	.rte-body :global(.ProseMirror th p),
+	.rte-body :global(.ProseMirror td p) {
+		margin: 0;
+	}
+	.rte-body :global(.ProseMirror .selectedCell) {
+		background: var(--rte-active-bg);
+	}
+	.rte-body :global(.ProseMirror .column-resize-handle) {
+		position: absolute;
+		right: -2px;
+		top: 0;
+		bottom: -2px;
+		width: 4px;
+		background: var(--rte-accent);
+		pointer-events: none;
+		z-index: 20;
+	}
+	.rte-body :global(.ProseMirror.resize-cursor) {
+		cursor: col-resize;
 	}
 	.rte-body :global(.ProseMirror a) {
 		color: var(--rte-accent);

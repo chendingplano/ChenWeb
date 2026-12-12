@@ -5,7 +5,8 @@ import { history, redo, undo } from '@tiptap/pm/history';
 import { keymap } from '@tiptap/pm/keymap';
 import { liftListItem, sinkListItem, splitListItem, wrapInList } from '@tiptap/pm/schema-list';
 import { DOMParser as PMDOMParser, type Node as PMNode, type NodeType, type Schema } from '@tiptap/pm/model';
-import { Plugin, PluginKey, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { Plugin, PluginKey, TextSelection, type Command, type EditorState, type Transaction } from '@tiptap/pm/state';
+import { addRowAfter, columnResizing, goToNextCell, isInTable, tableEditing } from '@tiptap/pm/tables';
 import { renderVisualBlocks } from './html-visual-blocks';
 import { MAX_TEXT_FILE_BYTES, textFileKind, textFileToHtml } from './text-file-import';
 import { m } from '../../../paraglide/messages.js';
@@ -298,6 +299,106 @@ const OrderedListNode = Node.create({
 	}
 });
 
+function createCellAttributes() {
+	return {
+		colspan: {
+			default: 1,
+			parseHTML: (el: HTMLElement) => {
+				const raw = Number(el.getAttribute('colspan'));
+				return Number.isInteger(raw) && raw > 1 ? raw : 1;
+			},
+			renderHTML: (attrs: Record<string, unknown>) =>
+				Number(attrs.colspan) > 1 ? { colspan: Number(attrs.colspan) } : {}
+		},
+		rowspan: {
+			default: 1,
+			parseHTML: (el: HTMLElement) => {
+				const raw = Number(el.getAttribute('rowspan'));
+				return Number.isInteger(raw) && raw > 1 ? raw : 1;
+			},
+			renderHTML: (attrs: Record<string, unknown>) =>
+				Number(attrs.rowspan) > 1 ? { rowspan: Number(attrs.rowspan) } : {}
+		},
+		colwidth: {
+			default: null,
+			parseHTML: (el: HTMLElement) => {
+				const raw = el.getAttribute('data-colwidth');
+				if (!raw) return null;
+				const widths = raw.split(',').map((n) => Number(n));
+				return widths.every((n) => Number.isFinite(n) && n > 0) ? widths : null;
+			},
+			renderHTML: (attrs: Record<string, unknown>) =>
+				Array.isArray(attrs.colwidth) && attrs.colwidth.length > 0
+					? { 'data-colwidth': attrs.colwidth.join(',') }
+					: {}
+		}
+	};
+}
+
+const TABLE_ROLES: Record<string, string> = {
+	table: 'table',
+	tableRow: 'row',
+	tableHeader: 'header_cell',
+	tableCell: 'cell'
+};
+
+const TableNode = Node.create({
+	name: 'table',
+	group: 'block',
+	content: 'tableRow+',
+	isolating: true,
+	extendNodeSchema(extension) {
+		return TABLE_ROLES[extension.name] ? { tableRole: TABLE_ROLES[extension.name] } : {};
+	},
+	parseHTML() {
+		return [{ tag: 'table' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['table', HTMLAttributes, ['tbody', 0]];
+	}
+});
+
+const TableRowNode = Node.create({
+	name: 'tableRow',
+	content: '(tableCell | tableHeader)+',
+	parseHTML() {
+		return [{ tag: 'tr' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['tr', HTMLAttributes, 0];
+	}
+});
+
+const TableHeaderNode = Node.create({
+	name: 'tableHeader',
+	content: 'block+',
+	isolating: true,
+	addAttributes() {
+		return createCellAttributes();
+	},
+	parseHTML() {
+		return [{ tag: 'th' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['th', HTMLAttributes, 0];
+	}
+});
+
+const TableCellNode = Node.create({
+	name: 'tableCell',
+	content: 'block+',
+	isolating: true,
+	addAttributes() {
+		return createCellAttributes();
+	},
+	parseHTML() {
+		return [{ tag: 'td' }];
+	},
+	renderHTML({ HTMLAttributes }) {
+		return ['td', HTMLAttributes, 0];
+	}
+});
+
 const BoldMark = Mark.create({
 	name: 'bold',
 	parseHTML() {
@@ -533,17 +634,15 @@ const RichTextKeymap = Extension.create<{ onUploadImage?: ImageUploadHandler }>(
 			}),
 			history(),
 			dropCursor({ color: '#818CF8', width: 2 }),
+			columnResizing({ handleWidth: 5, cellMinWidth: 48, defaultCellMinWidth: 100, lastColumnResizable: true }),
+			tableEditing(),
 			keymap({
 				'Mod-z': undo,
 				'Mod-Shift-z': redo,
 				'Mod-y': redo,
-				...(listItemType
-					? {
-							Enter: splitListItem(listItemType),
-							Tab: sinkListItem(listItemType),
-							'Shift-Tab': liftListItem(listItemType)
-						}
-					: {})
+				Tab: chainCommands(tabInTable, ...(listItemType ? [sinkListItem(listItemType)] : [])),
+				'Shift-Tab': chainCommands(goToNextCell(-1), ...(listItemType ? [liftListItem(listItemType)] : [])),
+				...(listItemType ? { Enter: splitListItem(listItemType) } : {})
 			}),
 			keymap(baseKeymap)
 		];
@@ -716,6 +815,224 @@ export function toggleRichTextList(
 	return wrapInList(targetType)(state, dispatch);
 }
 
+function chainCommands(...commands: Command[]): Command {
+	return (state, dispatch, view) => {
+		for (const cmd of commands) {
+			if (cmd(state, dispatch, view)) return true;
+		}
+		return false;
+	};
+}
+
+/** Moves to the next table cell; when in the last cell of the last row, appends a new row and moves into its first cell. */
+export function tabInTable(state: EditorState, dispatch?: (tr: Transaction) => void): boolean {
+	if (!isInTable(state)) return false;
+	if (goToNextCell(1)(state, dispatch)) return true;
+	if (!dispatch) return addRowAfter(state);
+	let nextState = state;
+	const applyTr = (tr: Transaction) => {
+		nextState = nextState.apply(tr);
+		dispatch(tr);
+	};
+	if (!addRowAfter(state, applyTr)) return false;
+	goToNextCell(1)(nextState, dispatch);
+	return true;
+}
+
+const MIN_TABLE_ROWS = 1;
+const MAX_TABLE_ROWS = 50;
+const MIN_TABLE_COLS = 1;
+const MAX_TABLE_COLS = 20;
+
+function clampTableDim(value: number, min: number, max: number, fallback: number): number {
+	if (!Number.isFinite(value)) return fallback;
+	return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+/** Builds a GFM Markdown table string with 1 header row and (rows - 1) body rows. */
+export function buildMarkdownTable(rows: number, cols: number): string {
+	const r = clampTableDim(rows, MIN_TABLE_ROWS, MAX_TABLE_ROWS, 3);
+	const c = clampTableDim(cols, MIN_TABLE_COLS, MAX_TABLE_COLS, 3);
+	const header = `| ${Array.from({ length: c }, (_, i) => `Header ${i + 1}`).join(' | ')} |`;
+	const separator = `| ${Array.from({ length: c }, () => '---').join(' | ')} |`;
+	const bodyRows = Array.from(
+		{ length: Math.max(0, r - 1) },
+		() => `| ${Array.from({ length: c }, () => '').join(' | ')} |`
+	);
+	return [header, separator, ...bodyRows].join('\n');
+}
+
+function escapeMarkdownCell(text: string): string {
+	return text.replace(/\|/g, '\\|');
+}
+
+/** Builds a GFM Markdown table from flat cell texts (first `cols` items are the header row). */
+export function buildMarkdownTableFromCells(cells: string[], cols: number): string {
+	const rows: string[][] = [];
+	for (let i = 0; i < cells.length; i += cols) {
+		rows.push(cells.slice(i, i + cols).map(escapeMarkdownCell));
+	}
+	if (!rows.length) return '';
+	const header = `| ${rows[0].join(' | ')} |`;
+	const separator = `| ${Array.from({ length: cols }, () => '---').join(' | ')} |`;
+	const body = rows.slice(1).map((r) => `| ${r.join(' | ')} |`);
+	return [header, separator, ...body].join('\n');
+}
+
+/** Extracts non-empty trimmed lines from a ProseMirror document range. */
+export function extractSelectionTableCells(doc: PMNode, from: number, to: number): string[] {
+	const safeFrom = Math.max(0, Math.min(from, doc.content.size));
+	const safeTo = Math.max(safeFrom, Math.min(to, doc.content.size));
+	const raw = doc.textBetween(safeFrom, safeTo, '\n', (leaf) => (leaf.type.name === 'hardBreak' ? '\n' : ''));
+	return raw
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter((line) => line.length > 0);
+}
+
+export type ConvertToTableResult =
+	| { ok: true; rowCount: number; cellCount: number }
+	| { ok: false; reason: 'empty' | 'invalid_cols' | 'not_divisible'; cellCount: number; cols: number };
+
+/**
+ * Converts the non-empty lines in [from, to] into a table with `cols` columns.
+ * The first `cols` lines become the header row and the remaining lines form body rows.
+ */
+export function convertSelectionToTable(
+	state: EditorState,
+	dispatch: ((tr: Transaction) => void) | undefined,
+	options: { from: number; to: number; cols: number; outputFormat?: 'html' | 'text' }
+): ConvertToTableResult {
+	const cols = Number.isInteger(options.cols) ? options.cols : NaN;
+	if (!Number.isInteger(cols) || cols < MIN_TABLE_COLS || cols > MAX_TABLE_COLS) {
+		return { ok: false, reason: 'invalid_cols', cellCount: 0, cols: options.cols };
+	}
+
+	const cells = extractSelectionTableCells(state.doc, options.from, options.to);
+	if (cells.length === 0) {
+		return { ok: false, reason: 'empty', cellCount: 0, cols };
+	}
+	if (cells.length % cols !== 0) {
+		return { ok: false, reason: 'not_divisible', cellCount: cells.length, cols };
+	}
+
+	const rowCount = cells.length / cols;
+	const outputFormat = options.outputFormat ?? 'html';
+	const { schema } = state;
+	const safeFrom = Math.max(0, Math.min(options.from, state.doc.content.size));
+	const safeTo = Math.max(safeFrom, Math.min(options.to, state.doc.content.size));
+
+	if (outputFormat === 'text') {
+		const md = buildMarkdownTableFromCells(cells, cols);
+		const lines = md.split('\n');
+		const inlineNodes: PMNode[] = [];
+		lines.forEach((line, idx) => {
+			if (idx > 0 && schema.nodes.hardBreak) {
+				inlineNodes.push(schema.nodes.hardBreak.create());
+			}
+			if (line) {
+				inlineNodes.push(schema.text(line));
+			}
+		});
+		const para = schema.nodes.paragraph.create(null, inlineNodes);
+		let tr = state.tr.setSelection(TextSelection.create(state.doc, safeFrom, safeTo));
+		tr = tr.replaceSelectionWith(para, false);
+		dispatch?.(tr.scrollIntoView());
+		return { ok: true, rowCount, cellCount: cells.length };
+	}
+
+	const { table, tableRow, tableHeader, tableCell, paragraph } = schema.nodes;
+	if (!table || !tableRow || !tableHeader || !tableCell || !paragraph) {
+		return { ok: false, reason: 'empty', cellCount: cells.length, cols };
+	}
+
+	const rowNodes: PMNode[] = [];
+	for (let r = 0; r < rowCount; r += 1) {
+		const cellType = r === 0 ? tableHeader : tableCell;
+		const cellNodes: PMNode[] = [];
+		for (let c = 0; c < cols; c += 1) {
+			const text = cells[r * cols + c];
+			cellNodes.push(cellType.create(null, paragraph.create(null, text ? schema.text(text) : null)));
+		}
+		rowNodes.push(tableRow.create(null, cellNodes));
+	}
+	const tableNode = table.create(null, rowNodes);
+	let tr = state.tr.setSelection(TextSelection.create(state.doc, safeFrom, safeTo));
+	tr = tr.replaceSelectionWith(tableNode, false);
+	let tablePos = -1;
+	tr.doc.nodesBetween(Math.max(0, safeFrom - 1), Math.min(tr.doc.content.size, tr.selection.to + 1), (node, pos) => {
+		if (node === tableNode) {
+			tablePos = pos;
+			return false;
+		}
+		return tablePos < 0;
+	});
+	if (tablePos >= 0) {
+		tr = tr.setSelection(TextSelection.near(tr.doc.resolve(tablePos + 4)));
+	}
+	dispatch?.(tr.scrollIntoView());
+	return { ok: true, rowCount, cellCount: cells.length };
+}
+
+/** Inserts a table at the current selection (HTML table node in html mode, GFM Markdown table in text mode). */
+export function insertRichTextTable(
+	state: EditorState,
+	dispatch: ((tr: Transaction) => void) | undefined,
+	options: { rows?: number; cols?: number; outputFormat?: 'html' | 'text' } = {}
+): boolean {
+	const rows = clampTableDim(options.rows ?? 3, MIN_TABLE_ROWS, MAX_TABLE_ROWS, 3);
+	const cols = clampTableDim(options.cols ?? 3, MIN_TABLE_COLS, MAX_TABLE_COLS, 3);
+	const outputFormat = options.outputFormat ?? 'html';
+	const { schema } = state;
+
+	if (outputFormat === 'text') {
+		const md = buildMarkdownTable(rows, cols);
+		const lines = md.split('\n');
+		const inlineNodes: PMNode[] = [];
+		lines.forEach((line, idx) => {
+			if (idx > 0 && schema.nodes.hardBreak) {
+				inlineNodes.push(schema.nodes.hardBreak.create());
+			}
+			if (line) {
+				inlineNodes.push(schema.text(line));
+			}
+		});
+		const para = schema.nodes.paragraph.create(null, inlineNodes);
+		const tr = state.tr.replaceSelectionWith(para, false);
+		dispatch?.(tr.scrollIntoView());
+		return true;
+	}
+
+	const { table, tableRow, tableHeader, tableCell, paragraph } = schema.nodes;
+	if (!table || !tableRow || !tableHeader || !tableCell || !paragraph) return false;
+
+	const rowNodes: PMNode[] = [];
+	for (let r = 0; r < rows; r += 1) {
+		const cellType = r === 0 ? tableHeader : tableCell;
+		const cells: PMNode[] = [];
+		for (let c = 0; c < cols; c += 1) {
+			cells.push(cellType.create(null, paragraph.create()));
+		}
+		rowNodes.push(tableRow.create(null, cells));
+	}
+	const tableNode = table.create(null, rowNodes);
+	const insertPos = state.selection.from;
+	let tr = state.tr.replaceSelectionWith(tableNode, false);
+	let tablePos = -1;
+	tr.doc.nodesBetween(Math.max(0, insertPos - 1), Math.min(tr.doc.content.size, tr.selection.to + 1), (node, pos) => {
+		if (node === tableNode) {
+			tablePos = pos;
+			return false;
+		}
+		return tablePos < 0;
+	});
+	if (tablePos >= 0) {
+		tr = tr.setSelection(TextSelection.near(tr.doc.resolve(tablePos + 4)));
+	}
+	dispatch?.(tr.scrollIntoView());
+	return true;
+}
+
 export function createRichTextExtensions(options?: { onUploadImage?: ImageUploadHandler }): Extensions {
 	return [
 		DocNode,
@@ -730,6 +1047,10 @@ export function createRichTextExtensions(options?: { onUploadImage?: ImageUpload
 		ListItemNode,
 		BulletListNode,
 		OrderedListNode,
+		TableNode,
+		TableRowNode,
+		TableHeaderNode,
+		TableCellNode,
 		BoldMark,
 		ItalicMark,
 		StrikeMark,
@@ -763,6 +1084,22 @@ function serializeNodeText(node: PMNode): string {
 	if (node.isText) return node.text ?? '';
 	if (node.type.name === 'hardBreak') return '\n';
 	if (node.type.name === 'horizontalRule') return '---';
+	if (node.type.name === 'table') {
+		const rows: string[][] = [];
+		node.forEach((row) => {
+			const cells: string[] = [];
+			row.forEach((cell) => {
+				cells.push(serializeNodeText(cell).replace(/\n+/g, ' ').trim());
+			});
+			rows.push(cells);
+		});
+		if (!rows.length) return '';
+		const colCount = Math.max(...rows.map((r) => r.length), 1);
+		const padRow = (r: string[]) =>
+			`| ${Array.from({ length: colCount }, (_, i) => r[i] ?? '').join(' | ')} |`;
+		const separator = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
+		return [padRow(rows[0]), separator, ...rows.slice(1).map(padRow)].join('\n');
+	}
 	if (node.isTextblock) {
 		let out = '';
 		node.forEach((child) => {

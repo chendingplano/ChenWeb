@@ -42,11 +42,24 @@ import { DOMParser as ProseDOMParser, DOMSerializer } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { parseHTML } from 'linkedom';
 import {
+	buildMarkdownTable,
+	convertSelectionToTable,
 	indentRichTextSelection,
+	insertRichTextTable,
 	plainTextToEditorHtml,
 	serializeDocToPlainText,
+	tabInTable,
 	toggleRichTextList
 } from './rich-text-schema';
+import {
+	addColumnAfter,
+	addRowAfter,
+	columnResizingPluginKey,
+	deleteColumn,
+	deleteRow,
+	deleteTable,
+	isInTable
+} from '@tiptap/pm/tables';
 
 test('preserves resized image width when saving and reopening HTML', () => {
  const schema = getSchema(RICH_TEXT_EXTENSIONS);
@@ -191,4 +204,196 @@ test('toggles bullet list and ordered list on and off back to normal paragraphs'
 	expect(toggleRichTextList(state, dispatch, 'orderedList')).toBe(true);
 	expect(state.doc.child(0).type.name).toBe('paragraph');
 	expect(state.doc.child(1).type.name).toBe('paragraph');
+});
+
+test('inserts an HTML table, round-trips HTML, and supports row/column/table edits', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const doc = schema.node('doc', null, [schema.node('paragraph', null, schema.text('Intro'))]);
+	let state = EditorState.create({ schema, doc, selection: TextSelection.create(doc, 6) });
+	const dispatch = (tr: any) => {
+		state = state.apply(tr);
+	};
+
+	expect(insertRichTextTable(state, dispatch, { rows: 3, cols: 2, outputFormat: 'html' })).toBe(true);
+	expect(isInTable(state)).toBe(true);
+
+	const tableNode = state.doc.child(1);
+	expect(tableNode.type.name).toBe('table');
+	expect(tableNode.childCount).toBe(3);
+	expect(tableNode.child(0).child(0).type.name).toBe('tableHeader');
+	expect(tableNode.child(0).childCount).toBe(2);
+	expect(tableNode.child(1).child(0).type.name).toBe('tableCell');
+
+	// Round-trip HTML
+	const { document } = parseHTML('<html><body></body></html>');
+	const container = document.createElement('div');
+	container.appendChild(
+		DOMSerializer.fromSchema(schema).serializeFragment(state.doc.content, { document: document as unknown as Document })
+	);
+	expect(container.querySelectorAll('table th').length).toBe(2);
+	expect(container.querySelectorAll('table td').length).toBe(4);
+	const reparsed = ProseDOMParser.fromSchema(schema).parse(container as unknown as HTMLElement);
+	expect(reparsed.child(1).type.name).toBe('table');
+	expect(reparsed.child(1).childCount).toBe(3);
+
+	// Edit rows and columns, then delete table
+	expect(addRowAfter(state, dispatch)).toBe(true);
+	expect(state.doc.child(1).childCount).toBe(4);
+	expect(addColumnAfter(state, dispatch)).toBe(true);
+	expect(state.doc.child(1).child(0).childCount).toBe(3);
+	expect(deleteColumn(state, dispatch)).toBe(true);
+	expect(state.doc.child(1).child(0).childCount).toBe(2);
+	expect(deleteRow(state, dispatch)).toBe(true);
+	expect(state.doc.child(1).childCount).toBe(3);
+	expect(deleteTable(state, dispatch)).toBe(true);
+	expect(isInTable(state)).toBe(false);
+});
+
+test('inserts a GFM Markdown table in text outputFormat', () => {
+	expect(buildMarkdownTable(3, 2)).toBe(
+		['| Header 1 | Header 2 |', '| --- | --- |', '|  |  |', '|  |  |'].join('\n')
+	);
+
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const html = plainTextToEditorHtml('# Notes');
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	const doc = ProseDOMParser.fromSchema(schema).parse(document.body as unknown as HTMLElement, {
+		preserveWhitespace: 'full'
+	});
+	let state = EditorState.create({ schema, doc, selection: TextSelection.create(doc, doc.content.size - 1) });
+	const dispatch = (tr: any) => {
+		state = state.apply(tr);
+	};
+
+	expect(insertRichTextTable(state, dispatch, { rows: 2, cols: 3, outputFormat: 'text' })).toBe(true);
+	const plain = serializeDocToPlainText(state.doc);
+	expect(plain).toContain('| Header 1 | Header 2 | Header 3 |');
+	expect(plain).toContain('| --- | --- | --- |');
+	expect(plain).toContain('|  |  |  |');
+});
+
+test('Tab advances across table cells and appends a new row from the last cell', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const doc = schema.node('doc', null, [schema.node('paragraph')]);
+	let state = EditorState.create({ schema, doc, selection: TextSelection.create(doc, 1) });
+	const dispatch = (tr: any) => {
+		state = state.apply(tr);
+	};
+
+	expect(insertRichTextTable(state, dispatch, { rows: 2, cols: 2, outputFormat: 'html' })).toBe(true);
+	expect(state.doc.child(0).childCount).toBe(2);
+
+	// 3 Tabs move from (0,0) -> (0,1) -> (1,0) -> (1,1) without adding a row
+	expect(tabInTable(state, dispatch)).toBe(true);
+	expect(tabInTable(state, dispatch)).toBe(true);
+	expect(tabInTable(state, dispatch)).toBe(true);
+	expect(state.doc.child(0).childCount).toBe(2);
+
+	// 4th Tab from last cell of last row appends a new row and moves into its first cell
+	expect(tabInTable(state, dispatch)).toBe(true);
+	expect(state.doc.child(0).childCount).toBe(3);
+	expect(isInTable(state)).toBe(true);
+
+	// Typing in the newly focused cell inserts into row 2, col 0
+	dispatch(state.tr.insertText('new row'));
+	expect(state.doc.child(0).child(2).child(0).textContent).toBe('new row');
+});
+
+test('registers columnResizing plugin and preserves dragged column widths across HTML round-trip', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const extension = RICH_TEXT_EXTENSIONS.find((item) => item.name === 'richTextKeymap')!;
+	const plugins = (extension.config as any).addProseMirrorPlugins.call({ editor: { schema } } as never) as Plugin[];
+	expect(plugins.some((p) => p.spec.key === columnResizingPluginKey)).toBe(true);
+
+	const { document } = parseHTML(
+		'<html><body><table><tbody><tr><th data-colwidth="180"><p>A</p></th><th data-colwidth="260"><p>B</p></th></tr></tbody></table></body></html>'
+	);
+	const doc = ProseDOMParser.fromSchema(schema).parse(document.body as unknown as HTMLElement);
+	expect(doc.child(0).child(0).child(0).attrs.colwidth).toEqual([180]);
+	expect(doc.child(0).child(0).child(1).attrs.colwidth).toEqual([260]);
+
+	const container = document.createElement('div');
+	container.appendChild(
+		DOMSerializer.fromSchema(schema).serializeFragment(doc.content, { document: document as unknown as Document })
+	);
+	const headers = container.querySelectorAll('th');
+	expect(headers[0]?.getAttribute('data-colwidth')).toBe('180');
+	expect(headers[1]?.getAttribute('data-colwidth')).toBe('260');
+});
+
+test('converts highlighted non-empty lines into an HTML or Markdown table when divisible by columns', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const pastedLines = [
+		'Feature', '', 'Markdown', '', 'HTML', '', 'PDF', '', 'Typst', '', 'PMD', '',
+		'Plain-text source', '', 'Yes', '', 'Yes', '', 'No', '', 'Yes', '', 'Yes', '',
+		'Human-readable source', '', 'Excellent', '', 'Moderate', '', 'Poor', '', 'Good', '', 'Excellent*'
+	];
+	const doc = schema.node(
+		'doc',
+		null,
+		pastedLines.map((line) => schema.node('paragraph', null, line ? schema.text(line) : null))
+	);
+
+	// Divisibility error when cols = 5 (18 % 5 !== 0)
+	let htmlState = EditorState.create({ schema, doc });
+	const bad = convertSelectionToTable(htmlState, undefined, {
+		from: 1,
+		to: doc.content.size - 1,
+		cols: 5,
+		outputFormat: 'html'
+	});
+	expect(bad).toEqual({ ok: false, reason: 'not_divisible', cellCount: 18, cols: 5 });
+
+	// Invalid columns error
+	expect(
+		convertSelectionToTable(htmlState, undefined, {
+			from: 1,
+			to: doc.content.size - 1,
+			cols: 0,
+			outputFormat: 'html'
+		})
+	).toEqual({ ok: false, reason: 'invalid_cols', cellCount: 0, cols: 0 });
+
+	// Valid HTML conversion with cols = 6 -> 1 header row + 2 body rows
+	const htmlRes = convertSelectionToTable(
+		htmlState,
+		(tr) => {
+			htmlState = htmlState.apply(tr);
+		},
+		{ from: 1, to: doc.content.size - 1, cols: 6, outputFormat: 'html' }
+	);
+	expect(htmlRes).toEqual({ ok: true, rowCount: 3, cellCount: 18 });
+	const tableNode = htmlState.doc.child(0);
+	expect(tableNode.type.name).toBe('table');
+	expect(tableNode.childCount).toBe(3);
+	expect(tableNode.child(0).child(0).type.name).toBe('tableHeader');
+	expect(tableNode.child(0).child(0).textContent).toBe('Feature');
+	expect(tableNode.child(0).child(5).textContent).toBe('PMD');
+	expect(tableNode.child(1).child(0).type.name).toBe('tableCell');
+	expect(tableNode.child(1).child(0).textContent).toBe('Plain-text source');
+	expect(tableNode.child(2).child(5).textContent).toBe('Excellent*');
+
+	// Valid Markdown ('text') conversion with cols = 6
+	const textHtml = plainTextToEditorHtml(pastedLines.join('\n'));
+	const { document } = parseHTML(`<html><body>${textHtml}</body></html>`);
+	const textDoc = ProseDOMParser.fromSchema(schema).parse(document.body as unknown as HTMLElement, {
+		preserveWhitespace: 'full'
+	});
+	let textState = EditorState.create({ schema, doc: textDoc });
+	const textRes = convertSelectionToTable(
+		textState,
+		(tr) => {
+			textState = textState.apply(tr);
+		},
+		{ from: 1, to: textDoc.content.size - 1, cols: 6, outputFormat: 'text' }
+	);
+	expect(textRes).toEqual({ ok: true, rowCount: 3, cellCount: 18 });
+	expect(serializeDocToPlainText(textState.doc)).toBe(
+		[
+			'| Feature | Markdown | HTML | PDF | Typst | PMD |',
+			'| --- | --- | --- | --- | --- | --- |',
+			'| Plain-text source | Yes | Yes | No | Yes | Yes |',
+			'| Human-readable source | Excellent | Moderate | Poor | Good | Excellent* |'
+		].join('\n')
+	);
 });
