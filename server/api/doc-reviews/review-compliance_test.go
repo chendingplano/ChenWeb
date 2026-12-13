@@ -1332,7 +1332,7 @@ func TestComplianceJudgementWritesInReportLanguage(t *testing.T) {
 
 // The judgement sees the unit's lines plus evidence_lines before and after, not the whole chunk,
 // after the fixed prompt, with the review first and the activities and candidates last. A document
-// quote from outside those lines is a wrong answer.
+// quote from outside those lines is removed from a verdict that does not need one (ChenWeb#135).
 func TestComplianceJudgementSeesOnlyTheEvidenceWindow(t *testing.T) {
 	rig := newComplianceTestRig(t, nil, func(searchengine.Request) []searchengine.Result {
 		return []searchengine.Result{complianceResult("provision", "2_prv_1", 2, "Keep logs for six months.")}
@@ -1379,9 +1379,8 @@ func TestComplianceJudgementSeesOnlyTheEvidenceWindow(t *testing.T) {
 	if a, c := strings.Index(in, `"activities":`), strings.Index(in, `"candidates":`); a < 0 || c < a {
 		t.Errorf("want activities, then candidates, after the evidence:\n%s", in)
 	}
-	corr := rig.corr.calls("judgement")
-	if len(corr) != 1 || !strings.Contains(corr[0], "document_quote") {
-		t.Fatalf("correction requests = %q, want one naming the document_quote outside the evidence lines", corr)
+	if corr := rig.corr.calls("judgement"); len(corr) != 0 {
+		t.Fatalf("correction requests = %q, want none: the optional quote outside the evidence lines is removed", corr)
 	}
 	if f, ok := findingOfType(fs, "compliance_assessment"); !ok || f.ErrorMsg != "" {
 		t.Fatalf("findings = %+v", fs)
@@ -1873,5 +1872,47 @@ func TestComplianceQuoteFormsAccepted(t *testing.T) {
 	lines = []complianceInputLine{{LineNumber: 10, Content: "Units shall be tested at rated load, then at minimum load, and the results recorded."}}
 	if err := complianceQuoteInLines(lines, 10, 10, "Units shall be tested at rated load … the results recorded", true); err != nil {
 		t.Errorf("elided document quote: %v", err)
+	}
+}
+
+// A wrong optional document_quote on a verdict that is neither compliant nor not compliant is
+// moved to the one line that holds it, or else removed; it no longer rejects the answer
+// (ChenWeb#135). Strong verdicts still need a quote that matches.
+func TestComplianceOptionalDocumentQuoteRepaired(t *testing.T) {
+	lines := []complianceInputLine{
+		{LineNumber: 90, Content: "3.10"},
+		{LineNumber: 100, Content: "4.1.1 Units are classed by function: cooling only, heat pump."},
+		{LineNumber: 101, Content: "4.1.2 Units are classed by indoor unit type: floor, wall, ceiling."},
+	}
+	check := func(verdict, quote string, start int) (complianceVerdict, []string) {
+		v := complianceVerdict{ActivityID: "a1", ArtifactKey: "provision/1", Verdict: verdict, Binding: "none", Summary: "s",
+			DocumentQuote: quote, DocumentLineStart: start, DocumentLineEnd: start}
+		if verdict == verdictCompliant {
+			v.Binding, v.CandidateQuote = "mandatory", "Keep logs"
+		}
+		c := &complianceCandidate{Key: "provision/1", Text: "Keep logs for six months."}
+		problems := checkComplianceVerdict("Verdict 1", &v, c, map[string]*complianceCandidate{c.Key: c}, lines)
+		return v, problems
+	}
+
+	// Right text, wrong line: moved to the only line that holds it.
+	v, problems := check(verdictUnqualified, "Units are classed by indoor unit type", 90)
+	if len(problems) != 0 || v.DocumentLineStart != 101 || v.DocumentLineEnd != 101 || v.DocumentQuote == "" {
+		t.Errorf("relocate: problems=%v lines=%d-%d quote=%q", problems, v.DocumentLineStart, v.DocumentLineEnd, v.DocumentQuote)
+	}
+	// Text that is on no line (two lines run together): removed.
+	v, problems = check(verdictUnqualified, "4.1.1 Units are classed by indoor unit type:", 90)
+	if len(problems) != 0 || v.DocumentQuote != "" || v.DocumentLineStart != 0 || v.DocumentLineEnd != 0 {
+		t.Errorf("drop: problems=%v lines=%d-%d quote=%q", problems, v.DocumentLineStart, v.DocumentLineEnd, v.DocumentQuote)
+	}
+	// Text on more than one line is ambiguous: removed rather than guessed.
+	v, problems = check(verdictCompatible, "Units are classed by", 90)
+	if v.DocumentQuote != "" {
+		t.Errorf("ambiguous quote kept at lines %d-%d (problems %v)", v.DocumentLineStart, v.DocumentLineEnd, problems)
+	}
+	// A strong verdict still needs a quote that matches its lines.
+	_, problems = check(verdictCompliant, "4.1.1 Units are classed by indoor unit type:", 100)
+	if len(problems) != 1 || !strings.Contains(problems[0], "document_quote does not match lines 100-100") {
+		t.Errorf("strong verdict: problems = %v", problems)
 	}
 }

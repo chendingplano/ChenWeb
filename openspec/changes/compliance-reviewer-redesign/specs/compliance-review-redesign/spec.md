@@ -172,7 +172,9 @@ recommendation binding. A mandatory or recommendation binding SHALL have a candi
 in the candidate text and is more than the candidate's name. A compliant or not compliant verdict
 SHALL have a mandatory binding, a candidate quote and a document quote that matches the cited
 evidence lines. A recommendation SHALL never be compliant or not compliant. An answer that breaks
-these rules SHALL be a wrong answer.
+these rules SHALL be a wrong answer. For any other verdict the document quote is optional: one that
+does not match its cited lines SHALL be moved to the only evidence line that holds it, or else
+removed with its lines, and SHALL NOT make the answer wrong (ChenWeb#135).
 
 #### Scenario: Large group judged in several calls
 - **WHEN** a group has three metrics with 15 kept candidates each
@@ -184,7 +186,11 @@ these rules SHALL be a wrong answer.
 
 #### Scenario: Evidence window
 - **WHEN** a provision activity is on line 20 of a chunk holding lines 1–40 and `evidence_lines` is 3
-- **THEN** the judgement input holds lines 17–23 only, and a document quote from line 30 is a wrong answer
+- **THEN** the judgement input holds lines 17–23 only; a document quote from line 30 is a wrong answer for a compliant or not compliant verdict and is removed from any other verdict
+
+#### Scenario: Optional document quote on the wrong line
+- **WHEN** an unqualified verdict quotes text of evidence line 101 but cites line 90
+- **THEN** the verdict is accepted with lines 101–101; had no line or several lines held the text, the quote and its lines would be removed
 
 #### Scenario: Verdict quoting only a metric's name
 - **WHEN** the model returns `compatible` with binding `mandatory` and a candidate quote equal to the metric candidate's name

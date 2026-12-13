@@ -407,10 +407,32 @@ func checkComplianceVerdict(where string, v *complianceVerdict, c *complianceCan
 			}
 		}
 		if err := complianceQuoteInLines(lines, v.DocumentLineStart, v.DocumentLineEnd, q, true); err != nil {
-			problems = append(problems, fmt.Sprintf("%s: document_quote %v; copy it exactly from the evidence lines and give their numbers (ChenWeb#130)", where, err))
+			if strong {
+				problems = append(problems, fmt.Sprintf("%s: document_quote %v; copy it exactly from the evidence lines and give their numbers (ChenWeb#130)", where, err))
+			} else {
+				// The quote is optional here: move it to the one line that holds it, or remove it,
+				// rather than reject every verdict of the answer for it (ChenWeb#135).
+				complianceRepairOptionalQuote(v, q, lines)
+			}
 		}
 	}
 	return problems
+}
+
+// complianceRepairOptionalQuote sets the document_quote of a verdict that does not need one to the
+// only evidence line that holds it, or removes the quote and its lines when no line or several do.
+func complianceRepairOptionalQuote(v *complianceVerdict, q string, lines []complianceInputLine) {
+	at, n := 0, 0
+	for _, l := range lines {
+		if complianceQuoteInLines([]complianceInputLine{l}, l.LineNumber, l.LineNumber, q, true) == nil {
+			at, n = l.LineNumber, n+1
+		}
+	}
+	if n == 1 {
+		v.DocumentLineStart, v.DocumentLineEnd = at, at
+		return
+	}
+	v.DocumentQuote, v.DocumentLineStart, v.DocumentLineEnd = "", 0, 0
 }
 
 func complianceJudgementSchema() map[string]any {
