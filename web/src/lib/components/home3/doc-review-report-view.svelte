@@ -1050,7 +1050,7 @@
 	<section class="right-panel" class:split={referencedDoc != null}>
 		{#if inputRecordId != null}
 			<div class="viewer-pane">
-				<DocStructureView bind:this={structureView} darkMode={dark} lockedRecordId={inputRecordId} hideSidebar />
+				<DocStructureView bind:this={structureView} darkMode={dark} lockedRecordId={inputRecordId} hideSidebar initialZoom={0.7} />
 			</div>
 			{#if referencedDoc}
 				<div class="viewer-pane referenced-pane">

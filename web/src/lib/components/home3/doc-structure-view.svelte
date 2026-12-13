@@ -55,7 +55,8 @@
 		hideSidebar = false,
 		sidebarOverride,
 		referenceOnly = false,
-		focusLines = []
+		focusLines = [],
+		initialZoom
 	}: {
 		darkMode?: boolean;
 		lockedRecordId?: number | null;
@@ -66,6 +67,9 @@
 		// targets and highlights focusLines once its record has loaded.
 		referenceOnly?: boolean;
 		focusLines?: number[];
+		// PDF zoom when a document opens (0.7 = 70%). When set, it also wins over
+		// the zoom the PDF viewer saved in the browser.
+		initialZoom?: number;
 	} = $props();
 
 	// ── Report Finding highlight targets ─────────────────────────────────────
@@ -390,7 +394,7 @@
 	);
 
 	let docPage = $state(1);
-	let pdfZoom = $state(0.5);
+	let pdfZoom = $state(initialZoom ?? 0.5);
 	let pdfNumPages = $state(0);
 
 	// Edit Coordinates mode
@@ -1046,7 +1050,7 @@
 		selectedHighlightTarget = null;
 		findingHighlightLines = [];
 		docPage = 1;
-		pdfZoom = 0.5;
+		pdfZoom = initialZoom ?? 0.5;
 		pdfNumPages = 0;
 		correctedFile = '';
 		try {
@@ -1888,6 +1892,7 @@
 						{fileUrl}
 						bind:page={docPage}
 						bind:zoom={pdfZoom}
+						restoreZoom={initialZoom === undefined}
 						bind:numPages={pdfNumPages}
 						highlightVersion={editingCoordsMode && editCoordsDraft.length >= 4
 							? `edit:${editCoordsDraft.join(',')}:${highlightSelectionVersion}`
