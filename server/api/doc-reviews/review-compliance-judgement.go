@@ -612,7 +612,7 @@ func (r *complianceReviewer) runContext(cfg ReviewerConfig) *complianceRunContex
 	return &complianceRunContext{
 		AssessmentDate: r.assessmentDate, SchemaVersion: complianceRecordVersion, Prompts: prompts,
 		Models: map[string]string{"primary": cfg.ModelName, "correction": r.correction.model, "fallback": r.fallback.model},
-		Settings: map[string]any{"top_metrics": st.TopMetrics, "top_provisions": st.TopProvisions, "top_artifacts": st.TopArtifacts,
+		Settings: map[string]any{"max_search_candidates": st.MaxSearchCandidates,
 			"max_cited_documents": st.MaxCitedDocuments, "max_metrics": st.MaxMetrics, "max_provisions": st.MaxProvisions,
 			"relevance_min_score": st.RelevanceMinScore, "evidence_lines": st.EvidenceLines, "output_language": r.language},
 	}
@@ -711,9 +711,6 @@ func complianceMemberDetails(m *complianceMember) map[string]any {
 		if b, err := json.Marshal(m.Activity); err == nil && json.Unmarshal(b, &ta) == nil {
 			delete(ta, "source_text")
 			d["text_activity"] = ta
-		}
-		if m.Activity.DocumentLevel {
-			d["document_level"] = true
 		}
 	}
 	return d

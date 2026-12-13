@@ -1291,11 +1291,11 @@ func TestComplianceMissingRequestError(t *testing.T) {
 	if err := complianceMissingRequestError(1698, nil); err != nil {
 		t.Fatalf("nothing missing: got %v, want nil", err)
 	}
-	err := complianceMissingRequestError(1698, []string{"extract_metrics_simple", "extract_provisions"})
+	err := complianceMissingRequestError(1698, []string{"extract_metrics_simple has not run", `extract_provisions ended with status "failed"`})
 	if err == nil || err.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("got %+v, want 422", err)
 	}
-	for _, want := range []string{"1698", "extract_metrics_simple and extract_provisions", "ChenWeb#125"} {
+	for _, want := range []string{"1698", "extract_metrics_simple has not run; extract_provisions ended with status \"failed\"", "ChenWeb#125"} {
 		if !strings.Contains(err.Message, want) {
 			t.Errorf("message %q lacks %q", err.Message, want)
 		}

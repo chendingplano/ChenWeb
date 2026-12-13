@@ -89,11 +89,11 @@ type complianceMemberSearch struct {
 func (r *complianceReviewer) memberKinds(m *complianceMember) ([]string, int) {
 	switch m.Kind {
 	case "metric":
-		return []string{"metric", "provision"}, r.settings.TopMetrics
+		return []string{"metric", "provision"}, r.settings.MaxSearchCandidates
 	case "provision":
-		return []string{"provision", "metric"}, r.settings.TopProvisions
+		return []string{"provision", "metric"}, r.settings.MaxSearchCandidates
 	default:
-		return complianceTextActivityKinds, r.settings.TopArtifacts
+		return complianceTextActivityKinds, r.settings.MaxSearchCandidates
 	}
 }
 

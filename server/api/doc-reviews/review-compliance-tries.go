@@ -21,7 +21,7 @@ type complianceTry struct {
 
 // complianceCall is one structured model call of the reviewer.
 type complianceCall struct {
-	Stage      string // detect, doc_activity, judgement or verify
+	Stage      string // detect, relevance, judgement or verify
 	PromptRef  string
 	PromptText string
 	Input      string

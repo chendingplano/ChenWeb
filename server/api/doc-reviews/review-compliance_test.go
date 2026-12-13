@@ -79,7 +79,7 @@ type complianceFakeStore struct {
 	metrics  map[string]complianceMetricCandidate
 }
 
-func (s *complianceFakeStore) MissingProcessors(context.Context, int64) ([]string, error) {
+func (s *complianceFakeStore) ProcessorProblems(context.Context, int64) ([]string, error) {
 	return s.missing, nil
 }
 func (s *complianceFakeStore) ArtifactRows(context.Context, int64) ([]complianceArtifactRow, error) {
@@ -141,7 +141,7 @@ func newComplianceTestRig(t *testing.T, answer func(stage, input string) (map[st
 		logger:     loggerutil.CreateDefaultLogger("TEST_COMPLIANCE"),
 		store:      rig.store,
 		prompts: map[string]compliancePrompt{
-			"doc_activity": {Text: "doc", Ref: "prompt-doc.md"}, "relevance": {Text: "rel", Ref: "prompt-rel.md"},
+			"relevance": {Text: "rel", Ref: "prompt-rel.md"},
 			"judgement": {Text: "judge", Ref: "prompt-judge.md"}, "verify": {Text: "verify", Ref: "prompt-verify.md"},
 			"correction": {Text: "Problems:\n{{errors}}\nPrevious answer:\n{{previous_answer}}", Ref: "prompt-correction.md"},
 		},
@@ -192,7 +192,7 @@ func (rig *complianceTestRig) relevanceAnswer(input string) map[string]any {
 var complianceTestCfg = ReviewerConfig{ModelName: "primary-model", PromptText: "detect", PromptRef: "prompt-detect.md"}
 
 func noActivities(stage, _ string) (map[string]any, error) {
-	if stage == "detect" || stage == "doc_activity" {
+	if stage == "detect" {
 		return map[string]any{"activities": []any{}}, nil
 	}
 	return nil, fmt.Errorf("unexpected stage %s", stage)
@@ -276,10 +276,10 @@ func judgedIDs(f ReviewFinding) string {
 
 func TestCompliancePrerequisiteMissingStopsReview(t *testing.T) {
 	rig := newComplianceTestRig(t, noActivities, func(searchengine.Request) []searchengine.Result { return nil })
-	rig.store.missing = []string{complianceProvisionsProcessor}
+	rig.store.missing = []string{complianceProcessorProblem(complianceProvisionsProcessor, true, "failed", "model timeout")}
 	_, err := rig.r.processChunk(context.Background(), 7, 0, complianceTestCfg, complianceChunk(1, "a"))
-	if err == nil || !strings.Contains(err.Error(), "extract_provisions") {
-		t.Fatalf("err = %v, want it to name extract_provisions", err)
+	if err == nil || !strings.Contains(err.Error(), `extract_provisions ended with status "failed": model timeout`) {
+		t.Fatalf("err = %v, want it to name extract_provisions, its status and its error", err)
 	}
 	if len(rig.primary.calls("detect")) != 0 {
 		t.Error("no model call may run when a prerequisite is missing")
@@ -303,7 +303,7 @@ func TestComplianceConfigureNamesEverythingMissing(t *testing.T) {
 	if err == nil {
 		t.Fatal("configure accepted an empty configuration")
 	}
-	for _, want := range []string{"doc_activity_prompt", "relevance_prompt", "judgement_prompt", "verifier_prompt", "correction_prompt",
+	for _, want := range []string{"text_activity_prompt", "relevance_prompt", "judgement_prompt", "verifier_prompt", "correction_prompt",
 		envComplianceCorrectionModel, envComplianceFallbackModel} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not name %s: %v", want, err)
@@ -324,7 +324,7 @@ func TestShippedConfigNamesEveryCompliancePrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	rc := cfg.Reviewers["compliance"]
-	keys := map[string]string{"prompt": rc.Prompt, "doc_activity_prompt": rc.DocActivityPrompt, "relevance_prompt": rc.RelevancePrompt,
+	keys := map[string]string{"text_activity_prompt": rc.TextActivityPrompt, "relevance_prompt": rc.RelevancePrompt,
 		"judgement_prompt": rc.JudgementPrompt, "verifier_prompt": rc.VerifierPrompt, "correction_prompt": rc.CorrectionPrompt}
 	for key, file := range keys {
 		if file == "" {
@@ -344,7 +344,7 @@ func TestShippedConfigNamesEveryCompliancePrompt(t *testing.T) {
 		}
 	}
 	s := complianceSettingsFrom(rc)
-	if s.TopMetrics != 30 || s.TopProvisions != 30 || s.TopArtifacts != 30 || s.MaxCitedDocuments != 0 || s.MaxMetrics != 100 || s.MaxProvisions != 100 || s.RelevanceMinScore != 3 || s.EvidenceLines != 10 {
+	if s.MaxSearchCandidates != 30 || s.MaxCitedDocuments != 0 || s.MaxMetrics != 100 || s.MaxProvisions != 100 || s.RelevanceMinScore != 3 || s.EvidenceLines != 10 {
 		t.Errorf("shipped settings = %+v", s)
 	}
 }
@@ -362,9 +362,28 @@ func TestComplianceEffortSetsRelevanceCutOff(t *testing.T) {
 	}
 }
 
+// The compliance block names its main prompt text_activity_prompt; the old prompt key is refused,
+// and text_activity_prompt becomes the resolved prompt.
+func TestComplianceTextActivityPromptSetting(t *testing.T) {
+	_, err := parseDocReviewConfig([]byte("[reviewers.compliance]\nprompt = \"p.md\"\n"))
+	if err == nil || !strings.Contains(err.Error(), "text_activity_prompt") {
+		t.Errorf("prompt in [reviewers.compliance]: err = %v, want it to name text_activity_prompt", err)
+	}
+	cfg, err := parseDocReviewConfig([]byte("[reviewers.compliance]\ntext_activity_prompt = \"ta.md\"\n[reviewers.clarity]\nprompt = \"c.md\"\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.ResolveReviewer("compliance", "P5").PromptRef; got != "ta.md" {
+		t.Errorf("compliance prompt = %q, want ta.md", got)
+	}
+	if got := cfg.ResolveReviewer("clarity", "P1").PromptRef; got != "c.md" {
+		t.Errorf("clarity prompt = %q, want c.md (other reviewers keep prompt)", got)
+	}
+}
+
 func TestParseDocReviewConfigRejectsBadComplianceSizes(t *testing.T) {
-	if _, err := parseDocReviewConfig([]byte("[reviewers.compliance]\ntop_metrics = 0\n")); err == nil || !strings.Contains(err.Error(), "top_metrics") {
-		t.Errorf("top_metrics = 0: err = %v", err)
+	if _, err := parseDocReviewConfig([]byte("[reviewers.compliance]\nmax_search_candidates = 0\n")); err == nil || !strings.Contains(err.Error(), "max_search_candidates") {
+		t.Errorf("max_search_candidates = 0: err = %v", err)
 	}
 	if _, err := parseDocReviewConfig([]byte("[reviewers.compliance]\nmax_metrics = -1\n")); err == nil || !strings.Contains(err.Error(), "max_metrics") {
 		t.Errorf("max_metrics = -1: err = %v", err)
@@ -376,7 +395,7 @@ func TestParseDocReviewConfigRejectsBadComplianceSizes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s := complianceSettingsFrom(cfg.Reviewers["compliance"]); s.MaxCitedDocuments != 2 || s.MaxProvisions != 0 || s.TopArtifacts != 30 || s.EvidenceLines != 0 {
+	if s := complianceSettingsFrom(cfg.Reviewers["compliance"]); s.MaxCitedDocuments != 2 || s.MaxProvisions != 0 || s.MaxSearchCandidates != 30 || s.EvidenceLines != 0 {
 		t.Errorf("settings = %+v", s)
 	}
 	if s := complianceSettingsFrom(ReviewAspectConfig{}); s.EvidenceLines != 10 {
@@ -431,6 +450,45 @@ func TestBuildComplianceUnitsGroupsOverlappingLines(t *testing.T) {
 	}
 }
 
+// A metric left out by max_metrics is not reviewed, but the detect call still sees it, and a text
+// activity on its lines is dropped.
+func TestComplianceDetectSeesUncheckedMetrics(t *testing.T) {
+	answer := func(stage, input string) (map[string]any, error) {
+		switch stage {
+		case "detect":
+			return map[string]any{"activities": []any{
+				map[string]any{"activity": "restates unchecked metric", "line_start": 3.0, "line_end": 3.0, "object": "o"},
+			}}, nil
+		case "judgement":
+			return judgeAll(input, nil), nil
+		}
+		return nil, fmt.Errorf("unexpected stage %s", stage)
+	}
+	rig := newComplianceTestRig(t, answer, func(req searchengine.Request) []searchengine.Result {
+		return []searchengine.Result{complianceResult("metric", "2_mtc_1", 2, "temperature 5-10")}
+	})
+	rig.r.settings.MaxMetrics = 1
+	rig.store.rows = []complianceArtifactRow{
+		{Kind: "metric", RowID: 1, ArtifactID: "7_mtc_1", Label: "checked metric", LineStart: 1, LineEnd: 1, DupKey: "a"},
+		{Kind: "metric", RowID: 2, ArtifactID: "7_mtc_2", Label: "unchecked metric", LineStart: 3, LineEnd: 3, DupKey: "b"},
+	}
+	fs, err := rig.r.processChunk(context.Background(), 7, 1, complianceTestCfg, complianceChunk(1, "l1", "l2", "l3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in := rig.primary.calls("detect"); len(in) != 1 || !strings.Contains(in[0], `"label":"unchecked metric"`) || !strings.Contains(in[0], `"label":"checked metric"`) {
+		t.Errorf("detect input = %v, want both metrics in existing_activities", in)
+	}
+	for _, f := range fs {
+		if strings.Contains(f.Title, "restates unchecked metric") || strings.Contains(f.Title, "unchecked metric") {
+			t.Errorf("finding %q: the unchecked metric must be neither reviewed nor returned as a text activity", f.Title)
+		}
+	}
+	if len(rig.searches) != 1 {
+		t.Errorf("searches = %d, want only the checked metric's", len(rig.searches))
+	}
+}
+
 func TestComplianceDetectSeesMetricsAndDropsCoveredTextActivities(t *testing.T) {
 	answer := func(stage, input string) (map[string]any, error) {
 		switch stage {
@@ -465,24 +523,23 @@ func TestComplianceDetectSeesMetricsAndDropsCoveredTextActivities(t *testing.T) 
 	}
 }
 
-func TestComplianceDocumentActivityComesFromFirstChunk(t *testing.T) {
-	answer := func(stage, input string) (map[string]any, error) {
-		switch stage {
-		case "doc_activity":
-			return map[string]any{"activities": []any{map[string]any{"activity": "specify", "line_start": 1.0, "line_end": 1.0, "object": "heat pump"}}}, nil
-		case "detect":
-			return map[string]any{"activities": []any{}}, nil
+// The latest kb.inputs.status entry decides: success passes; never run, failed and still running
+// are each described.
+func TestComplianceProcessorProblem(t *testing.T) {
+	cases := []struct {
+		found          bool
+		status, errMsg string
+		want           string
+	}{
+		{true, "success", "", ""},
+		{false, "", "", "extract_provisions has not run"},
+		{true, "failed", " quota exceeded ", `extract_provisions ended with status "failed": quota exceeded`},
+		{true, "active", "", `extract_provisions ended with status "active"`},
+	}
+	for _, c := range cases {
+		if got := complianceProcessorProblem(complianceProvisionsProcessor, c.found, c.status, c.errMsg); got != c.want {
+			t.Errorf("found=%t status=%q: got %q, want %q", c.found, c.status, got, c.want)
 		}
-		return nil, fmt.Errorf("unexpected stage %s", stage)
-	}
-	rig := newComplianceTestRig(t, answer, func(searchengine.Request) []searchengine.Result { return nil })
-	fs, err := rig.r.processChunk(context.Background(), 7, 0, complianceTestCfg, complianceChunk(1, "Heat pump standard"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	f, ok := findingOfType(fs, "compliance_no_grounding")
-	if !ok || !strings.Contains(f.Title, "document: heat pump") {
-		t.Fatalf("findings = %+v, want the document activity with no grounding", fs)
 	}
 }
 
@@ -492,7 +549,7 @@ func TestParseComplianceActivitiesReportsEveryProblem(t *testing.T) {
 		map[string]any{"activity": "", "line_start": 5.0, "line_end": 5.0},
 		map[string]any{"activity": "x", "line_start": 50.0, "line_end": 50.0},
 		map[string]any{"activity": "y", "source_text": "not there", "line_start": 5.0, "line_end": 5.0},
-	}}, false, in)
+	}}, in)
 	if err == nil {
 		t.Fatal("malformed activities accepted")
 	}
@@ -506,14 +563,14 @@ func TestParseComplianceActivitiesReportsEveryProblem(t *testing.T) {
 func TestComplianceDerivedEvidenceFromCompactInput(t *testing.T) {
 	acts, err := parseComplianceActivities(map[string]any{"activities": []any{
 		map[string]any{"activity": "x", "line_start": 5.0, "line_end": 6.0},
-	}}, false, complianceChunk(5, "A", "B"))
+	}}, complianceChunk(5, "A", "B"))
 	if err != nil || len(acts) != 1 || acts[0].SourceText != "A\nB" {
 		t.Fatalf("derived evidence = %+v, err %v", acts, err)
 	}
 	bare := `[["flag","line_number","page_number","line_type","content"],["n",402,44,"paragraph","A"],["n",403,44,"paragraph","B"]]`
 	acts, err = parseComplianceActivities(map[string]any{"activities": []any{
 		map[string]any{"activity": "x", "line_start": 402.0, "line_end": 403.0},
-	}}, false, chunkInput{inputJSON: bare})
+	}}, chunkInput{inputJSON: bare})
 	if err != nil || len(acts) != 1 || acts[0].SourceText != "A\nB" {
 		t.Fatalf("bare compact input = %+v, err %v", acts, err)
 	}
@@ -553,7 +610,7 @@ func TestComplianceDerivedEvidenceOmittedImageEndpoints(t *testing.T) {
 			if tc.quote != "" {
 				activity["source_text"] = tc.quote
 			}
-			acts, err := parseComplianceActivities(map[string]any{"activities": []any{activity}}, false, input)
+			acts, err := parseComplianceActivities(map[string]any{"activities": []any{activity}}, input)
 			if tc.wantError {
 				if err == nil {
 					t.Fatal("invalid citation accepted")
@@ -593,7 +650,7 @@ func TestComplianceSearchesEachKindWithItsOwnLimit(t *testing.T) {
 	rig := newComplianceTestRig(t, answer, func(req searchengine.Request) []searchengine.Result {
 		return []searchengine.Result{complianceResult(req.Filters.ArtifactTypes[0], "2_x_1", 2, "text")}
 	})
-	rig.r.settings.TopMetrics, rig.r.settings.TopProvisions, rig.r.settings.TopArtifacts = 7, 9, 11
+	rig.r.settings.MaxSearchCandidates = 7
 	rig.r.duplicateIDs = func(_ context.Context, id int64) ([]int64, error) { return []int64{id, 198}, nil }
 	rig.store.rows = []complianceArtifactRow{
 		{Kind: "metric", RowID: 1, ArtifactID: "7_mtc_1", Label: "temperature", LineStart: 1, LineEnd: 1, DupKey: "t"},
@@ -618,11 +675,11 @@ func TestComplianceSearchesEachKindWithItsOwnLimit(t *testing.T) {
 			}
 		case req.Query.Ref != nil:
 			// A provision activity searches provisions and metrics.
-			if req.Query.Ref.ID != "7_prv_1" || strings.Join(req.Filters.ArtifactTypes, ",") != "provision,metric" || req.Options.Limit != 9 {
+			if req.Query.Ref.ID != "7_prv_1" || strings.Join(req.Filters.ArtifactTypes, ",") != "provision,metric" || req.Options.Limit != 7 {
 				t.Errorf("provision search = %+v", req)
 			}
 		default:
-			if strings.Join(req.Filters.ArtifactTypes, ",") != "provision,metric,chunk" || req.Options.Limit != 11 || len(req.Criteria.Keywords) != 2 {
+			if strings.Join(req.Filters.ArtifactTypes, ",") != "provision,metric,chunk" || req.Options.Limit != 7 || len(req.Criteria.Keywords) != 2 {
 				t.Errorf("text search = %+v", req)
 			}
 		}

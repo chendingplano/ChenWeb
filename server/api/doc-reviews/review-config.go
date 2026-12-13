@@ -57,23 +57,22 @@ type ReviewAspectConfig struct {
 	Input    string `toml:"input"` // "per-chunk" or "per-block"
 	Model    string `toml:"model"`
 	Prompt   string `toml:"prompt"`
-	// DocActivityPrompt is the compliance reviewer's document-level activity prompt.
-	DocActivityPrompt string `toml:"doc_activity_prompt"`
+	// TextActivityPrompt is the compliance reviewer's name for its main prompt, the one that finds
+	// text activities. [reviewers.compliance] uses it instead of prompt.
+	TextActivityPrompt string `toml:"text_activity_prompt"`
 	// The compliance reviewer's relevance, judgement, verification and correction prompts
 	// (openspec compliance-reviewer-redesign).
 	RelevancePrompt  string `toml:"relevance_prompt"`
 	JudgementPrompt  string `toml:"judgement_prompt"`
 	VerifierPrompt   string `toml:"verifier_prompt"`
 	CorrectionPrompt string `toml:"correction_prompt"`
-	// The compliance reviewer's search sizes and activity limits. Unset means the default
-	// (complianceDefaultTop for top_*, 0 for max_cited_documents, complianceDefaultMaxActivities
-	// for max_metrics and max_provisions).
-	TopMetrics        *int `toml:"top_metrics"`
-	TopProvisions     *int `toml:"top_provisions"`
-	TopArtifacts      *int `toml:"top_artifacts"`
-	MaxCitedDocuments *int `toml:"max_cited_documents"`
-	MaxMetrics        *int `toml:"max_metrics"`
-	MaxProvisions     *int `toml:"max_provisions"`
+	// The compliance reviewer's search size and activity limits. Unset means the default
+	// (complianceDefaultMaxSearchCandidates for max_search_candidates, 0 for max_cited_documents,
+	// complianceDefaultMaxActivities for max_metrics and max_provisions).
+	MaxSearchCandidates *int `toml:"max_search_candidates"`
+	MaxCitedDocuments   *int `toml:"max_cited_documents"`
+	MaxMetrics          *int `toml:"max_metrics"`
+	MaxProvisions       *int `toml:"max_provisions"`
 	// EvidenceLines is how many lines before and after an activity's lines the compliance
 	// judgement and verification see (complianceDefaultEvidenceLines when unset).
 	EvidenceLines *int `toml:"evidence_lines"`
@@ -204,10 +203,11 @@ func parseDocReviewConfig(raw []byte) (*DocReviewConfig, error) {
 		if err := validateOutputLimitArray(scope, "max_analyses", reviewer.MaxAnalyses); err != nil {
 			return nil, err
 		}
-		for name, v := range map[string]*int{"top_metrics": reviewer.TopMetrics, "top_provisions": reviewer.TopProvisions, "top_artifacts": reviewer.TopArtifacts} {
-			if v != nil && *v <= 0 {
-				return nil, fmt.Errorf("%s %s must be a positive integer", scope, name)
-			}
+		if aspect == "compliance" && strings.TrimSpace(reviewer.Prompt) != "" {
+			return nil, fmt.Errorf("%s: prompt was renamed to text_activity_prompt; set text_activity_prompt instead (MID-20261213-07)", scope)
+		}
+		if v := reviewer.MaxSearchCandidates; v != nil && *v <= 0 {
+			return nil, fmt.Errorf("%s max_search_candidates must be a positive integer (MID-20261213-10)", scope)
 		}
 		for name, v := range map[string]*int{"max_cited_documents": reviewer.MaxCitedDocuments, "max_metrics": reviewer.MaxMetrics, "max_provisions": reviewer.MaxProvisions,
 			"evidence_lines": reviewer.EvidenceLines} {
@@ -476,6 +476,9 @@ func (c *DocReviewConfig) ResolveReviewer(aspect, group string) ResolvedReviewer
 		}
 		if strings.TrimSpace(rev.Prompt) != "" {
 			out.PromptRef = strings.TrimSpace(rev.Prompt)
+		}
+		if strings.TrimSpace(rev.TextActivityPrompt) != "" {
+			out.PromptRef = strings.TrimSpace(rev.TextActivityPrompt)
 		}
 		if rev.MaxToolTurns != nil {
 			out.MaxToolTurns = *rev.MaxToolTurns

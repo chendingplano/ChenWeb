@@ -22,9 +22,10 @@ const (
 
 // complianceStore reads what the reviewer needs from the database (a field so tests need none).
 type complianceStore interface {
-	// Prerequisites returns the processors among the two required ones that have no successful run
-	// on the record.
-	MissingProcessors(ctx context.Context, recordID int64) ([]string, error)
+	// ProcessorProblems describes each of the two required processors whose latest state in
+	// kb.inputs.status is not success: never run, failed or still running. Empty means both
+	// succeeded.
+	ProcessorProblems(ctx context.Context, recordID int64) ([]string, error)
 	// ArtifactRows returns every metric and provision of the record.
 	ArtifactRows(ctx context.Context, recordID int64) ([]complianceArtifactRow, error)
 	// Mentions returns the record's citations of other documents.
@@ -50,10 +51,13 @@ type complianceArtifactRow struct {
 	RowID      int64
 	ArtifactID string // its kb.search_artifacts id; empty when it is not indexed
 	Label      string
-	Text       string // the search-index text, or the row's own text when not indexed
-	LineStart  int    // 0 when the row has no lines
-	LineEnd    int
-	DupKey     string // metric name|value|unit|condition, or the provision text
+	// Text is what the model reads: a metric's source sentence or table row, a provision's own
+	// text. It is never the search document first: that one repeats fields to weight them for
+	// ranking (bug 20261213-01-bug). Only a row without readable text falls back to it.
+	Text      string
+	LineStart int // 0 when the row has no lines
+	LineEnd   int
+	DupKey    string // metric name|value|unit|condition, or the provision text
 }
 
 // complianceMention is one citation of another document found by reference extraction.
@@ -66,29 +70,50 @@ type complianceMention struct {
 
 type complianceSQLStore struct{ db *sql.DB }
 
-func (s complianceSQLStore) MissingProcessors(ctx context.Context, recordID int64) ([]string, error) {
+func (s complianceSQLStore) ProcessorProblems(ctx context.Context, recordID int64) ([]string, error) {
 	if s.db == nil {
 		return nil, fmt.Errorf("compliance: database is not available")
 	}
-	var missing []string
+	var problems []string
 	for _, proc := range []string{complianceMetricsProcessor, complianceProvisionsProcessor} {
-		var ok bool
-		err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM kb.doc_process_runs
-			WHERE record_id = $1 AND status = 'success' AND processors @> jsonb_build_array($2::text))`, recordID, proc).Scan(&ok)
-		if err != nil {
-			return nil, fmt.Errorf("compliance: check %s runs for record %d: %w", proc, recordID, err)
+		// kb.input_proc_status holds the latest kb.inputs.status entry of each processor
+		// (trigger kb.sync_input_proc_status).
+		var status, errMsg string
+		err := s.db.QueryRowContext(ctx, `SELECT proc_status, COALESCE(error, '') FROM kb.input_proc_status
+			WHERE record_id = $1 AND processor = $2`, recordID, proc).Scan(&status, &errMsg)
+		found := true
+		if err == sql.ErrNoRows {
+			found, err = false, nil
 		}
-		if !ok {
-			missing = append(missing, proc)
+		if err != nil {
+			return nil, fmt.Errorf("compliance: check the status of %s on record %d: %w (MID-20261213-89)", proc, recordID, err)
+		}
+		if p := complianceProcessorProblem(proc, found, status, errMsg); p != "" {
+			problems = append(problems, p)
 		}
 	}
-	return missing, nil
+	return problems, nil
+}
+
+// complianceProcessorProblem describes a required processor that has not succeeded on the record,
+// or returns "" when its latest state is success.
+func complianceProcessorProblem(proc string, found bool, status, errMsg string) string {
+	switch {
+	case !found:
+		return proc + " has not run"
+	case status == "success":
+		return ""
+	case strings.TrimSpace(errMsg) != "":
+		return fmt.Sprintf("%s ended with status %q: %s", proc, status, complianceCap(strings.TrimSpace(errMsg), 200))
+	default:
+		return fmt.Sprintf("%s ended with status %q", proc, status)
+	}
 }
 
 func (s complianceSQLStore) ArtifactRows(ctx context.Context, recordID int64) ([]complianceArtifactRow, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT 'metric', m.id, COALESCE(sa.artifact_id, ''), COALESCE(NULLIF(sa.primary_label, ''), m.metric_name, ''),
-			COALESCE(NULLIF(sa.search_document, ''), m.search_document, m.metric_name, ''),
+			COALESCE(NULLIF(m.metric_context, ''), NULLIF(sa.search_document, ''), m.search_document, m.metric_name, ''),
 			COALESCE(lower(m.line_range), 0), COALESCE(upper(m.line_range) - 1, 0),
 			concat_ws('|', m.metric_name, m.metric_value, m.metric_unit, m.condition)
 		FROM kb.metrics m
@@ -96,7 +121,7 @@ func (s complianceSQLStore) ArtifactRows(ctx context.Context, recordID int64) ([
 		WHERE m.input_record_id = $1 AND m.ref_mention_id IS NULL
 		UNION ALL
 		SELECT 'provision', p.id, COALESCE(sa.artifact_id, ''), COALESCE(NULLIF(sa.primary_label, ''), p.prov_name, ''),
-			COALESCE(NULLIF(sa.search_document, ''), p.search_document, p.provision, ''),
+			COALESCE(NULLIF(p.provision, ''), NULLIF(sa.snippet_basis, ''), NULLIF(sa.search_document, ''), p.search_document, ''),
 			COALESCE(lower(p.line_range), 0), COALESCE(upper(p.line_range) - 1, 0),
 			COALESCE(p.provision, '')
 		FROM kb.provisions p
@@ -266,7 +291,11 @@ type complianceUnit struct {
 }
 
 type compliancePlan struct {
-	Members             []complianceMember // metric and provision activities, after merging and limits, in line order
+	Members []complianceMember // metric and provision activities, after merging and limits, in line order
+	// Unchecked holds the metrics and provisions that max_metrics and max_provisions left out, in
+	// line order. They are not reviewed, but the detect call sees them so that it does not return
+	// them as text activities.
+	Unchecked           []complianceMember
 	UncheckedMetrics    int
 	UncheckedProvisions int
 	WithoutLines        int
@@ -288,13 +317,14 @@ func (r *complianceReviewer) plan(ctx context.Context, recordID int64) (*complia
 			e.err = fmt.Errorf("compliance: no store configured")
 			return
 		}
-		missing, err := r.store.MissingProcessors(ctx, recordID)
+		problems, err := r.store.ProcessorProblems(ctx, recordID)
 		if err != nil {
 			e.err = err
 			return
 		}
-		if len(missing) > 0 {
-			e.err = fmt.Errorf("compliance: record %d cannot be reviewed: run %s on it first (Compliance Review needs its metrics and provisions)", recordID, strings.Join(missing, " and "))
+		if len(problems) > 0 {
+			e.err = fmt.Errorf("compliance: record %d cannot be reviewed: %s. Run %s and %s on it successfully first; Compliance Review needs its metrics and provisions (MID-20261213-26)",
+				recordID, strings.Join(problems, "; "), complianceMetricsProcessor, complianceProvisionsProcessor)
 			return
 		}
 		rows, err := r.store.ArtifactRows(ctx, recordID)
@@ -376,12 +406,14 @@ func buildCompliancePlan(rows []complianceArtifactRow, mentions []complianceMent
 		case "metric":
 			if metrics >= s.MaxMetrics {
 				p.UncheckedMetrics++
+				p.Unchecked = append(p.Unchecked, *m)
 				continue
 			}
 			metrics++
 		case "provision":
 			if provisions >= s.MaxProvisions {
 				p.UncheckedProvisions++
+				p.Unchecked = append(p.Unchecked, *m)
 				continue
 			}
 			provisions++
@@ -424,10 +456,20 @@ func complianceMentionsIn(mentions []complianceMention, start, end int) []compli
 
 // membersIn returns copies of the plan's activities whose first line falls in start..end.
 func (p *compliancePlan) membersIn(start, end int) []*complianceMember {
+	return complianceMembersStartingIn(p.Members, start, end)
+}
+
+// uncheckedIn returns copies of the unchecked metrics and provisions whose first line falls in
+// start..end.
+func (p *compliancePlan) uncheckedIn(start, end int) []*complianceMember {
+	return complianceMembersStartingIn(p.Unchecked, start, end)
+}
+
+func complianceMembersStartingIn(members []complianceMember, start, end int) []*complianceMember {
 	var out []*complianceMember
-	for i := range p.Members {
-		if p.Members[i].LineStart >= start && p.Members[i].LineStart <= end {
-			m := p.Members[i]
+	for i := range members {
+		if members[i].LineStart >= start && members[i].LineStart <= end {
+			m := members[i]
 			out = append(out, &m)
 		}
 	}
@@ -474,9 +516,6 @@ func buildComplianceUnits(members []*complianceMember, texts []complianceActivit
 	for i := range texts {
 		a := texts[i]
 		label := a.Activity
-		if a.DocumentLevel {
-			label = "document: " + a.Object
-		}
 		var cited []complianceCitedDoc
 		for _, name := range a.CitedDocs {
 			cited = append(cited, complianceCitedDoc{Name: name})
@@ -517,11 +556,6 @@ func complianceLinesCovered(covered map[int]bool, start, end int) bool {
 		}
 	}
 	return true
-}
-
-// unitDocumentLevel reports whether the unit is the document's own activity.
-func (u *complianceUnit) documentLevel() bool {
-	return len(u.Members) == 1 && u.Members[0].Activity != nil && u.Members[0].Activity.DocumentLevel
 }
 
 // label names the unit in titles: its first activity, and how many more a group has.

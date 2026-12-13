@@ -1,25 +1,35 @@
 ## ADDED Requirements
 
 ### Requirement: Extraction prerequisite
-Before reviewing, the reviewer SHALL check that `kb.doc_process_runs` holds a successful run listing
-`extract_metrics_simple` and a successful run listing `extract_provisions` for the reviewed record. If
-either is missing, the reviewer SHALL stop with an error that names the missing processor, and SHALL
-NOT start any extraction.
+Before reviewing, the reviewer SHALL check the latest status of `extract_metrics_simple` and of
+`extract_provisions` in the reviewed record's `kb.inputs.status` (as `kb.input_proc_status` holds it).
+If either has no entry, or its latest status is anything other than `success`, the reviewer SHALL stop
+with an error that names each such processor and its status (and its error text when there is one),
+and SHALL NOT start any extraction. The number of metrics or provisions SHALL NOT decide the check.
 
 #### Scenario: Provision extraction never ran
-- **WHEN** the record has a successful `extract_metrics_simple` run but no successful `extract_provisions` run
-- **THEN** the compliance aspect fails with an error naming `extract_provisions` and no finding is written
+- **WHEN** the record's status has a successful `extract_metrics_simple` entry and no `extract_provisions` entry
+- **THEN** the compliance aspect fails with an error saying `extract_provisions` has not run, and no finding is written
+
+#### Scenario: Provision extraction failed
+- **WHEN** the latest `extract_provisions` entry of the record's status is `failed`
+- **THEN** the compliance aspect fails with an error naming `extract_provisions` and the status `failed`
+
+#### Scenario: Extraction succeeded with nothing found
+- **WHEN** both processors' latest status is `success` and the record has no metrics
+- **THEN** the review proceeds
 
 #### Scenario: Only full metric extraction ran
 - **WHEN** the record's metrics come only from `extract_metrics`
 - **THEN** the reviewer stops with an error naming `extract_metrics_simple`
 
 ### Requirement: Configuration is complete before review
-The reviewer SHALL stop before reviewing when any of `prompt`, `doc_activity_prompt`,
+The reviewer SHALL stop before reviewing when any of `text_activity_prompt`,
 `relevance_prompt`, `judgement_prompt`, `verifier_prompt`, `correction_prompt` is unset or names a
 missing file, or when `DOC_REVIEWER_ERROR_CORRECTION_MODEL_NAME` or `DOC_REVIEWER_FALLBACK_MODEL_NAME`
 is unset or unresolvable. The error SHALL name the setting or variable. The reviewer SHALL NOT choose a
-model or prompt of its own. Loading `doc-review.local.toml` SHALL fail when `effort` in
+model or prompt of its own. Loading `doc-review.local.toml` SHALL fail when `[reviewers.compliance]`
+sets `prompt` (renamed to `text_activity_prompt`), naming `text_activity_prompt`, and when `effort` in
 `[reviewers.compliance]` is set to anything other than `normal` or `high`.
 
 #### Scenario: Missing fallback model variable
@@ -56,10 +66,14 @@ relevance decisions and verdicts.
 - **THEN** one finding covers both, with verdict lines for each member's candidates
 
 ### Requirement: Text activities skip what metrics and provisions state
-The detect call SHALL receive the chunk's metric and provision activities as `existing_activities`.
-The reviewer SHALL drop a returned text activity whose lines all lie inside the lines of the chunk's
-metric and provision activities. The document-level activity SHALL still be detected from the first
-chunk.
+The detect call SHALL receive every metric and provision of the chunk as `existing_activities`,
+including those that `max_metrics` and `max_provisions` leave unchecked. The reviewer SHALL drop a
+returned text activity whose lines all lie inside the lines of any of them, checked or not. The detect call SHALL be the only call that finds text activities;
+the reviewer SHALL NOT make a separate document-level activity call.
+
+#### Scenario: Activity on the lines of an unchecked metric
+- **WHEN** `max_metrics` leaves a metric on line 3 unchecked and the model returns a text activity on line 3
+- **THEN** the detect input lists the unchecked metric, the text activity is dropped, and the metric is neither searched nor judged
 
 #### Scenario: Activity inside a provision's lines
 - **WHEN** the model returns a text activity on lines 10–11 and a provision covers lines 10–12
@@ -81,10 +95,10 @@ explicit quotes whose endpoints are absent or whose text does not match.
 - **THEN** the reviewer rejects the activity and asks for a range within the passage
 
 ### Requirement: Search per activity kind
-A metric activity SHALL search metrics and provisions, by reference to its indexed artifact, keeping
-at most `top_metrics` results; a provision activity SHALL search provisions and metrics, keeping at
-most `top_provisions`; a text activity SHALL search provisions, metrics and document passages together,
-keeping at most `top_artifacts` distinct results across its queries (defaults 30). Every search SHALL
+A metric activity SHALL search metrics and provisions, by reference to its indexed artifact; a
+provision activity SHALL search provisions and metrics; a text activity SHALL search provisions,
+metrics and document passages together, across its queries. Each activity SHALL keep at most
+`max_search_candidates` distinct results (default 30, must be positive). Every search SHALL
 exclude the reviewed record and records with the same md5. At most `max_cited_documents` cited
 documents (default 0) SHALL be searched. The names of the activity's cited documents SHALL be saved in
 `kb.doc_review_findings.cited_documents`. For each search the finding SHALL store the query text or
@@ -92,7 +106,7 @@ reference, keywords, kinds, limit, excluded records, a possibly-cut-off flag and
 
 #### Scenario: Metric activity search
 - **WHEN** a metric activity is searched
-- **THEN** the search request uses the metric's search-index reference, the metric and provision kinds, and limit `top_metrics`
+- **THEN** the search request uses the metric's search-index reference, the metric and provision kinds, and limit `max_search_candidates`
 
 #### Scenario: Cited documents not searched by default
 - **WHEN** a text activity cites "GB/T 1234" and `max_cited_documents` is 0

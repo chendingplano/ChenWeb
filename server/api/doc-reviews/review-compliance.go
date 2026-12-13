@@ -26,8 +26,10 @@ import (
 // only a missing prerequisite or setting does. A completed empty search means no candidates found,
 // never that an activity is unregulated.
 const (
-	complianceDefaultTop           = 30
-	complianceDefaultMaxActivities = 100
+	// complianceDefaultMaxSearchCandidates is how many candidates an activity keeps from its search
+	// when max_search_candidates is unset.
+	complianceDefaultMaxSearchCandidates = 30
+	complianceDefaultMaxActivities       = 100
 	// complianceDefaultEvidenceLines is how many lines before and after a unit's lines the
 	// judgement and verification see when evidence_lines is unset.
 	complianceDefaultEvidenceLines = 10
@@ -43,19 +45,20 @@ const (
 )
 
 // complianceStageSettings maps each prompt stage to its [reviewers.compliance] key. The detect
-// prompt (`prompt`) is resolved by the review processor and arrives in ReviewerConfig.
+// prompt (`text_activity_prompt`) is resolved by the review processor and arrives in ReviewerConfig.
 var complianceStageSettings = map[string]string{
-	"doc_activity": "doc_activity_prompt",
-	"relevance":    "relevance_prompt",
-	"judgement":    "judgement_prompt",
-	"verify":       "verifier_prompt",
-	"correction":   "correction_prompt",
+	"relevance":  "relevance_prompt",
+	"judgement":  "judgement_prompt",
+	"verify":     "verifier_prompt",
+	"correction": "correction_prompt",
 }
 
 type complianceSearchFunc func(ctx context.Context, req searchengine.Request) (*searchengine.Response, error)
 
 type complianceSettings struct {
-	TopMetrics, TopProvisions, TopArtifacts      int
+	// MaxSearchCandidates is how many candidates one activity keeps from its search, whatever its
+	// kind.
+	MaxSearchCandidates                          int
 	MaxCitedDocuments, MaxMetrics, MaxProvisions int
 	// RelevanceMinScore is the lowest relevance score (0-9) a candidate needs to be judged; set by
 	// effort.
@@ -73,14 +76,12 @@ func complianceSettingsFrom(rc ReviewAspectConfig) complianceSettings {
 		return def
 	}
 	return complianceSettings{
-		TopMetrics:        pick(rc.TopMetrics, complianceDefaultTop),
-		TopProvisions:     pick(rc.TopProvisions, complianceDefaultTop),
-		TopArtifacts:      pick(rc.TopArtifacts, complianceDefaultTop),
-		MaxCitedDocuments: pick(rc.MaxCitedDocuments, 0),
-		MaxMetrics:        pick(rc.MaxMetrics, complianceDefaultMaxActivities),
-		MaxProvisions:     pick(rc.MaxProvisions, complianceDefaultMaxActivities),
-		RelevanceMinScore: complianceRelevanceMinScore(rc.Effort),
-		EvidenceLines:     pick(rc.EvidenceLines, complianceDefaultEvidenceLines),
+		MaxSearchCandidates: pick(rc.MaxSearchCandidates, complianceDefaultMaxSearchCandidates),
+		MaxCitedDocuments:   pick(rc.MaxCitedDocuments, 0),
+		MaxMetrics:          pick(rc.MaxMetrics, complianceDefaultMaxActivities),
+		MaxProvisions:       pick(rc.MaxProvisions, complianceDefaultMaxActivities),
+		RelevanceMinScore:   complianceRelevanceMinScore(rc.Effort),
+		EvidenceLines:       pick(rc.EvidenceLines, complianceDefaultEvidenceLines),
 	}
 }
 
@@ -161,13 +162,17 @@ func newComplianceReviewer(client LLMJSONExtractor, logger ApiTypes.JimoLogger, 
 func (r *complianceReviewer) configure(rc ReviewAspectConfig) error {
 	var problems []string
 	refs := map[string]string{
-		"doc_activity": rc.DocActivityPrompt,
-		"relevance":    rc.RelevancePrompt,
-		"judgement":    rc.JudgementPrompt,
-		"verify":       rc.VerifierPrompt,
-		"correction":   rc.CorrectionPrompt,
+		"relevance":  rc.RelevancePrompt,
+		"judgement":  rc.JudgementPrompt,
+		"verify":     rc.VerifierPrompt,
+		"correction": rc.CorrectionPrompt,
 	}
 	r.prompts = map[string]compliancePrompt{}
+	// The text-activity prompt is loaded by the review processor and arrives in ReviewerConfig;
+	// here its setting is only checked so the error can name it.
+	if strings.TrimSpace(rc.TextActivityPrompt) == "" {
+		problems = append(problems, "text_activity_prompt is not set in [reviewers.compliance] of doc-review.local.toml")
+	}
 	for stage, ref := range refs {
 		key := complianceStageSettings[stage]
 		ref = strings.TrimSpace(ref)
@@ -232,20 +237,19 @@ func (r *complianceReviewer) ReviewDocument(context.Context, int64, ReviewerConf
 
 // complianceActivity is a text activity: one the model found in the chunk.
 type complianceActivity struct {
-	Activity      string                  `json:"activity"`
-	SourceText    string                  `json:"source_text"`
-	LineStart     int                     `json:"line_start"`
-	LineEnd       int                     `json:"line_end"`
-	Actor         string                  `json:"actor,omitempty"`
-	Action        string                  `json:"action,omitempty"`
-	Object        string                  `json:"object"`
-	Purpose       string                  `json:"purpose,omitempty"`
-	DocumentLevel bool                    `json:"document_level"`
-	Queries       []complianceQuery       `json:"queries"`
-	Relationship  string                  `json:"document_relationship"`
-	DocumentType  string                  `json:"document_type,omitempty"`
-	CitedDocs     []string                `json:"cited_docs,omitempty"`
-	ContextFacts  []complianceContextFact `json:"context_facts,omitempty"`
+	Activity     string                  `json:"activity"`
+	SourceText   string                  `json:"source_text"`
+	LineStart    int                     `json:"line_start"`
+	LineEnd      int                     `json:"line_end"`
+	Actor        string                  `json:"actor,omitempty"`
+	Action       string                  `json:"action,omitempty"`
+	Object       string                  `json:"object"`
+	Purpose      string                  `json:"purpose,omitempty"`
+	Queries      []complianceQuery       `json:"queries"`
+	Relationship string                  `json:"document_relationship"`
+	DocumentType string                  `json:"document_type,omitempty"`
+	CitedDocs    []string                `json:"cited_docs,omitempty"`
+	ContextFacts []complianceContextFact `json:"context_facts,omitempty"`
 }
 
 type complianceContextFact struct {
@@ -277,7 +281,10 @@ func (r *complianceReviewer) processChunk(ctx context.Context, recordID int64, i
 			findings = append(findings, f)
 		}
 	}
-	texts, detectErrs := r.detectTextActivities(ctx, recordID, index, cfg, input, members)
+	// The detect call sees every extracted metric and provision of the chunk, including those the
+	// limits leave unchecked, so it does not return one of them as a text activity.
+	extracted := append(append([]*complianceMember(nil), members...), plan.uncheckedIn(input.startLine, input.endLine)...)
+	texts, detectErrs := r.detectTextActivities(ctx, recordID, index, cfg, input, extracted)
 	if len(detectErrs) > 0 {
 		f := complianceDetectFailureFinding(input, errors.Join(detectErrs...), cfg.ModelName)
 		f.Compliance.Run = r.runContext(cfg)
@@ -297,26 +304,18 @@ func (r *complianceReviewer) processChunk(ctx context.Context, recordID int64, i
 	return findings, nil
 }
 
-// detectTextActivities finds the chunk's text activities (and, for the first chunk, the document's
-// own activity) through three tries each, then drops text activities whose lines the chunk's
-// metrics and provisions already cover.
-func (r *complianceReviewer) detectTextActivities(ctx context.Context, recordID int64, index int, cfg ReviewerConfig, input chunkInput, members []*complianceMember) ([]complianceActivity, []error) {
+// detectTextActivities finds the chunk's text activities through three tries, then drops those whose
+// lines the chunk's metrics and provisions already cover. extracted holds all of the chunk's
+// metrics and provisions, checked or not.
+func (r *complianceReviewer) detectTextActivities(ctx context.Context, recordID int64, index int, cfg ReviewerConfig, input chunkInput, extracted []*complianceMember) ([]complianceActivity, []error) {
 	var out []complianceActivity
 	var errs []error
 	chunk := index
-	if index == 0 {
-		p := r.prompts["doc_activity"]
-		docActs, err := r.detect(ctx, recordID, &chunk, cfg, input, p.Ref, p.Text, "doc_activity", input.inputJSON, true)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("document activity: %w", err))
-		}
-		out = append(out, docActs...)
-	}
-	acts, err := r.detect(ctx, recordID, &chunk, cfg, input, cfg.PromptRef, cfg.PromptText, "detect", complianceDetectInput(input.inputJSON, members), false)
+	acts, err := r.detect(ctx, recordID, &chunk, cfg, input, cfg.PromptRef, cfg.PromptText, "detect", complianceDetectInput(input.inputJSON, extracted))
 	if err != nil {
 		errs = append(errs, fmt.Errorf("text activities: %w", err))
 	}
-	covered := complianceCoveredLines(members)
+	covered := complianceCoveredLines(extracted)
 	for _, a := range acts {
 		if complianceLinesCovered(covered, a.LineStart, a.LineEnd) {
 			continue
@@ -326,7 +325,7 @@ func (r *complianceReviewer) detectTextActivities(ctx context.Context, recordID 
 	return out, errs
 }
 
-func (r *complianceReviewer) detect(ctx context.Context, recordID int64, chunk *int, cfg ReviewerConfig, input chunkInput, promptRef, promptText, stage, inputText string, docLevel bool) ([]complianceActivity, error) {
+func (r *complianceReviewer) detect(ctx context.Context, recordID int64, chunk *int, cfg ReviewerConfig, input chunkInput, promptRef, promptText, stage, inputText string) ([]complianceActivity, error) {
 	var acts []complianceActivity
 	_, _, err := r.callWithTries(ctx, cfg, complianceCall{
 		Stage: stage, PromptRef: promptRef, PromptText: promptText, Input: inputText,
@@ -334,7 +333,7 @@ func (r *complianceReviewer) detect(ctx context.Context, recordID int64, chunk *
 		RecordID: recordID, ChunkIndex: chunk,
 		Check: func(parsed map[string]any) error {
 			var perr error
-			acts, perr = parseComplianceActivities(parsed, docLevel, input)
+			acts, perr = parseComplianceActivities(parsed, input)
 			return perr
 		},
 	})
@@ -368,7 +367,7 @@ func complianceDetectInput(inputJSON string, members []*complianceMember) string
 
 // parseComplianceActivities reads and checks the model's activities. It reports the problems of
 // every activity at once, so one correction request can fix them all.
-func parseComplianceActivities(payload map[string]any, docLevel bool, input chunkInput) ([]complianceActivity, error) {
+func parseComplianceActivities(payload map[string]any, input chunkInput) ([]complianceActivity, error) {
 	raw, ok := payload["activities"]
 	if !ok {
 		return nil, fmt.Errorf("compliance model response: missing activities array; return {\"activities\":[...]}")
@@ -380,7 +379,7 @@ func parseComplianceActivities(payload map[string]any, docLevel bool, input chun
 	var out []complianceActivity
 	var problems []string
 	for i, item := range arr {
-		a, err := parseComplianceActivity(i, item, docLevel, input)
+		a, err := parseComplianceActivity(i, item, input)
 		if err != nil {
 			problems = append(problems, err.Error())
 			continue
@@ -393,7 +392,7 @@ func parseComplianceActivities(payload map[string]any, docLevel bool, input chun
 	return out, nil
 }
 
-func parseComplianceActivity(i int, item any, docLevel bool, input chunkInput) (complianceActivity, error) {
+func parseComplianceActivity(i int, item any, input chunkInput) (complianceActivity, error) {
 	m, ok := item.(map[string]any)
 	if !ok {
 		return complianceActivity{}, fmt.Errorf("activity %d must be an object", i+1)
@@ -406,17 +405,16 @@ func parseComplianceActivity(i int, item any, docLevel bool, input chunkInput) (
 		return def
 	}
 	a := complianceActivity{
-		Activity:      str("activity"),
-		SourceText:    str("source_text"),
-		LineStart:     num("line_start", input.startLine),
-		LineEnd:       num("line_end", input.endLine),
-		Actor:         str("actor"),
-		Action:        str("action"),
-		Object:        str("object"),
-		Purpose:       str("purpose"),
-		DocumentLevel: docLevel,
-		Relationship:  str("document_relationship"),
-		DocumentType:  str("document_type"),
+		Activity:     str("activity"),
+		SourceText:   str("source_text"),
+		LineStart:    num("line_start", input.startLine),
+		LineEnd:      num("line_end", input.endLine),
+		Actor:        str("actor"),
+		Action:       str("action"),
+		Object:       str("object"),
+		Purpose:      str("purpose"),
+		Relationship: str("document_relationship"),
+		DocumentType: str("document_type"),
 	}
 	label := fmt.Sprintf("activity %d (%q, lines %d-%d)", i+1, a.Activity, a.LineStart, a.LineEnd)
 	if a.Activity == "" {
@@ -636,19 +634,19 @@ func benchmarkRecordIDs(ctx context.Context, db *sql.DB) ([]int64, error) {
 		       WHERE f.key IN ('document.pdf', 'document.md') AND COALESCE(f.value->>'md5', '') <> ''))
 		ORDER BY i.id`)
 	if err != nil {
-		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-62)", err)
+		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-37)", err)
 	}
 	defer rows.Close()
 	var ids []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-69)", err)
+			return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-44)", err)
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-74)", err)
+		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-49)", err)
 	}
 	return ids, nil
 }

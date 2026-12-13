@@ -91,11 +91,11 @@ func (c *DocReviewController) AcceptRequest(ctx context.Context, input SubmitReq
 	// The compliance aspect works from extracted metrics and provisions. Reject the request now
 	// instead of failing the whole run after it starts.
 	if slices.Contains(aspects, "compliance") {
-		missing, err := complianceSQLStore{db: c.DB}.MissingProcessors(ctx, input.InputRecordID)
+		problems, err := complianceSQLStore{db: c.DB}.ProcessorProblems(ctx, input.InputRecordID)
 		if err != nil {
 			return nil, err
 		}
-		if reqErr := complianceMissingRequestError(input.InputRecordID, missing); reqErr != nil {
+		if reqErr := complianceMissingRequestError(input.InputRecordID, problems); reqErr != nil {
 			return nil, reqErr
 		}
 	}
@@ -1044,13 +1044,13 @@ func validateSelectedReviewReferences(refs []ReferenceDoc) error {
 	}
 }
 
-// complianceMissingRequestError turns the list of missing extraction steps into a 422 the user
-// can act on, or nil when nothing is missing.
-func complianceMissingRequestError(recordID int64, missing []string) *RequestError {
-	if len(missing) == 0 {
+// complianceMissingRequestError turns the extraction steps that have not succeeded (as
+// ProcessorProblems describes them) into a 422 the user can act on, or nil when there are none.
+func complianceMissingRequestError(recordID int64, problems []string) *RequestError {
+	if len(problems) == 0 {
 		return nil
 	}
 	return &RequestError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf(
-		"Compliance Review needs the document's metrics and provisions, but document %d has not completed %s. Run these on the document first, or deselect Compliance Review. (ChenWeb#125)",
-		recordID, strings.Join(missing, " and "))}
+		"Compliance Review needs the document's metrics and provisions, but on document %d %s. Run %s and %s on the document successfully first, or deselect Compliance Review. (ChenWeb#125) (MID-20261213-54)",
+		recordID, strings.Join(problems, "; "), complianceMetricsProcessor, complianceProvisionsProcessor)}
 }

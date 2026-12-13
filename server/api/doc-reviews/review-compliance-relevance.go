@@ -190,7 +190,6 @@ func complianceMemberView(m *complianceMember) map[string]any {
 		if len(a.ContextFacts) > 0 {
 			v["context_facts"] = a.ContextFacts
 		}
-		v["document_level"] = a.DocumentLevel
 	}
 	return v
 }
