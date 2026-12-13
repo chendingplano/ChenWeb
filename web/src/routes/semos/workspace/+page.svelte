@@ -481,10 +481,12 @@
 							</p>
 						</div>
 					{:else}
-						<ul class="mt-5 border-t border-[#17181c]/10 text-sm dark:border-white/10">
+						<ul
+							class="mt-5 grid grid-cols-[6rem_minmax(5rem,max-content)_1fr] border-t border-[#17181c]/10 text-sm dark:border-white/10"
+						>
 							{#each col.items as row (row.key)}
 								<li
-									class="grid grid-cols-[6rem_5rem_1fr] items-baseline gap-x-3 border-b border-[#17181c]/10 py-3.5 leading-[1.8] text-[#6f6c66] dark:border-white/10 dark:text-[#a5a29b]"
+									class="col-span-3 grid grid-cols-subgrid items-baseline gap-x-3 border-b border-[#17181c]/10 py-3.5 leading-[1.8] text-[#6f6c66] dark:border-white/10 dark:text-[#a5a29b]"
 								>
 									<span class="text-xs tabular-nums">{row.time}</span>
 									<span class="text-xs font-bold uppercase tracking-widest text-[#b08d57]"
