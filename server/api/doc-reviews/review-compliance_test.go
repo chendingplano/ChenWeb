@@ -1803,3 +1803,31 @@ func TestComplianceTryThinking(t *testing.T) {
 		}
 	}
 }
+
+// A table-row quote may label its row "[r2]" without a colon, as the activity and metric texts do,
+// and still leave out middle cells (ChenWeb#133).
+func TestComplianceTableRowQuoteBracketLabel(t *testing.T) {
+	line := "122#h2: Mode | Mode | Indoor dry | Indoor wet | Outdoor dry\n" +
+		"122#r1: Mode: Cooling | Mode: Max | Indoor dry: 32 | Indoor wet: 23 | Outdoor dry: 43\n" +
+		"122#r2: Mode: Cooling | Mode: Min | Indoor dry: 21 | Indoor wet: 15 | Outdoor dry: 18"
+	lines := []complianceInputLine{{LineNumber: 122, Content: line}}
+	for _, tc := range []struct {
+		quote string
+		ok    bool
+	}{
+		{"[r2] Mode: Cooling | Mode: Min | Outdoor dry: 18", true},
+		{"[r2]: Mode: Cooling | Mode: Min | Outdoor dry: 18", true},
+		{"122#r2: Mode: Cooling | Outdoor dry: 18", true},
+		{"[r1] Mode: Cooling | Mode: Min | Outdoor dry: 18", false}, // cells of r2 under the label r1
+		{"[r2] Mode: Cooling | Mode: Min | Outdoor dry: 19", false}, // a value not in the row
+	} {
+		err := complianceQuoteInLines(lines, 122, 122, tc.quote, true)
+		if (err == nil) != tc.ok {
+			t.Errorf("quote %q: err = %v, want accepted = %v", tc.quote, err, tc.ok)
+		}
+	}
+	// Candidate rows use the same label form.
+	if !complianceCandidateQuoteMatches("Table 1\n[r2] Mode: Cooling | Mode: Min | Outdoor dry: 18", "[r2] Mode: Cooling | Outdoor dry: 18") {
+		t.Error("candidate row quote with [r2] label rejected")
+	}
+}

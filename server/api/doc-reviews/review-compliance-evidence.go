@@ -13,7 +13,9 @@ import (
 var (
 	complianceLatexCmdRe    = regexp.MustCompile(`\\(?:mathrm|text|textbf|mathbf|mathit|operatorname|tag)\b`)
 	complianceChunkPrefixRe = regexp.MustCompile(`(?m)^\[\d+(?:\s+[A-Za-z0-9_]+)?\]\s*`)
-	complianceTableRowRe    = regexp.MustCompile(`^(?:(\d+)#)?\[?(r\d+)\]?:\s*`)
+	// A row label: "122#r2:", "r2:", "[r2]:" or "[r2]". The bracketed form needs no colon, because
+	// activity and metric texts write rows that way and models copy it (ChenWeb#133).
+	complianceTableRowRe    = regexp.MustCompile(`^(?:(\d+)#)?(?:\[(r\d+)\]:?|(r\d+):)\s*`)
 	complianceTableHeaderRe = regexp.MustCompile(`^(?:\d+#)?h\d+:\s*`)
 )
 
@@ -60,7 +62,7 @@ func complianceTableRowMatch(sourceText, quote string) bool {
 	qParts := strings.Split(quote, "|")
 	qRowLabel := ""
 	if m := complianceTableRowRe.FindStringSubmatch(strings.TrimSpace(qParts[0])); m != nil {
-		qRowLabel = m[2]
+		qRowLabel = m[2] + m[3]
 		qParts[0] = complianceTableRowRe.ReplaceAllString(strings.TrimSpace(qParts[0]), "")
 	}
 	var qCells []string
@@ -86,7 +88,7 @@ func complianceTableRowMatch(sourceText, quote string) bool {
 		rParts := strings.Split(trimmed, "|")
 		rRowLabel := ""
 		if m := complianceTableRowRe.FindStringSubmatch(strings.TrimSpace(rParts[0])); m != nil {
-			rRowLabel = m[2]
+			rRowLabel = m[2] + m[3]
 			rParts[0] = complianceTableRowRe.ReplaceAllString(strings.TrimSpace(rParts[0]), "")
 		}
 		if qRowLabel != "" && rRowLabel != "" && qRowLabel != rRowLabel {
