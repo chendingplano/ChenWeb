@@ -16,6 +16,7 @@
 	import { getKbFrontendConfig } from '$lib/services/kbService';
 	import DocStructureView from '$lib/components/home3/doc-structure-view.svelte';
 	import XIcon from '@lucide/svelte/icons/x';
+	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import EditToolDialog from '$lib/components/home3/edit-tool-dialog.svelte';
 	import LlmAutoFixDialog from '$lib/components/home3/llm-auto-fix-dialog.svelte';
 	import { findingShelf } from '$lib/components/home3/finding-shelf-store.svelte';
@@ -371,11 +372,27 @@
 	// Clicking a reviewer/aspect folder highlights all of its findings at once (and
 	// still toggles the list open/closed). No single finding is "selected", so the
 	// right-hand detail panel clears.
-	function onFocusReviewer(pass: string, aspect: string, items: FindingItem[]) {
-		activeKey = null;
-		activeFindings = items;
-		toggleReviewer(pass, aspect);
-		jumpToFirst(items);
+	// The reviewer folder whose click is still being handled. Highlighting every finding
+	// of a large folder blocks the page for a moment, so the spinner is painted first.
+	let busyReviewer = $state<string | null>(null);
+	const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+	async function onFocusReviewer(pass: string, aspect: string, items: FindingItem[]) {
+		const key = reviewerKey(pass, aspect);
+		if (busyReviewer === key) return;
+		busyReviewer = key;
+		try {
+			// Two frames: the first commits the spinner, the second runs after it is drawn.
+			await nextFrame();
+			await nextFrame();
+			activeKey = null;
+			activeFindings = items;
+			toggleReviewer(pass, aspect);
+			const f = firstByLine(items);
+			if (f) await structureView?.focusFindingTarget(`finding:${f.id}`);
+		} finally {
+			busyReviewer = null;
+		}
 	}
 
 	// Clicking a severity folder behaves exactly like a package/reviewer folder.
@@ -966,11 +983,15 @@
 											type="button"
 											class="reviewer-head"
 											aria-expanded={isReviewerExpanded(rkey)}
+											aria-busy={busyReviewer === rkey || (rv.aspect === 'compliance' && complianceLoading)}
 											onclick={() => onFocusReviewer(group.pass, rv.aspect, rv.items)}
 											title={msg.doc_review_report_highlight_all_findings_in_this({ itemsCount: rv.items.length })}
 										>
 											<span class="chevron sub" class:open={isReviewerExpanded(rkey)}>▶</span>
 											<span class="reviewer-title">{reviewerLabel(rv.aspect)}</span>
+											{#if busyReviewer === rkey || (rv.aspect === 'compliance' && complianceLoading)}
+												<LoaderCircleIcon size={14} class="reviewer-spin" aria-label={msg.doc_review_report_loading_findings()} />
+											{/if}
 											<span class="reviewer-count">{rv.items.length}</span>
 										</button>
 
@@ -981,7 +1002,10 @@
 														{@render findingRow(f)}
 													{/each}
 													{#if complianceLoading}
-														<p class="finding-loc">{msg.doc_review_report_loading_findings()}</p>
+														<p class="finding-loc loading-row">
+															<LoaderCircleIcon size={13} class="reviewer-spin" />
+															{msg.doc_review_report_loading_findings()}
+														</p>
 													{:else if complianceCursor}
 														<button type="button" class="act load-more" onclick={() => loadCompliancePage(false)}>
 															{msg.doc_review_report_load_more({ shown: complianceRows.length, total: complianceTotal })}
@@ -1411,6 +1435,21 @@
 	.reviewer-title {
 		flex: 1 1 auto;
 		min-width: 0;
+	}
+	:global(.reviewer-spin) {
+		flex: 0 0 auto;
+		color: var(--accent);
+		animation: reviewer-spin 0.9s linear infinite;
+	}
+	@keyframes reviewer-spin {
+		to {
+			transform: rotate(360deg);
+		}
+	}
+	.loading-row {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
 	}
 	.reviewer-count {
 		flex: 0 0 auto;

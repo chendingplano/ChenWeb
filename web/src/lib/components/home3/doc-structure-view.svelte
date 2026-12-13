@@ -561,6 +561,25 @@
 	});
 	let filteredLineViews = $derived(buildDocStructureLineViews(filteredLines));
 
+	// Each finding target's document lines, worked out once per target set. Every
+	// page's highlight repaint reads this instead of scanning all lines per target.
+	let targetLinesById = $derived.by(() => {
+		const byNumber = new Map<number, { line: DocStructureLine; pos: number }[]>();
+		lines.forEach((line, pos) => {
+			const list = byNumber.get(line.line_number);
+			if (list) list.push({ line, pos });
+			else byNumber.set(line.line_number, [{ line, pos }]);
+		});
+		const out = new Map<string, DocStructureLine[]>();
+		for (const t of findingTargets) {
+			const matched = [...new Set(t.lines)].flatMap((n) => byNumber.get(n) ?? []);
+			// Keep document order, as the line-by-line scan did.
+			matched.sort((a, b) => a.pos - b.pos);
+			out.set(t.id, matched.map((m) => m.line));
+		}
+		return out;
+	});
+
 	let headingCount = $derived.by(() => lines.filter((ln) => isHeadingLine(ln)).length);
 
 	let selectedLine = $derived.by(() => {
@@ -637,7 +656,7 @@
 			const boxAnchors: { target: FindingTarget; centerY: number }[] = [];
 			for (const t of findingTargets) {
 				if (t.recordId !== activeTargetDoc) continue;
-				const matched = lines.filter((l) => t.lines.includes(l.line_number));
+				const matched = targetLinesById.get(t.id) ?? [];
 				const onPage = matched.filter((l) => l.page_number === pageNo);
 				// Box + anchor mark live on the page of the target's first matched line.
 				const anchorHere = matched[0] != null && matched[0].page_number === pageNo;
@@ -686,15 +705,24 @@
 		}
 		anchors.sort((a, b) => a.centerY - b.centerY);
 		const placed: { top: number; bottom: number; col: number }[] = [];
-		for (const { target, centerY } of anchors) {
+		// Add every box before measuring any, so the browser lays the page out once
+		// instead of once per box.
+		const boxes = anchors.map(({ target }) => {
 			const box = buildTargetBox(target, BOX_W);
 			overlay.appendChild(box);
+			return box;
+		});
+		const sizes = boxes.map((box) => ({ w: box.offsetWidth, h: box.offsetHeight }));
+		anchors.forEach(({ target, centerY }, i) => {
+			const box = boxes[i];
+			let { w, h } = sizes[i];
 			// Cap the default height until the user resizes the box.
-			if (!targetBoxSize.has(target.id) && box.offsetHeight > TARGET_BOX_MAX_H) {
+			if (!targetBoxSize.has(target.id) && h > TARGET_BOX_MAX_H) {
 				box.style.height = `${TARGET_BOX_MAX_H}px`;
+				h = TARGET_BOX_MAX_H;
 			}
-			const w = box.offsetWidth || BOX_W;
-			const h = box.offsetHeight || 80;
+			w = w || BOX_W;
+			h = h || 80;
 			const manual = targetBoxPos.get(target.id);
 			let left: number;
 			let top: number;
@@ -716,7 +744,7 @@
 			box.style.left = `${left}px`;
 			box.style.top = `${top}px`;
 			box.style.zIndex = String(targetBoxZ.get(target.id) ?? 5);
-		}
+		});
 	}
 
 	function buildTargetBox(target: FindingTarget, width: number): HTMLDivElement {
