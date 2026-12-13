@@ -176,6 +176,16 @@ these rules SHALL be a wrong answer. For any other verdict the document quote is
 does not match its cited lines SHALL be moved to the only evidence line that holds it, or else
 removed with its lines, and SHALL NOT make the answer wrong (ChenWeb#135).
 
+When a judgement answer's only problem is pairs without a verdict, the reviewer SHALL keep its
+verdicts and send one follow-up judgement request holding only the missing pairs, whose answer SHALL
+be complete; otherwise the missing pairs are reported with the other problems. A missing pair whose
+candidate is also listed under another activity SHALL be reported with that activity named
+(ChenWeb#136).
+
+#### Scenario: Answer leaves out a pair
+- **WHEN** a judgement answer has valid verdicts for 19 of 20 pairs and no other problem
+- **THEN** the 19 verdicts are kept and a follow-up request asks for the one missing pair; the correction model is not called
+
 #### Scenario: Large group judged in several calls
 - **WHEN** a group has three metrics with 15 kept candidates each
 - **THEN** three judgement calls run and the one finding holds all 45 verdicts

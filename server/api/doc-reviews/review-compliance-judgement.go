@@ -210,7 +210,7 @@ func (r *complianceReviewer) reviewUnit(ctx context.Context, recordID int64, chu
 		}
 	}
 	for _, batch := range complianceBatches(pairs, complianceJudgementMaxPairs) {
-		verdicts, model, err := r.judge(ctx, recordID, chunkIndex, cfg, s, batch)
+		verdicts, model, err := r.judge(ctx, recordID, chunkIndex, cfg, s, batch, false)
 		if err != nil {
 			id, _, _ := strings.Cut(batch[0], "\x00")
 			s.fail("judgement of %d candidate(s) from activity %s on: %v", len(batch), id, err)
@@ -286,24 +286,37 @@ func (r *complianceReviewer) unitRequest(s *complianceUnitState, keys map[string
 	}
 }
 
-func (r *complianceReviewer) judge(ctx context.Context, recordID int64, chunkIndex int, cfg ReviewerConfig, s *complianceUnitState, pairs []string) ([]complianceVerdict, string, error) {
+// judge asks for a verdict on each pair. Unless followUp is set, an answer whose only problem is
+// missing pairs is kept, and one follow-up request asks for just those pairs (ChenWeb#136); the
+// follow-up's answer must be complete.
+func (r *complianceReviewer) judge(ctx context.Context, recordID int64, chunkIndex int, cfg ReviewerConfig, s *complianceUnitState, pairs []string, followUp bool) ([]complianceVerdict, string, error) {
 	input, err := complianceRequestJSON(r.unitRequest(s, complianceKeySet(pairs)))
 	if err != nil {
 		return nil, "", err
 	}
 	var verdicts []complianceVerdict
+	var missing []string
 	p := r.prompts["judgement"]
 	_, model, err := r.callWithTries(ctx, cfg, complianceCall{
 		Stage: "judgement", PromptRef: p.Ref, PromptText: p.Text, Input: input, Schema: complianceJudgementSchema(),
 		RecordID: recordID, ChunkIndex: &chunkIndex, TaskFirst: true,
 		Check: func(parsed map[string]any) error {
 			var cerr error
-			verdicts, cerr = checkComplianceJudgement(parsed, s, pairs, s.lines)
+			verdicts, missing, cerr = checkComplianceJudgementPartial(parsed, s, pairs, s.lines, !followUp)
 			return cerr
 		},
 	})
 	if err != nil {
 		return nil, "", err
+	}
+	if len(missing) > 0 {
+		r.logger.Info("compliance judgement left out pairs; asking for them alone (MID-20261213-13)", "record_id", recordID,
+			"chunk", chunkIndex, "pairs", len(pairs), "missing", len(missing), "loc", "MID-20261213-13")
+		more, _, err := r.judge(ctx, recordID, chunkIndex, cfg, s, missing, true)
+		if err != nil {
+			return nil, "", fmt.Errorf("follow-up for %d pair(s) without a verdict: %w (ChenWeb#136) (MID-20261213-17)", len(missing), err)
+		}
+		verdicts = append(verdicts, more...)
 	}
 	return verdicts, model, nil
 }
@@ -311,9 +324,16 @@ func (r *complianceReviewer) judge(ctx context.Context, recordID int64, chunkInd
 // checkComplianceJudgement decodes the verdicts and reports every problem at once, naming the
 // activity, the candidate and the field.
 func checkComplianceJudgement(parsed map[string]any, s *complianceUnitState, order []string, lines []complianceInputLine) ([]complianceVerdict, error) {
+	verdicts, _, err := checkComplianceJudgementPartial(parsed, s, order, lines, false)
+	return verdicts, err
+}
+
+// checkComplianceJudgementPartial is checkComplianceJudgement that, with allowMissing, accepts an
+// answer whose only problem is pairs without a verdict and returns those pairs (ChenWeb#136).
+func checkComplianceJudgementPartial(parsed map[string]any, s *complianceUnitState, order []string, lines []complianceInputLine, allowMissing bool) ([]complianceVerdict, []string, error) {
 	verdicts, err := complianceArray[complianceVerdict](parsed, "verdicts")
 	if err != nil {
-		return nil, fmt.Errorf("%v; return {\"verdicts\":[...]} with one entry per activity and candidate key", err)
+		return nil, nil, fmt.Errorf("%v; return {\"verdicts\":[...]} with one entry per activity and candidate key", err)
 	}
 	expected := complianceKeySet(order)
 	got := map[string]bool{}
@@ -335,16 +355,33 @@ func checkComplianceJudgement(parsed map[string]any, s *complianceUnitState, ord
 			verdicts[i].Binding = "none"
 		}
 	}
+	var missing, missingProblems []string
 	for _, pair := range order {
-		if !got[pair] {
-			id, key, _ := strings.Cut(pair, "\x00")
-			problems = append(problems, fmt.Sprintf("Activity %s, candidate %s: no verdict; return one", id, key))
+		if got[pair] {
+			continue
+		}
+		missing = append(missing, pair)
+		id, key, _ := strings.Cut(pair, "\x00")
+		var others []string
+		for _, o := range order {
+			if oid, okey, _ := strings.Cut(o, "\x00"); okey == key && oid != id {
+				others = append(others, oid)
+			}
+		}
+		if len(others) > 0 {
+			missingProblems = append(missingProblems, fmt.Sprintf("Activity %s, candidate %s: no verdict; %s is also listed under activity %s, and each activity needs its own verdict; return one for activity %s (ChenWeb#136) (MID-20261213-72)", id, key, key, strings.Join(others, ", "), id))
+		} else {
+			missingProblems = append(missingProblems, fmt.Sprintf("Activity %s, candidate %s: no verdict; return one", id, key))
 		}
 	}
-	if len(problems) > 0 {
-		return nil, errors.New(strings.Join(problems, "\n"))
+	if len(problems) == 0 && len(missing) > 0 && allowMissing && len(got) > 0 {
+		return verdicts, missing, nil
 	}
-	return verdicts, nil
+	problems = append(problems, missingProblems...)
+	if len(problems) > 0 {
+		return nil, nil, errors.New(strings.Join(problems, "\n"))
+	}
+	return verdicts, nil, nil
 }
 
 // pool holds every candidate of the call, so a quote taken from another candidate can be named.
@@ -387,11 +424,11 @@ func checkComplianceVerdict(where string, v *complianceVerdict, c *complianceCan
 		// same quote (ChenWeb#131).
 		owner, line := complianceQuoteOwner(q, c, pool), complianceClosestLine(c.Text, q)
 		if owner != "" && line != "" {
-			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q is text of candidate %s, not of %s; the closest line of %s is “%s”: judge %s on that text and copy it character for character (ChenWeb#131) (MID-20261213-90)", where, complianceCap(q, 120), owner, c.Key, c.Key, complianceCap(line, 200), c.Key))
+			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q is text of candidate %s, not of %s; the closest line of %s is “%s”: judge %s on that text and copy it character for character (ChenWeb#131) (MID-20261213-27)", where, complianceCap(q, 120), owner, c.Key, c.Key, complianceCap(line, 200), c.Key))
 		} else if owner != "" {
-			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q is text of candidate %s, not of %s; judge %s on its own text only: quote the %s sentence that states the requirement, or if it states none for this activity, set binding none and verdict unqualified (ChenWeb#131) (MID-20261213-92)", where, complianceCap(q, 120), owner, c.Key, c.Key, c.Key))
+			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q is text of candidate %s, not of %s; judge %s on its own text only: quote the %s sentence that states the requirement, or if it states none for this activity, set binding none and verdict unqualified (ChenWeb#131) (MID-20261213-29)", where, complianceCap(q, 120), owner, c.Key, c.Key, c.Key))
 		} else if line != "" {
-			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q differs from the candidate's text, whose closest line is “%s”; copy the quote character for character from that line (ChenWeb#131) (MID-20261213-94)", where, complianceCap(q, 120), complianceCap(line, 200)))
+			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q differs from the candidate's text, whose closest line is “%s”; copy the quote character for character from that line (ChenWeb#131) (MID-20261213-31)", where, complianceCap(q, 120), complianceCap(line, 200)))
 		} else {
 			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q does not occur in the candidate's text; copy it exactly from the candidate (ChenWeb#130)", where, complianceCap(q, 120)))
 		}

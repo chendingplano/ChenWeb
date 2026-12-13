@@ -1746,7 +1746,7 @@ func TestComplianceCandidateQuoteRetryIsSpecific(t *testing.T) {
 
 	// Another candidate's sentence under this candidate's key: name the owner.
 	msg := check("chunk/1", "A.7.1.1 用采集阶段 $35\\mathrm{min}$ 内制热量的平均值作为平均制热量。")
-	for _, want := range []string{"is text of candidate metric/3, not of chunk/1", "judge chunk/1 on its own text only", "verdict unqualified", "(ChenWeb#131)", "(MID-20261213-92)"} {
+	for _, want := range []string{"is text of candidate metric/3, not of chunk/1", "judge chunk/1 on its own text only", "verdict unqualified", "(ChenWeb#131)", "(MID-20261213-29)"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("owner message lacks %q: %s", want, msg)
 		}
@@ -1754,7 +1754,7 @@ func TestComplianceCandidateQuoteRetryIsSpecific(t *testing.T) {
 
 	// Two characters swapped: show the closest line, without its line prefix.
 	msg = check("chunk/2", "——风机运行噪声不应大于额定值的 90%。")
-	for _, want := range []string{"closest line is “-风机运行噪声应不大于额定值的 $90\\%$ 。”", "character for character", "(MID-20261213-94)"} {
+	for _, want := range []string{"closest line is “-风机运行噪声应不大于额定值的 $90\\%$ 。”", "character for character", "(MID-20261213-31)"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("closest-line message lacks %q: %s", want, msg)
 		}
@@ -1764,7 +1764,7 @@ func TestComplianceCandidateQuoteRetryIsSpecific(t *testing.T) {
 	// and show this candidate's own closest line.
 	s.pool["chunk/4"] = &complianceCandidate{Key: "chunk/4", Text: "[170] ——风机运行噪声不应大于额定值的 90%。"}
 	msg = check("chunk/2", "——风机运行噪声不应大于额定值的 90%。")
-	for _, want := range []string{"is text of candidate chunk/4, not of chunk/2", "the closest line of chunk/2 is “-风机运行噪声应不大于额定值的 $90\\%$ 。”", "(MID-20261213-90)"} {
+	for _, want := range []string{"is text of candidate chunk/4, not of chunk/2", "the closest line of chunk/2 is “-风机运行噪声应不大于额定值的 $90\\%$ 。”", "(MID-20261213-27)"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("owner+closest message lacks %q: %s", want, msg)
 		}
@@ -1914,5 +1914,63 @@ func TestComplianceOptionalDocumentQuoteRepaired(t *testing.T) {
 	_, problems = check(verdictCompliant, "4.1.1 Units are classed by indoor unit type:", 100)
 	if len(problems) != 1 || !strings.Contains(problems[0], "document_quote does not match lines 100-100") {
 		t.Errorf("strong verdict: problems = %v", problems)
+	}
+}
+
+// When an answer's only problem is a missing pair, its verdicts are kept and a follow-up request
+// asks for just the missing pair; the correction model is not called (ChenWeb#136).
+func TestComplianceJudgementAsksOnlyForMissingPairs(t *testing.T) {
+	rig := newComplianceTestRig(t, nil, func(searchengine.Request) []searchengine.Result {
+		return []searchengine.Result{
+			complianceResult("provision", "2_prv_1", 2, "Keep logs for six months."),
+			complianceResult("provision", "2_prv_2", 2, "Keep logs in a locked room."),
+		}
+	})
+	judgements := 0
+	rig.primary.answer = func(stage, input string) (map[string]any, error) {
+		if stage == "detect" {
+			return map[string]any{"activities": []any{}}, nil
+		}
+		ans := judgeAll(input, nil)
+		if stage == "judgement" {
+			judgements++
+			if vs := ans["verdicts"].([]any); judgements == 1 && len(vs) == 2 {
+				ans["verdicts"] = vs[:1] // the first answer leaves out the second pair
+			}
+		}
+		return ans, nil
+	}
+	rig.corr.answer = func(stage, input string) (map[string]any, error) {
+		return judgeAll(strings.SplitN(input, "\n\nProblems:", 2)[0], nil), nil
+	}
+	rig.store.rows = []complianceArtifactRow{{Kind: "provision", RowID: 1, ArtifactID: "7_prv_1", Label: "logs", LineStart: 1, LineEnd: 1, DupKey: "l"}}
+	fs, err := rig.r.processChunk(context.Background(), 7, 1, complianceTestCfg, complianceChunk(1, "Logs are kept for six months in a locked room."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	judge := rig.primary.calls("judgement")
+	if len(judge) != 2 {
+		t.Fatalf("judgement calls = %d, want 2 (the batch, then the missing pair)", len(judge))
+	}
+	if !strings.Contains(judge[1], `"candidate_keys":["provision/2_prv_2"]`) || strings.Contains(judge[1], `"provision/2_prv_1"`) {
+		t.Errorf("follow-up request should hold only the missing pair:\n%s", judge[1])
+	}
+	if corr := rig.corr.calls("judgement"); len(corr) != 0 {
+		t.Errorf("correction calls = %d, want 0", len(corr))
+	}
+	if f, ok := findingOfType(fs, "compliance_assessment"); !ok || f.ErrorMsg != "" {
+		t.Fatalf("findings = %+v", fs)
+	}
+}
+
+// A missing pair whose candidate is also listed under another activity says so (ChenWeb#136).
+func TestComplianceMissingSharedPairMessage(t *testing.T) {
+	s := &complianceUnitState{pool: map[string]*complianceCandidate{"provision/1": {Key: "provision/1", Text: "Keep logs."}}}
+	parsed := map[string]any{"verdicts": []any{
+		map[string]any{"activity_id": "a1", "artifact_key": "provision/1", "verdict": "unqualified", "summary": "s"},
+	}}
+	_, err := checkComplianceJudgement(parsed, s, []string{"a1\x00provision/1", "a2\x00provision/1"}, nil)
+	if err == nil || !strings.Contains(err.Error(), "Activity a2, candidate provision/1: no verdict; provision/1 is also listed under activity a1, and each activity needs its own verdict") {
+		t.Errorf("err = %v", err)
 	}
 }
