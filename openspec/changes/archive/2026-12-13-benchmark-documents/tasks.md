@@ -2,7 +2,7 @@
 
 - [x] 1.1 Goose migration in `project_migrations/`: `testbed.benchmark_documents` and `testbed.benchmark_document_items` as in design D2 and D3 (status check, unique `(benchmark_document_id, item_key)`, cascade delete, table and column comments)
 - [x] 1.2 Apply with `doc-service --migrate-only` on the development database and check both tables
-- [ ] 1.3 Table docs for both tables (`create-table-doc` skill)
+- [x] 1.3 Table docs for both tables (`create-table-doc` skill)
 
 ## 2. Compliance search exclusion
 
