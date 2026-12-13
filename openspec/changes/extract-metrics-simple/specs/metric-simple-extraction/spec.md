@@ -1,14 +1,15 @@
 ## ADDED Requirements
 
-### Requirement: Opt-in processor
+### Requirement: Sole metric processor
 
 The system SHALL provide a doc processor named `extract_metrics_simple` that extracts the metrics
-of a record's chunks into the same tables as `extract_metrics` (`kb.metrics`,
-`kb.metrics_dropped`, `kb.doc_proc_logs`, the `.metrics` artifact file). It SHALL run only when a
-run requests it; it SHALL NOT be added to any default processor list or pipeline. A run whose
-selected processors include both `extract_metrics` and `extract_metrics_simple` SHALL be refused
-with an error before any processor runs, because both write the same record's rows. Both MAY be
-configured (selectable) at the same time.
+of a record's chunks into `kb.metrics`, `kb.metrics_dropped`, `kb.doc_proc_logs` and the
+`.metrics` artifact file. It is the only metric processor: the two-pass `extract_metrics` was
+retired on 2026-12-13, and pipelines, pipeline rules and processor requirements that named it
+were moved to `extract_metrics_simple` by a migration. A request, pipeline default or
+configuration that still names `extract_metrics` SHALL run `extract_metrics_simple` instead, and
+a request that does so SHALL log a warning. Rows, logs and status entries that `extract_metrics`
+wrote before its retirement are kept.
 
 #### Scenario: Requested alone
 
@@ -17,15 +18,15 @@ configured (selectable) at the same time.
   `prompt_name` = the simple prompt's name
 - **AND** its logs SHALL carry `doc_proc_name = 'extract_metrics_simple'`
 
-#### Scenario: Both metric processors requested
+#### Scenario: Retired name requested
 
-- **WHEN** a run requests `extract_metrics` and `extract_metrics_simple` together
-- **THEN** the run SHALL be refused with an error naming both processors, and neither SHALL run
+- **WHEN** a run requests `extract_metrics`
+- **THEN** `extract_metrics_simple` SHALL run in its place and a warning SHALL be logged
 
-#### Scenario: Not requested
+#### Scenario: Retired name in configuration
 
-- **WHEN** a run uses the default processors
-- **THEN** `extract_metrics_simple` SHALL NOT run
+- **WHEN** the default or required processor configuration lists `extract_metrics`
+- **THEN** the runtime SHALL start and treat the entry as `extract_metrics_simple`
 
 ### Requirement: One extraction call per chunk
 

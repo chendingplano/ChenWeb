@@ -351,11 +351,7 @@ func (s *ControlService) scheduleChunkBatch(
 			case *MetricsProcessor:
 				p.batchMu.Lock()
 				counts["num_failed"] += p.batchFailedChunks
-				if p.simple {
-					counts["num_candidates"] = len(p.batchSimple.rows)
-				} else {
-					counts["num_candidates"] = len(p.batchMentions)
-				}
+				counts["num_candidates"] = len(p.batchSimple.rows)
 				p.batchMu.Unlock()
 			case *ProductsProcessor:
 				p.batchMu.Lock()

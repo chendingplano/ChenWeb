@@ -97,7 +97,7 @@ func TestHandleEvent_GivesEachProcessorItsOwnLLMRunID(t *testing.T) {
 		PlanStore:    &fakePlanStore{},
 		NextLLMRunID: ids.allocate,
 		Processors: []Processor{
-			llmRunIndexingProcessor{llmRunPhaseProcessor{name: "extract_metrics", rec: rec}},
+			llmRunIndexingProcessor{llmRunPhaseProcessor{name: "extract_metrics_simple", rec: rec}},
 			llmRunPhaseProcessor{name: "extract_provisions", rec: rec},
 		},
 	}
@@ -106,19 +106,19 @@ func TestHandleEvent_GivesEachProcessorItsOwnLLMRunID(t *testing.T) {
 		"user_id":"test-user",
 		"record_id":"4821",
 		"filename":"`+inputPath+`",
-		"operation":["extract_metrics","extract_provisions"]
+		"operation":["extract_metrics_simple","extract_provisions"]
 	}`))
 	if err != nil {
 		t.Fatalf("handleEvent: %v", err)
 	}
 
-	metrics := rec.only(t, "extract_metrics/run")
+	metrics := rec.only(t, "extract_metrics_simple/run")
 	provisions := rec.only(t, "extract_provisions/run")
 	if metrics == 0 || provisions == 0 || metrics == provisions {
-		t.Fatalf("extract_metrics llm_run_id=%d, extract_provisions llm_run_id=%d, want two different allocated IDs", metrics, provisions)
+		t.Fatalf("extract_metrics_simple llm_run_id=%d, extract_provisions llm_run_id=%d, want two different allocated IDs", metrics, provisions)
 	}
-	if index := rec.only(t, "extract_metrics/index"); index != metrics {
-		t.Fatalf("extract_metrics Phase C llm_run_id=%d, want its Phase B ID %d", index, metrics)
+	if index := rec.only(t, "extract_metrics_simple/index"); index != metrics {
+		t.Fatalf("extract_metrics_simple Phase C llm_run_id=%d, want its Phase B ID %d", index, metrics)
 	}
 	runStore.mu.Lock()
 	defer runStore.mu.Unlock()

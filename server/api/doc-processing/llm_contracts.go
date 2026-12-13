@@ -103,20 +103,6 @@ func docMetadataExtractionContract() llmclients.StructuredOutputContract {
 	})
 }
 
-func metricsExtractionContract() llmclients.StructuredOutputContract {
-	return newDocProcessingContract("chenweb_metrics_extraction", schemaObjectWithAnyOf(
-		map[string]any{
-			"language":          schemaString(),
-			"candidates":        schemaArray(),
-			"metrics":           schemaArray(),
-			"uncertain_metrics": schemaArray(),
-		},
-		[]string{"candidates"},
-		[]string{"metrics"},
-		true,
-	))
-}
-
 // metricsSimpleExtractionContract is extract_metrics_simple's compact response: rows in m,
 // set-aside statements in x (spec metric-simple-extraction).
 func metricsSimpleExtractionContract() llmclients.StructuredOutputContract {

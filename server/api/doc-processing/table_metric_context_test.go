@@ -340,16 +340,6 @@ func TestTableRowRefs_ParseMergeAndSQL(t *testing.T) {
 	}
 }
 
-func TestMergeStaticMetric_UnionsTableRows(t *testing.T) {
-	existing := map[string]any{"metric_id": "1_mtc_1", "source_table_rows": []TableRowRef{{Line: 116, Rows: []string{"r1"}}}}
-	cand := map[string]any{"source_table_rows": []TableRowRef{{Line: 116, Rows: []string{"r2"}}}}
-	merged := mergeStaticMetric(existing, cand)
-	refs := tableRowRefsFromValue(merged["source_table_rows"])
-	if len(refs) != 1 || strings.Join(refs[0].Rows, ",") != "r1,r2" {
-		t.Fatalf("refs = %+v", refs)
-	}
-}
-
 func TestBuildTableContextWindow_EdgeAndMiddle(t *testing.T) {
 	refs := []TableRowRef{{Line: 116, Rows: []string{"r1"}}}
 	w, ok := BuildTableContextWindow(116, record416Table1, "表1", refs, TableContextRadius)

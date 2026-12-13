@@ -14,8 +14,8 @@ import (
 func validSeedConfig() DocProcessingPolicySeedConfig {
 	return DocProcessingPolicySeedConfig{
 		Policies: map[string]DocProcessingPolicySeedPolicy{
-			"no-entities-relations": {Description: "Default", IsDefault: true, Processors: []string{"extract_metrics", "generate_topics"}},
-			"all":                   {Description: "All", IsDefault: false, Processors: []string{"extract_metrics", "extract_entity"}},
+			"no-entities-relations": {Description: "Default", IsDefault: true, Processors: []string{"extract_metrics_simple", "generate_topics"}},
+			"all":                   {Description: "All", IsDefault: false, Processors: []string{"extract_metrics_simple", "extract_entity"}},
 		},
 		Bindings: map[string]string{"Research": "all"},
 	}
@@ -73,19 +73,19 @@ func TestSeedDocProcessingPolicies_CreatesBothPipelinesOnFirstRun(t *testing.T) 
 	// authorDocProcessingPipelineVersion("all", ...) -- map iteration is made
 	// deterministic by SeedDocProcessingPolicies sorting names, so "all" is
 	// authored before "no-entities-relations". ValidatePipelineVersion runs
-	// first and touches no DB (extract_entity/extract_metrics both only need
+	// first and touches no DB (extract_entity/extract_metrics_simple both only need
 	// "chunks", produced by the baseline chunking processor).
 	mock.ExpectQuery(regexp.QuoteMeta(pipelineVersionLockQuery)).
 		WithArgs("all").WillReturnError(sql.ErrNoRows)
 	mock.ExpectQuery(regexp.QuoteMeta(pipelineVersionInsertQuery)).
 		WithArgs("all", "All", "All", sqlmock.AnyArg(), false, 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(2)))
-	// processors sorted: extract_entity, extract_metrics
+	// processors sorted: extract_entity, extract_metrics_simple
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
 		WithArgs("all: extract_entity", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_entity", int64(2)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
-		WithArgs("all: extract_metrics", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics", int64(2)).
+		WithArgs("all: extract_metrics_simple", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics_simple", int64(2)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	// authorDocProcessingPipelineVersion("no-entities-relations", ...)
@@ -94,9 +94,9 @@ func TestSeedDocProcessingPolicies_CreatesBothPipelinesOnFirstRun(t *testing.T) 
 	mock.ExpectQuery(regexp.QuoteMeta(pipelineVersionInsertQuery)).
 		WithArgs("no-entities-relations", "No Entities Relations", "Default", sqlmock.AnyArg(), true, 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
-	// processors sorted: extract_metrics, generate_topics
+	// processors sorted: extract_metrics_simple, generate_topics
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
-		WithArgs("no-entities-relations: extract_metrics", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics", int64(1)).
+		WithArgs("no-entities-relations: extract_metrics_simple", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics_simple", int64(1)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
 		WithArgs("no-entities-relations: generate_topics", sqlmock.AnyArg(), sqlmock.AnyArg(), "generate_topics", int64(1)).
@@ -169,7 +169,7 @@ func TestSeedDocProcessingPoliciesSecondRunSupersedesAndUpsertsBindings(t *testi
 		WithArgs("all: extract_entity", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_entity", int64(22)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
-		WithArgs("all: extract_metrics", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics", int64(22)).
+		WithArgs("all: extract_metrics_simple", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics_simple", int64(22)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	mock.ExpectQuery(regexp.QuoteMeta(pipelineVersionLockQuery)).
@@ -182,7 +182,7 @@ func TestSeedDocProcessingPoliciesSecondRunSupersedesAndUpsertsBindings(t *testi
 		WithArgs(int64(1)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
-		WithArgs("no-entities-relations: extract_metrics", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics", int64(11)).
+		WithArgs("no-entities-relations: extract_metrics_simple", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics_simple", int64(11)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
 		WithArgs("no-entities-relations: generate_topics", sqlmock.AnyArg(), sqlmock.AnyArg(), "generate_topics", int64(11)).
@@ -241,7 +241,7 @@ func TestSeedDocProcessingPolicies_UnknownKnowledgeStoreRollsBack(t *testing.T) 
 		WithArgs("all: extract_entity", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_entity", int64(2)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
-		WithArgs("all: extract_metrics", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics", int64(2)).
+		WithArgs("all: extract_metrics_simple", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics_simple", int64(2)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 
 	mock.ExpectQuery(regexp.QuoteMeta(pipelineVersionLockQuery)).
@@ -250,7 +250,7 @@ func TestSeedDocProcessingPolicies_UnknownKnowledgeStoreRollsBack(t *testing.T) 
 		WithArgs("no-entities-relations", "No Entities Relations", "Default", sqlmock.AnyArg(), true, 1).
 		WillReturnRows(sqlmock.NewRows([]string{"id"}).AddRow(int64(1)))
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
-		WithArgs("no-entities-relations: extract_metrics", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics", int64(1)).
+		WithArgs("no-entities-relations: extract_metrics_simple", sqlmock.AnyArg(), sqlmock.AnyArg(), "extract_metrics_simple", int64(1)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
 	mock.ExpectExec(regexp.QuoteMeta(pipelineRuleInsertQuery)).
 		WithArgs("no-entities-relations: generate_topics", sqlmock.AnyArg(), sqlmock.AnyArg(), "generate_topics", int64(1)).

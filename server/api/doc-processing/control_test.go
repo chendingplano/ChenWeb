@@ -26,7 +26,7 @@ func TestIsPhaseAProcessor(t *testing.T) {
 			t.Errorf("%q should be Phase A", name)
 		}
 	}
-	for _, name := range []string{"extract_metrics", "generate_topics", "extract_entity_relation"} {
+	for _, name := range []string{"extract_metrics_simple", "generate_topics", "extract_entity_relation"} {
 		if isPhaseAProcessor(name) {
 			t.Errorf("%q should be Phase B", name)
 		}
@@ -183,7 +183,7 @@ func TestChunkBatchLoadCancellationDoesNotRaiseAlert(t *testing.T) {
 			svc := &ControlService{InputStore: &batchLoadFailureStore{fakeStatusStore: &fakeStatusStore{}, err: tc.err}, Logger: logger}
 			var failed, stopped bool
 			var firstErr error
-			svc.runProcessorsChunkBatched(context.Background(), []byte(`{"record_id":"7"}`), []Processor{&fakeBatchProcessor{name: "extract_metrics"}}, 7, &failed, &stopped, &firstErr, nil)
+			svc.runProcessorsChunkBatched(context.Background(), []byte(`{"record_id":"7"}`), []Processor{&fakeBatchProcessor{name: "extract_metrics_simple"}}, 7, &failed, &stopped, &firstErr, nil)
 			if len(logger.errors) != tc.wantErrors || !errors.Is(firstErr, tc.err) {
 				t.Fatalf("errors=%v firstErr=%v; want %d errors and original failure", logger.errors, firstErr, tc.wantErrors)
 			}
@@ -377,7 +377,7 @@ func TestRunProcessorsChunkBatched_PersistsBatchProcessorLifecycle(t *testing.T)
 			},
 		},
 	}
-	proc := &fakeBatchProcessor{name: "extract_metrics"}
+	proc := &fakeBatchProcessor{name: "extract_metrics_simple"}
 	svc := &ControlService{
 		InputStore: store,
 		Now: func() time.Time {
@@ -390,7 +390,7 @@ func TestRunProcessorsChunkBatched_PersistsBatchProcessorLifecycle(t *testing.T)
 	storeChunksInContext(ctx, []Chunk{
 		{SeqNo: 1, Lines: []MarkedLine{{Line: Line{LineNo: 1, PageNo: 1, LineType: "paragraph", Content: "Intro"}, Mark: "r"}}},
 	})
-	payload := []byte(fmt.Sprintf(`{"user_id":"test-user","record_id":"7","filename":"%s","operation":["extract_metrics"]}`, lineFile))
+	payload := []byte(fmt.Sprintf(`{"user_id":"test-user","record_id":"7","filename":"%s","operation":["extract_metrics_simple"]}`, lineFile))
 
 	var (
 		requestFailed  bool
@@ -419,13 +419,13 @@ func TestRunProcessorsChunkBatched_PersistsBatchProcessorLifecycle(t *testing.T)
 	}
 	var directEntry map[string]any
 	for _, entry := range entries {
-		if canonicalOperationName(asString(entry["operation"])) == "extract_metrics" {
+		if canonicalOperationName(asString(entry["operation"])) == "extract_metrics_simple" {
 			directEntry = entry
 			break
 		}
 	}
 	if directEntry == nil {
-		t.Fatalf("missing extract_metrics status entry in %s", rec.StatusRaw)
+		t.Fatalf("missing extract_metrics_simple status entry in %s", rec.StatusRaw)
 	}
 	if got := strings.TrimSpace(asString(directEntry["proc_status"])); got != "success" {
 		t.Fatalf("proc_status=%q, want success", got)
@@ -489,14 +489,14 @@ func TestControlService_UsesOperationOrder(t *testing.T) {
 			fakeProcessor{name: "static_analyzer", calls: &got},
 			fakeProcessor{name: "chunking", calls: &got},
 			fakeProcessor{name: "extract_doc_metadata", calls: &got},
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 		},
 	}
 
-	payload := []byte(`{"user_id":"test-user","record_id":"1","operation":["extract_metrics","chunking"]}`)
+	payload := []byte(`{"user_id":"test-user","record_id":"1","operation":["extract_metrics_simple","chunking"]}`)
 	svc.HandleEvent(context.Background(), payload)
 
-	want := []string{"extract_metrics", "chunking"}
+	want := []string{"extract_metrics_simple", "chunking"}
 	if len(got) != len(want) {
 		t.Fatalf("calls=%v, want %v", got, want)
 	}
@@ -509,24 +509,24 @@ func TestControlService_UsesOperationOrder(t *testing.T) {
 
 func TestControlService_RunEventDelegatesSynchronously(t *testing.T) {
 	wantErr := errors.New("processor failed")
-	svc := &ControlService{Processors: []Processor{fakeProcessor{name: "extract_metrics", retErr: wantErr}}}
-	err := svc.RunEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1","operation":["extract_metrics"]}`))
+	svc := &ControlService{Processors: []Processor{fakeProcessor{name: "extract_metrics_simple", retErr: wantErr}}}
+	err := svc.RunEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1","operation":["extract_metrics_simple"]}`))
 	if !errors.Is(err, wantErr) {
 		t.Fatalf("RunEvent error=%v, want %v", err, wantErr)
 	}
 }
 
 func TestExpandProcessorDependenciesAddsChunkingForChunkConsumers(t *testing.T) {
-	got := expandProcessorDependencies([]string{"extract_metrics", "extract_provisions"})
-	want := []string{"static_analyzer", "chunking", "extract_metrics", "extract_provisions"}
+	got := expandProcessorDependencies([]string{"extract_metrics_simple", "extract_provisions"})
+	want := []string{"static_analyzer", "chunking", "extract_metrics_simple", "extract_provisions"}
 	if !equalStrings(got, want) {
 		t.Fatalf("expanded=%v, want %v", got, want)
 	}
 }
 
 func TestExpandProcessorDependenciesPreservesExplicitChunkingOrder(t *testing.T) {
-	got := expandProcessorDependencies([]string{"extract_metrics", "chunking"})
-	want := []string{"extract_metrics", "static_analyzer", "chunking"}
+	got := expandProcessorDependencies([]string{"extract_metrics_simple", "chunking"})
+	want := []string{"extract_metrics_simple", "static_analyzer", "chunking"}
 	if !equalStrings(got, want) {
 		t.Fatalf("expanded=%v, want %v", got, want)
 	}
@@ -550,7 +550,7 @@ func TestControlService_SkipsSatisfiedAutoDependenciesOnRerun(t *testing.T) {
 		StatusRaw: `[
 			{"operation":"static_analyzer","proc_status":"success"},
 			{"operation":"chunking","proc_status":"success"},
-			{"operation":"extract_metrics","proc_status":"failed"}
+			{"operation":"extract_metrics_simple","proc_status":"failed"}
 		]`,
 	}}
 	svc := &ControlService{
@@ -558,13 +558,13 @@ func TestControlService_SkipsSatisfiedAutoDependenciesOnRerun(t *testing.T) {
 		Processors: []Processor{
 			fakeProcessor{name: "static_analyzer", calls: &got},
 			fakeProcessor{name: "chunking", calls: &got},
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 		},
 	}
 
-	svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1","operation":["extract_metrics"]}`))
+	svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1","operation":["extract_metrics_simple"]}`))
 
-	want := []string{"extract_metrics"}
+	want := []string{"extract_metrics_simple"}
 	if !equalStrings(got, want) {
 		t.Fatalf("calls=%v, want %v", got, want)
 	}
@@ -664,13 +664,13 @@ func TestControlService_DefaultsToConfiguredOrder(t *testing.T) {
 		Processors: []Processor{
 			fakeProcessor{name: "chunking", calls: &got},
 			fakeProcessor{name: "extract_doc_metadata", calls: &got},
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 		},
 	}
 
 	svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1"}`))
 
-	want := []string{"chunking", "extract_doc_metadata", "extract_metrics"}
+	want := []string{"chunking", "extract_doc_metadata", "extract_metrics_simple"}
 	if len(got) != len(want) {
 		t.Fatalf("calls=%v, want %v", got, want)
 	}
@@ -689,14 +689,14 @@ func TestControlService_RunsGenerateSummariesWhenExplicitlyRequestedWithChunking
 			fakeProcessor{name: "static_analyzer", calls: &got},
 			fakeProcessor{name: "chunking", calls: &got},
 			fakeProcessor{name: "generate_summaries", calls: &got},
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 		},
 	}
 
-	payload := []byte(`{"user_id":"test-user","record_id":"1","operation":["chunking","generate_summaries","extract_metrics"]}`)
+	payload := []byte(`{"user_id":"test-user","record_id":"1","operation":["chunking","generate_summaries","extract_metrics_simple"]}`)
 	svc.HandleEvent(context.Background(), payload)
 
-	want := []string{"chunking", "generate_summaries", "extract_metrics"}
+	want := []string{"chunking", "generate_summaries", "extract_metrics_simple"}
 	if len(got) != len(want) {
 		t.Fatalf("calls=%v, want %v", got, want)
 	}
@@ -764,13 +764,13 @@ func TestControlService_DefaultOrderRunsStandaloneGenerateProcessorsAfterChunkin
 			fakeProcessor{name: "chunking", calls: &got},
 			fakeProcessor{name: "generate_summaries", calls: &got},
 			fakeProcessor{name: "generate_topics", calls: &got},
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 		},
 	}
 
 	svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1"}`))
 
-	want := []string{"chunking", "generate_summaries", "generate_topics", "extract_metrics"}
+	want := []string{"chunking", "generate_summaries", "generate_topics", "extract_metrics_simple"}
 	if len(got) != len(want) {
 		t.Fatalf("calls=%v, want %v", got, want)
 	}
@@ -790,7 +790,7 @@ func TestDefaultEventSubjectIsStartDocProcessing(t *testing.T) {
 func TestParseStartDocProcessingEvent_RecordRanges(t *testing.T) {
 	cmd, err := ParseStartDocProcessingEvent([]byte(`{
 		"record_ids": [12, "22-24", " 31 "],
-		"doc-processors": ["extract-metrics", "generate_topics"],
+		"doc-processors": ["extract-metrics-simple", "generate_topics"],
 		"failed-proc-only": false
 	}`))
 	if err != nil {
@@ -800,7 +800,7 @@ func TestParseStartDocProcessingEvent_RecordRanges(t *testing.T) {
 	if fmt.Sprint(cmd.RecordIDs) != fmt.Sprint(wantIDs) {
 		t.Fatalf("record ids=%v, want %v", cmd.RecordIDs, wantIDs)
 	}
-	wantOps := []string{"extract_metrics", "generate_topics"}
+	wantOps := []string{"extract_metrics_simple", "generate_topics"}
 	if fmt.Sprint(cmd.DocProcessors) != fmt.Sprint(wantOps) {
 		t.Fatalf("processors=%v, want %v", cmd.DocProcessors, wantOps)
 	}
@@ -813,7 +813,7 @@ func TestParseStartDocProcessingEvent_RejectsInvalidAllAndMissingTargets(t *test
 	if _, err := ParseStartDocProcessingEvent([]byte(`{"all":"bogus"}`)); err == nil {
 		t.Fatalf("invalid all should fail")
 	}
-	if _, err := ParseStartDocProcessingEvent([]byte(`{"doc-processors":["extract_metrics"]}`)); err == nil {
+	if _, err := ParseStartDocProcessingEvent([]byte(`{"doc-processors":["extract_metrics_simple"]}`)); err == nil {
 		t.Fatalf("missing all and record_ids should fail")
 	}
 }
@@ -832,20 +832,20 @@ func TestControlService_StartDocProcessingAllParsed(t *testing.T) {
 	svc := &ControlService{
 		InputStore: store,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 		},
 	}
 
 	err := svc.HandleStartDocProcessingEvent(context.Background(), []byte(`{
 		"user_id": "test-user",
 		"all": "parsed",
-		"doc-processors": ["extract_metrics"],
+		"doc-processors": ["extract_metrics_simple"],
 		"failed-proc-only": false
 	}`))
 	if err != nil {
 		t.Fatalf("HandleStartDocProcessingEvent: %v", err)
 	}
-	want := []string{"extract_metrics", "extract_metrics"}
+	want := []string{"extract_metrics_simple", "extract_metrics_simple"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("calls=%v, want %v", got, want)
 	}
@@ -859,7 +859,7 @@ func TestControlService_StartDocProcessingFiltersFailedProcessorsByDefault(t *te
 	store := &fakeDocProcessingCommandStore{
 		records: map[int64]DocMetadataInputRecord{
 			7: {ID: 7, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[
-				{"operation":"extract_metrics","proc_status":"failed"},
+				{"operation":"extract_metrics_simple","proc_status":"failed"},
 				{"operation":"generate_topics","proc_status":"success"}
 			]`},
 		},
@@ -867,7 +867,7 @@ func TestControlService_StartDocProcessingFiltersFailedProcessorsByDefault(t *te
 	svc := &ControlService{
 		InputStore: store,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 			fakeProcessor{name: "generate_topics", calls: &got},
 		},
 	}
@@ -875,12 +875,12 @@ func TestControlService_StartDocProcessingFiltersFailedProcessorsByDefault(t *te
 	err := svc.HandleStartDocProcessingEvent(context.Background(), []byte(`{
 		"user_id": "test-user",
 		"record_ids": [7],
-		"doc-processors": ["extract_metrics", "generate_topics"]
+		"doc-processors": ["extract_metrics_simple", "generate_topics"]
 	}`))
 	if err != nil {
 		t.Fatalf("HandleStartDocProcessingEvent: %v", err)
 	}
-	want := []string{"extract_metrics"}
+	want := []string{"extract_metrics_simple"}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("calls=%v, want %v", got, want)
 	}
@@ -906,7 +906,7 @@ func TestHandleEvent_ResetsOnlySelectedProcessorStatusesBeforeRerun(t *testing.T
 			ResultFilename:  "result.json",
 			StagingFilename: inputPath,
 			StatusRaw: `[
-				{"operation":"extract_metrics","proc_status":"success"},
+				{"operation":"extract_metrics_simple","proc_status":"success"},
 				{"operation":"generate_topics","proc_status":"success"},
 				{"operation":"extract_products","proc_status":"success"}
 			]`,
@@ -916,7 +916,7 @@ func TestHandleEvent_ResetsOnlySelectedProcessorStatusesBeforeRerun(t *testing.T
 		InputStore: store,
 		Processors: []Processor{
 			&blockingConcurrencyProcessor{
-				name:    "extract_metrics",
+				name:    "extract_metrics_simple",
 				started: started,
 				release: release,
 				done:    &done,
@@ -933,7 +933,7 @@ func TestHandleEvent_ResetsOnlySelectedProcessorStatusesBeforeRerun(t *testing.T
 			"user_id":"test-user",
 			"record_id":"7",
 			"filename":"`+inputPath+`",
-			"operation":["extract_metrics","generate_topics"]
+			"operation":["extract_metrics_simple","generate_topics"]
 		}`))
 	}()
 
@@ -998,15 +998,15 @@ func TestControlService_DefaultSubjectUsesAutoModeByDefault(t *testing.T) {
 	t.Setenv("RUN_DOC_PROCESSOR_CONCURRENT", "false")
 	got := make([]string, 0, 1)
 	svc := &ControlService{
-		Processors: []Processor{fakeProcessor{name: "extract_metrics", calls: &got}},
+		Processors: []Processor{fakeProcessor{name: "extract_metrics_simple", calls: &got}},
 	}
 
 	err := svc.handleDefaultSubjectEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1"}`))
 	if err != nil {
 		t.Fatalf("handleDefaultSubjectEvent: %v", err)
 	}
-	if fmt.Sprint(got) != fmt.Sprint([]string{"extract_metrics"}) {
-		t.Fatalf("calls=%v, want extract_metrics", got)
+	if fmt.Sprint(got) != fmt.Sprint([]string{"extract_metrics_simple"}) {
+		t.Fatalf("calls=%v, want extract_metrics_simple", got)
 	}
 }
 
@@ -1019,7 +1019,7 @@ func TestControlService_DefaultSubjectUsesDevModeWhenConfigured(t *testing.T) {
 	store := &fakeDocProcessingCommandStore{
 		records: map[int64]DocMetadataInputRecord{
 			9: {ID: 9, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[
-				{"operation":"extract_metrics","proc_status":"failed"},
+				{"operation":"extract_metrics_simple","proc_status":"failed"},
 				{"operation":"generate_topics","proc_status":"success"}
 			]`},
 		},
@@ -1027,7 +1027,7 @@ func TestControlService_DefaultSubjectUsesDevModeWhenConfigured(t *testing.T) {
 	svc := &ControlService{
 		InputStore: store,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 			fakeProcessor{name: "generate_topics", calls: &got},
 		},
 	}
@@ -1035,13 +1035,13 @@ func TestControlService_DefaultSubjectUsesDevModeWhenConfigured(t *testing.T) {
 	err := svc.handleDefaultSubjectEvent(context.Background(), []byte(`{
 		"user_id": "test-user",
 		"record_ids": [9],
-		"doc-processors": ["extract_metrics", "generate_topics"]
+		"doc-processors": ["extract_metrics_simple", "generate_topics"]
 	}`))
 	if err != nil {
 		t.Fatalf("handleDefaultSubjectEvent: %v", err)
 	}
-	if fmt.Sprint(got) != fmt.Sprint([]string{"extract_metrics"}) {
-		t.Fatalf("calls=%v, want extract_metrics", got)
+	if fmt.Sprint(got) != fmt.Sprint([]string{"extract_metrics_simple"}) {
+		t.Fatalf("calls=%v, want extract_metrics_simple", got)
 	}
 }
 
@@ -1310,7 +1310,7 @@ func TestTwoPhase_NoLostStatusEntries(t *testing.T) {
 		// InputStore is nil so the controller's own preflight/storage is
 		// bypassed; each statusWritingProcessor carries its own store ref.
 		Processors: []Processor{
-			&statusWritingProcessor{name: "extract_metrics", store: store, id: 7},
+			&statusWritingProcessor{name: "extract_metrics_simple", store: store, id: 7},
 			&statusWritingProcessor{name: "extract_provisions", store: store, id: 7},
 			&statusWritingProcessor{name: "generate_summaries", store: store, id: 7},
 			&statusWritingProcessor{name: "generate_topics", store: store, id: 7},
@@ -1335,7 +1335,7 @@ func TestTwoPhase_NoLostStatusEntries(t *testing.T) {
 		seen[op] = struct{}{}
 	}
 	for _, name := range []string{
-		"extract_metrics", "extract_provisions", "generate_summaries", "generate_topics",
+		"extract_metrics_simple", "extract_provisions", "generate_summaries", "generate_topics",
 		"generate_scene_blocks", "extract_semantic_projections", "extract_entity_relation", "extract_inventory_items",
 	} {
 		if _, ok := seen[name]; !ok {
@@ -1401,7 +1401,7 @@ func TestControlService_PhaseCKeepsPipelineRunningWithoutProcessorName(t *testin
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})
 	proc := &phaseCBlockingProcessor{
-		statusWritingProcessor: statusWritingProcessor{name: "extract_metrics", store: store, id: 1},
+		statusWritingProcessor: statusWritingProcessor{name: "extract_metrics_simple", store: store, id: 1},
 		started:                started,
 		release:                release,
 	}
@@ -1583,16 +1583,16 @@ func TestResolveProductionPlanFactsThreadsProcessorGateOverrides(t *testing.T) {
 	svc := &ControlService{InputStore: store}
 	evt := LineFileGeneratedEvent{
 		RecordID:               7,
-		Operations:             []string{"extract_metrics"},
-		ProcessorGateOverrides: map[string]string{"extract_metrics": "skip"},
+		Operations:             []string{"extract_metrics_simple"},
+		ProcessorGateOverrides: map[string]string{"extract_metrics_simple": "skip"},
 	}
 
 	got, err := svc.resolveProductionPlanFacts(context.Background(), evt)
 	if err != nil {
 		t.Fatalf("resolveProductionPlanFacts: %v", err)
 	}
-	if got.ProcessorGateOverrides["extract_metrics"] != "skip" {
-		t.Fatalf("ProcessorGateOverrides=%#v, want extract_metrics=skip", got.ProcessorGateOverrides)
+	if got.ProcessorGateOverrides["extract_metrics_simple"] != "skip" {
+		t.Fatalf("ProcessorGateOverrides=%#v, want extract_metrics_simple=skip", got.ProcessorGateOverrides)
 	}
 }
 
@@ -1840,14 +1840,14 @@ func TestTwoPhase_PhaseABeforePhaseB(t *testing.T) {
 			recordingProcessor{name: "static_analyzer", rec: rec},
 			recordingProcessor{name: "chunking", rec: rec},
 			recordingProcessor{name: "extract_doc_metadata", rec: rec},
-			recordingProcessor{name: "extract_metrics", rec: rec},
+			recordingProcessor{name: "extract_metrics_simple", rec: rec},
 			recordingProcessor{name: "generate_topics", rec: rec},
 		},
 	}
 	svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1"}`))
 
 	// Every Phase A end appears before any Phase B start.
-	firstPhaseB := indexOfPrefix(rec.calls, "start:extract_metrics", "start:generate_topics")
+	firstPhaseB := indexOfPrefix(rec.calls, "start:extract_metrics_simple", "start:generate_topics")
 	for _, a := range []string{"end:static_analyzer", "end:chunking", "end:extract_doc_metadata"} {
 		if idx := indexOf(rec.calls, a); idx == -1 || idx > firstPhaseB {
 			t.Fatalf("%s did not complete before Phase B (calls=%v)", a, rec.calls)
@@ -1863,7 +1863,7 @@ func TestTwoPhase_PhaseBOverlaps(t *testing.T) {
 	hook := func() { started <- struct{}{}; <-release }
 	svc := &ControlService{
 		Processors: []Processor{
-			recordingProcessor{name: "extract_metrics", rec: rec, hook: hook},
+			recordingProcessor{name: "extract_metrics_simple", rec: rec, hook: hook},
 			recordingProcessor{name: "generate_topics", rec: rec, hook: hook},
 		},
 	}
@@ -1883,12 +1883,12 @@ func TestTwoPhase_FlagOffIsSequential(t *testing.T) {
 	got := make([]string, 0, 3)
 	svc := &ControlService{
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 			fakeProcessor{name: "generate_topics", calls: &got},
 		},
 	}
 	svc.HandleEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":"1"}`))
-	want := []string{"extract_metrics", "generate_topics"}
+	want := []string{"extract_metrics_simple", "generate_topics"}
 	if !equalStrings(got, want) {
 		t.Fatalf("got %v want %v", got, want)
 	}
@@ -1899,7 +1899,7 @@ func TestTwoPhase_FailureIsolation(t *testing.T) {
 	rec := &concurrentRecorder{}
 	svc := &ControlService{
 		Processors: []Processor{
-			failingRecordingProcessor{name: "extract_metrics", rec: rec},
+			failingRecordingProcessor{name: "extract_metrics_simple", rec: rec},
 			recordingProcessor{name: "generate_topics", rec: rec},
 		},
 	}
@@ -1967,10 +1967,10 @@ func TestControlServiceFinalizeRoutingPlanUsesGovernedDocKindForClearance(t *tes
 	stub := &stubClearanceChecker{}
 	svc := &ControlService{RoutingClearances: stub}
 	plan := ProductionProcessorPlan{
-		specs: []ProcessorSpec{{Name: "chunking", Phase: "A"}, {Name: "extract_metrics", Phase: "B"}},
+		specs: []ProcessorSpec{{Name: "chunking", Phase: "A"}, {Name: "extract_metrics_simple", Phase: "B"}},
 		facts: ProductionPlanFacts{
 			Mode:                DocPipelineModeEnforced,
-			RequestedProcessors: []string{"chunking", "extract_metrics"},
+			RequestedProcessors: []string{"chunking", "extract_metrics_simple"},
 			RoutingFacets: ProductionRoutingFacets{
 				InputDocType: "pdf",
 				DocKind:      "regulated_reference",
@@ -2003,10 +2003,10 @@ func TestControlServiceFinalizeRoutingPlanEmptyDocKindStillLooksUpClearance(t *t
 	stub := &stubClearanceChecker{}
 	svc := &ControlService{RoutingClearances: stub}
 	plan := ProductionProcessorPlan{
-		specs: []ProcessorSpec{{Name: "chunking", Phase: "A"}, {Name: "extract_metrics", Phase: "B"}},
+		specs: []ProcessorSpec{{Name: "chunking", Phase: "A"}, {Name: "extract_metrics_simple", Phase: "B"}},
 		facts: ProductionPlanFacts{
 			Mode:                DocPipelineModeEnforced,
-			RequestedProcessors: []string{"chunking", "extract_metrics"},
+			RequestedProcessors: []string{"chunking", "extract_metrics_simple"},
 			RoutingFacets: ProductionRoutingFacets{
 				InputDocType: "pdf",
 				// DocKind deliberately unset -- document.doc_kind unresolved.
@@ -2132,7 +2132,7 @@ func TestHandleStartDocProcessingEventRefusesMissingUserID(t *testing.T) {
 
 	err := svc.HandleStartDocProcessingEvent(context.Background(), []byte(`{
 		"all": "parsed",
-		"doc-processors": ["extract_metrics"]
+		"doc-processors": ["extract_metrics_simple"]
 	}`))
 	if err == nil {
 		t.Fatal("expected refusal for start event without user_id")
@@ -2152,7 +2152,7 @@ func TestHandleDefaultSubjectEvent_AutoModeFailedProcOnlyRerunsFailedProcessorOn
 	store := &fakeDocProcessingCommandStore{
 		records: map[int64]DocMetadataInputRecord{
 			9: {ID: 9, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[
-				{"operation":"extract_metrics","proc_status":"success"},
+				{"operation":"extract_metrics_simple","proc_status":"success"},
 				{"operation":"extract_products","proc_status":"failed"}
 			]`},
 		},
@@ -2161,7 +2161,7 @@ func TestHandleDefaultSubjectEvent_AutoModeFailedProcOnlyRerunsFailedProcessorOn
 		InputStore:       store,
 		DocProcessorMode: DocProcessorModeAuto,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 			fakeProcessor{name: "extract_products", calls: &got},
 		},
 	}
@@ -2169,7 +2169,7 @@ func TestHandleDefaultSubjectEvent_AutoModeFailedProcOnlyRerunsFailedProcessorOn
 	err := svc.handleDefaultSubjectEvent(context.Background(), []byte(`{
 		"user_id": "test-user",
 		"record_id": "9",
-		"operation": ["extract_metrics", "extract_products"],
+		"operation": ["extract_metrics_simple", "extract_products"],
 		"failed-proc-only": true
 	}`))
 	if err != nil {
@@ -2194,7 +2194,7 @@ func TestRunScopeFromRaw(t *testing.T) {
 		{`{"run_scope":"bogus"}`, "", true},
 		{`{"failed-proc-only":true}`, RunScopeFailed, false},
 		{`{"failed-proc-only":false}`, "", false},
-		{`{"operation":["extract_metrics"]}`, "", false},
+		{`{"operation":["extract_metrics_simple"]}`, "", false},
 	}
 	for _, c := range cases {
 		got, err := explicitRunScope([]byte(c.payload))
@@ -2209,12 +2209,12 @@ func TestRunScopeFromRaw(t *testing.T) {
 
 func TestScopedRunProcessorNames(t *testing.T) {
 	status := `[
-		{"operation":"extract_metrics","proc_status":"success"},
+		{"operation":"extract_metrics_simple","proc_status":"success"},
 		{"operation":"extract_products","proc_status":"failed"},
 		{"operation":"generate_topics","proc_status":"stopped"},
 		{"operation":"generate_summaries","proc_status":"running"}
 	]`
-	requested := []string{"extract_metrics", "extract_products", "generate_topics", "generate_summaries", "extract_provisions"}
+	requested := []string{"extract_metrics_simple", "extract_products", "generate_topics", "generate_summaries", "extract_provisions"}
 	cases := map[string][]string{
 		RunScopeFailed:           {"extract_products", "generate_topics"},
 		RunScopeUnfinished:       {"generate_summaries", "extract_provisions"},
@@ -2236,7 +2236,7 @@ func TestHandleDefaultSubjectEvent_AutoModeUnfinishedRunsOnlyUnfinished(t *testi
 	store := &fakeDocProcessingCommandStore{
 		records: map[int64]DocMetadataInputRecord{
 			11: {ID: 11, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[
-				{"operation":"extract_metrics","proc_status":"success"}
+				{"operation":"extract_metrics_simple","proc_status":"success"}
 			]`},
 		},
 	}
@@ -2244,14 +2244,14 @@ func TestHandleDefaultSubjectEvent_AutoModeUnfinishedRunsOnlyUnfinished(t *testi
 		InputStore:       store,
 		DocProcessorMode: DocProcessorModeAuto,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &got},
+			fakeProcessor{name: "extract_metrics_simple", calls: &got},
 			fakeProcessor{name: "extract_products", calls: &got},
 		},
 	}
 	err := svc.handleDefaultSubjectEvent(context.Background(), []byte(`{
 		"user_id": "test-user",
 		"record_id": "11",
-		"operation": ["extract_metrics", "extract_products"],
+		"operation": ["extract_metrics_simple", "extract_products"],
 		"run_scope": "unfinished"
 	}`))
 	if err != nil {
@@ -2379,12 +2379,12 @@ func TestClearForcedOutputs_SharedOntologyKeptAndRecordLinksCleared(t *testing.T
 }
 
 func TestInitialPipelinePlanContainsProcessors(t *testing.T) {
-	entry := initialPipelinePlan([]string{"extract_metrics"}, time.Date(2026, 11, 25, 10, 9, 24, 0, time.UTC))
+	entry := initialPipelinePlan([]string{"extract_metrics_simple"}, time.Date(2026, 11, 25, 10, 9, 24, 0, time.UTC))
 	if entry["operation"] != "doc_processing" || entry["proc_status"] != "success" || entry["start_time"] != "20261125 10:09:24" {
 		t.Fatalf("entry = %#v", entry)
 	}
 	facts, ok := entry["processor_plan_facts"].(ProductionPlanFacts)
-	if !ok || len(facts.RequestedProcessors) != 1 || facts.RequestedProcessors[0] != "extract_metrics" {
+	if !ok || len(facts.RequestedProcessors) != 1 || facts.RequestedProcessors[0] != "extract_metrics_simple" {
 		t.Fatalf("facts = %#v", entry["processor_plan_facts"])
 	}
 }
@@ -2396,7 +2396,7 @@ func TestSaveInitialPipelinePlanWritesBeforeWork(t *testing.T) {
 	}
 	defer db.Close()
 	mock.ExpectExec("UPDATE kb.inputs SET status =").WithArgs(int64(856), sqlmock.AnyArg()).WillReturnResult(sqlmock.NewResult(0, 1))
-	if err := SaveInitialPipelinePlan(context.Background(), db, 856, []string{"extract_metrics"}); err != nil {
+	if err := SaveInitialPipelinePlan(context.Background(), db, 856, []string{"extract_metrics_simple"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
@@ -2409,11 +2409,11 @@ func TestConvertedEventUnfinishedScopeSkipsCompletedProcessors(t *testing.T) {
 	dir := t.TempDir()
 	writeLineFile(t, filepath.Join(dir, "source_opendata.txt"))
 	var got []string
-	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{856: {ID: 856, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[{"operation":"extract_metrics","proc_status":"success"}]`}}}
-	svc := &ControlService{InputStore: store, DocProcessorMode: DocProcessorModeAuto, MaxDocProcessPipelines: 1, Processors: []Processor{fakeProcessor{name: "extract_metrics", calls: &got}, fakeProcessor{name: "extract_products", calls: &got}}}
+	store := &fakeDocProcessingCommandStore{records: map[int64]DocMetadataInputRecord{856: {ID: 856, ParserName: "opendata", ResultFilename: filepath.Join(dir, "result.json"), StagingFilename: filepath.Join(dir, "source.pdf"), StatusRaw: `[{"operation":"extract_metrics_simple","proc_status":"success"}]`}}}
+	svc := &ControlService{InputStore: store, DocProcessorMode: DocProcessorModeAuto, MaxDocProcessPipelines: 1, Processors: []Processor{fakeProcessor{name: "extract_metrics_simple", calls: &got}, fakeProcessor{name: "extract_products", calls: &got}}}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	err := svc.processJetStreamEvent(ctx, "kb.line-file-generated", []byte(`{"user_id":"test-user","record_id":856,"operation":["extract_metrics","extract_products"],"run_scope":"unfinished"}`), nil)
+	err := svc.processJetStreamEvent(ctx, "kb.line-file-generated", []byte(`{"user_id":"test-user","record_id":856,"operation":["extract_metrics_simple","extract_products"],"run_scope":"unfinished"}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

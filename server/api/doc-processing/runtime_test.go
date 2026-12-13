@@ -17,7 +17,7 @@ func TestProductionRuntimeAllowedOverridesAreExactAndNonSecret(t *testing.T) {
 	if !equalStrings(got["chunking"], []string{"CHUNK_SIZE", "CHUNK_OVERLAP_PERCENT"}) {
 		t.Fatalf("chunking overrides=%v", got["chunking"])
 	}
-	for _, key := range got["extract_metrics"] {
+	for _, key := range got["extract_metrics_simple"] {
 		if strings.Contains(strings.ToLower(key), "key") || strings.Contains(strings.ToLower(key), "token") {
 			t.Fatalf("secret-shaped override %q", key)
 		}
@@ -122,13 +122,13 @@ func TestNewProductionRuntimeResolverNilWhenModelNotConfigured(t *testing.T) {
 			processors: []Processor{
 				runtimeSelectionProcessor("static_analyzer"), runtimeSelectionProcessor("chunking"),
 				runtimeSelectionProcessor("generate_summaries"), runtimeSelectionProcessor("extract_doc_metadata"),
-				runtimeSelectionProcessor("extract_metrics"), runtimeSelectionProcessor("extract_provisions"),
+				runtimeSelectionProcessor("extract_metrics_simple"), runtimeSelectionProcessor("extract_provisions"),
 			},
 		}
 	}
 	t.Cleanup(func() { buildProductionRuntimeComponents = original })
 
-	r, err := NewProductionRuntime(ProductionRuntimeOptions{RequiredProcessors: []string{"extract_metrics"}})
+	r, err := NewProductionRuntime(ProductionRuntimeOptions{RequiredProcessors: []string{"extract_metrics_simple"}})
 	if err != nil {
 		t.Fatalf("NewProductionRuntime: %v", err)
 	}
@@ -171,13 +171,13 @@ timeout_sec = 45
 			processors: []Processor{
 				runtimeSelectionProcessor("static_analyzer"), runtimeSelectionProcessor("chunking"),
 				runtimeSelectionProcessor("generate_summaries"), runtimeSelectionProcessor("extract_doc_metadata"),
-				runtimeSelectionProcessor("extract_metrics"), runtimeSelectionProcessor("extract_provisions"),
+				runtimeSelectionProcessor("extract_metrics_simple"), runtimeSelectionProcessor("extract_provisions"),
 			},
 		}
 	}
 	t.Cleanup(func() { buildProductionRuntimeComponents = original })
 
-	r, err := NewProductionRuntime(ProductionRuntimeOptions{RequiredProcessors: []string{"extract_metrics"}})
+	r, err := NewProductionRuntime(ProductionRuntimeOptions{RequiredProcessors: []string{"extract_metrics_simple"}})
 	if err != nil {
 		t.Fatalf("NewProductionRuntime: %v", err)
 	}

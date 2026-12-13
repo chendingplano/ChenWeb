@@ -9,6 +9,16 @@ const (
 	ProcessorExtractMetrics Processor = "extract_metrics"
 )
 
+// RuntimeName is the production doc processor that fills this benchmark slot. The metric slot
+// keeps its dataset name, extract_metrics, and is filled by extract_metrics_simple since the
+// two-pass extract_metrics processor was retired on 2026-12-13.
+func (p Processor) RuntimeName() string {
+	if p == ProcessorExtractMetrics {
+		return "extract_metrics_simple"
+	}
+	return string(p)
+}
+
 type Manifest struct {
 	SchemaVersion    int            `json:"schema_version"`
 	DatasetID        string         `json:"dataset_id"`

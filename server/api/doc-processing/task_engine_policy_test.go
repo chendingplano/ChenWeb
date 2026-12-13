@@ -115,7 +115,7 @@ func peakTestTask(t *testing.T, mode string) (modeStore, []byte) {
 		ID: 7, ParserName: "opendata", ResultFilename: "result.json", StagingFilename: inputPath,
 		StatusRaw: "[]", InputDocType: "pdf", SourceLanguage: "en",
 	}}, mode: mode}
-	payload := []byte(`{"user_id":"u1","record_id":"7","filename":"` + inputPath + `","operation":["extract_metrics"]}`)
+	payload := []byte(`{"user_id":"u1","record_id":"7","filename":"` + inputPath + `","operation":["extract_metrics_simple"]}`)
 	return store, payload
 }
 
@@ -256,7 +256,7 @@ func TestHandleEvent_StopWhileWaiting(t *testing.T) {
 	var ran []string
 	s := &ControlService{
 		InputStore: store, StopStore: stops, RunStore: runs,
-		Processors: []Processor{fakeProcessor{name: "extract_metrics", calls: &ran}},
+		Processors: []Processor{fakeProcessor{name: "extract_metrics_simple", calls: &ran}},
 		TaskPolicy: taskEnginePolicy{DefaultMode: PeakModeNone, Window: sw.window()},
 	}
 
@@ -286,7 +286,7 @@ func TestHandleEvent_ModeNoneIgnoresPeak(t *testing.T) {
 	var ran []string
 	s := &ControlService{
 		InputStore: store,
-		Processors: []Processor{fakeProcessor{name: "extract_metrics", calls: &ran}},
+		Processors: []Processor{fakeProcessor{name: "extract_metrics_simple", calls: &ran}},
 		TaskPolicy: taskEnginePolicy{DefaultMode: PeakModeNone, CrossPeak: CrossPeakAbort, Window: sw.window()},
 	}
 	if err := s.handleEvent(context.Background(), payload); err != nil {
@@ -302,7 +302,7 @@ func TestHandleEvent_AbortAtBoundary(t *testing.T) {
 	sw := &scriptedWindow{script: []bool{false}}
 	store, payload := peakTestTask(t, "auto")
 	runs := &fakeRunStore{}
-	p := ctxProcessor{name: "extract_metrics", started: make(chan struct{})}
+	p := ctxProcessor{name: "extract_metrics_simple", started: make(chan struct{})}
 	s := &ControlService{
 		InputStore: store, RunStore: runs, Processors: []Processor{p},
 		TaskPolicy: taskEnginePolicy{DefaultMode: PeakModeAutoOffPeak, CrossPeak: CrossPeakAbort, Window: sw.window()},
@@ -346,7 +346,7 @@ func TestHandleEvent_AbortDuringPhaseC(t *testing.T) {
 	sw := &scriptedWindow{script: []bool{false}}
 	store, payload := peakTestTask(t, "auto")
 	runs := &fakeRunStore{}
-	p := phaseCProcessor{name: "extract_metrics", started: make(chan struct{})}
+	p := phaseCProcessor{name: "extract_metrics_simple", started: make(chan struct{})}
 	s := &ControlService{
 		InputStore: store, RunStore: runs, Processors: []Processor{p},
 		TaskPolicy: taskEnginePolicy{DefaultMode: PeakModeAutoOffPeak, CrossPeak: CrossPeakAbort, Window: sw.window()},

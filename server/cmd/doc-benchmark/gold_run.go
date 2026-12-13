@@ -53,7 +53,7 @@ func runGoldCase(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	documentKey := fs.String("document", "", "if set, run only this document key; otherwise run every document in the case")
 	artifactRoot := fs.String("artifact-root", os.Getenv("ARTIFACT_DIR"), "production artifact root")
 	artifactWebRoot := fs.String("artifact-web-root", os.Getenv("ARTIFACT_WEB_DIR"), "production artifact web root (optional)")
-	processorsFlag := fs.String("processors", "", "comma-separated doc processor names to run (e.g. extract_metrics,extract_provisions), or \"all\" for every known processor")
+	processorsFlag := fs.String("processors", "", "comma-separated doc processor names to run (e.g. extract_metrics_simple,extract_provisions), or \"all\" for every known processor")
 	dryRun := fs.Bool("dry-run", false, "generate documents and write kb.inputs rows, but stop before invoking the real pipeline")
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("%w: %v", errUsage, err)
@@ -306,7 +306,7 @@ func resolveProcessorSelection(raw string) ([]string, error) {
 var processorResultTables = map[string]struct{ table, fkCol string }{
 	"generate_summaries":           {"kb.summaries", "input_record_id"},
 	"generate_topics":              {"kb.topics", "input_record_id"},
-	"extract_metrics":              {"kb.metrics", "input_record_id"},
+	"extract_metrics_simple":       {"kb.metrics", "input_record_id"},
 	"extract_provisions":           {"kb.provisions", "input_record_id"},
 	"extract_entity":               {"kb.entities", "input_record_id"},
 	"extract_relation":             {"kb.relations", "input_record_id"},

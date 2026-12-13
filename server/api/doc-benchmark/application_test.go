@@ -135,7 +135,7 @@ func TestLineFileGeneratedPayloadUsesExactSeededInputAndApplicableOperations(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	if event.RecordID != 91 || event.Filename != filename || !event.Force || !event.ForceClear || event.Type != "pdf" || event.Status != "success" || !reflect.DeepEqual(event.Operations, []string{"chunking", "extract_metrics"}) {
+	if event.RecordID != 91 || event.Filename != filename || !event.Force || !event.ForceClear || event.Type != "pdf" || event.Status != "success" || !reflect.DeepEqual(event.Operations, []string{"chunking", "extract_metrics_simple"}) {
 		t.Fatalf("event=%#v payload=%s", event, payload)
 	}
 }

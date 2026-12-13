@@ -85,7 +85,7 @@ func validDocumentProfilesJSON() string {
 			"store_profile": "product-specification",
 			"document_kind": "enterprise-standard",
 			"expected_processors": {
-				"extract_metrics": "required",
+				"extract_metrics_simple": "required",
 				"extract_provisions": "useful"
 			}
 		},
@@ -93,7 +93,7 @@ func validDocumentProfilesJSON() string {
 			"store_profile": "regulated-reference",
 			"document_kind": "authority-standard",
 			"expected_processors": {
-				"extract_metrics": "useful",
+				"extract_metrics_simple": "useful",
 				"extract_provisions": "required"
 			}
 		}
@@ -244,7 +244,7 @@ func TestLoadCorpusDatasetRejectsInvalidDocumentProfiles(t *testing.T) {
 							"store_profile": "product-specification",
 							"document_kind": "enterprise-standard",
 							"expected_processors": {
-								"extract_metrics": "required",
+								"extract_metrics_simple": "required",
 								"extract_provisions": "useful"
 							}
 						}
@@ -267,7 +267,7 @@ func TestLoadCorpusDatasetRejectsInvalidDocumentProfiles(t *testing.T) {
 							"store_profile": "product-specification",
 							"document_kind": "enterprise-standard",
 							"expected_processors": {
-								"extract_metrics": "required",
+								"extract_metrics_simple": "required",
 								"extract_provisions": "useful"
 							}
 						},
@@ -275,7 +275,7 @@ func TestLoadCorpusDatasetRejectsInvalidDocumentProfiles(t *testing.T) {
 							"store_profile": "regulated-reference",
 							"document_kind": "authority-standard",
 							"expected_processors": {
-								"extract_metrics": "useful",
+								"extract_metrics_simple": "useful",
 								"extract_provisions": "required"
 							}
 						},
@@ -283,7 +283,7 @@ func TestLoadCorpusDatasetRejectsInvalidDocumentProfiles(t *testing.T) {
 							"store_profile": "regulated-reference",
 							"document_kind": "authority-standard",
 							"expected_processors": {
-								"extract_metrics": "useful",
+								"extract_metrics_simple": "useful",
 								"extract_provisions": "required"
 							}
 						}
@@ -330,7 +330,7 @@ func TestLoadCorpusDatasetRejectsInvalidDocumentProfiles(t *testing.T) {
 							"store_profile": "regulated-reference",
 							"document_kind": "authority-standard",
 							"expected_processors": {
-								"extract_metrics": "useful",
+								"extract_metrics_simple": "useful",
 								"extract_provisions": "required"
 							}
 						}
@@ -342,25 +342,25 @@ func TestLoadCorpusDatasetRejectsInvalidDocumentProfiles(t *testing.T) {
 		{
 			name: "empty expected processors",
 			manifest: strings.Replace(validCorpusManifest(), `"expected_processors": {
-				"extract_metrics": "required",
+				"extract_metrics_simple": "required",
 				"extract_provisions": "useful"
 			}`, `"expected_processors": {}`, 1),
 			want: []string{`document_profiles[doc:ent-q-syn-001-2026].expected_processors: must not be empty`},
 		},
 		{
 			name:     "unknown processor",
-			manifest: strings.Replace(validCorpusManifest(), `"extract_metrics": "required"`, `"not_a_processor": "required"`, 1),
+			manifest: strings.Replace(validCorpusManifest(), `"extract_metrics_simple": "required"`, `"not_a_processor": "required"`, 1),
 			want:     []string{`document_profiles[doc:ent-q-syn-001-2026].expected_processors[not_a_processor]`, `unknown processor`},
 		},
 		{
 			name:     "processor alias rejected",
-			manifest: strings.Replace(validCorpusManifest(), `"extract_metrics": "required"`, `"extract-metrics": "required"`, 1),
-			want:     []string{`document_profiles[doc:ent-q-syn-001-2026].expected_processors[extract-metrics]`, `processor name must be canonical`},
+			manifest: strings.Replace(validCorpusManifest(), `"extract_metrics_simple": "required"`, `"extract-metrics-simple": "required"`, 1),
+			want:     []string{`document_profiles[doc:ent-q-syn-001-2026].expected_processors[extract-metrics-simple]`, `processor name must be canonical`},
 		},
 		{
 			name:     "unknown applicability",
-			manifest: strings.Replace(validCorpusManifest(), `"extract_metrics": "required"`, `"extract_metrics": "sometimes"`, 1),
-			want:     []string{`document_profiles[doc:ent-q-syn-001-2026].expected_processors[extract_metrics]`, `unknown applicability`},
+			manifest: strings.Replace(validCorpusManifest(), `"extract_metrics_simple": "required"`, `"extract_metrics_simple": "sometimes"`, 1),
+			want:     []string{`document_profiles[doc:ent-q-syn-001-2026].expected_processors[extract_metrics_simple]`, `unknown applicability`},
 		},
 		{
 			name: "missing selected expectation",
@@ -376,14 +376,14 @@ func TestLoadCorpusDatasetRejectsInvalidDocumentProfiles(t *testing.T) {
 							"store_profile": "product-specification",
 							"document_kind": "enterprise-standard",
 							"expected_processors": {
-								"extract_metrics": "required"
+								"extract_metrics_simple": "required"
 							}
 						},
 						"doc:cn": {
 							"store_profile": "regulated-reference",
 							"document_kind": "authority-standard",
 							"expected_processors": {
-								"extract_metrics": "useful",
+								"extract_metrics_simple": "useful",
 								"extract_provisions": "required"
 							}
 						}
@@ -398,7 +398,7 @@ func TestLoadCorpusDatasetRejectsInvalidDocumentProfiles(t *testing.T) {
 			"store_profile": "regulated-reference",
 			"document_kind": "authority-standard",
 			"expected_processors": {
-				"extract_metrics": "useful",
+				"extract_metrics_simple": "useful",
 				"extract_provisions": "required"
 			}
 		},
@@ -441,7 +441,7 @@ func TestLoadCorpusDatasetRejectsDuplicateDocumentProfileJSONKey(t *testing.T) {
 					"store_profile": "product-specification",
 					"document_kind": "enterprise-standard",
 					"expected_processors": {
-						"extract_metrics": "required",
+						"extract_metrics_simple": "required",
 						"extract_provisions": "useful"
 					}
 				},
@@ -449,7 +449,7 @@ func TestLoadCorpusDatasetRejectsDuplicateDocumentProfileJSONKey(t *testing.T) {
 					"store_profile": "regulated-reference",
 					"document_kind": "authority-standard",
 					"expected_processors": {
-						"extract_metrics": "useful",
+						"extract_metrics_simple": "useful",
 						"extract_provisions": "required"
 					}
 				},
@@ -457,7 +457,7 @@ func TestLoadCorpusDatasetRejectsDuplicateDocumentProfileJSONKey(t *testing.T) {
 					"store_profile": "duplicate",
 					"document_kind": "duplicate",
 					"expected_processors": {
-						"extract_metrics": "required",
+						"extract_metrics_simple": "required",
 						"extract_provisions": "required"
 					}
 				}
@@ -483,8 +483,8 @@ func TestLoadCorpusDatasetRejectsDuplicateExpectedProcessorJSONKey(t *testing.T)
 					"store_profile": "product-specification",
 					"document_kind": "enterprise-standard",
 					"expected_processors": {
-						"extract_metrics": "required",
-						"extract_metrics": "useful",
+						"extract_metrics_simple": "required",
+						"extract_metrics_simple": "useful",
 						"extract_provisions": "useful"
 					}
 				},
@@ -492,7 +492,7 @@ func TestLoadCorpusDatasetRejectsDuplicateExpectedProcessorJSONKey(t *testing.T)
 					"store_profile": "regulated-reference",
 					"document_kind": "authority-standard",
 					"expected_processors": {
-						"extract_metrics": "useful",
+						"extract_metrics_simple": "useful",
 						"extract_provisions": "required"
 					}
 				}
@@ -500,7 +500,7 @@ func TestLoadCorpusDatasetRejectsDuplicateExpectedProcessorJSONKey(t *testing.T)
 		}]
 	}`, minimalGoldTOML)
 	_, err := LoadCorpusDataset(root)
-	if err == nil || !strings.Contains(err.Error(), `expected_processors.extract_metrics`) {
+	if err == nil || !strings.Contains(err.Error(), `expected_processors.extract_metrics_simple`) {
 		t.Fatalf("got %v, want duplicate expected_processors key error", err)
 	}
 }
@@ -546,7 +546,7 @@ func TestCorpusCaseContentHashIgnoresMapInsertionOrder(t *testing.T) {
 					"store_profile": "product-specification",
 					"document_kind": "enterprise-standard",
 					"expected_processors": {
-						"extract_metrics": "required",
+						"extract_metrics_simple": "required",
 						"extract_provisions": "useful"
 					}
 				},
@@ -554,7 +554,7 @@ func TestCorpusCaseContentHashIgnoresMapInsertionOrder(t *testing.T) {
 					"store_profile": "regulated-reference",
 					"document_kind": "authority-standard",
 					"expected_processors": {
-						"extract_metrics": "useful",
+						"extract_metrics_simple": "useful",
 						"extract_provisions": "required"
 					}
 				}
@@ -575,13 +575,13 @@ func TestCorpusCaseContentHashIgnoresMapInsertionOrder(t *testing.T) {
 					"store_profile": "regulated-reference",
 					"expected_processors": {
 						"extract_provisions": "required",
-						"extract_metrics": "useful"
+						"extract_metrics_simple": "useful"
 					}
 				},
 				"doc:ent-q-syn-001-2026": {
 					"expected_processors": {
 						"extract_provisions": "useful",
-						"extract_metrics": "required"
+						"extract_metrics_simple": "required"
 					},
 					"document_kind": "enterprise-standard",
 					"store_profile": "product-specification"
@@ -659,7 +659,7 @@ func TestLoadCorpusDatasetAgainstRealFixture(t *testing.T) {
 			"extract_entity":               ProcessorNotRequired,
 			"extract_relation":             ProcessorNotRequired,
 			"extract_inventory_items":      ProcessorNotRequired,
-			"extract_metrics":              ProcessorUseful,
+			"extract_metrics_simple":              ProcessorUseful,
 			"extract_provisions":           ProcessorRequired,
 		},
 		"product-specification": {
@@ -669,7 +669,7 @@ func TestLoadCorpusDatasetAgainstRealFixture(t *testing.T) {
 			"extract_entity":               ProcessorUseful,
 			"extract_relation":             ProcessorUseful,
 			"extract_inventory_items":      ProcessorRequired,
-			"extract_metrics":              ProcessorRequired,
+			"extract_metrics_simple":              ProcessorRequired,
 			"extract_provisions":           ProcessorUseful,
 		},
 		"narrative-research": {
@@ -679,7 +679,7 @@ func TestLoadCorpusDatasetAgainstRealFixture(t *testing.T) {
 			"extract_entity":               ProcessorUseful,
 			"extract_relation":             ProcessorNotRequired,
 			"extract_inventory_items":      ProcessorNotRequired,
-			"extract_metrics":              ProcessorNotRequired,
+			"extract_metrics_simple":              ProcessorNotRequired,
 			"extract_provisions":           ProcessorNotRequired,
 		},
 	}

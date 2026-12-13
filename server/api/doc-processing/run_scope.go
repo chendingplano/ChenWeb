@@ -126,10 +126,6 @@ func (s *ControlService) configuredProcessorNames() []string {
 // call the clearer before the processor runs. A processor without an entry has
 // no clear rule, so a forced run leaves it out.
 var forceClearers = map[string]func(ctx context.Context, db *sql.DB, recordID int64) error{
-	"extract_metrics": func(ctx context.Context, db *sql.DB, recordID int64) error {
-		_, err := MetricsSQLStore{DB: db}.DeleteMetricsByInputRecordID(ctx, recordID)
-		return err
-	},
 	"extract_metrics_simple": func(ctx context.Context, db *sql.DB, recordID int64) error {
 		_, err := MetricsSQLStore{DB: db}.DeleteMetricsByInputRecordID(ctx, recordID)
 		return err

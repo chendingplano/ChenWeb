@@ -332,6 +332,17 @@ test('isMappingTriageFailure recognizes the known extract_metrics mapping-backlo
 	);
 });
 
+test('isMappingTriageFailure recognizes the mapping-backlog error from extract_metrics_simple', () => {
+	assert.equal(
+		isMappingTriageFailure({
+			operation: 'extract_metrics_simple',
+			proc_status: 'failed',
+			error: 'extract_metrics: 3 metric(s) blocked on ungoverned value_range_type vocabulary awaiting review'
+		}),
+		true
+	);
+});
+
 test('isMappingTriageFailure is false for a different extract_metrics failure', () => {
 	assert.equal(
 		isMappingTriageFailure({

@@ -420,10 +420,8 @@ var productionProcessorSpecs = []ProcessorSpec{
 	{Name: "extract_entity", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"entities"}},
 	{Name: "extract_relation", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"relations"}},
 	{Name: "extract_inventory_items", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"inventory_items"}},
-	{Name: "extract_metrics", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"metrics"}},
-	// extract_metrics_simple: the cheaper one-call-per-chunk variant (openspec change
-	// extract-metrics-simple). Opt-in only; a run may not select both metric processors
-	// (metricProcessorConflict).
+	// extract_metrics_simple (openspec change extract-metrics-simple) is the only metric
+	// processor; the two-pass extract_metrics was retired on 2026-12-13.
 	{Name: "extract_metrics_simple", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"metrics"}},
 	{Name: "extract_provisions", Phase: "B", DependsOn: []string{"chunking"}, Requires: []string{"chunks"}, Produces: []string{"provisions"}},
 	// extract_references is the lower reference layer (openspec change extract-references-processor):

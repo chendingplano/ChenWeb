@@ -83,8 +83,8 @@ func TestSimplePreflightSplitsBeforeFirstCall(t *testing.T) {
 				return map[string]any{"lang": "zh", "m": rows}, nil
 			}}
 			p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-			p.RelationPromptRef = "prompt-extract-metric-simple-" + version + ".md"
-			p.RelationModelCfg.MaxOutputTokens = 1500
+			p.PromptRef = "prompt-extract-metric-simple-" + version + ".md"
+			p.ModelCfg.MaxOutputTokens = 1500
 			chunk := Chunk{SeqNo: 2, Lines: []MarkedLine{simpleLine("o", 18, "paragraph", "ambient condition"), simpleLine("n", 19, "table-caption", "表1"), simpleLine("n", 20, "table", preflightTable(6))}}
 			res, err := p.extractSimpleChunk(context.Background(), 813, chunk, "document", 1)
 			if err != nil {
@@ -119,7 +119,7 @@ func TestSimplePreflightSmallChunkUnchanged(t *testing.T) {
 		return map[string]any{"m": []any{}}, nil
 	}}
 	p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-	p.RelationModelCfg.MaxOutputTokens = 100000
+	p.ModelCfg.MaxOutputTokens = 100000
 	if _, err := p.extractSimpleChunk(context.Background(), 813, chunk, "", 1); err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestSimplePreflightTruncationSplitsSingleTableLine(t *testing.T) {
 		return map[string]any{"m": []any{}}, nil
 	}}
 	p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-	p.RelationModelCfg.MaxOutputTokens = 100000
+	p.ModelCfg.MaxOutputTokens = 100000
 	_, err := p.extractSimpleChunk(context.Background(), 813, Chunk{SeqNo: 1, Lines: []MarkedLine{simpleLine("n", 20, "table", preflightTable(4))}}, "", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +154,7 @@ func TestSimplePreflightCancellationDiscardsSiblings(t *testing.T) {
 		return map[string]any{"m": []any{map[string]any{"n": "length", "v": "1", "l": []any{"20"}, "t": []any{"20#r1"}}}}, nil
 	}}
 	p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-	p.RelationModelCfg.MaxOutputTokens = 1500
+	p.ModelCfg.MaxOutputTokens = 1500
 	res, err := p.extractSimpleChunk(ctx, 813, Chunk{SeqNo: 1, Lines: []MarkedLine{simpleLine("n", 20, "table", preflightTable(6))}}, "", 1)
 	if !errors.Is(err, context.Canceled) || !res.empty() {
 		t.Fatalf("result=%+v err=%v", res, err)
@@ -200,7 +200,7 @@ func TestSimplePreflightPreservesMergedCellsNotesAndRowOwnership(t *testing.T) {
 		return map[string]any{"m": metrics, "x": excluded}, nil
 	}}
 	p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-	p.RelationModelCfg.MaxOutputTokens = 1400
+	p.ModelCfg.MaxOutputTokens = 1400
 	res, err := p.extractSimpleChunk(context.Background(), 813, chunk, "", 1)
 	if err != nil {
 		t.Fatal(err)
@@ -239,7 +239,7 @@ func TestSimplePreflightMissingOrInvalidCitationFailsAtomically(t *testing.T) {
 				return payload, nil
 			}}
 			p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-			p.RelationModelCfg.MaxOutputTokens = 1500
+			p.ModelCfg.MaxOutputTokens = 1500
 			res, err := p.extractSimpleChunk(context.Background(), 813, Chunk{SeqNo: 1, Lines: []MarkedLine{simpleLine("n", 20, "table", preflightTable(3))}}, "", 1)
 			if err == nil || !res.empty() || len(ext.inputs) != 2 {
 				t.Fatalf("result=%+v error=%v calls=%d", res, err, len(ext.inputs))
@@ -254,7 +254,7 @@ func TestSimplePreflightBoundedTruncationAndIndivisibleLine(t *testing.T) {
 			return nil, llmclients.ErrLLMResponseTruncated
 		}}
 		p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-		p.RelationModelCfg.MaxOutputTokens = 1000000
+		p.ModelCfg.MaxOutputTokens = 1000000
 		res, err := p.extractSimpleChunk(context.Background(), 813, Chunk{SeqNo: 1, Lines: []MarkedLine{simpleLine("n", 20, "table", preflightTable(tc.rows))}}, "", 1)
 		if !errors.Is(err, llmclients.ErrLLMResponseTruncated) || !res.empty() || len(ext.inputs) != tc.calls {
 			t.Fatalf("rows=%d result=%+v err=%v calls=%d", tc.rows, res, err, len(ext.inputs))
@@ -288,7 +288,7 @@ func TestSimplePreflightBudgetsAndCountsActualCalls(t *testing.T) {
 		return map[string]any{"m": []any{}}, nil
 	}}
 	p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-	p.RelationModelCfg.MaxOutputTokens = 100000
+	p.ModelCfg.MaxOutputTokens = 100000
 	p.simpleWarmupWait = 0
 	res, err := p.extractMetricsSimple(context.Background(), 813, []Chunk{{SeqNo: 1, Lines: work.source}}, "")
 	if err != nil {
@@ -372,7 +372,7 @@ func TestSimplePreflightRecoversAfterOverlapTableCitationRetries(t *testing.T) {
 	defer server.Close()
 	client := &llmclients.OpenAIJSONClient{BaseURL: server.URL, APIKey: "test-key", HTTPClient: server.Client()}
 	p := makeTestSimpleMetricsProcessor(client, &fakeMetricsStore{}, nil)
-	p.RelationPromptRef = "prompt-extract-metric-simple-v2.md"
+	p.PromptRef = "prompt-extract-metric-simple-v2.md"
 	chunk := Chunk{SeqNo: 37, Lines: work.source}
 	res, err := p.extractSimpleSelection(context.Background(), 440, chunk, selection, "", 1, 0, "_s5")
 	if err != nil {
@@ -500,7 +500,7 @@ func TestSimplePreflightRetriesPrimaryOnHeaderOnlyCitation(t *testing.T) {
 
 	client := &llmclients.OpenAIJSONClient{BaseURL: srv.URL, APIKey: "test-key", HTTPClient: srv.Client()}
 	p := makeTestSimpleMetricsProcessor(client, &fakeMetricsStore{}, nil)
-	p.RelationModelCfg.MaxOutputTokens = 1500
+	p.ModelCfg.MaxOutputTokens = 1500
 	chunk := Chunk{SeqNo: 229, Lines: []MarkedLine{simpleLine("n", 20, "table", preflightTable(6))}}
 	res, err := p.extractSimpleChunk(context.Background(), 383, chunk, "", 1)
 	if err != nil {

@@ -766,6 +766,7 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 		}
 		return err
 	}
+	evt.Operations = redirectRetiredMetricsOperation(evt.Operations, evt.RecordID, s.Logger)
 	if s.LeaseDB != nil {
 		leaseCtx, cancelLease := context.WithCancel(ctx)
 		defer cancelLease()
@@ -1117,12 +1118,6 @@ func (s *ControlService) handleEvent(ctx context.Context, payload []byte) error 
 		}
 	} else if len(s.DefaultProcessors) > 0 {
 		processors = s.selectRunProcessors(availableProcessors, s.defaultProcessorNames())
-	}
-	if err := metricProcessorConflict(processors); err != nil {
-		if s.Logger != nil {
-			s.Logger.Warn("doc processor request refused", "record_id", evt.RecordID, "error", err)
-		}
-		return err
 	}
 	var routingResult RoutingEnforcementResult
 	var routingFinalized bool
@@ -2898,7 +2893,6 @@ func requiresChunkingDependency(op string) bool {
 		"extract_relation",
 		"extract_entity_relation",
 		"extract_inventory_items",
-		"extract_metrics",
 		"extract_metrics_simple",
 		"extract_provisions",
 		"extract_references",

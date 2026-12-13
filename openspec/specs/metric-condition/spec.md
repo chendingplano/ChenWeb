@@ -5,7 +5,7 @@ TBD - created by archiving change extract-metrics-conditions. Update Purpose aft
 ## Requirements
 ### Requirement: Metric rows carry their condition
 
-`extract_metrics` SHALL ask Pass 2 for `condition` and `condition_en` on every row and store them
+`extract_metrics_simple` SHALL ask for `condition` and `condition_en` on every row and store them
 in `kb.metrics.condition` and `kb.metrics.condition_en`. A condition is everything the source
 states that limits when, where, for whom or how the value holds: applicability, population,
 category, size class or variant; environment and operating state; test method, apparatus or
@@ -22,18 +22,18 @@ when the source states none. `condition_en` SHALL be empty for English documents
 - **THEN** two rows are stored, each with its own method in `condition`
 
 #### Scenario: Condition reaches the database
-- **WHEN** Pass 2 returns a row with `condition` "适用人群：幼儿" and `condition_en`
+- **WHEN** the chunk call returns a row with `condition` "适用人群：幼儿" and `condition_en`
   "Population: preschool children"
 - **THEN** `kb.metrics.condition` and `kb.metrics.condition_en` hold those strings after
   `SaveMetrics` and after `UpsertMetrics`
 
 ### Requirement: Range rows store numeric endpoints
 
-`extract_metrics` SHALL ask Pass 2 for `value_min` and `value_max` on `range` rows and store them in
+`extract_metrics_simple` SHALL ask for `value_min` and `value_max` on `range` rows and store them in
 `kb.metrics.value_min` / `kb.metrics.value_max`. Rows of other range types SHALL store NULL.
 
 #### Scenario: Endpoints from the model are stored
-- **WHEN** Pass 2 returns `value_range_type` `range`, `metric_value` `600~1600`, `value_min` 600 and
+- **WHEN** the chunk call returns `value_range_type` `range`, `metric_value` `600~1600`, `value_min` 600 and
   `value_max` 1600
 - **THEN** the stored row has `value_min` 600 and `value_max` 1600
 

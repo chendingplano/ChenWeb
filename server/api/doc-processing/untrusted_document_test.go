@@ -10,7 +10,7 @@ import (
 
 type documentTrustProbe struct{ seen []bool }
 
-func (*documentTrustProbe) Name() string { return "extract_metrics" }
+func (*documentTrustProbe) Name() string { return "extract_metrics_simple" }
 func (p *documentTrustProbe) HandleEvent(ctx context.Context, _ []byte) error {
 	p.seen = append(p.seen, llmclients.UntrustedDocumentFromContext(ctx))
 	return nil
@@ -27,7 +27,7 @@ func TestControlServiceUsesStoredWebOriginForUntrustedDocumentPolicy(t *testing.
 			svc := &ControlService{InputStore: store, Processors: []Processor{probe}}
 			// The payload cannot grant trusted status to a stored web source, or mark a
 			// local source trusted merely by claiming a different origin.
-			err := svc.RunEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":1,"operation":["extract_metrics"],"doc_origin":"local"}`))
+			err := svc.RunEvent(context.Background(), []byte(`{"user_id":"test-user","record_id":1,"operation":["extract_metrics_simple"],"doc_origin":"local"}`))
 			if err != nil {
 				t.Fatal(err)
 			}

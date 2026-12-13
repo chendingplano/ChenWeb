@@ -142,7 +142,7 @@ func TestHandleEvent_CreatesAndClosesRunAndThreadsRunIDToProcessors(t *testing.T
 		RunStore:   runStore,
 		PlanStore:  planStore,
 		Processors: []Processor{
-			runIDCapturingProcessor{name: "extract_metrics", got: &gotRunID, ok: &gotOK},
+			runIDCapturingProcessor{name: "extract_metrics_simple", got: &gotRunID, ok: &gotOK},
 		},
 	}
 
@@ -150,14 +150,14 @@ func TestHandleEvent_CreatesAndClosesRunAndThreadsRunIDToProcessors(t *testing.T
 		"user_id":"test-user",
 		"record_id":"4821",
 		"filename":"`+inputPath+`",
-		"operation":["extract_metrics"]
+		"operation":["extract_metrics_simple"]
 	}`))
 	if err != nil {
 		t.Fatalf("handleEvent: %v", err)
 	}
 
 	if !gotOK {
-		t.Fatal("expected extract_metrics to see a run id on its context")
+		t.Fatal("expected extract_metrics_simple to see a run id on its context")
 	}
 
 	runStore.mu.Lock()
@@ -172,8 +172,8 @@ func TestHandleEvent_CreatesAndClosesRunAndThreadsRunIDToProcessors(t *testing.T
 	if create.Mode != "auto" {
 		t.Errorf("Mode=%q, want auto", create.Mode)
 	}
-	if len(create.Processors) != 1 || create.Processors[0] != "extract_metrics" {
-		t.Errorf("Processors=%v, want [extract_metrics]", create.Processors)
+	if len(create.Processors) != 1 || create.Processors[0] != "extract_metrics_simple" {
+		t.Errorf("Processors=%v, want [extract_metrics_simple]", create.Processors)
 	}
 	if force, ok := create.Parameters["force"].(bool); !ok || !force {
 		t.Errorf("Parameters[force]=%v, want true (event omitted force, defaults to true)", create.Parameters["force"])
@@ -185,7 +185,7 @@ func TestHandleEvent_CreatesAndClosesRunAndThreadsRunIDToProcessors(t *testing.T
 	if rawFacts.KnowledgeStoreID != 0 {
 		t.Errorf("processor_plan_facts.KnowledgeStoreID=%d, want 0", rawFacts.KnowledgeStoreID)
 	}
-	if got, want := rawFacts.RequestedProcessors, []string{"extract_metrics"}; len(got) != len(want) || got[0] != want[0] {
+	if got, want := rawFacts.RequestedProcessors, []string{"extract_metrics_simple"}; len(got) != len(want) || got[0] != want[0] {
 		t.Errorf("processor_plan_facts.RequestedProcessors=%v, want %v", got, want)
 	}
 	if got, want := rawFacts.InputDocType, "pdf"; got != want {
@@ -212,7 +212,7 @@ func TestHandleEvent_CreatesAndClosesRunAndThreadsRunIDToProcessors(t *testing.T
 	if got, want := len(rawSteps), 3; got != want {
 		t.Fatalf("processor_plan_steps len=%d, want %d", got, want)
 	}
-	if got, want := rawSteps[2].Name, "extract_metrics"; got != want {
+	if got, want := rawSteps[2].Name, "extract_metrics_simple"; got != want {
 		t.Errorf("processor_plan_steps[2].Name=%q, want %q", got, want)
 	}
 	rawSelection, ok := create.Parameters["processor_pipeline_selection"].(ProductionPipelineSelection)
@@ -283,7 +283,7 @@ func TestHandleEvent_CreatesAndClosesRunAndThreadsRunIDToProcessors(t *testing.T
 	if planCreate.RecordID != 4821 {
 		t.Errorf("plan record_id=%d, want 4821", planCreate.RecordID)
 	}
-	if got, want := planCreate.PlanFacts.RequestedProcessors, []string{"extract_metrics"}; len(got) != len(want) || got[0] != want[0] {
+	if got, want := planCreate.PlanFacts.RequestedProcessors, []string{"extract_metrics_simple"}; len(got) != len(want) || got[0] != want[0] {
 		t.Errorf("plan facts requested=%v, want %v", got, want)
 	}
 	if got, want := len(planCreate.PlanSteps), 3; got != want {
@@ -331,7 +331,7 @@ func TestHandleEvent_ExplicitOperationsBypassPolicyGates(t *testing.T) {
 	t.Cleanup(func() { SetProductionPipelineRegistry(nil) })
 	SetProductionPipelineRegistry([]ProductionPipelineSpec{
 		{Name: "legacy_default", LegacyEquivalent: true},
-		{Name: "metrics_only", Processors: []string{"extract_metrics"}},
+		{Name: "metrics_only", Processors: []string{"extract_metrics_simple"}},
 	})
 
 	dir := t.TempDir()
@@ -363,7 +363,7 @@ func TestHandleEvent_ExplicitOperationsBypassPolicyGates(t *testing.T) {
 		Processors: []Processor{
 			fakeProcessor{name: "static_analyzer", calls: &calls},
 			fakeProcessor{name: "chunking", calls: &calls},
-			fakeProcessor{name: "extract_metrics", calls: &calls},
+			fakeProcessor{name: "extract_metrics_simple", calls: &calls},
 			fakeProcessor{name: "extract_provisions", calls: &calls},
 		},
 	}
@@ -372,13 +372,13 @@ func TestHandleEvent_ExplicitOperationsBypassPolicyGates(t *testing.T) {
 		"user_id":"test-user",
 		"record_id":"4821",
 		"filename":"`+inputPath+`",
-		"operation":["extract_metrics","extract_provisions"]
+		"operation":["extract_metrics_simple","extract_provisions"]
 	}`))
 	if err != nil {
 		t.Fatalf("handleEvent: %v", err)
 	}
 
-	if got, want := calls, []string{"extract_metrics", "extract_provisions"}; !reflect.DeepEqual(got, want) {
+	if got, want := calls, []string{"extract_metrics_simple", "extract_provisions"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("processor calls=%v, want %v (explicit operations bypass policy gates)", got, want)
 	}
 
@@ -387,7 +387,7 @@ func TestHandleEvent_ExplicitOperationsBypassPolicyGates(t *testing.T) {
 	if len(runStore.creates) != 1 {
 		t.Fatalf("creates=%d, want 1", len(runStore.creates))
 	}
-	if got, want := runStore.creates[0].Processors, []string{"extract_metrics", "extract_provisions"}; !reflect.DeepEqual(got, want) {
+	if got, want := runStore.creates[0].Processors, []string{"extract_metrics_simple", "extract_provisions"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("persisted run Processors=%v, want %v", got, want)
 	}
 	if got := runStore.creates[0].Parameters["processor_override_bypasses_policy"]; got != true {
@@ -450,7 +450,7 @@ func TestHandleEvent_PipelineOverrideOutranksCanonicalBindingAndStoreDefault(t *
 		RunStore:   runStore,
 		PlanStore:  planStore,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &calls},
+			fakeProcessor{name: "extract_metrics_simple", calls: &calls},
 		},
 	}
 
@@ -498,7 +498,7 @@ func TestHandleEvent_EnforcedModeExcludesProcessorsNotInPipeline_NoExplicitOpera
 	t.Cleanup(func() { SetProductionPipelineRegistry(nil) })
 	SetProductionPipelineRegistry([]ProductionPipelineSpec{
 		{Name: "legacy_default", LegacyEquivalent: true},
-		{Name: "metrics_only", Processors: []string{"extract_metrics"}},
+		{Name: "metrics_only", Processors: []string{"extract_metrics_simple"}},
 	})
 
 	dir := t.TempDir()
@@ -528,7 +528,7 @@ func TestHandleEvent_EnforcedModeExcludesProcessorsNotInPipeline_NoExplicitOpera
 		RunStore:   runStore,
 		PlanStore:  planStore,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &calls},
+			fakeProcessor{name: "extract_metrics_simple", calls: &calls},
 			fakeProcessor{name: "extract_provisions", calls: &calls},
 		},
 	}
@@ -542,7 +542,7 @@ func TestHandleEvent_EnforcedModeExcludesProcessorsNotInPipeline_NoExplicitOpera
 		t.Fatalf("handleEvent: %v", err)
 	}
 
-	if got, want := calls, []string{"extract_metrics"}; len(got) != len(want) || got[0] != want[0] {
+	if got, want := calls, []string{"extract_metrics_simple"}; len(got) != len(want) || got[0] != want[0] {
 		t.Errorf("processor calls=%v, want %v (extract_provisions must be excluded even with no explicit operations)", got, want)
 	}
 
@@ -564,7 +564,7 @@ func TestHandleEvent_PlanOnlyModeStillRunsEverythingRequested(t *testing.T) {
 	t.Cleanup(func() { SetProductionPipelineRegistry(nil) })
 	SetProductionPipelineRegistry([]ProductionPipelineSpec{
 		{Name: "legacy_default", LegacyEquivalent: true},
-		{Name: "metrics_only", Processors: []string{"extract_metrics"}},
+		{Name: "metrics_only", Processors: []string{"extract_metrics_simple"}},
 	})
 
 	dir := t.TempDir()
@@ -590,7 +590,7 @@ func TestHandleEvent_PlanOnlyModeStillRunsEverythingRequested(t *testing.T) {
 		InputStore: store,
 		RunStore:   runStore,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &calls},
+			fakeProcessor{name: "extract_metrics_simple", calls: &calls},
 			fakeProcessor{name: "extract_provisions", calls: &calls},
 		},
 	}
@@ -599,7 +599,7 @@ func TestHandleEvent_PlanOnlyModeStillRunsEverythingRequested(t *testing.T) {
 		"user_id":"test-user",
 		"record_id":"4821",
 		"filename":"`+inputPath+`",
-		"operation":["extract_metrics","extract_provisions"]
+		"operation":["extract_metrics_simple","extract_provisions"]
 	}`))
 	if err != nil {
 		t.Fatalf("handleEvent: %v", err)
@@ -661,7 +661,7 @@ func TestHandleEvent_BlockModeConflictFailsBeforeAnyProcessorRuns(t *testing.T) 
 		RunStore:      runStore,
 		RoutingAlarms: alarms,
 		PolicyAudit:   audit,
-		Processors:    []Processor{fakeProcessor{name: "extract_metrics", calls: &calls}},
+		Processors:    []Processor{fakeProcessor{name: "extract_metrics_simple", calls: &calls}},
 	}
 
 	err := svc.handleEvent(context.Background(), []byte(`{
@@ -754,7 +754,7 @@ func TestHandleEvent_BlockModeConflictAlarmDedupesByRecordIDAcrossRetries(t *tes
 			},
 		},
 		RoutingAlarms: RoutingAlarmSQLWriter{DB: db},
-		Processors:    []Processor{fakeProcessor{name: "extract_metrics"}},
+		Processors:    []Processor{fakeProcessor{name: "extract_metrics_simple"}},
 	}
 
 	payload := []byte(`{"user_id":"test-user","record_id":"4821","filename":"` + inputPath + `"}`)
@@ -880,7 +880,7 @@ func TestHandleEvent_UnclearedSuppressiveBindingRaisesFallbackEvent(t *testing.T
 	})
 	SetProductionPipelineRegistry([]ProductionPipelineSpec{
 		{Name: "legacy_default", LegacyEquivalent: true},
-		{Name: "narrow", Processors: []string{"extract_metrics"}},
+		{Name: "narrow", Processors: []string{"extract_metrics_simple"}},
 	})
 	SetProductionPipelineBindings([]PipelineBinding{
 		mustLegacyBinding(t, "pdf-narrow", "narrow", 10, PipelineBindingScopeKnowledgeStore, ProductionPipelineRule{MatchInputDocType: "pdf"}),
@@ -915,7 +915,7 @@ func TestHandleEvent_UnclearedSuppressiveBindingRaisesFallbackEvent(t *testing.T
 		// RoutingClearances is intentionally nil: no D2 store means every
 		// suppressive decision is uncleared and must fall back to shadow.
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", calls: &calls},
+			fakeProcessor{name: "extract_metrics_simple", calls: &calls},
 			fakeProcessor{name: "extract_provisions", calls: &calls},
 		},
 	}
@@ -973,7 +973,7 @@ func TestHandleEvent_ClosesRunAsFailedWhenProcessorFails(t *testing.T) {
 		InputStore: store,
 		RunStore:   runStore,
 		Processors: []Processor{
-			fakeProcessor{name: "extract_metrics", retErr: errors.New("boom")},
+			fakeProcessor{name: "extract_metrics_simple", retErr: errors.New("boom")},
 		},
 	}
 
@@ -981,7 +981,7 @@ func TestHandleEvent_ClosesRunAsFailedWhenProcessorFails(t *testing.T) {
 		"user_id":"test-user",
 		"record_id":"4821",
 		"filename":"`+inputPath+`",
-		"operation":["extract_metrics"]
+		"operation":["extract_metrics_simple"]
 	}`))
 
 	runStore.mu.Lock()
@@ -1015,7 +1015,7 @@ func TestHandleEvent_SkippedEventCreatesNoRun(t *testing.T) {
 // the way an in-flight step does when the service stops (ChenWeb#13).
 type cancelingProcessor struct{ cancel context.CancelFunc }
 
-func (p cancelingProcessor) Name() string { return "extract_metrics" }
+func (p cancelingProcessor) Name() string { return "extract_metrics_simple" }
 
 func (p cancelingProcessor) HandleEvent(_ context.Context, _ []byte) error {
 	p.cancel()
@@ -1071,7 +1071,7 @@ func TestHandleEvent_ShutdownCancelDoesNotMarkPipelineFailed(t *testing.T) {
 		"user_id":"test-user",
 		"record_id":"4822",
 		"filename":"`+inputPath+`",
-		"operation":["extract_metrics"]
+		"operation":["extract_metrics_simple"]
 	}`))
 
 	for _, u := range store.statusUpdates() {

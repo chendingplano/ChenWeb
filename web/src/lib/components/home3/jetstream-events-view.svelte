@@ -37,7 +37,7 @@
 		'kb.pdf.parsed': '{"record_id":376,"type":"pdf","status":"success","force":true}',
 		'kb.pdf.staged': '{"record_id":376,"type":"pdf","status":"success","force":true}',
 		'kb.pdf.start-doc-processing':
-			'{"record_ids":[376],"doc-processors":["extract_metrics"],"failed-proc-only":true}',
+			'{"record_ids":[376],"doc-processors":["extract_metrics_simple"],"failed-proc-only":true}',
 		'kb.line-file-generated': '{"record_id":376}'
 	};
 

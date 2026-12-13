@@ -29,11 +29,17 @@ func (e *simpleMetricsExtractor) ExtractJSON(_ context.Context, in llmclients.JS
 
 func makeTestSimpleMetricsProcessor(ext LLMJSONExtractor, store MetricsStore, inputStore DocMetadataStore) *MetricsProcessor {
 	p := makeTestMetricsProcessor(ext, 1)
-	p.name, p.simple = metricsSimpleProcessorName, true
 	p.Store, p.InputStore = store, inputStore
 	p.setSimplePrompt("simple prompt", "prompt-extract-metric-simple-v1.md", "", nil)
 	p.setSimpleModel("test-simple-model", "", structureModelConfig{ModelName: "test-simple-model"}, nil)
 	return p
+}
+
+// setTestBatchRows puts the metric rows a chunk call would have returned into the batch, as
+// processSimpleChunk does, so FinalizeChunkBatch runs the shared steps on them.
+func setTestBatchRows(p *MetricsProcessor, rows []any) {
+	kept, tagged := dropRowsTaggedWithDropReason(normalizeMetricList(rows))
+	p.batchSimple = metricSimpleResult{rows: kept, tagged: tagged}
 }
 
 func simpleLine(mark string, no int, lineType, content string) MarkedLine {
@@ -63,11 +69,8 @@ func chunkInputFlags(t *testing.T, in llmclients.JSONExtractionInput) map[int]st
 
 func TestMetricsSimpleProcessorName(t *testing.T) {
 	p := makeTestSimpleMetricsProcessor(&simpleMetricsExtractor{}, &fakeMetricsStore{}, nil)
-	if p.Name() != "extract_metrics_simple" {
+	if p.Name() != "extract_metrics_simple" || (&MetricsProcessor{}).Name() != "extract_metrics_simple" {
 		t.Fatalf("Name()=%q", p.Name())
-	}
-	if (&MetricsProcessor{}).Name() != "extract_metrics" {
-		t.Fatal("extract_metrics must keep its name")
 	}
 }
 
@@ -203,7 +206,7 @@ func TestSimpleRequestLayoutIsTaskFirstAndConstant(t *testing.T) {
 	}}
 	p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
 	chunks := metricsBlocksToChunks([]Block{makeMetricsBlock(0, 10), makeMetricsBlock(1, 20)})
-	if _, err := p.extractMetricsFromChunksWithLLM(context.Background(), 5, chunks, "Doc | GB 1"); err != nil {
+	if _, err := p.extractMetricsSimple(context.Background(), 5, chunks, "Doc | GB 1"); err != nil {
 		t.Fatal(err)
 	}
 	if len(ext.inputs) != 2 {
@@ -387,8 +390,8 @@ func TestMetricsSimpleChunkBatchSavesRowsAndSetAsides(t *testing.T) {
 	if len(ext.inputs) != 2 {
 		t.Errorf("calls=%d, want one per chunk", len(ext.inputs))
 	}
-	if store.deleteCalled != 1 || store.upsertCalled != 0 {
-		t.Fatalf("delete=%d upsert=%d, want replacement without merge", store.deleteCalled, store.upsertCalled)
+	if store.deleteCalled != 1 {
+		t.Fatalf("delete=%d, want one replacement", store.deleteCalled)
 	}
 	if store.saveCalled != 1 || len(store.lastSave.Metrics) != 1 {
 		t.Fatalf("saveCalled=%d metrics=%d, want one saved row", store.saveCalled, len(store.lastSave.Metrics))
@@ -409,30 +412,43 @@ func TestMetricsSimpleChunkBatchSavesRowsAndSetAsides(t *testing.T) {
 	}
 }
 
-func TestMetricProcessorConflict(t *testing.T) {
-	metrics := &MetricsProcessor{}
-	simple := makeTestSimpleMetricsProcessor(&simpleMetricsExtractor{}, &fakeMetricsStore{}, nil)
-	if err := metricProcessorConflict([]Processor{metrics, simple}); err == nil ||
-		!strings.Contains(err.Error(), "extract_metrics and extract_metrics_simple") {
-		t.Fatalf("err=%v, want a refusal naming both processors", err)
+func TestRedirectRetiredMetricsOperation(t *testing.T) {
+	ops := []string{"chunking", "extract-metrics", "extract_provisions"}
+	got := redirectRetiredMetricsOperation(ops, 1, nil)
+	if want := []string{"chunking", "extract_metrics_simple", "extract_provisions"}; !equalStrings(got, want) {
+		t.Fatalf("ops=%v, want %v", got, want)
 	}
-	for _, alone := range [][]Processor{{metrics}, {simple}, {nil, simple}} {
-		if err := metricProcessorConflict(alone); err != nil {
-			t.Fatalf("one metric processor refused: %v", err)
-		}
+	if ops[1] != "extract-metrics" {
+		t.Fatalf("caller's slice changed: %v", ops)
+	}
+	if got := redirectRetiredMetricsOperation(nil, 1, nil); got != nil {
+		t.Fatalf("nil ops became %v", got)
 	}
 }
 
-func TestBothMetricProcessorsCanBeConfigured(t *testing.T) {
-	if _, ok := CanonicalOptionalProductionProcessor("extract_metrics_simple"); !ok {
-		t.Fatal("extract_metrics_simple must be a selectable processor")
+// Configuration written before the retirement still names extract_metrics; it selects
+// extract_metrics_simple instead of stopping the runtime.
+func TestRetiredMetricsNameInConfigSelectsSimple(t *testing.T) {
+	for _, raw := range []string{"extract_metrics", "extract-metrics", "extract_metrics_simple"} {
+		if got, ok := CanonicalOptionalProductionProcessor(raw); !ok || got != "extract_metrics_simple" {
+			t.Fatalf("%s -> %q, %v; want extract_metrics_simple", raw, got, ok)
+		}
 	}
-	plan, err := BuildProductionProcessorPlan([]string{"extract_metrics", "extract_metrics_simple"})
-	if err != nil {
-		t.Fatalf("a runtime with both configured must build: %v", err)
+	if err := validateRequiredProcessors([]string{"extract_metrics", "extract_metrics_simple"}); err != nil {
+		t.Fatalf("validate: %v", err)
 	}
-	if !strings.Contains(strings.Join(plan.ExecutionOrder(), ","), "extract_metrics_simple") {
-		t.Fatalf("execution order=%v", plan.ExecutionOrder())
+	got := resolveRequiredProcessors([]string{"extract_metrics", "extract_metrics_simple"})
+	n := 0
+	for _, name := range got {
+		if name == "extract_metrics" {
+			t.Fatalf("retired name kept: %v", got)
+		}
+		if name == "extract_metrics_simple" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("required=%v, want extract_metrics_simple once", got)
 	}
 }
 
@@ -445,8 +461,8 @@ func TestMetricsSimpleEmptyResultReplacesExisting(t *testing.T) {
 	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if store.deleteCalled != 1 || store.upsertCalled != 0 {
-		t.Fatalf("delete=%d upsert=%d", store.deleteCalled, store.upsertCalled)
+	if store.deleteCalled != 1 {
+		t.Fatalf("delete=%d", store.deleteCalled)
 	}
 }
 
@@ -480,7 +496,7 @@ func TestSimpleChunkInputMatchesPromptVersion(t *testing.T) {
 			return map[string]any{"lang": "en", "m": []any{}}, nil
 		}}
 		p := makeTestSimpleMetricsProcessor(ext, &fakeMetricsStore{}, nil)
-		p.RelationPromptRef = tc.prompt
+		p.PromptRef = tc.prompt
 		if _, err := p.callSimpleChunk(context.Background(), 1, Chunk{SeqNo: 1}, lines, "document", 1, ""); err != nil {
 			t.Fatal(err)
 		}

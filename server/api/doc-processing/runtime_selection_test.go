@@ -24,7 +24,7 @@ func TestProductionRuntimeSelectedProcessorDependencyClosure(t *testing.T) {
 		want      []string
 	}{
 		{"chunking", []string{"chunking"}, []string{"static_analyzer", "chunking"}},
-		{"metrics", []string{"extract_metrics"}, []string{"static_analyzer", "chunking", "extract_metrics"}},
+		{"metrics", []string{"extract_metrics_simple"}, []string{"static_analyzer", "chunking", "extract_metrics_simple"}},
 		{"test methods", []string{"extract_test_methods"}, []string{"static_analyzer", "chunking", "extract_test_methods"}},
 		{"preserves optional selection", []string{"extract_entity", "extract_relation"}, []string{"static_analyzer", "chunking", "extract_entity", "extract_relation"}},
 	}
@@ -46,15 +46,15 @@ func TestProductionRuntimeSelectedProcessorDependencyClosure(t *testing.T) {
 }
 
 func TestDefaultProcessorNamesAddsMandatoryMetadataStage(t *testing.T) {
-	svc := &ControlService{DefaultProcessors: []string{"extract_products", "extract_metrics"}}
-	if got, want := svc.defaultProcessorNames(), []string{"extract_products", "extract_metrics", "extract_doc_metadata"}; !reflect.DeepEqual(got, want) {
+	svc := &ControlService{DefaultProcessors: []string{"extract_products", "extract_metrics_simple"}}
+	if got, want := svc.defaultProcessorNames(), []string{"extract_products", "extract_metrics_simple", "extract_doc_metadata"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("default processor names=%v want=%v", got, want)
 	}
 }
 
 func TestDefaultProcessorNamesPreservesExplicitMetadataStage(t *testing.T) {
-	svc := &ControlService{DefaultProcessors: []string{"extract_doc_metadata", "extract_metrics"}}
-	if got, want := svc.defaultProcessorNames(), []string{"extract_doc_metadata", "extract_metrics"}; !reflect.DeepEqual(got, want) {
+	svc := &ControlService{DefaultProcessors: []string{"extract_doc_metadata", "extract_metrics_simple"}}
+	if got, want := svc.defaultProcessorNames(), []string{"extract_doc_metadata", "extract_metrics_simple"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("default processor names=%v want=%v", got, want)
 	}
 }
@@ -73,10 +73,10 @@ func TestExplicitMetricsSelectionIgnoresUnselectedFixedServiceConfigs(t *testing
 		TranslationModelErr: errors.New("translation model unavailable"),
 		FallbackModelErr:    errors.New("topic fallback unavailable"),
 	}
-	if err := validateFixedRuntimeConfig(fixed, []string{"extract_metrics"}, true); err != nil {
+	if err := validateFixedRuntimeConfig(fixed, []string{"extract_metrics_simple"}, true); err != nil {
 		t.Fatalf("explicit metrics validation leaked unrelated config: %v", err)
 	}
-	if err := validateFixedRuntimeConfig(fixed, []string{"extract_metrics"}, false); err == nil {
+	if err := validateFixedRuntimeConfig(fixed, []string{"extract_metrics_simple"}, false); err == nil {
 		t.Fatal("default command validation must remain broad")
 	}
 }
@@ -198,7 +198,7 @@ func TestBuildProductionProcessorPlanFromFactsGateConflictAlwaysErrors(t *testin
 	SetProductionPipelineGates([]PipelineGate{indeterminate})
 
 	facts := ProductionPlanFacts{
-		RequestedProcessors: []string{"extract_metrics"},
+		RequestedProcessors: []string{"extract_metrics_simple"},
 		Mode:                DocPipelineModeEnforced,
 	}
 
@@ -223,32 +223,32 @@ func TestNewProductionRuntimeSuccessfulExplicitAndDefaultSelection(t *testing.T)
 			processors: []Processor{
 				runtimeSelectionProcessor("static_analyzer"), runtimeSelectionProcessor("chunking"),
 				runtimeSelectionProcessor("generate_summaries"), runtimeSelectionProcessor("extract_doc_metadata"),
-				runtimeSelectionProcessor("extract_metrics"), runtimeSelectionProcessor("extract_provisions"),
+				runtimeSelectionProcessor("extract_metrics_simple"), runtimeSelectionProcessor("extract_provisions"),
 			},
 		}
 	}
 	t.Cleanup(func() { buildProductionRuntimeComponents = original })
 
-	explicit, err := NewProductionRuntime(ProductionRuntimeOptions{RequiredProcessors: []string{"extract_metrics"}})
+	explicit, err := NewProductionRuntime(ProductionRuntimeOptions{RequiredProcessors: []string{"extract_metrics_simple"}})
 	if err != nil {
 		t.Fatalf("explicit builder: %v", err)
 	}
-	if got, want := processorNames(explicit.Processors), []string{"static_analyzer", "chunking", "extract_metrics"}; !reflect.DeepEqual(got, want) {
+	if got, want := processorNames(explicit.Processors), []string{"static_analyzer", "chunking", "extract_metrics_simple"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("explicit processors=%v want=%v", got, want)
 	}
 
-	viper.Set("doc-processing.required_processors", []string{"extract_metrics", "extract_provisions"})
-	viper.Set("doc-processing.default_processors", []string{"extract_metrics", "extract_provisions"})
+	viper.Set("doc-processing.required_processors", []string{"extract_metrics_simple", "extract_provisions"})
+	viper.Set("doc-processing.default_processors", []string{"extract_metrics_simple", "extract_provisions"})
 	t.Cleanup(func() { viper.Set("doc-processing.required_processors", nil) })
 	t.Cleanup(func() { viper.Set("doc-processing.default_processors", nil) })
 	defaults, err := NewProductionRuntime()
 	if err != nil {
 		t.Fatalf("default builder: %v", err)
 	}
-	if got, want := processorNames(defaults.Processors), []string{"static_analyzer", "chunking", "extract_doc_metadata", "extract_metrics", "extract_provisions"}; !reflect.DeepEqual(got, want) {
+	if got, want := processorNames(defaults.Processors), []string{"static_analyzer", "chunking", "extract_doc_metadata", "extract_metrics_simple", "extract_provisions"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("default processors=%v want=%v", got, want)
 	}
-	if got, want := processorNames(defaults.Control.selectProcessors(defaults.Control.DefaultProcessors)), []string{"static_analyzer", "chunking", "extract_metrics", "extract_provisions"}; !reflect.DeepEqual(got, want) {
+	if got, want := processorNames(defaults.Control.selectProcessors(defaults.Control.DefaultProcessors)), []string{"static_analyzer", "chunking", "extract_metrics_simple", "extract_provisions"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("configured default event processors=%v want=%v", got, want)
 	}
 }
@@ -592,13 +592,13 @@ func TestNewProductionRuntimeWiresPlanStore(t *testing.T) {
 			processors: []Processor{
 				runtimeSelectionProcessor("static_analyzer"),
 				runtimeSelectionProcessor("chunking"),
-				runtimeSelectionProcessor("extract_metrics"),
+				runtimeSelectionProcessor("extract_metrics_simple"),
 			},
 		}
 	}
 	t.Cleanup(func() { buildProductionRuntimeComponents = original })
 
-	runtime, err := NewProductionRuntime(ProductionRuntimeOptions{RequiredProcessors: []string{"extract_metrics"}})
+	runtime, err := NewProductionRuntime(ProductionRuntimeOptions{RequiredProcessors: []string{"extract_metrics_simple"}})
 	if err != nil {
 		t.Fatalf("NewProductionRuntime: %v", err)
 	}
@@ -608,12 +608,12 @@ func TestNewProductionRuntimeWiresPlanStore(t *testing.T) {
 }
 
 func TestBuildProductionProcessorPlanMatchesLegacySelectionAndPhases(t *testing.T) {
-	plan, err := BuildProductionProcessorPlan([]string{"extract_metrics", "extract_relation"})
+	plan, err := BuildProductionProcessorPlan([]string{"extract_metrics_simple", "extract_relation"})
 	if err != nil {
 		t.Fatalf("BuildProductionProcessorPlan: %v", err)
 	}
 
-	if got, want := plan.AllNames(), []string{"static_analyzer", "chunking", "extract_relation", "extract_metrics"}; !reflect.DeepEqual(got, want) {
+	if got, want := plan.AllNames(), []string{"static_analyzer", "chunking", "extract_relation", "extract_metrics_simple"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("all names=%v want=%v", got, want)
 	}
 
@@ -621,7 +621,7 @@ func TestBuildProductionProcessorPlanMatchesLegacySelectionAndPhases(t *testing.
 		t.Fatalf("phase A=%v want=%v", got, want)
 	}
 
-	if got, want := plan.PhaseNames("B"), []string{"extract_relation", "extract_metrics"}; !reflect.DeepEqual(got, want) {
+	if got, want := plan.PhaseNames("B"), []string{"extract_relation", "extract_metrics_simple"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("phase B=%v want=%v", got, want)
 	}
 
@@ -738,7 +738,7 @@ func TestBuildProductionProcessorPlanExposesOrderedStepsWithReasons(t *testing.T
 }
 
 func TestBuildProductionProcessorPlanMarksImplicitDependenciesSeparately(t *testing.T) {
-	plan, err := BuildProductionProcessorPlan([]string{"extract_metrics"})
+	plan, err := BuildProductionProcessorPlan([]string{"extract_metrics_simple"})
 	if err != nil {
 		t.Fatalf("BuildProductionProcessorPlan: %v", err)
 	}
@@ -777,8 +777,8 @@ func TestBuildProductionProcessorPlanFromFactsPreservesInputsForFutureRouting(t 
 }
 
 func TestApplyPolicyFilterOnlyFiltersInEnforcedModeWithNonEmptyProcessors(t *testing.T) {
-	requested := []string{"generate_topics", "extract_provisions", "extract_metrics"}
-	spec := ProductionPipelineSpec{Name: "narrative_default", Processors: []string{"generate_topics", "extract_metrics"}}
+	requested := []string{"generate_topics", "extract_provisions", "extract_metrics_simple"}
+	spec := ProductionPipelineSpec{Name: "narrative_default", Processors: []string{"generate_topics", "extract_metrics_simple"}}
 
 	tests := []struct {
 		name          string
@@ -790,7 +790,7 @@ func TestApplyPolicyFilterOnlyFiltersInEnforcedModeWithNonEmptyProcessors(t *tes
 		{name: "plan-only never filters", mode: DocPipelineModePlanOnly, spec: spec, wantEffective: requested, wantExcluded: nil},
 		{name: "empty mode never filters", mode: "", spec: spec, wantEffective: requested, wantExcluded: nil},
 		{name: "enforced with empty pipeline processors never filters", mode: DocPipelineModeEnforced, spec: ProductionPipelineSpec{Name: "legacy_default"}, wantEffective: requested, wantExcluded: nil},
-		{name: "enforced filters to pipeline's declared processors", mode: DocPipelineModeEnforced, spec: spec, wantEffective: []string{"generate_topics", "extract_metrics"}, wantExcluded: []string{"extract_provisions"}},
+		{name: "enforced filters to pipeline's declared processors", mode: DocPipelineModeEnforced, spec: spec, wantEffective: []string{"generate_topics", "extract_metrics_simple"}, wantExcluded: []string{"extract_provisions"}},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -807,14 +807,14 @@ func TestApplyPolicyFilterOnlyFiltersInEnforcedModeWithNonEmptyProcessors(t *tes
 
 func TestApplyPolicyFilterNeverExcludesMandatoryBaseline(t *testing.T) {
 	effective, excluded := applyPolicyFilter(
-		[]string{"static_analyzer", "chunking", "extract_metrics"},
+		[]string{"static_analyzer", "chunking", "extract_metrics_simple"},
 		DocPipelineModeEnforced,
 		ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_provisions"}},
 	)
 	if !reflect.DeepEqual(effective, []string{"static_analyzer", "chunking"}) {
 		t.Fatalf("effective=%v", effective)
 	}
-	if !reflect.DeepEqual(excluded, []string{"extract_metrics"}) {
+	if !reflect.DeepEqual(excluded, []string{"extract_metrics_simple"}) {
 		t.Fatalf("excluded=%v", excluded)
 	}
 }
@@ -822,11 +822,11 @@ func TestApplyPolicyFilterNeverExcludesMandatoryBaseline(t *testing.T) {
 func TestBuildProductionProcessorPlanFromFactsEnforcesPipelineProcessorsAndRecordsExclusions(t *testing.T) {
 	t.Cleanup(func() { SetProductionPipelineRegistry(nil) })
 	SetProductionPipelineRegistry([]ProductionPipelineSpec{
-		{Name: "narrative_default", DisplayName: "Narrative Default", Processors: []string{"generate_topics", "extract_metrics"}},
+		{Name: "narrative_default", DisplayName: "Narrative Default", Processors: []string{"generate_topics", "extract_metrics_simple"}},
 	})
 
 	facts := ProductionPlanFacts{
-		RequestedProcessors: []string{"generate_topics", "extract_provisions", "extract_metrics"},
+		RequestedProcessors: []string{"generate_topics", "extract_provisions", "extract_metrics_simple"},
 		RequestedPipeline:   "narrative_default",
 		Mode:                DocPipelineModeEnforced,
 	}
@@ -835,7 +835,7 @@ func TestBuildProductionProcessorPlanFromFactsEnforcesPipelineProcessorsAndRecor
 		t.Fatalf("BuildProductionProcessorPlanFromFacts: %v", err)
 	}
 
-	if got, want := plan.ExecutionOrder(), []string{"static_analyzer", "chunking", "generate_topics", "extract_metrics"}; !reflect.DeepEqual(got, want) {
+	if got, want := plan.ExecutionOrder(), []string{"static_analyzer", "chunking", "generate_topics", "extract_metrics_simple"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("execution order=%v want=%v", got, want)
 	}
 	if got, want := plan.ExcludedByPolicy(), []string{"extract_provisions"}; !reflect.DeepEqual(got, want) {

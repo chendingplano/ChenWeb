@@ -4,7 +4,7 @@
 
 - dataset_id: doc-processors-corpus-display-module
 - dataset_version: 1.1.0
-- content_hash: sha256:16ed1dbb544e6bdf2cafa47b308eab0b1c6e415b7544a381ea4e25906e1da86b
+- content_hash: sha256:a05a2b23b914c4910596e300fd111a0f8bd14e63fdb58682d0e712f29f73c1ed
 - case_id: display-module-v1
 
 ## Selected processors

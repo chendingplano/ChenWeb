@@ -1,6 +1,6 @@
 # Document-processor benchmark operations
 
-This guide is the runbook for the ChenWeb document-processor benchmark described by ADR `2026071301`. V1 scores both `chunking` and `extract_metrics`; metric extraction automatically runs its production `static_analyzer → chunking → extract_metrics` dependency closure.
+This guide is the runbook for the ChenWeb document-processor benchmark described by ADR `2026071301`. V1 scores both `chunking` and `extract_metrics`; metric extraction automatically runs its production `static_analyzer → chunking → extract_metrics_simple` dependency closure. The benchmark slot keeps the name `extract_metrics`, but since 2026-12-13 it runs `extract_metrics_simple`, the only metric processor; the two-pass processor was retired.
 
 ## What a benchmark run does
 

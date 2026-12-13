@@ -63,22 +63,6 @@ func TestNormalizeMetricValueNotationClearsNonRangeEndpoints(t *testing.T) {
 	}
 }
 
-func TestMetricConditionIdentityIgnoresQualifierOrder(t *testing.T) {
-	a := map[string]any{"condition": "适用人群：成年人；性别：男"}
-	b := map[string]any{"condition": " 性别: 男 ; 适用人群: 成年人；性别：男；"}
-	if !metricConditionsEqual(a, b) {
-		t.Fatal("reordered or repeated qualifiers must not create a different assertion")
-	}
-	b["condition"] = "性别：女；适用人群：成年人"
-	if metricConditionsEqual(a, b) {
-		t.Fatal("different qualifier values must stay distinct")
-	}
-	b["condition"] = "试验方法：男；适用人群：成年人"
-	if metricConditionsEqual(a, b) {
-		t.Fatal("different qualifier labels must stay distinct")
-	}
-}
-
 func TestNormalizeMetricValueNotationKeepsModelEndpoints(t *testing.T) {
 	m := map[string]any{"metric_value": "0.5~20.0", "unit": "m", "value_range_type": "range", "value_min": float64(0.5), "value_max": float64(20)}
 	normalizeMetricValueNotation([]map[string]any{m})
@@ -145,33 +129,6 @@ func TestDedupeFinalMetricRowsKeepsDifferentConditions(t *testing.T) {
 	got := dedupeFinalMetricRows([]map[string]any{row("适用人群：幼儿"), row("适用人群：成年人"), row("适用人群：幼儿")})
 	if len(got) != 2 {
 		t.Fatalf("got %d rows, want 2 (one per condition)", len(got))
-	}
-}
-
-func TestMetricIdentityRequiresSameCondition(t *testing.T) {
-	a := map[string]any{"metric_name": "台阶高度", "metric_subject": "台阶试验测试仪(计)", "metric_unit": "mm",
-		"metric_value": "300", "keyword_concept_id": "kwc:step_height", "source_line_spans": []string{"113"}, "condition": "性别：男"}
-	b := cloneMetricMap(a)
-	b["metric_value"], b["condition"] = "250", "性别：女"
-	if metricsIdentical(a, b) {
-		t.Fatal("same concept, different condition must not be identical")
-	}
-	c := cloneMetricMap(a)
-	c["condition"] = " 性别： 男 "
-	if !metricsIdentical(a, c) {
-		t.Fatal("conditions differing only in whitespace must be identical")
-	}
-
-	withCond := map[string]any{"metric_name": "有效量程", "metric_subject": "身高测试仪(计)", "metric_unit": "mm", "condition": "适用人群：幼儿"}
-	noCond := map[string]any{"metric_name": "有效量程", "metric_subject": "身高测试仪(计)", "metric_unit": "mm"}
-	if metricStaticMatch(withCond, noCond) {
-		t.Fatal("an empty and a non-empty condition must not static-match")
-	}
-	if !metricStaticMatch(withCond, cloneMetricMap(withCond)) {
-		t.Fatal("same condition must still static-match")
-	}
-	if _, ok := metricMergeComparedFields(withCond)["condition"]; !ok {
-		t.Fatal("condition missing from merge compared fields")
 	}
 }
 

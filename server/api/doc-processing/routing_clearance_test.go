@@ -12,20 +12,20 @@ import (
 
 func TestRoutingClearanceIncomparablePipelineRecordsRemovedSet(t *testing.T) {
 	delta, checksum, err := BuildNetPlanDelta(
-		[]string{"static_analyzer", "chunking", "extract_metrics"},
+		[]string{"static_analyzer", "chunking", "extract_metrics_simple"},
 		[]string{"static_analyzer", "chunking", "extract_products"},
 	)
 	if err != nil {
 		t.Fatalf("BuildNetPlanDelta: %v", err)
 	}
-	if want := []string{"extract_metrics"}; !reflect.DeepEqual(delta.RemovedProcessors, want) {
+	if want := []string{"extract_metrics_simple"}; !reflect.DeepEqual(delta.RemovedProcessors, want) {
 		t.Fatalf("removed=%v want=%v", delta.RemovedProcessors, want)
 	}
 	if !delta.Suppressive || checksum == "" {
 		t.Fatalf("delta=%+v checksum=%q", delta, checksum)
 	}
 	_, again, err := BuildNetPlanDelta(
-		[]string{"extract_metrics", "chunking", "static_analyzer"},
+		[]string{"extract_metrics_simple", "chunking", "static_analyzer"},
 		[]string{"extract_products", "static_analyzer", "chunking"},
 	)
 	if err != nil || checksum != again {

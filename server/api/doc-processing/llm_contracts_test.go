@@ -12,7 +12,6 @@ func TestDocProcessingContracts_AreValid(t *testing.T) {
 		topicExtractionContract(),
 		sceneExtractionContract(),
 		docMetadataExtractionContract(),
-		metricsExtractionContract(),
 		summaryExtractionContract(),
 		structureExtractionContract(),
 		provisionExtractionContract(),

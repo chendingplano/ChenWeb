@@ -43,10 +43,10 @@ func TestFinalizeChunkBatch_CategoryLabelsAndScopeAreSetAside(t *testing.T) {
 	p := NewMetricsProcessor(&fakeDocMetadataStore{rec: DocMetadataInputRecord{ID: 364}}, store,
 		&fakeJSONExtractor{outs: []map[string]any{{"metrics": raw}}}, nil)
 	p.OpenValueJudge = nil
-	p.batchRecordID, p.batchForceClear = 364, true
+	p.batchRecordID = 364
 	p.ObjectStore = &fakeArtifactObjectsStore{}
 	p.batchChunks = metricsBlocksToChunks([]Block{makeMetricsBlock(0, 2)})
-	p.batchMentions = []metricCandidateMention{{MetricNameHint: "转诊需求级别", SourceLineSpans: []string{"2"}, HasNormalEvidence: true}}
+	setTestBatchRows(p, raw)
 	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -117,13 +117,9 @@ func TestFinalizeChunkBatch_SetsAsideTaggedRowsOnce(t *testing.T) {
 	p := NewMetricsProcessor(&fakeDocMetadataStore{rec: DocMetadataInputRecord{ID: 416}}, metricsStore, extractor, nil)
 	p.OpenValueJudge = nil
 	p.batchRecordID = 416
-	p.batchForceClear = true
 	p.ObjectStore = &fakeArtifactObjectsStore{}
 	p.batchChunks = metricsBlocksToChunks([]Block{makeMetricsBlock(0, 2), makeMetricsBlock(1, 2)})
-	p.batchMentions = []metricCandidateMention{
-		{ChunkIndex: 0, MetricNameHint: "总砷", SourceLineSpans: []string{"2"}, HasNormalEvidence: true},
-		{ChunkIndex: 1, MetricNameHint: "容积", SourceLineSpans: []string{"2"}, HasNormalEvidence: true},
-	}
+	setTestBatchRows(p, append(extractor.outs[0]["metrics"].([]any), extractor.outs[1]["metrics"].([]any)...))
 	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
 		t.Fatalf("FinalizeChunkBatch: %v", err)
 	}
@@ -167,44 +163,5 @@ func TestExcludeRowsWithoutValue(t *testing.T) {
 	// A formula without a value is a definition, not a metric.
 	if want := []string{"比能耗", "量热计压力", "名义风机功率", "测试时间", "占位"}; !equalStrings(droppedNames, want) {
 		t.Fatalf("dropped = %v, want %v", droppedNames, want)
-	}
-}
-
-func TestEnrichMetricCandidatesKeepsDroppedCandidates(t *testing.T) {
-	// The enrich pass's dropped_candidates are set aside with their candidate text, so a wrong
-	// drop (record 364: 抽搐超过15min dropped as condition_of) is visible in kb.metrics_dropped.
-	ext := &fakeJSONExtractor{outs: []map[string]any{{
-		"metrics": []any{map[string]any{"candidate_id": "17_11", "metric_name": "苯巴比妥剂量", "metric_value": "15~20",
-			"unit": "mg/kg", "value_range_type": "range", "subject": "苯巴比妥", "source_line_spans": []any{"2"}}},
-		"dropped_candidates": []any{map[string]any{"candidate_id": "17_10", "reason": "not_a_metric:condition_of:17_11"}},
-	}}}
-	p := makeTestMetricsProcessor(ext, 1)
-	p.MetricEnrichGroupSize = 12
-	cands := []metricCandidate{
-		{CandidateID: "17_10", ChunkIndex: 7, MetricNameHint: "抽搐未缓解时间", SubjectHint: "儿童抽搐", ValueHint: ">15", UnitHint: "min",
-			SupportingMentions: []map[string]any{{"evidence_quote": "抽搐超过 15min 未缓解，予苯巴比妥", "source_line_spans": []any{"2"}}}},
-		{CandidateID: "17_11", ChunkIndex: 7, MetricNameHint: "苯巴比妥剂量"},
-	}
-	_, _, dropped, err := p.enrichMetricCandidates(context.Background(), 364, cands,
-		metricsBlocksToChunks([]Block{makeMetricsBlock(7, 2)}), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got *droppedMetricRow
-	for i := range dropped {
-		if dropped[i].Stage == metricDropStageEnrich {
-			got = &dropped[i]
-		}
-	}
-	if got == nil {
-		t.Fatalf("no enrich-stage drop in %v", dropped)
-	}
-	if got.Reason != "not_a_metric:condition_of:17_11" || got.Row["candidate_id"] != "17_10" ||
-		got.Row["metric_name"] != "抽搐未缓解时间" || got.Row["metric_value"] != ">15" || got.Row["unit"] != "min" ||
-		got.Row["threshold_or_target"] != "抽搐超过 15min 未缓解，予苯巴比妥" {
-		t.Fatalf("enrich drop row = %#v reason=%q", got.Row, got.Reason)
-	}
-	if spans := toStringSlice(got.Row["source_line_spans"]); len(spans) != 1 || spans[0] != "2" {
-		t.Fatalf("source_line_spans = %v", got.Row["source_line_spans"])
 	}
 }

@@ -46,7 +46,7 @@ func baseEnforcementRequest() RoutingEnforcementRequest {
 		PipelineName:        "legacy_default",
 		PipelineVersion:     3,
 		DocumentKind:        "standard",
-		RequestedProcessors: []string{"static_analyzer", "chunking", "extract_metrics", "extract_provisions"},
+		RequestedProcessors: []string{"static_analyzer", "chunking", "extract_metrics_simple", "extract_provisions"},
 		BindingSource:       "store_default",
 		SelectedSpec:        ProductionPipelineSpec{Name: "legacy_default"},
 		BaselineSpec:        ProductionPipelineSpec{Name: "legacy_default"},
@@ -59,14 +59,14 @@ func TestFinalizeRoutingPlan_ExplicitBypassNeverExcludesAnything(t *testing.T) {
 	req.Explicit = true
 	req.BindingSource = "conditional_binding"
 	req.BindingID = 42
-	req.SelectedSpec = ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_metrics"}}
-	req.GateShadow = gateShadowFor(ProcessorGateResolution{Processor: "extract_metrics", Effect: GateEffectSkip, Source: "policy_gate", WinningRuleID: 5})
+	req.SelectedSpec = ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_metrics_simple"}}
+	req.GateShadow = gateShadowFor(ProcessorGateResolution{Processor: "extract_metrics_simple", Effect: GateEffectSkip, Source: "policy_gate", WinningRuleID: 5})
 
 	got, err := FinalizeRoutingPlan(context.Background(), req, nil)
 	if err != nil {
 		t.Fatalf("FinalizeRoutingPlan: %v", err)
 	}
-	wantEffective := []string{"static_analyzer", "chunking", "extract_metrics", "extract_provisions"}
+	wantEffective := []string{"static_analyzer", "chunking", "extract_metrics_simple", "extract_provisions"}
 	if !sameSet(got.EffectiveProcessors, wantEffective) {
 		t.Fatalf("effective=%v want=%v (explicit bypass must not exclude anything)", got.EffectiveProcessors, wantEffective)
 	}
@@ -103,7 +103,7 @@ func TestFinalizeRoutingPlan_ConditionalBindingSelectsPipelineWhenCleared(t *tes
 	req.BindingID = 42
 	req.BindingName = "standards-metrics"
 	req.BindingPredicateChecksum = "sha256:binding"
-	req.SelectedSpec = ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_metrics"}}
+	req.SelectedSpec = ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_metrics_simple"}}
 	req.BaselineSpec = ProductionPipelineSpec{Name: "legacy_default"} // empty Processors -- allows everything
 
 	baselineEffective, _ := applyPolicyFilter(req.RequestedProcessors, DocPipelineModeEnforced, req.BaselineSpec)
@@ -140,7 +140,7 @@ func TestFinalizeRoutingPlan_ConditionalBindingFallsBackToBaselineWhenUncleared(
 	req.BindingID = 42
 	req.BindingName = "standards-metrics"
 	req.BindingPredicateChecksum = "sha256:binding"
-	req.SelectedSpec = ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_metrics"}}
+	req.SelectedSpec = ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_metrics_simple"}}
 	req.BaselineSpec = ProductionPipelineSpec{Name: "legacy_default"}
 
 	stub := &stubClearanceChecker{} // no clearances at all -> ErrNoEffectiveRoutingClearance
@@ -174,12 +174,12 @@ func TestFinalizeRoutingPlan_ConditionalBindingFallsBackToBaselineWhenUncleared(
 
 func TestFinalizeRoutingPlan_IncomparablePipelineIsSuppressiveAndGatedByClearance(t *testing.T) {
 	req := baseEnforcementRequest()
-	req.RequestedProcessors = []string{"static_analyzer", "chunking", "extract_metrics", "extract_provisions", "extract_products"}
+	req.RequestedProcessors = []string{"static_analyzer", "chunking", "extract_metrics_simple", "extract_provisions", "extract_products"}
 	req.BindingSource = "conditional_binding"
 	req.BindingID = 9
 	req.BindingPredicateChecksum = "sha256:binding"
-	// Incomparable: removes extract_metrics/extract_provisions, adds extract_products.
-	req.BaselineSpec = ProductionPipelineSpec{Name: "legacy_default", Processors: []string{"static_analyzer", "chunking", "extract_metrics", "extract_provisions"}}
+	// Incomparable: removes extract_metrics_simple/extract_provisions, adds extract_products.
+	req.BaselineSpec = ProductionPipelineSpec{Name: "legacy_default", Processors: []string{"static_analyzer", "chunking", "extract_metrics_simple", "extract_provisions"}}
 	req.SelectedSpec = ProductionPipelineSpec{Name: "products", Processors: []string{"static_analyzer", "chunking", "extract_products"}}
 
 	stub := &stubClearanceChecker{}
@@ -257,14 +257,14 @@ func TestFinalizeRoutingPlan_ProcessorGateStaysShadowWhenUncleared(t *testing.T)
 
 func TestFinalizeRoutingPlan_PartialClearanceOnlyCoversMatchingSubject(t *testing.T) {
 	req := baseEnforcementRequest()
-	req.RequestedProcessors = []string{"static_analyzer", "chunking", "extract_metrics", "extract_provisions"}
+	req.RequestedProcessors = []string{"static_analyzer", "chunking", "extract_metrics_simple", "extract_provisions"}
 	req.GateShadow = gateShadowFor(
-		ProcessorGateResolution{Processor: "extract_metrics", Effect: GateEffectSkip, Source: "policy_gate", WinningRuleID: 5, WinningChecksum: "sha256:gate-a"},
+		ProcessorGateResolution{Processor: "extract_metrics_simple", Effect: GateEffectSkip, Source: "policy_gate", WinningRuleID: 5, WinningChecksum: "sha256:gate-a"},
 		ProcessorGateResolution{Processor: "extract_provisions", Effect: GateEffectSkip, Source: "policy_gate", WinningRuleID: 6, WinningChecksum: "sha256:gate-b"},
 	)
-	metricsGate := PipelineGate{TargetProcessor: "extract_metrics", Effect: GateEffectSkip, PredicateChecksum: "sha256:gate-a"}
+	metricsGate := PipelineGate{TargetProcessor: "extract_metrics_simple", Effect: GateEffectSkip, PredicateChecksum: "sha256:gate-a"}
 	metricsChecksum := ProcessorGateSubjectChecksum(req.PipelineVersion, metricsGate)
-	_, metricsDelta, err := BuildNetPlanDelta(req.RequestedProcessors, removeProcessorName(req.RequestedProcessors, "extract_metrics"))
+	_, metricsDelta, err := BuildNetPlanDelta(req.RequestedProcessors, removeProcessorName(req.RequestedProcessors, "extract_metrics_simple"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,8 +276,8 @@ func TestFinalizeRoutingPlan_PartialClearanceOnlyCoversMatchingSubject(t *testin
 	if err != nil {
 		t.Fatalf("FinalizeRoutingPlan: %v", err)
 	}
-	if !contains(got.ExcludedByGate, "extract_metrics") {
-		t.Fatalf("excluded by gate=%v, want extract_metrics excluded (it has a matching clearance)", got.ExcludedByGate)
+	if !contains(got.ExcludedByGate, "extract_metrics_simple") {
+		t.Fatalf("excluded by gate=%v, want extract_metrics_simple excluded (it has a matching clearance)", got.ExcludedByGate)
 	}
 	if !contains(got.EffectiveProcessors, "extract_provisions") {
 		t.Fatalf("effective=%v, want extract_provisions still running (no clearance covers it)", got.EffectiveProcessors)
@@ -394,8 +394,8 @@ func TestFinalizeRoutingPlan_PlanOnlyModeNeverExcludesAnything(t *testing.T) {
 	req.BindingSource = "conditional_binding"
 	req.BindingID = 42
 	req.BindingPredicateChecksum = "sha256:binding"
-	req.SelectedSpec = ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_metrics"}}
-	req.GateShadow = gateShadowFor(ProcessorGateResolution{Processor: "extract_metrics", Effect: GateEffectSkip, Source: "policy_gate", WinningRuleID: 5, WinningChecksum: "sha256:gate"})
+	req.SelectedSpec = ProductionPipelineSpec{Name: "narrow", Processors: []string{"extract_metrics_simple"}}
+	req.GateShadow = gateShadowFor(ProcessorGateResolution{Processor: "extract_metrics_simple", Effect: GateEffectSkip, Source: "policy_gate", WinningRuleID: 5, WinningChecksum: "sha256:gate"})
 
 	got, err := FinalizeRoutingPlan(context.Background(), req, nil)
 	if err != nil {
@@ -437,11 +437,11 @@ func sameSet(got, want []string) bool {
 // finding P5-29).
 func TestRestoreMandatoryProcessorsDerivedFromRegistry(t *testing.T) {
 	got := restoreMandatoryProcessors(
-		[]string{"extract_metrics"},
-		[]string{"extract_metrics", "static_analyzer", "chunking", "facet_tier1", "facet_tier2", "classify_document", "not_a_processor"},
+		[]string{"extract_metrics_simple"},
+		[]string{"extract_metrics_simple", "static_analyzer", "chunking", "facet_tier1", "facet_tier2", "classify_document", "not_a_processor"},
 	)
 	set := stringSet(got)
-	for _, want := range []string{"extract_metrics", "static_analyzer", "chunking"} {
+	for _, want := range []string{"extract_metrics_simple", "static_analyzer", "chunking"} {
 		if !set[want] {
 			t.Fatalf("result %v missing mandatory processor %q", got, want)
 		}

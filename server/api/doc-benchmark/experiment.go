@@ -33,17 +33,9 @@ var processorOverrides = map[Processor]map[string]struct{}{
 		"CHUNK_SIZE": {}, "CHUNK_OVERLAP_PERCENT": {},
 	},
 	ProcessorExtractMetrics: {
-		"EXTRACT_METRIC_CANDIDATES_PROMPT":         {},
-		"EXTRACT_METRIC_CANDIDATES_MODEL_NAME":     {},
-		"EXTRACT_METRIC_CANDIDATES_MODEL_FALLBACK": {},
-		"ENRICH_METRICS_PROMPT":                    {},
-		"ENRICH_METRICS_MODEL_NAME":                {},
-		"EXTRACT_METRICS_MODEL_NAME":               {},
-		"METRIC_MERGE_RESOLVE_PROMPT":              {},
-		"METRIC_MERGE_RESOLVE_MODEL_NAME":          {},
-		"METRIC_MERGE_RESOLVE_MODEL_FALLBACK":      {},
-		"METRIC_ENRICH_GROUP_SIZE":                 {},
-		"EXTRACT_METRICS_MAX_TASKS":                {},
+		"EXTRACT_METRICS_SIMPLE_PROMPT":     {},
+		"EXTRACT_METRICS_SIMPLE_MODEL_NAME": {},
+		"EXTRACT_METRICS_MAX_TASKS":         {},
 	},
 }
 

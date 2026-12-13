@@ -328,12 +328,6 @@ func metricConditionApparatusLabel(label string) bool {
 	return false
 }
 
-// metricConditionsEqual reports whether two rows have the same normalized condition. An empty
-// condition differs from a non-empty one.
-func metricConditionsEqual(a, b map[string]any) bool {
-	return metricConditionKey(a) == metricConditionKey(b)
-}
-
 // toOptionalFloat returns a float64 for a numeric JSON value, or nil when the value is absent or
 // not a number. Range endpoints must stay NULL rather than become 0.
 func toOptionalFloat(v any) any {
@@ -667,8 +661,8 @@ func (p *MetricsProcessor) logMultiValueMetricRows(ctx context.Context, recordID
 	rec := DocProcLogRecord{
 		CallReason:    p.Name(),
 		DocProcName:   p.Name(),
-		ModelNames:    compactNonEmptyStrings([]string{p.RelationModelName}),
-		PromptName:    p.RelationPromptRef,
+		ModelNames:    compactNonEmptyStrings([]string{p.ModelName}),
+		PromptName:    p.PromptRef,
 		RecordID:      int64Ptr(recordID),
 		ActivityName:  &activityName,
 		ArtifactJSON:  &artifactStr,

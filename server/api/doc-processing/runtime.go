@@ -73,7 +73,6 @@ func defaultProductionRuntimeComponents(logger ApiTypes.JimoLogger) productionRu
 		NewEntityProcessor(inputStore, EntityRelationSQLStore{DB: ApiTypes.ProjectDBHandle}, newClient(), logger),
 		NewRelationProcessor(inputStore, EntityRelationSQLStore{DB: ApiTypes.ProjectDBHandle}, newClient(), logger),
 		NewInventoryItemsProcessor(inputStore, InventoryItemsSQLStore{DB: ApiTypes.ProjectDBHandle}, newClient(), logger),
-		NewMetricsProcessor(inputStore, newResolvingMetricsStore(ApiTypes.ProjectDBHandle), newClient(), logger),
 		NewMetricsSimpleProcessor(inputStore, newResolvingMetricsStore(ApiTypes.ProjectDBHandle), newClient(), logger),
 		NewProductsProcessor(inputStore, ProductsSQLStore{DB: ApiTypes.ProjectDBHandle}, newClient(), logger),
 		NewMetricDefinitionsProcessor(newClient(), logger),
@@ -343,7 +342,7 @@ func validateFixedRuntimeConfig(fixed *FixedSizeChunkingService, required []stri
 func processorInitError(p Processor) error {
 	switch x := p.(type) {
 	case *MetricsProcessor:
-		for _, e := range []error{x.MentionPromptErr, x.RelationPromptErr, x.MergeResolvePromptErr, x.MentionModelErr, x.RelationModelErr, x.MergeResolveModelErr, x.FallbackMentionModelErr, x.FallbackMergeResolveModelErr} {
+		for _, e := range []error{x.PromptErr, x.ModelErr} {
 			if e != nil {
 				return e
 			}
@@ -352,54 +351,13 @@ func processorInitError(p Processor) error {
 	return nil
 }
 
-// metricsTwoPassOverrides are extract_metrics' own keys; extract_metrics_simple ignores them, and
-// extract_metrics ignores the EXTRACT_METRICS_SIMPLE_* keys. Merge-resolve and task keys apply to both.
-var metricsTwoPassOverrides = map[string]bool{
-	"EXTRACT_METRIC_CANDIDATES_PROMPT": true, "ENRICH_METRICS_PROMPT": true, "EXTRACT_METRICS_PROMPT": true,
-	"EXTRACT_METRIC_CANDIDATES_MODEL_NAME": true, "ENRICH_METRICS_MODEL_NAME": true, "EXTRACT_METRICS_MODEL_NAME": true,
-	"EXTRACT_METRIC_CANDIDATES_MODEL_FALLBACK": true, "METRIC_ENRICH_GROUP_SIZE": true,
-}
-
 func applyMetricsRuntimeOverrides(p *MetricsProcessor, o map[string]string) error {
 	for k, v := range o {
-		key := strings.ToUpper(k)
-		if (p.simple && metricsTwoPassOverrides[key]) || (!p.simple && strings.HasPrefix(key, "EXTRACT_METRICS_SIMPLE_")) {
-			continue
-		}
-		switch key {
+		switch strings.ToUpper(k) {
 		case "EXTRACT_METRICS_SIMPLE_PROMPT":
 			p.setSimplePrompt(loadPromptByRef(v))
 		case "EXTRACT_METRICS_SIMPLE_MODEL_NAME":
 			p.setSimpleModel(loadModelConfigByRef(v, "MODEL_DEF_FILE"))
-		case "EXTRACT_METRIC_CANDIDATES_PROMPT":
-			p.MentionPromptText, p.MentionPromptRef, p.MentionPromptPath, p.MentionPromptErr = loadPromptByRef(v)
-		case "ENRICH_METRICS_PROMPT", "EXTRACT_METRICS_PROMPT":
-			p.RelationPromptText, p.RelationPromptRef, p.RelationPromptPath, p.RelationPromptErr = loadPromptByRef(v)
-			p.PromptText, p.PromptRef, p.PromptPath, p.PromptErr = p.RelationPromptText, p.RelationPromptRef, p.RelationPromptPath, p.RelationPromptErr
-		case "METRIC_MERGE_RESOLVE_PROMPT":
-			p.MergeResolvePromptText, p.MergeResolvePromptRef, p.MergeResolvePromptPath, p.MergeResolvePromptErr = loadPromptByRef(v)
-		case "EXTRACT_METRIC_CANDIDATES_MODEL_NAME":
-			p.MentionModelRef, p.MentionModelCfgPath, p.MentionModelCfg, p.MentionModelErr = loadModelConfigByRef(v, "MODEL_DEF_FILE")
-			p.MentionModelName = p.MentionModelCfg.ModelName
-		case "ENRICH_METRICS_MODEL_NAME", "EXTRACT_METRICS_MODEL_NAME":
-			p.RelationModelRef, p.RelationModelCfgPath, p.RelationModelCfg, p.RelationModelErr = loadModelConfigByRef(v, "MODEL_DEF_FILE")
-			p.RelationModelName = p.RelationModelCfg.ModelName
-			p.ModelRef, p.ModelCfgPath, p.ModelName, p.ModelErr = p.RelationModelRef, p.RelationModelCfgPath, p.RelationModelName, p.RelationModelErr
-		case "METRIC_MERGE_RESOLVE_MODEL_NAME":
-			p.MergeResolveModelRef, p.MergeResolveModelCfgPath, p.MergeResolveModelCfg, p.MergeResolveModelErr = loadModelConfigByRef(v, "MODEL_DEF_FILE")
-			p.MergeResolveModelName = p.MergeResolveModelCfg.ModelName
-		case "EXTRACT_METRIC_CANDIDATES_MODEL_FALLBACK":
-			p.FallbackMentionModelRef, p.FallbackMentionModelCfgPath, p.FallbackMentionModelCfg, p.FallbackMentionModelErr = loadModelConfigByRef(v, "MODEL_DEF_FILE")
-			p.FallbackMentionModelName = p.FallbackMentionModelCfg.ModelName
-		case "METRIC_MERGE_RESOLVE_MODEL_FALLBACK":
-			p.FallbackMergeResolveModelRef, p.FallbackMergeResolveModelCfgPath, p.FallbackMergeResolveModelCfg, p.FallbackMergeResolveModelErr = loadModelConfigByRef(v, "MODEL_DEF_FILE")
-			p.FallbackMergeResolveModelName = p.FallbackMergeResolveModelCfg.ModelName
-		case "METRIC_ENRICH_GROUP_SIZE":
-			n, e := strconv.Atoi(v)
-			if e != nil || n < 1 {
-				return fmt.Errorf("invalid METRIC_ENRICH_GROUP_SIZE")
-			}
-			p.MetricEnrichGroupSize = n
 		case "EXTRACT_METRICS_MAX_TASKS":
 			n, e := strconv.Atoi(v)
 			if e != nil || n < 1 {
@@ -524,14 +482,17 @@ func normalizeRuntimeName(s string) string {
 	if s == "extract_metadata" {
 		return "extract_doc_metadata"
 	}
+	// Configuration written before extract_metrics was retired still names it.
+	if s == retiredMetricsProcessorName {
+		return metricsSimpleProcessorName
+	}
 	return s
 }
 
 func (r *ProductionRuntime) AllowedOverrides() map[string][]string {
 	return map[string][]string{
 		"chunking":               {"CHUNK_SIZE", "CHUNK_OVERLAP_PERCENT"},
-		"extract_metrics":        {"EXTRACT_METRIC_CANDIDATES_PROMPT", "EXTRACT_METRIC_CANDIDATES_MODEL_NAME", "EXTRACT_METRIC_CANDIDATES_MODEL_FALLBACK", "ENRICH_METRICS_PROMPT", "ENRICH_METRICS_MODEL_NAME", "EXTRACT_METRICS_MODEL_NAME", "METRIC_MERGE_RESOLVE_PROMPT", "METRIC_MERGE_RESOLVE_MODEL_NAME", "METRIC_MERGE_RESOLVE_MODEL_FALLBACK", "METRIC_ENRICH_GROUP_SIZE", "EXTRACT_METRICS_MAX_TASKS"},
-		"extract_metrics_simple": {"EXTRACT_METRICS_SIMPLE_PROMPT", "EXTRACT_METRICS_SIMPLE_MODEL_NAME", "METRIC_MERGE_RESOLVE_PROMPT", "METRIC_MERGE_RESOLVE_MODEL_NAME", "METRIC_MERGE_RESOLVE_MODEL_FALLBACK", "EXTRACT_METRICS_MAX_TASKS"},
+		"extract_metrics_simple": {"EXTRACT_METRICS_SIMPLE_PROMPT", "EXTRACT_METRICS_SIMPLE_MODEL_NAME", "EXTRACT_METRICS_MAX_TASKS"},
 	}
 }
 

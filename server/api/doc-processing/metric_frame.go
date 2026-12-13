@@ -249,11 +249,6 @@ func metricFrameIdentityKey(m map[string]any) string {
 	return "uses=" + strings.Join(uses, ";") + "|method=" + strings.Join(methods, ";")
 }
 
-// metricFramesEqual reports whether two rows have the same uses signature and method.
-func metricFramesEqual(a, b map[string]any) bool {
-	return metricFrameIdentityKey(a) == metricFrameIdentityKey(b)
-}
-
 // Facets a legacy condition label moves to (design D5).
 const (
 	metricFacetUses  = "uses"

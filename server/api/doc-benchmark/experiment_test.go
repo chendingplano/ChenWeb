@@ -39,11 +39,9 @@ name = "baseline"
 [variants.overrides]
 CHUNK_SIZE = "300"
 CHUNK_OVERLAP_PERCENT = "20"
-EXTRACT_METRIC_CANDIDATES_PROMPT = "prompts/prompt-extract-metric-candidates-v3.md"
-EXTRACT_METRIC_CANDIDATES_MODEL_NAME = "deepseek-chat"
-ENRICH_METRICS_PROMPT = "prompts/prompt-enrich-metrics-v3.md"
-ENRICH_METRICS_MODEL_NAME = "deepseek-chat"
-METRIC_ENRICH_GROUP_SIZE = "5"
+EXTRACT_METRICS_SIMPLE_PROMPT = "prompts/prompt-extract-metric-simple-v2.md"
+EXTRACT_METRICS_SIMPLE_MODEL_NAME = "deepseek-chat"
+EXTRACT_METRICS_MAX_TASKS = "5"
 `)
 	exp := resolveExperimentForTest(t, raw)
 	if exp.Name != "metrics-model-comparison" || exp.DatasetID != "doc-processors-synthetic-core" || exp.DatasetVersion != "1.0.0" {
@@ -202,10 +200,7 @@ func TestExperimentRejectsInvalidIdentityProcessorsTagsAndVariants(t *testing.T)
 func TestOverridePolicyUsesExactTransitiveClosure(t *testing.T) {
 	chunkKeys := []string{"CHUNK_SIZE", "CHUNK_OVERLAP_PERCENT"}
 	metricKeys := []string{
-		"EXTRACT_METRIC_CANDIDATES_PROMPT", "EXTRACT_METRIC_CANDIDATES_MODEL_NAME", "EXTRACT_METRIC_CANDIDATES_MODEL_FALLBACK",
-		"ENRICH_METRICS_PROMPT", "ENRICH_METRICS_MODEL_NAME", "EXTRACT_METRICS_MODEL_NAME",
-		"METRIC_MERGE_RESOLVE_PROMPT", "METRIC_MERGE_RESOLVE_MODEL_NAME", "METRIC_MERGE_RESOLVE_MODEL_FALLBACK",
-		"METRIC_ENRICH_GROUP_SIZE", "EXTRACT_METRICS_MAX_TASKS",
+		"EXTRACT_METRICS_SIMPLE_PROMPT", "EXTRACT_METRICS_SIMPLE_MODEL_NAME", "EXTRACT_METRICS_MAX_TASKS",
 	}
 	for _, key := range chunkKeys {
 		resolveExperimentForTest(t, experimentWithOverride(`["chunking"]`, key))
@@ -240,16 +235,16 @@ func TestOverrideRejectsSecretShapedKeysRatherThanMasking(t *testing.T) {
 
 func TestExperimentOverrideExpandsEnvVariableValues(t *testing.T) {
 	t.Setenv("DOC_BENCHMARK_METRICS_MODEL_NAME", "test-model-profile")
-	raw := []byte("name=\"x\"\ndataset=\"doc-processors-synthetic-core@1.0.0\"\nprocessors=[\"extract_metrics\"]\n[[variants]]\nname=\"base\"\n[variants.overrides]\nEXTRACT_METRIC_CANDIDATES_MODEL_NAME=\"${DOC_BENCHMARK_METRICS_MODEL_NAME}\"\n")
+	raw := []byte("name=\"x\"\ndataset=\"doc-processors-synthetic-core@1.0.0\"\nprocessors=[\"extract_metrics\"]\n[[variants]]\nname=\"base\"\n[variants.overrides]\nEXTRACT_METRICS_SIMPLE_MODEL_NAME=\"${DOC_BENCHMARK_METRICS_MODEL_NAME}\"\n")
 	exp := resolveExperimentForTest(t, raw)
-	if got := exp.Variants[0].Overrides["EXTRACT_METRIC_CANDIDATES_MODEL_NAME"]; got != "test-model-profile" {
+	if got := exp.Variants[0].Overrides["EXTRACT_METRICS_SIMPLE_MODEL_NAME"]; got != "test-model-profile" {
 		t.Fatalf("expanded override=%q", got)
 	}
 }
 
 func TestExperimentOverrideRejectsMissingEnvVariableValue(t *testing.T) {
 	t.Setenv("DOC_BENCHMARK_METRICS_MODEL_NAME", "")
-	raw := []byte("name=\"x\"\ndataset=\"doc-processors-synthetic-core@1.0.0\"\nprocessors=[\"extract_metrics\"]\n[[variants]]\nname=\"base\"\n[variants.overrides]\nEXTRACT_METRIC_CANDIDATES_MODEL_NAME=\"${DOC_BENCHMARK_METRICS_MODEL_NAME}\"\n")
+	raw := []byte("name=\"x\"\ndataset=\"doc-processors-synthetic-core@1.0.0\"\nprocessors=[\"extract_metrics\"]\n[[variants]]\nname=\"base\"\n[variants.overrides]\nEXTRACT_METRICS_SIMPLE_MODEL_NAME=\"${DOC_BENCHMARK_METRICS_MODEL_NAME}\"\n")
 	_, err := ResolveExperiment(raw, staticDatasetResolver{loadValidDataset(t)})
 	if err == nil || !strings.Contains(err.Error(), "DOC_BENCHMARK_METRICS_MODEL_NAME") {
 		t.Fatalf("error=%v, want missing env var", err)

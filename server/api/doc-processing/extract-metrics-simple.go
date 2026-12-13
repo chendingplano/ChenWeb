@@ -2,8 +2,9 @@ package docprocessing
 
 // extract_metrics_simple (openspec change extract-metrics-simple): the metrics of a chunk in one
 // LLM call for ordinary chunks, with output-sized calls for dense tables. Instructions are a
-// cacheable system message and the output is compact. Everything
-// after the calls (finishMetricRows, replacement save, indexing) uses extract_metrics' code.
+// cacheable system message and the output is compact. Everything after the calls
+// (finishMetricRows, replacement save, indexing) is in extract-metrics.go. It replaced the
+// two-pass extract_metrics processor, which was retired on 2026-12-13.
 
 import (
 	"context"
@@ -54,13 +55,9 @@ func (r *metricSimpleResult) add(o metricSimpleResult) {
 	}
 }
 
-// NewMetricsSimpleProcessor builds extract_metrics' processor in simple mode. Its one prompt and
-// model take the place of both passes' prompts and models, so the shared checks, logs and saves
-// (which read the candidate and relation fields) use them.
+// NewMetricsSimpleProcessor builds the extract_metrics_simple processor with its one prompt and model.
 func NewMetricsSimpleProcessor(inputStore DocMetadataStore, store MetricsStore, extractor LLMJSONExtractor, logger ApiTypes.JimoLogger) *MetricsProcessor {
 	p := NewMetricsProcessor(inputStore, store, extractor, logger)
-	p.name = metricsSimpleProcessorName
-	p.simple = true
 	p.simpleWarmupWait = metricSimpleWarmupWait
 	p.Logger = loggerutil.CreateDefaultLogger("MID-20261101-01")
 	settings, configErr := LoadExtractorConfig("metrics-simple")
@@ -84,46 +81,47 @@ func NewMetricsSimpleProcessor(inputStore DocMetadataStore, store MetricsStore, 
 }
 
 func (p *MetricsProcessor) setSimplePrompt(text, ref, path string, err error) {
-	p.MentionPromptText, p.MentionPromptRef, p.MentionPromptPath, p.MentionPromptErr = text, ref, path, err
-	p.RelationPromptText, p.RelationPromptRef, p.RelationPromptPath, p.RelationPromptErr = text, ref, path, err
 	p.PromptText, p.PromptRef, p.PromptPath, p.PromptErr = text, ref, path, err
 }
 
 func (p *MetricsProcessor) setSimpleModel(ref, cfgPath string, cfg structureModelConfig, err error) {
 	cfg = forceDisableThinking(cfg)
-	p.MentionModelRef, p.MentionModelCfgPath, p.MentionModelCfg, p.MentionModelErr = ref, cfgPath, cfg, err
-	p.MentionModelName = cfg.ModelName
-	p.RelationModelRef, p.RelationModelCfgPath, p.RelationModelCfg, p.RelationModelErr = ref, cfgPath, cfg, err
-	p.RelationModelName = cfg.ModelName
-	p.ModelRef, p.ModelCfgPath, p.ModelErr, p.ModelName = ref, cfgPath, err, cfg.ModelName
-	// Output-sized segments and bounded split retries replace the candidate pass's fallback model.
-	p.FallbackMentionModelRef, p.FallbackMentionModelName, p.FallbackMentionModelErr = "", "", nil
+	p.ModelRef, p.ModelCfgPath, p.ModelCfg, p.ModelErr = ref, cfgPath, cfg, err
+	p.ModelName = cfg.ModelName
 	applyStructureModelConfigToExtractor(p.Extractor, cfg)
 }
 
-// metricProcessorConflict refuses a run that selects both metric processors: they write the same
-// record's kb.metrics rows. It is checked per run, not in the processor plan, because the runtime
-// plan holds every configured processor.
-func metricProcessorConflict(processors []Processor) error {
-	found := 0
-	for _, p := range processors {
-		if p != nil && (p.Name() == "extract_metrics" || p.Name() == metricsSimpleProcessorName) {
-			found++
+// retiredMetricsProcessorName is the two-pass metric processor retired on 2026-12-13.
+const retiredMetricsProcessorName = "extract_metrics"
+
+// redirectRetiredMetricsOperation runs extract_metrics_simple for a request that still names the
+// retired extract_metrics, such as an event queued before the retirement or an old script.
+func redirectRetiredMetricsOperation(ops []string, recordID int64, logger ApiTypes.JimoLogger) []string {
+	if len(ops) == 0 {
+		return ops
+	}
+	out := make([]string, len(ops))
+	for i, op := range ops {
+		out[i] = op
+		if canonicalOperationName(op) != retiredMetricsProcessorName {
+			continue
+		}
+		out[i] = metricsSimpleProcessorName
+		if logger != nil {
+			logger.Warn("extract_metrics is retired; running extract_metrics_simple instead (MID-20261213-11)",
+				"record_id", recordID, "loc", "MID-20261213-11")
 		}
 	}
-	if found > 1 {
-		return fmt.Errorf("(MID-20261101-07) extract_metrics and extract_metrics_simple cannot run together: both write the record's metrics")
-	}
-	return nil
+	return out
 }
 
 // extractMetricsSimple is the sequential path's extraction: planned calls per chunk, the warm-up gate
-// first, then the steps shared with extract_metrics.
+// first, then finishMetricRows.
 func (p *MetricsProcessor) extractMetricsSimple(ctx context.Context, recordID int64, chunks []Chunk, docCtx string) (metricExtractionResult, error) {
 	maxTasks := max(p.MaxTasks, 1)
 	gate := newMetricWarmupGate(p.Now, p.simpleWarmupWait)
 	p.Logger.Info("extract metrics simple", "record_id", recordID, "chunks", len(chunks),
-		"model name", p.RelationModelName, "prompt", p.RelationPromptRef)
+		"model name", p.ModelName, "prompt", p.PromptRef)
 	results, err := runConcurrent(ctx, maxTasks, len(chunks), func(concCtx context.Context, i int) (metricSimpleResult, error) {
 		var res metricSimpleResult
 		var callErr error
@@ -155,7 +153,7 @@ func (p *MetricsProcessor) extractMetricsSimple(ctx context.Context, recordID in
 		Candidates:   found,
 		Metrics:      metrics,
 		Dropped:      dropped,
-		ModelName:    p.RelationModelName,
+		ModelName:    p.ModelName,
 		LLMCallCount: all.calls,
 	}, nil
 }
@@ -222,11 +220,11 @@ func (p *MetricsProcessor) extractSimpleChunk(ctx context.Context, recordID int6
 		observeProcessorStep(ctx, "2_extract_candidates", started, stepErr, map[string]int{"num_chunks": 1, "num_candidates": len(stepResult.rows) + len(stepResult.tagged) + len(stepResult.dropped)})
 	}()
 	work := newMetricSimpleWork(chunk.Lines)
-	segments, budget := work.plan(p.RelationModelCfg.MaxOutputTokens)
+	segments, budget := work.plan(p.ModelCfg.MaxOutputTokens)
 	if len(segments) > 1 {
 		p.Logger.Info("extract metrics simple: preflight split", "record_id", recordID,
 			"chunk", chunk.SeqNo, "segments", len(segments), "output_budget", budget,
-			"max_output_tokens", p.RelationModelCfg.MaxOutputTokens)
+			"max_output_tokens", p.ModelCfg.MaxOutputTokens)
 	}
 	var res metricSimpleResult
 	for i, segment := range segments {
@@ -266,7 +264,7 @@ func (p *MetricsProcessor) callSimpleChunk(ctx context.Context, recordID int64, 
 func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordID int64, chunk Chunk, lines []MarkedLine, docCtx string, total int, callSuffix string, selection *metricSimpleSelection) (metricSimpleResult, error) {
 	start := p.Now()
 	input := canonicalChunkInputText(lines, docCtx)
-	if filepath.Base(p.RelationPromptRef) == "prompt-extract-metric-simple-v2.md" {
+	if filepath.Base(p.PromptRef) == "prompt-extract-metric-simple-v2.md" {
 		input = wrapLinesWithDocContext(markedLinesToCompactJSON(lines), docCtx)
 	}
 	sourceLines := lines
@@ -291,7 +289,7 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 		}
 	}
 	p.logExtractMetricsChunk(ctx, recordID, fmt.Sprintf("%d_s_c%d%s", recordID, chunk.SeqNo, callSuffix),
-		chunk.SeqNo, total, []string{p.RelationModelName}, p.RelationPromptRef, payload, err, start, p.Now(), "")
+		chunk.SeqNo, total, []string{p.ModelName}, p.PromptRef, payload, err, start, p.Now(), "")
 	if err != nil {
 		return metricSimpleResult{}, err
 	}
@@ -365,8 +363,8 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 // message (DocumentFirst false), so the instructions are one cached prefix for every call.
 // check, when set, runs inside the structured client's retry loop (CheckParsed).
 func (p *MetricsProcessor) extractMetricSimplePayload(ctx context.Context, inputText string, check func(map[string]any) error) (map[string]any, error) {
-	applyStructureModelConfigToExtractor(p.Extractor, p.RelationModelCfg)
-	in := newLLMJSONInput(ctx, p.RelationPromptRef, p.RelationPromptText, p.RelationModelName, inputText, p.Name(), "MID-20261101-01")
+	applyStructureModelConfigToExtractor(p.Extractor, p.ModelCfg)
+	in := newLLMJSONInput(ctx, p.PromptRef, p.PromptText, p.ModelName, inputText, p.Name(), "MID-20261101-01")
 	in.DocumentFirst = false
 	var payload map[string]any
 	if structured, ok := p.Extractor.(LLMStructuredJSONExtractor); ok {

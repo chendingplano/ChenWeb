@@ -21,13 +21,13 @@ func TestGoldRunEnvelopeIncludesProvenance(t *testing.T) {
 	corpusCase := &docbenchmark.CorpusCase{CaseID: "case-7", ContentHash: "sha256:abc123"}
 	results := []docbenchmark.GoldRunDocumentResult{{Document: "doc-a", RecordID: 42}}
 
-	env := goldRunEnvelope(ds, corpusCase, false, []string{"generate_topics", "extract_metrics"}, results)
+	env := goldRunEnvelope(ds, corpusCase, false, []string{"generate_topics", "extract_metrics_simple"}, results)
 	got, err := json.Marshal(env)
 	if err != nil {
 		t.Fatalf("marshal envelope: %v", err)
 	}
 
-	want := `{"schema_version":2,"dataset":{"id":"dataset-a","version":"1.2.3","content_hash":"sha256:abc123"},"case_id":"case-7","selected_processors":["generate_topics","extract_metrics"],"dry_run":false,"results":[{"document":"doc-a","record_id":42}]}`
+	want := `{"schema_version":2,"dataset":{"id":"dataset-a","version":"1.2.3","content_hash":"sha256:abc123"},"case_id":"case-7","selected_processors":["generate_topics","extract_metrics_simple"],"dry_run":false,"results":[{"document":"doc-a","record_id":42}]}`
 	if string(got) != want {
 		t.Fatalf("envelope json = %s, want %s", got, want)
 	}
@@ -45,11 +45,11 @@ func TestResolveProcessorSelectionUsesCanonicalRegistry(t *testing.T) {
 }
 
 func TestResolveProcessorSelectionDeduplicatesInRegistryOrder(t *testing.T) {
-	got, err := resolveProcessorSelection("extract_metrics, generate-topics, extract-metadata, generate_summaries, extract_metrics")
+	got, err := resolveProcessorSelection("extract_metrics_simple, generate-topics, extract-metadata, generate_summaries, extract_metrics_simple")
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
-	want := []string{"generate_summaries", "generate_topics", "extract_doc_metadata", "extract_metrics"}
+	want := []string{"generate_summaries", "generate_topics", "extract_doc_metadata", "extract_metrics_simple"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
@@ -64,7 +64,7 @@ func TestDryRunEnvelopeHasNoSelectedProcessors(t *testing.T) {
 	}
 	corpusCase := &docbenchmark.CorpusCase{CaseID: "case-7", ContentHash: "sha256:abc123"}
 
-	env := goldRunEnvelope(ds, corpusCase, true, []string{"extract_metrics"}, nil)
+	env := goldRunEnvelope(ds, corpusCase, true, []string{"extract_metrics_simple"}, nil)
 	if !env.DryRun {
 		t.Fatalf("DryRun = false, want true")
 	}
@@ -165,7 +165,7 @@ func TestFetchProcessorResultsReturnsNonemptyRows(t *testing.T) {
 		WithArgs(int64(9)).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "metric_id", "payload"}).AddRow(1, "m-1", []byte(`{"x":1}`)))
 
-	got, err := fetchProcessorResults(context.Background(), db, "extract_metrics", 9)
+	got, err := fetchProcessorResults(context.Background(), db, "extract_metrics_simple", 9)
 	if err != nil {
 		t.Fatalf("fetch: %v", err)
 	}

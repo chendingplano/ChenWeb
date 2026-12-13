@@ -9625,7 +9625,7 @@
 	"doc_processor_dashboard_name_chunking": "Chunking",
 	"doc_processor_dashboard_name_extract_doc_metadata": "Extract Doc Metadata",
 	"doc_processor_dashboard_name_generate_scene_blocks": "Generate Scene Blocks",
-	"doc_processor_dashboard_name_extract_metrics": "Extract Metrics",
+	"doc_processor_dashboard_name_extract_metrics": "Extract Metrics (retired)",
 	"doc_processor_dashboard_name_extract_metrics_simple": "Extract Metrics Simple",
 	"doc_processor_dashboard_name_extract_references": "Extract References",
 	"doc_processor_dashboard_name_extract_provisions": "Extract Provisions",

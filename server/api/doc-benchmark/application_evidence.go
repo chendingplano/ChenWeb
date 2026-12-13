@@ -122,7 +122,7 @@ func lineFileGeneratedPayload(recordID int64, filename string, processors []Proc
 	for _, processor := range processors {
 		if !seen[processor] {
 			seen[processor] = true
-			operations = append(operations, string(processor))
+			operations = append(operations, processor.RuntimeName())
 		}
 	}
 	return canonicalJSON(map[string]any{

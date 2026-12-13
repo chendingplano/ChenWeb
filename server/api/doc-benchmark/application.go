@@ -184,7 +184,7 @@ func (r productionApplicationRuntime) RunEvent(ctx context.Context, payload []by
 func defaultRuntimeFactory(_ context.Context, variant ExperimentVariant, processors []Processor) (ApplicationRuntime, error) {
 	required := make([]string, len(processors))
 	for i, processor := range processors {
-		required[i] = string(processor)
+		required[i] = processor.RuntimeName()
 	}
 	runtime, err := docprocessing.NewProductionRuntime(docprocessing.ProductionRuntimeOptions{Overrides: variant.Overrides, RequiredProcessors: required})
 	if err != nil {
@@ -208,7 +208,7 @@ func (a Application) InitializeVariant(ctx context.Context, variant ExperimentVa
 	allowed := map[string]bool{}
 	allowlists := runtime.AllowedOverrides()
 	for _, processor := range processors {
-		for _, key := range allowlists[string(processor)] {
+		for _, key := range allowlists[processor.RuntimeName()] {
 			allowed[strings.ToUpper(key)] = true
 		}
 	}

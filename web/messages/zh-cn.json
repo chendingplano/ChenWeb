@@ -9625,7 +9625,7 @@
 	"doc_processor_dashboard_name_chunking": "文档分段",
 	"doc_processor_dashboard_name_extract_doc_metadata": "提取文档元数据",
 	"doc_processor_dashboard_name_generate_scene_blocks": "生成场景块",
-	"doc_processor_dashboard_name_extract_metrics": "提取指标",
+	"doc_processor_dashboard_name_extract_metrics": "提取指标（已停用）",
 	"doc_processor_dashboard_name_extract_metrics_simple": "简易指标提取",
 	"doc_processor_dashboard_name_extract_references": "提取引用",
 	"doc_processor_dashboard_name_extract_provisions": "提取条款",

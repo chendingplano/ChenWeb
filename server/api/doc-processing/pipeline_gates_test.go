@@ -20,7 +20,7 @@ func TestResolveProcessorGateIteratesRanksAndUsesEffectPrecedence(t *testing.T) 
 		gateFixture(4, 20, "require", "standard"),
 		gateFixture(5, 10, "skip", "standard"),
 	}
-	got, err := ResolveProcessorGate(ProcessorSpec{Name: "extract_metrics", Class: "routed", OnUndetermined: "skip"}, gates, facts, GateResolutionOptions{})
+	got, err := ResolveProcessorGate(ProcessorSpec{Name: "extract_metrics_simple", Class: "routed", OnUndetermined: "skip"}, gates, facts, GateResolutionOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestResolveProcessorGateTrueOutranksOnlyNonStrongerIndeterminate(t *testing
 			known := gateFixture(1, 10, test.trueEffect, "standard")
 			unknown := gateFixture(2, 10, test.indeterminateEffect, "missing")
 			unknown.Predicate = semrules.Document{Version: 1, Expression: semrules.Predicate{Kind: "fact", Path: "document.domain", Op: "eq", Value: "medical"}}
-			got, err := ResolveProcessorGate(ProcessorSpec{Name: "extract_metrics", OnUndetermined: "skip"}, []PipelineGate{known, unknown}, gateFacts("standard"), GateResolutionOptions{OnConflict: test.onConflict})
+			got, err := ResolveProcessorGate(ProcessorSpec{Name: "extract_metrics_simple", OnUndetermined: "skip"}, []PipelineGate{known, unknown}, gateFacts("standard"), GateResolutionOptions{OnConflict: test.onConflict})
 			if (err != nil) != test.wantErr {
 				t.Fatalf("err=%v resolution=%+v", err, got)
 			}
@@ -71,7 +71,7 @@ func TestResolveProcessorGateIndeterminateAlwaysHardFailsEvenInFallbackMode(t *t
 	// should never reach this state once it has passed DR8 validation.
 	unknown := gateFixture(8, 10, GateEffectRequire, "missing")
 	unknown.Predicate = semrules.Document{Version: 1, Expression: semrules.Predicate{Kind: "fact", Path: "document.domain", Op: "eq", Value: "medical"}}
-	_, err := ResolveProcessorGate(ProcessorSpec{Name: "extract_metrics", OnUndetermined: "skip"}, []PipelineGate{unknown}, gateFacts("standard"), GateResolutionOptions{OnConflict: PipelineBindingOnConflictFallback})
+	_, err := ResolveProcessorGate(ProcessorSpec{Name: "extract_metrics_simple", OnUndetermined: "skip"}, []PipelineGate{unknown}, gateFacts("standard"), GateResolutionOptions{OnConflict: PipelineBindingOnConflictFallback})
 	if err == nil {
 		t.Fatal("expected indeterminate gate to hard-fail even in fallback mode")
 	}
@@ -92,8 +92,8 @@ func TestResolveProcessorGateMandatoryExplicitAndRunOverridesWin(t *testing.T) {
 	}{
 		{name: "mandatory", spec: ProcessorSpec{Name: "static_analyzer", Class: "mandatory"}, wantSource: "mandatory", wantEffect: GateEffectRequire},
 		{name: "mandatory gated", spec: ProcessorSpec{Name: "classify_document", Class: "mandatory_gated"}, wantSource: "mandatory", wantEffect: GateEffectRequire},
-		{name: "explicit", spec: ProcessorSpec{Name: "extract_metrics"}, options: GateResolutionOptions{Explicit: true}, wantSource: "explicit_request", wantEffect: GateEffectRequire},
-		{name: "run override", spec: ProcessorSpec{Name: "extract_metrics"}, options: GateResolutionOptions{RunOverride: GateEffectEnable}, wantSource: "run_override", wantEffect: GateEffectEnable},
+		{name: "explicit", spec: ProcessorSpec{Name: "extract_metrics_simple"}, options: GateResolutionOptions{Explicit: true}, wantSource: "explicit_request", wantEffect: GateEffectRequire},
+		{name: "run override", spec: ProcessorSpec{Name: "extract_metrics_simple"}, options: GateResolutionOptions{RunOverride: GateEffectEnable}, wantSource: "run_override", wantEffect: GateEffectEnable},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -109,15 +109,15 @@ func TestResolveProcessorGateMandatoryExplicitAndRunOverridesWin(t *testing.T) {
 }
 
 func TestBuildProcessorGateShadowPlanDoesNotChangeEffectiveProcessors(t *testing.T) {
-	baseline := []string{"static_analyzer", "extract_metrics", "extract_provisions"}
+	baseline := []string{"static_analyzer", "extract_metrics_simple", "extract_provisions"}
 	gates := []PipelineGate{
-		gateFixtureForProcessor(1, "extract_metrics", GateEffectSkip),
+		gateFixtureForProcessor(1, "extract_metrics_simple", GateEffectSkip),
 	}
 	shadow, err := BuildProcessorGateShadowPlan(baseline, productionProcessorSpecs, gates, gateFacts("standard"), GateShadowOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(shadow.EffectiveProcessors, baseline) || !reflect.DeepEqual(shadow.WouldSkip, []string{"extract_metrics"}) {
+	if !reflect.DeepEqual(shadow.EffectiveProcessors, baseline) || !reflect.DeepEqual(shadow.WouldSkip, []string{"extract_metrics_simple"}) {
 		t.Fatalf("shadow=%+v", shadow)
 	}
 	// extract_provisions has no gate row -> processor_default (Enable) ->
@@ -135,7 +135,7 @@ func TestPipelineGateSQLStoreLoadsCanonicalActiveGates(t *testing.T) {
 	defer db.Close()
 	mock.ExpectQuery(regexp.QuoteMeta("SELECT r.id,r.name,r.priority,r.target_processor,r.effect,r.predicate::text,r.predicate_checksum,r.required_facets::text,r.active")).
 		WillReturnRows(sqlmock.NewRows([]string{"id", "name", "priority", "target", "effect", "predicate", "checksum", "facets", "active"}).
-			AddRow(int64(7), "metrics", 20, "extract_metrics", "skip", `{"version":1,"expression":{"kind":"all","items":[]}}`, "sha256:gate", `["document.doc_kind"]`, true))
+			AddRow(int64(7), "metrics", 20, "extract_metrics_simple", "skip", `{"version":1,"expression":{"kind":"all","items":[]}}`, "sha256:gate", `["document.doc_kind"]`, true))
 	gates, err := (PipelineGateSQLStore{DB: db}).ListPipelineGates(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -156,11 +156,11 @@ func TestProductionPlanPersistsCompleteP5ShadowSnapshot(t *testing.T) {
 	// tier-3-only document.doc_kind gateFixtureForProcessor otherwise uses.
 	oldGates := currentProductionPipelineGates()
 	defer SetProductionPipelineGates(oldGates)
-	gate := gateFixtureForProcessor(11, "extract_metrics", GateEffectSkip)
+	gate := gateFixtureForProcessor(11, "extract_metrics_simple", GateEffectSkip)
 	gate.Predicate = semrules.Document{Version: 1, Expression: semrules.Predicate{Kind: "fact", Path: "document.input_doc_type", Op: "eq", Value: "pdf"}}
 	SetProductionPipelineGates([]PipelineGate{gate})
 	plan, err := BuildProductionProcessorPlanFromFacts(ProductionPlanFacts{
-		RequestedProcessors: []string{"extract_metrics"}, RoutingFacets: ProductionRoutingFacets{InputDocType: "pdf"},
+		RequestedProcessors: []string{"extract_metrics_simple"}, RoutingFacets: ProductionRoutingFacets{InputDocType: "pdf"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestProductionPlanPersistsCompleteP5ShadowSnapshot(t *testing.T) {
 }
 
 func gateFixture(id int64, priority int, effect, docKind string) PipelineGate {
-	return PipelineGate{ID: id, Name: "gate", Priority: priority, TargetProcessor: "extract_metrics", Effect: effect, PredicateChecksum: "sha256:gate", Active: true, Predicate: semrules.Document{Version: 1, Expression: semrules.Predicate{Kind: "fact", Path: "document.doc_kind", Op: "eq", Value: docKind}}}
+	return PipelineGate{ID: id, Name: "gate", Priority: priority, TargetProcessor: "extract_metrics_simple", Effect: effect, PredicateChecksum: "sha256:gate", Active: true, Predicate: semrules.Document{Version: 1, Expression: semrules.Predicate{Kind: "fact", Path: "document.doc_kind", Op: "eq", Value: docKind}}}
 }
 
 func gateFixtureForProcessor(id int64, processor, effect string) PipelineGate {

@@ -3,10 +3,7 @@ package docprocessing
 import (
 	"context"
 	"fmt"
-	"os"
-	"path/filepath"
 	"regexp"
-	"strings"
 	"testing"
 
 	"github.com/DATA-DOG/go-sqlmock"
@@ -65,12 +62,9 @@ func TestFinalizeChunkBatch_WipeModeExcludesPureRequirements(t *testing.T) {
 	}}
 	p := NewMetricsProcessor(&fakeDocMetadataStore{rec: DocMetadataInputRecord{ID: 416}}, metricsStore, extractor, nil)
 	p.batchRecordID = 416
-	p.batchForceClear = true
 	p.ObjectStore = &fakeArtifactObjectsStore{}
 	p.batchChunks = metricsBlocksToChunks([]Block{makeMetricsBlock(0, 2)})
-	p.batchMentions = []metricCandidateMention{{
-		MetricNameHint: "总砷", SourceLineSpans: []string{"2"}, HasNormalEvidence: true,
-	}}
+	setTestBatchRows(p, pureRequirementTestRows())
 	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
 		t.Fatalf("FinalizeChunkBatch: %v", err)
 	}
@@ -127,49 +121,6 @@ func TestLogDroppedMetricRowsWritesOneEntry(t *testing.T) {
 	p.saveDroppedMetricRows(context.Background(), 416, nil)
 	if err := mock2.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestMetricsProcessorDefaultPromptsExcludePureRequirements(t *testing.T) {
-	for _, key := range []string{"EXTRACT_METRIC_CANDIDATES_PROMPT", "ENRICH_METRICS_PROMPT", "EXTRACT_METRICS_PROMPT", "PROMPT_FILE_NAME", "METRIC_MERGE_RESOLVE_PROMPT"} {
-		t.Setenv(key, "")
-	}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{}, &fakeMetricsStore{}, &fakeJSONExtractor{}, nil)
-	if p.MentionPromptRef != "prompt-extract-metric-candidates-v30.md" {
-		t.Fatalf("MentionPromptRef=%q, want v30", p.MentionPromptRef)
-	}
-	if p.RelationPromptRef != "prompt-enrich-metrics-v29.md" {
-		t.Fatalf("RelationPromptRef=%q, want v46", p.RelationPromptRef)
-	}
-	if p.MergeResolvePromptRef != "prompt-merge-resolve-metrics-v4.md" {
-		t.Fatalf("MergeResolvePromptRef=%q, want v4", p.MergeResolvePromptRef)
-	}
-	// Prompts load relative to the server's working directory; from this test,
-	// check the files exist in the repo's prompts/ directory instead.
-	for _, ref := range []string{p.MentionPromptRef, p.RelationPromptRef, p.MergeResolvePromptRef} {
-		if _, err := os.Stat(filepath.Join("..", "..", "..", "prompts", ref)); err != nil {
-			t.Fatalf("default prompt %s missing: %v", ref, err)
-		}
-	}
-}
-
-func TestUnaccountedMetricCandidates(t *testing.T) {
-	candidates := []metricCandidate{{CandidateID: "6_1"}, {CandidateID: "6_2"}, {CandidateID: "6_3"}, {CandidateID: "6_4"}}
-	metrics := []map[string]any{{"candidate_id": "6_1"}, {"candidate_id": "6_1"}, {"candidate_id": ""}}
-	dropped := []any{map[string]any{"candidate_id": "6_3", "reason": "applicability_scope"}, "junk"}
-	got := unaccountedMetricCandidates(metrics, dropped, candidates)
-	if strings.Join(got, ",") != "6_2,6_4" {
-		t.Fatalf("unaccounted = %v, want [6_2 6_4]", got)
-	}
-}
-
-func TestMetricRelationBatchPromptAsksForDroppedCandidates(t *testing.T) {
-	prompt := buildMetricRelationBatchPrompt([]metricCandidate{{CandidateID: "6_2"}})
-	for _, want := range []string{`"dropped_candidates"`, `"candidate_id":"string"`, `"candidate_id":"6_2"`,
-		`"condition":"string"`, `"condition_en":"string"`, `"value_min":0`, `"value_max":0`, `"condition_hint":""`} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("batch prompt missing %s", want)
-		}
 	}
 }
 

@@ -21,51 +21,6 @@ import (
 	"github.com/chendingplano/shared/go/api/loggerutil"
 )
 
-func TestMetricsProcessor_ExtractMetricPayloadUsesStructuredContractWhenAvailable(t *testing.T) {
-	extractor := &fakeJSONExtractor{
-		out: map[string]any{
-			"language": "en",
-			"metrics": []any{
-				map[string]any{
-					"metric_name": "Latency",
-				},
-			},
-		},
-	}
-
-	p := NewMetricsProcessor(nil, nil, extractor, nil)
-	p.MentionPromptRef = "prompt-extract-metrics-v1.md"
-	p.RelationPromptRef = "prompt-enrich-metrics-v11.md"
-
-	payload, err := p.extractMetricPayload(context.Background(), "input text", "prompt text", "metrics-model", structureModelConfig{}, p.MentionPromptRef, "extract_metric_candidates", "MID-26052908", true)
-	if err != nil {
-		t.Fatalf("extractMetricPayload: %v", err)
-	}
-	if extractor.structuredCalledCount != 1 {
-		t.Fatalf("structuredCalledCount=%d, want 1", extractor.structuredCalledCount)
-	}
-	if extractor.calledCount != 0 {
-		t.Fatalf("calledCount=%d, want 0", extractor.calledCount)
-	}
-	if got := extractor.promptNames[0]; got != p.MentionPromptRef {
-		t.Fatalf("extraction PromptName=%q, want %q", got, p.MentionPromptRef)
-	}
-	_, err = p.extractMetricPayload(context.Background(), "input text", "enrichment prompt", "metrics-model", structureModelConfig{}, p.RelationPromptRef, "enrich_metrics", "MID-26052903", true)
-	if err != nil {
-		t.Fatalf("extractMetricPayload enrichment: %v", err)
-	}
-	if got := extractor.promptNames[1]; got != p.RelationPromptRef {
-		t.Fatalf("enrichment PromptName=%q, want %q", got, p.RelationPromptRef)
-	}
-	if len(extractor.contractNames) != 2 || extractor.contractNames[0] != "chenweb_metrics_extraction" || extractor.contractNames[1] != "chenweb_metrics_extraction" {
-		t.Fatalf("contractNames=%v, want two chenweb_metrics_extraction entries", extractor.contractNames)
-	}
-	metrics, ok := payload["metrics"].([]any)
-	if !ok || len(metrics) != 1 {
-		t.Fatalf("metrics=%#v", payload["metrics"])
-	}
-}
-
 type fakeMetricsStore struct {
 	exists            bool
 	existsErr         error
@@ -77,9 +32,6 @@ type fakeMetricsStore struct {
 	metricsExistCalls int
 	existingMetrics   []map[string]any
 	getExistingErr    error
-	upsertErr         error
-	upsertCalled      int
-	lastUpsert        SaveMetricsRequest
 	dropped           []droppedMetricRow
 }
 
@@ -123,15 +75,6 @@ func (f *fakeMetricsStore) GetMetricsByInputRecordID(_ context.Context, _ int64)
 	return f.existingMetrics, nil
 }
 
-func (f *fakeMetricsStore) UpsertMetrics(_ context.Context, req SaveMetricsRequest) (int64, error) {
-	f.upsertCalled++
-	f.lastUpsert = req
-	if f.upsertErr != nil {
-		return 0, f.upsertErr
-	}
-	return int64(len(req.Metrics)), nil
-}
-
 type fakeArtifactObjectsStore struct {
 	called       int
 	recordID     int64
@@ -149,8 +92,7 @@ func (f *fakeArtifactObjectsStore) ReplaceObjectsForRecord(_ context.Context, re
 }
 
 // TestMetricsProcessor_ExtractsFromChunksArtifact verifies that HandleEvent loads
-// chunks from the persisted .chunks file and passes block-format lines to the LLM,
-// preserving overlap flags.
+// chunks from the persisted .chunks file and passes their lines, overlap included, to the LLM.
 func TestMetricsProcessor_ExtractsFromChunksArtifact(t *testing.T) {
 	tmp := t.TempDir()
 	stagingFilename := filepath.Join(tmp, "ocr_rslt_2005.pdf")
@@ -172,62 +114,18 @@ func TestMetricsProcessor_ExtractsFromChunksArtifact(t *testing.T) {
 	}}
 	metricsStore := &fakeMetricsStore{}
 	objectStore := &fakeArtifactObjectsStore{}
-	extractor := &fakeJSONExtractor{outs: []map[string]any{
-		{
-			"language": "en",
-			"candidates": []any{
-				map[string]any{
-					"metric_name_hint":  "Latency",
-					"subject_hint":      "service latency",
-					"evidence_quote":    "Latency must be <= 200ms",
-					"source_line_spans": []any{float64(2)},
-					"unit_hint":         "ms",
-					"value_hint":        "200",
-					"confidence":        0.9,
-				},
-			},
+	extractor := &fakeJSONExtractor{outs: []map[string]any{{
+		"lang": "en",
+		"m": []any{
+			map[string]any{"n": "Latency", "s": "service latency", "v": "200", "u": "ms", "r": "upper_bound",
+				"k": "requirement", "l": []any{"2"}},
 		},
-		{
-			"language": "en",
-			"metrics": []any{
-				map[string]any{
-					"metric_name":         "Latency",
-					"metric_value":        "200",
-					"source_line_spans":   []any{float64(2)},
-					"subject":             "service latency",
-					"desc":                "max latency",
-					"context":             "SLA",
-					"keywords":            []any{"latency"},
-					"location_type":       "sentence",
-					"unit":                "ms",
-					"threshold_or_target": "<=200",
-					"objects": []any{map[string]any{
-						"object_name":       "service gateway",
-						"object_role":       "measured_object",
-						"source_line_spans": []any{float64(2)},
-					}},
-				},
-			},
-			"uncertain_metrics": []any{},
-		},
-	}}
+	}}}
 
 	p := NewMetricsProcessor(inputStore, metricsStore, extractor, nil)
 	p.ChunkDir = tmp
-	p.MentionPromptText = "extract metric candidates"
-	p.MentionPromptRef = "prompt-extract-metric-candidates-v1.md"
-	p.MentionPromptErr = nil
-	p.MentionModelErr = nil
-	p.MentionModelName = "gpt-test-mention"
-	p.RelationPromptText = "enrich metrics"
-	p.RelationPromptRef = "prompt-enrich-metrics-v1.md"
-	p.RelationPromptErr = nil
-	p.RelationModelErr = nil
-	p.RelationModelName = "gpt-test"
-	p.PromptText = "extract metrics"
-	p.PromptErr = nil
-	p.ModelErr = nil
-	p.ModelName = "gpt-test"
+	p.setSimplePrompt("extract metrics", "prompt-extract-metric-simple-v2.md", "", nil)
+	p.setSimpleModel("gpt-test", "", structureModelConfig{ModelName: "gpt-test"}, nil)
 	p.ObjectStore = objectStore
 	p.ObjectReconciler = ObjectReconciler{Store: &memoryObjectNodeStore{}}
 
@@ -237,8 +135,8 @@ func TestMetricsProcessor_ExtractsFromChunksArtifact(t *testing.T) {
 	if metricsStore.saveCalled != 1 {
 		t.Fatalf("saveCalled=%d, want 1", metricsStore.saveCalled)
 	}
-	if extractor.structuredCalledCount != 2 {
-		t.Fatalf("structuredCalledCount=%d, want 2 (candidate + enrich)", extractor.structuredCalledCount)
+	if extractor.structuredCalledCount != 1 {
+		t.Fatalf("structuredCalledCount=%d, want 1 (one call for the chunk)", extractor.structuredCalledCount)
 	}
 	if extractor.calledCount != 0 {
 		t.Fatalf("calledCount=%d, want 0", extractor.calledCount)
@@ -249,18 +147,11 @@ func TestMetricsProcessor_ExtractsFromChunksArtifact(t *testing.T) {
 	if objectStore.recordID != 2005 || objectStore.artifactType != searchArtifactMetric {
 		t.Fatalf("unexpected object store target: record=%d type=%q", objectStore.recordID, objectStore.artifactType)
 	}
-	if len(objectStore.objects) != 1 || objectStore.objects[0].ArtifactID != "2005_mtc_1" || objectStore.objects[0].ObjectName != "service gateway" {
-		t.Fatalf("unexpected persisted objects: %+v", objectStore.objects)
-	}
 	if !strings.Contains(extractor.inputTexts[0], "Intro") {
 		t.Fatalf("overlap line content missing from LLM input; input=%q", extractor.inputTexts[0])
 	}
 	if !strings.Contains(extractor.inputTexts[0], "Latency must be") {
 		t.Fatalf("normal line content missing from LLM input; input=%q", extractor.inputTexts[0])
-	}
-	// Parsed line hints should include the overlap flag.
-	if !strings.Contains(extractor.inputTexts[0], `"flag":"o"`) {
-		t.Fatalf("overlap flag missing from LLM input hints; input=%q", extractor.inputTexts[0])
 	}
 
 	var statusArr []map[string]any
@@ -271,7 +162,7 @@ func TestMetricsProcessor_ExtractsFromChunksArtifact(t *testing.T) {
 		t.Fatalf("expected status entries")
 	}
 	last := statusArr[len(statusArr)-1]
-	if strings.TrimSpace(asString(last["operation"])) != "extract_metrics" {
+	if strings.TrimSpace(asString(last["operation"])) != "extract_metrics_simple" {
 		t.Fatalf("operation=%v", last["operation"])
 	}
 	if strings.TrimSpace(asString(last["proc_status"])) != "success" {
@@ -315,49 +206,18 @@ func TestMetricsProcessor_HandleEventHarvestsDefinitionCandidates(t *testing.T) 
 	}}
 	metricsStore := &fakeMetricsStore{}
 	sink := &recordingOntologyCandidateSink{}
-	extractor := &fakeJSONExtractor{outs: []map[string]any{
-		{
-			"language": "en",
-			"candidates": []any{
-				map[string]any{
-					"metric_name_hint":  "Air flow rate",
-					"subject_hint":      "air flow",
-					"evidence_quote":    "Air flow rate is the volume of air delivered per unit time.",
-					"source_line_spans": []any{float64(2)},
-					"confidence":        0.9,
-				},
-			},
+	extractor := &fakeJSONExtractor{outs: []map[string]any{{
+		"lang": "en",
+		"m": []any{
+			map[string]any{"n": "Air flow rate", "s": "air flow", "v": "500", "r": "exact", "k": "requirement",
+				"l": []any{"2"}, "d": "The volume of air delivered per unit time."},
 		},
-		{
-			"language": "en",
-			"metrics": []any{
-				map[string]any{
-					"metric_name":           "Air flow rate",
-					"metric_value":          "500",
-					"source_line_spans":     []any{float64(2)},
-					"formula_or_definition": "The volume of air delivered per unit time.",
-				},
-			},
-			"uncertain_metrics": []any{},
-		},
-	}}
+	}}}
 
 	p := NewMetricsProcessor(inputStore, metricsStore, extractor, nil)
 	p.ChunkDir = tmp
-	p.MentionPromptText = "extract metric candidates"
-	p.MentionPromptRef = "prompt-extract-metric-candidates-v1.md"
-	p.MentionPromptErr = nil
-	p.MentionModelErr = nil
-	p.MentionModelName = "gpt-test-mention"
-	p.RelationPromptText = "enrich metrics"
-	p.RelationPromptRef = "prompt-enrich-metrics-v1.md"
-	p.RelationPromptErr = nil
-	p.RelationModelErr = nil
-	p.RelationModelName = "gpt-test"
-	p.PromptText = "extract metrics"
-	p.PromptErr = nil
-	p.ModelErr = nil
-	p.ModelName = "gpt-test"
+	p.setSimplePrompt("extract metrics", "prompt-extract-metric-simple-v2.md", "", nil)
+	p.setSimpleModel("gpt-test", "", structureModelConfig{ModelName: "gpt-test"}, nil)
 	p.CandidateSink = sink
 
 	if err := p.HandleEvent(context.Background(), []byte(fmt.Sprintf(`{"record_id":"%d","force":true}`, recordID))); err != nil {
@@ -381,7 +241,6 @@ func TestMetricsProcessor_HandleEventHarvestsDefinitionCandidates(t *testing.T) 
 	}
 }
 
-// TestMetricsProcessor_ExtractsFromLineFileWhenNoContextBuffer verifies that when
 // TestMetricsProcessor_ExtractsFromLineFileViaChunksArtifact verifies that HandleEvent
 // reads the line file and .chunks artifact, then passes the resolved lines to the LLM.
 func TestMetricsProcessor_ExtractsFromLineFileViaChunksArtifact(t *testing.T) {
@@ -404,57 +263,18 @@ func TestMetricsProcessor_ExtractsFromLineFileViaChunksArtifact(t *testing.T) {
 		StatusRaw:       "[]",
 	}}
 	metricsStore := &fakeMetricsStore{}
-	extractor := &fakeJSONExtractor{outs: []map[string]any{
-		{
-			"language": "en",
-			"candidates": []any{
-				map[string]any{
-					"metric_name_hint":  "Latency",
-					"subject_hint":      "service latency",
-					"evidence_quote":    "Latency must be <= 200ms",
-					"source_line_spans": []any{float64(2)},
-					"unit_hint":         "ms",
-					"value_hint":        "200",
-					"confidence":        0.9,
-				},
-			},
+	extractor := &fakeJSONExtractor{outs: []map[string]any{{
+		"lang": "en",
+		"m": []any{
+			map[string]any{"n": "Latency", "s": "service latency", "v": "200", "u": "ms", "r": "upper_bound",
+				"k": "requirement", "l": []any{"2"}},
 		},
-		{
-			"language": "en",
-			"metrics": []any{
-				map[string]any{
-					"metric_name":         "Latency",
-					"metric_value":        "200",
-					"source_line_spans":   []any{float64(2)},
-					"subject":             "service latency",
-					"desc":                "max latency",
-					"context":             "SLA",
-					"keywords":            []any{"latency"},
-					"location_type":       "sentence",
-					"unit":                "ms",
-					"threshold_or_target": "<=200",
-				},
-			},
-			"uncertain_metrics": []any{},
-		},
-	}}
+	}}}
 
 	p := NewMetricsProcessor(inputStore, metricsStore, extractor, nil)
 	p.ChunkDir = tmp
-	p.MentionPromptText = "extract metric candidates"
-	p.MentionPromptRef = "prompt-extract-metric-candidates-v1.md"
-	p.MentionPromptErr = nil
-	p.MentionModelErr = nil
-	p.MentionModelName = "gpt-test-mention"
-	p.RelationPromptText = "enrich metrics"
-	p.RelationPromptRef = "prompt-enrich-metrics-v1.md"
-	p.RelationPromptErr = nil
-	p.RelationModelErr = nil
-	p.RelationModelName = "gpt-test"
-	p.PromptText = "extract metrics"
-	p.PromptErr = nil
-	p.ModelErr = nil
-	p.ModelName = "gpt-test"
+	p.setSimplePrompt("extract metrics", "prompt-extract-metric-simple-v2.md", "", nil)
+	p.setSimpleModel("gpt-test", "", structureModelConfig{ModelName: "gpt-test"}, nil)
 
 	if err := p.HandleEvent(context.Background(), []byte(`{"record_id":"3001","force":true}`)); err != nil {
 		t.Fatalf("HandleEvent: %v", err)
@@ -462,8 +282,8 @@ func TestMetricsProcessor_ExtractsFromLineFileViaChunksArtifact(t *testing.T) {
 	if metricsStore.saveCalled != 1 {
 		t.Fatalf("saveCalled=%d, want 1", metricsStore.saveCalled)
 	}
-	if extractor.structuredCalledCount != 2 {
-		t.Fatalf("structuredCalledCount=%d, want 2 (candidate + enrich for one block)", extractor.structuredCalledCount)
+	if extractor.structuredCalledCount != 1 {
+		t.Fatalf("structuredCalledCount=%d, want 1 (one call for the chunk)", extractor.structuredCalledCount)
 	}
 	if extractor.calledCount != 0 {
 		t.Fatalf("calledCount=%d, want 0", extractor.calledCount)
@@ -476,305 +296,6 @@ func TestMetricsProcessor_ExtractsFromLineFileViaChunksArtifact(t *testing.T) {
 	}
 }
 
-func TestMetricsProcessor_UsesMultiPassAndMergesDuplicateCandidates(t *testing.T) {
-	tmp := t.TempDir()
-
-	writeTestArtifacts(t, tmp, 3101, filepath.Join(tmp, "ocr_rslt_3101.pdf"), "opendata",
-		strings.Join([]string{
-			"10\t1\tparagraph\tTestFont\t12\t[0,0,1,1]\tLatency must be <= 200ms",
-			"11\t1\tparagraph\tTestFont\t12\t[0,0,1,1]\tThe service response time is monitored daily.",
-			"12\t1\tparagraph\tTestFont\t12\t[0,0,1,1]\tLatency violations trigger alerts.",
-		}, "\n"),
-		"lines: [10, 11]\n\noverlap: [10]\nlines: [12]\n",
-	)
-
-	inputStore := &fakeDocMetadataStore{rec: DocMetadataInputRecord{
-		ID:              3101,
-		ParserName:      "opendata",
-		ResultFilename:  filepath.Join(tmp, "ocr_rslt_3101.json"),
-		StagingFilename: filepath.Join(tmp, "ocr_rslt_3101.pdf"),
-		StatusRaw:       "[]",
-	}}
-	metricsStore := &fakeMetricsStore{}
-	extractor := &fakeJSONExtractor{
-		outs: []map[string]any{
-			{
-				"language": "en",
-				"candidates": []any{
-					map[string]any{
-						"metric_name_hint":  "Latency",
-						"subject_hint":      "service response time",
-						"evidence_quote":    "Latency must be <= 200ms",
-						"source_line_spans": []any{float64(10), float64(11)},
-						"unit_hint":         "ms",
-						"value_hint":        "200",
-						"confidence":        0.82,
-					},
-				},
-			},
-			{
-				"language": "en",
-				"candidates": []any{
-					map[string]any{
-						"metric_name_hint":  "Latency",
-						"subject_hint":      "service response time",
-						"evidence_quote":    "Latency must be <= 200ms",
-						"source_line_spans": []any{"10:12"},
-						"unit_hint":         "ms",
-						"value_hint":        "200",
-						"confidence":        0.76,
-					},
-				},
-			},
-			{
-				"language": "en",
-				"metrics": []any{
-					map[string]any{
-						"metric_name":         "Latency",
-						"source_line_spans":   []any{"10:12"},
-						"subject":             "service response time",
-						"desc":                "maximum latency threshold",
-						"context":             "SLA monitoring",
-						"keywords":            []any{"latency"},
-						"location_type":       "sentence",
-						"unit":                "ms",
-						"metric_value":        "200",
-						"value_data_type":     "numerical",
-						"value_range_type":    "<=",
-						"threshold_or_target": "<=200",
-					},
-				},
-				"uncertain_metrics": []any{},
-			},
-			{
-				"language":           "en",
-				"metrics":            []any{},
-				"uncertain_metrics":  []any{},
-				"dropped_candidates": []any{map[string]any{"candidate_id": "2_1", "reason": "duplicate_of:1_1"}},
-			},
-		},
-	}
-
-	p := NewMetricsProcessor(inputStore, metricsStore, extractor, nil)
-	p.ChunkDir = tmp
-	p.MentionPromptText = "extract metric candidates"
-	p.MentionPromptRef = "prompt-extract-metric-candidates-v1.md"
-	p.MentionPromptErr = nil
-	p.MentionModelName = "mention-model"
-	p.MentionModelErr = nil
-	p.RelationPromptText = "enrich metrics"
-	p.RelationPromptRef = "prompt-enrich-metrics-v1.md"
-	p.RelationPromptErr = nil
-	p.RelationModelName = "relation-model"
-	p.RelationModelErr = nil
-	p.PromptText = p.RelationPromptText
-	p.PromptRef = p.RelationPromptRef
-	p.ModelName = p.RelationModelName
-
-	if err := p.HandleEvent(context.Background(), []byte(`{"record_id":"3101","force":true}`)); err != nil {
-		t.Fatalf("HandleEvent: %v", err)
-	}
-	if extractor.structuredCalledCount != 4 {
-		t.Fatalf("structuredCalledCount=%d, want 4 (2 candidate passes + 2 enrich batches, one per block)", extractor.structuredCalledCount)
-	}
-	if extractor.calledCount != 0 {
-		t.Fatalf("calledCount=%d, want 0", extractor.calledCount)
-	}
-	if got, want := extractor.modelNames, []string{"mention-model", "mention-model", "relation-model", "relation-model"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("modelNames=%v, want %v", got, want)
-	}
-	if metricsStore.saveCalled != 1 {
-		t.Fatalf("saveCalled=%d, want 1", metricsStore.saveCalled)
-	}
-	if len(metricsStore.lastSave.Metrics) != 1 {
-		t.Fatalf("saved metrics=%d, want 1", len(metricsStore.lastSave.Metrics))
-	}
-	if got := strings.TrimSpace(asString(metricsStore.lastSave.Metrics[0]["metric_id"])); got != "3101_mtc_1" {
-		t.Fatalf("metric_id=%q, want 3101_mtc_1", got)
-	}
-}
-
-func TestMentionsAsCandidates_DropsOverlapOnlyCandidates(t *testing.T) {
-	overlapOnly := []metricCandidateMention{
-		{
-			MetricNameHint:    "Latency",
-			SubjectHint:       "service response time",
-			EvidenceQuote:     "Latency must be <= 200ms",
-			SourceLineSpans:   []string{"10"},
-			UnitHint:          "ms",
-			ValueHint:         "200",
-			ChunkIndex:        1,
-			HasNormalEvidence: false,
-		},
-	}
-	if got := mentionsAsCandidates(overlapOnly); len(got) != 0 {
-		t.Fatalf("overlap-only candidates=%d, want 0", len(got))
-	}
-
-	withNormal := append([]metricCandidateMention(nil), overlapOnly...)
-	withNormal = append(withNormal, metricCandidateMention{
-		MetricNameHint:    "Latency",
-		SubjectHint:       "service response time",
-		EvidenceQuote:     "Latency must be <= 200ms",
-		SourceLineSpans:   []string{"10"},
-		UnitHint:          "ms",
-		ValueHint:         "200",
-		ChunkIndex:        2,
-		HasNormalEvidence: true,
-	})
-	merged := mentionsAsCandidates(withNormal)
-	if len(merged) != 1 {
-		t.Fatalf("merged candidates=%d, want 1", len(merged))
-	}
-	if got := merged[0].MetricNameHint; got != "Latency" {
-		t.Fatalf("metric name=%q", got)
-	}
-}
-
-func TestMetricsProcessor_RetriesCandidateFallbackOnEmptyJSON(t *testing.T) {
-	tmp := t.TempDir()
-
-	writeTestArtifacts(t, tmp, 3201, filepath.Join(tmp, "ocr_rslt_3201.pdf"), "opendata",
-		"2\t1\tparagraph\tTestFont\t12\t[0,0,1,1]\tLatency must be <= 200ms\n",
-		"lines: [2]\n",
-	)
-
-	inputStore := &fakeDocMetadataStore{rec: DocMetadataInputRecord{
-		ID:              3201,
-		ParserName:      "opendata",
-		ResultFilename:  filepath.Join(tmp, "ocr_rslt_3201.json"),
-		StagingFilename: filepath.Join(tmp, "ocr_rslt_3201.pdf"),
-		StatusRaw:       "[]",
-	}}
-	metricsStore := &fakeMetricsStore{}
-	extractor := &fakeJSONExtractor{
-		errs: []error{
-			fmt.Errorf("(MID_26050174) failed resolveScopedString, error:(MID_26052924) failed resolveScopedString, error:(MID_26050142) decode llm response: unexpected end of JSON input, json:{[]}"),
-			nil,
-			nil,
-		},
-		outs: []map[string]any{
-			nil,
-			{
-				"language": "en",
-				"candidates": []any{
-					map[string]any{
-						"metric_name_hint":  "Latency",
-						"subject_hint":      "service latency",
-						"evidence_quote":    "Latency must be <= 200ms",
-						"source_line_spans": []any{float64(2)},
-						"unit_hint":         "ms",
-						"value_hint":        "200",
-						"confidence":        0.9,
-					},
-				},
-			},
-			{
-				"language": "en",
-				"metrics": []any{
-					map[string]any{
-						"metric_name":         "Latency",
-						"source_line_spans":   []any{float64(2)},
-						"subject":             "service latency",
-						"desc":                "max latency",
-						"context":             "SLA",
-						"keywords":            []any{"latency"},
-						"location_type":       "sentence",
-						"unit":                "ms",
-						"threshold_or_target": "<=200",
-					},
-				},
-				"uncertain_metrics": []any{},
-			},
-		},
-	}
-
-	p := NewMetricsProcessor(inputStore, metricsStore, extractor, nil)
-	p.ChunkDir = tmp
-	p.MentionPromptText = "extract metric candidates"
-	p.MentionPromptRef = "prompt-extract-metric-candidates-v1.md"
-	p.MentionPromptErr = nil
-	p.MentionModelErr = nil
-	p.MentionModelName = "primary-candidate-model"
-	p.FallbackMentionModelName = "fallback-candidate-model"
-	p.RelationPromptText = "enrich metrics"
-	p.RelationPromptRef = "prompt-enrich-metrics-v1.md"
-	p.RelationPromptErr = nil
-	p.RelationModelErr = nil
-	p.RelationModelName = "relation-model"
-	p.PromptText = "enrich metrics"
-	p.PromptErr = nil
-	p.ModelErr = nil
-	p.ModelName = "relation-model"
-
-	if err := p.HandleEvent(context.Background(), []byte(`{"record_id":"3201","force":true}`)); err != nil {
-		t.Fatalf("HandleEvent: %v", err)
-	}
-	if extractor.structuredCalledCount != 3 {
-		t.Fatalf("structuredCalledCount=%d, want 3", extractor.structuredCalledCount)
-	}
-	if extractor.calledCount != 0 {
-		t.Fatalf("calledCount=%d, want 0", extractor.calledCount)
-	}
-	if got, want := extractor.modelNames, []string{"primary-candidate-model", "fallback-candidate-model", "relation-model"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("modelNames=%v, want %v", got, want)
-	}
-	if metricsStore.saveCalled != 1 {
-		t.Fatalf("saveCalled=%d, want 1", metricsStore.saveCalled)
-	}
-}
-
-func TestMetricsProcessor_ForceDisablesThinkingForAllPasses(t *testing.T) {
-	p := &MetricsProcessor{
-		MentionModelCfg: structureModelConfig{
-			ModelName:    "deepseek-v4-pro",
-			ThinkingType: "enabled",
-		},
-		FallbackMentionModelCfg: structureModelConfig{
-			ModelName:    "deepseek-v4-flash",
-			ThinkingType: "enabled",
-		},
-		RelationModelCfg: structureModelConfig{
-			ModelName:    "deepseek-v4-pro",
-			ThinkingType: "enabled",
-		},
-	}
-
-	p.forceDisableThinking()
-
-	if got := p.MentionModelCfg.ThinkingType; got != "disabled" {
-		t.Fatalf("MentionModelCfg.ThinkingType=%q, want disabled", got)
-	}
-	if got := p.FallbackMentionModelCfg.ThinkingType; got != "disabled" {
-		t.Fatalf("FallbackMentionModelCfg.ThinkingType=%q, want disabled", got)
-	}
-	if got := p.RelationModelCfg.ThinkingType; got != "disabled" {
-		t.Fatalf("RelationModelCfg.ThinkingType=%q, want disabled", got)
-	}
-}
-
-func TestMetricsProcessor_ForceDisablesThinkingForMergeResolveModels(t *testing.T) {
-	p := &MetricsProcessor{
-		MergeResolveModelCfg: structureModelConfig{
-			ModelName:    "deepseek-v4-pro",
-			ThinkingType: "enabled",
-		},
-		FallbackMergeResolveModelCfg: structureModelConfig{
-			ModelName:    "deepseek-v4-flash",
-			ThinkingType: "enabled",
-		},
-	}
-
-	p.forceDisableThinking()
-
-	if got := p.MergeResolveModelCfg.ThinkingType; got != "disabled" {
-		t.Fatalf("MergeResolveModelCfg.ThinkingType=%q, want disabled", got)
-	}
-	if got := p.FallbackMergeResolveModelCfg.ThinkingType; got != "disabled" {
-		t.Fatalf("FallbackMergeResolveModelCfg.ThinkingType=%q, want disabled", got)
-	}
-}
-
 func TestFinalizeChunkBatch_SkipModeIsNoOp(t *testing.T) {
 	metricsStore := &fakeMetricsStore{}
 	p := NewMetricsProcessor(&fakeDocMetadataStore{}, metricsStore, &fakeJSONExtractor{}, nil)
@@ -782,9 +303,9 @@ func TestFinalizeChunkBatch_SkipModeIsNoOp(t *testing.T) {
 	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
 		t.Fatalf("FinalizeChunkBatch: %v", err)
 	}
-	if metricsStore.saveCalled != 0 || metricsStore.upsertCalled != 0 || metricsStore.deleteCalled != 0 {
-		t.Fatalf("expected zero store calls in skip mode, got save=%d upsert=%d delete=%d",
-			metricsStore.saveCalled, metricsStore.upsertCalled, metricsStore.deleteCalled)
+	if metricsStore.saveCalled != 0 || metricsStore.deleteCalled != 0 {
+		t.Fatalf("expected zero store calls in skip mode, got save=%d delete=%d",
+			metricsStore.saveCalled, metricsStore.deleteCalled)
 	}
 }
 
@@ -798,14 +319,9 @@ func TestFinalizeChunkBatch_WipeModeDeletesThenSaves(t *testing.T) {
 	}}
 	p := NewMetricsProcessor(&fakeDocMetadataStore{rec: DocMetadataInputRecord{ID: 173}}, metricsStore, extractor, nil)
 	p.batchRecordID = 173
-	p.batchForceClear = true
 	p.ObjectStore = objectStore
 	p.batchChunks = metricsBlocksToChunks([]Block{makeMetricsBlock(0, 2)})
-	p.batchMentions = []metricCandidateMention{{
-		MetricNameHint:    "Latency",
-		SourceLineSpans:   []string{"2"},
-		HasNormalEvidence: true,
-	}}
+	setTestBatchRows(p, extractor.outs[0]["metrics"].([]any))
 	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
 		t.Fatalf("FinalizeChunkBatch: %v", err)
 	}
@@ -815,37 +331,8 @@ func TestFinalizeChunkBatch_WipeModeDeletesThenSaves(t *testing.T) {
 	if metricsStore.saveCalled != 1 {
 		t.Fatalf("saveCalled=%d, want 1", metricsStore.saveCalled)
 	}
-	if metricsStore.upsertCalled != 0 {
-		t.Fatalf("upsertCalled=%d, want 0 (wipe mode uses SaveMetrics, not UpsertMetrics)", metricsStore.upsertCalled)
-	}
 	if objectStore.called != 1 || objectStore.artifactType != searchArtifactMetric || len(objectStore.objects) != 1 {
 		t.Fatalf("batch write must rebuild metric object links, got %+v", objectStore)
-	}
-}
-
-func TestEnrichMetricCandidatesKeepsSuccessfulBatchesWhenOneFails(t *testing.T) {
-	ext := &metricsSeqErrExtractor{
-		outs: []map[string]any{
-			{"language": "en", "metrics": []any{map[string]any{
-				"metric_name": "Throughput", "metric_value": "10", "source_line_spans": []any{float64(10)},
-			}}},
-			nil,
-		},
-		errs: []error{nil, errors.New("second enrichment timed out")},
-	}
-	p := makeTestMetricsProcessor(ext, 1)
-	candidates := []metricCandidate{
-		{CandidateID: "c1", ChunkIndex: 0, MetricNameHint: "Throughput"},
-		{CandidateID: "c2", ChunkIndex: 1, MetricNameHint: "Latency"},
-	}
-	chunks := metricsBlocksToChunks([]Block{makeMetricsBlock(0, 1), makeMetricsBlock(1, 2)})
-
-	metrics, _, _, err := p.enrichMetricCandidates(context.Background(), 416, candidates, chunks, "")
-	if err == nil || !strings.Contains(err.Error(), "second enrichment timed out") {
-		t.Fatalf("enrichMetricCandidates error=%v, want the batch failure alongside partial results", err)
-	}
-	if len(metrics) != 1 || metrics[0]["metric_name"] != "Throughput" {
-		t.Fatalf("metrics=%v, want the successful batch result", metrics)
 	}
 }
 
@@ -853,194 +340,15 @@ func TestFinalizeChunkBatch_WipeModeDeletesWhenExtractionFindsNoCandidates(t *te
 	metricsStore := &fakeMetricsStore{}
 	p := NewMetricsProcessor(&fakeDocMetadataStore{}, metricsStore, &fakeJSONExtractor{}, nil)
 	p.batchRecordID = 173
-	p.batchForceClear = true
 
 	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
 		t.Fatalf("FinalizeChunkBatch: %v", err)
 	}
 	if metricsStore.deleteCalled != 1 {
-		t.Fatalf("deleteCalled=%d, want 1 when force_clear is enabled even with no candidates", metricsStore.deleteCalled)
+		t.Fatalf("deleteCalled=%d, want 1 even with no metrics", metricsStore.deleteCalled)
 	}
 	if metricsStore.saveCalled != 0 {
 		t.Fatalf("saveCalled=%d, want 0 when extraction finds no candidates", metricsStore.saveCalled)
-	}
-}
-
-func TestFinalizeChunkBatch_MergeMode_UnchangedExistingNotWritten(t *testing.T) {
-	metricsStore := &fakeMetricsStore{
-		existingMetrics: []map[string]any{
-			{"metric_id": "173_mtc_1", "metric_name": "Latency", "metric_subject": "gw",
-				"metric_unit": "ms", "metric_value": "200", "source_line_spans": []any{float64(2)}},
-		},
-	}
-	// Extractor re-produces the *same* metric (Rule-2 exact duplicate) -> nothing dirty.
-	extractor := &fakeJSONExtractor{outs: []map[string]any{
-		{"metrics": []any{map[string]any{
-			"metric_name": "Latency", "subject": "gw", "unit": "ms", "metric_value": "200",
-			"source_line_spans": []any{float64(2)},
-		}}, "uncertain_metrics": []any{}},
-	}}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{rec: DocMetadataInputRecord{ID: 173}}, metricsStore, extractor, nil)
-	p.batchRecordID = 173
-	p.batchForceClear = false
-	p.batchExistingMetrics = metricsStore.existingMetrics
-	p.batchChunks = metricsBlocksToChunks([]Block{makeMetricsBlock(0, 2)})
-	p.batchMentions = []metricCandidateMention{{
-		MetricNameHint:    "Latency",
-		SourceLineSpans:   []string{"2"},
-		HasNormalEvidence: true,
-	}}
-	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
-		t.Fatalf("FinalizeChunkBatch: %v", err)
-	}
-	if metricsStore.deleteCalled != 0 {
-		t.Fatalf("deleteCalled=%d, want 0 (merge mode never deletes)", metricsStore.deleteCalled)
-	}
-	if metricsStore.upsertCalled != 0 {
-		t.Fatalf("upsertCalled=%d, want 0 (Rule-2 duplicate: nothing dirty, no write)", metricsStore.upsertCalled)
-	}
-	if metricsStore.saveCalled != 0 {
-		t.Fatalf("saveCalled=%d, want 0 (merge mode must never fall back to SaveMetrics)", metricsStore.saveCalled)
-	}
-}
-
-func TestFinalizeChunkBatch_MergeMode_NewMetricUpserted(t *testing.T) {
-	metricsStore := &fakeMetricsStore{
-		existingMetrics: []map[string]any{
-			{"metric_id": "173_mtc_1", "metric_name": "Latency", "source_line_spans": []any{float64(2)}},
-		},
-	}
-	extractor := &fakeJSONExtractor{outs: []map[string]any{
-		{"metrics": []any{map[string]any{
-			"metric_name": "Throughput", "metric_value": "50", "source_line_spans": []any{float64(50)},
-		}}, "uncertain_metrics": []any{}},
-	}}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{rec: DocMetadataInputRecord{ID: 173}}, metricsStore, extractor, nil)
-	p.batchRecordID = 173
-	p.batchForceClear = false
-	p.batchExistingMetrics = metricsStore.existingMetrics
-	p.batchChunks = metricsBlocksToChunks([]Block{makeMetricsBlock(0, 50)})
-	p.batchMentions = []metricCandidateMention{{
-		MetricNameHint:    "Throughput",
-		SourceLineSpans:   []string{"50"},
-		HasNormalEvidence: true,
-	}}
-	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
-		t.Fatalf("FinalizeChunkBatch: %v", err)
-	}
-	if metricsStore.upsertCalled != 1 {
-		t.Fatalf("upsertCalled=%d, want 1", metricsStore.upsertCalled)
-	}
-	if len(metricsStore.lastUpsert.Metrics) != 1 || metricsStore.lastUpsert.Metrics[0]["metric_id"] != "173_mtc_2" {
-		t.Fatalf("unexpected upsert payload: %+v", metricsStore.lastUpsert.Metrics)
-	}
-}
-
-func TestMergeAndCollectDirtyMetrics_MergedWinnerPreservesUntouchedFields(t *testing.T) {
-	existingRow := map[string]any{
-		"metric_id": "173_mtc_1", "metric_name": "Latency", "metric_subject": "gw",
-		"metric_unit": "ms", "metric_value": "200", "source_line_spans": []any{float64(2)},
-		"metric_desc": "max end-to-end latency", "metric_context": "SLA section 4",
-	}
-	// This candidate has one deterministic static match, so merge resolution
-	// should not invoke the LLM. Static merging must preserve existing fields
-	// absent from the new enrichment.
-	extractor := &fakeJSONExtractor{outs: []map[string]any{
-		{"winning_metrics": []any{map[string]any{
-			"metric_id": "173_mtc_1", "absorbed_metric_ids": []any{"173_mtc_2"},
-			"metric_name": "Latency", "metric_subject": "gw", "metric_unit": "ms",
-			"metric_value": "250", "source_line_spans": []any{"2"},
-		}}},
-	}}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{rec: DocMetadataInputRecord{ID: 173}}, &fakeMetricsStore{}, extractor, nil)
-	p.batchRecordID = 173
-	p.batchExistingMetrics = []map[string]any{existingRow}
-	p.MergeResolvePromptText = "resolve"
-	p.MergeResolveModelName = "test-merge-model"
-
-	dirty, err := p.mergeAndCollectDirtyMetrics(context.Background(), []map[string]any{
-		{"metric_name": "Latency", "subject": "gw", "unit": "ms", "metric_value": "250", "source_line_spans": []any{float64(2)}},
-	})
-	if err != nil {
-		t.Fatalf("mergeAndCollectDirtyMetrics: %v", err)
-	}
-	if len(dirty) != 1 {
-		t.Fatalf("dirty=%d, want 1", len(dirty))
-	}
-	if dirty[0]["metric_desc"] != "max end-to-end latency" {
-		t.Fatalf("metric_desc lost in merged winner: %+v", dirty[0])
-	}
-	if dirty[0]["metric_context"] != "SLA section 4" {
-		t.Fatalf("metric_context lost in merged winner: %+v", dirty[0])
-	}
-	if dirty[0]["metric_value"] != "250" {
-		t.Fatalf("expected LLM-decided field metric_value=250 to win, got %v", dirty[0]["metric_value"])
-	}
-}
-
-func TestMergeAndCollectDirtyMetrics_WinnerPreservesKeywords(t *testing.T) {
-	existingRow := map[string]any{
-		"metric_id": "173_mtc_1", "metric_name": "Latency", "metric_subject": "gw",
-		"metric_unit": "ms", "metric_value": "200", "source_line_spans": []any{float64(2)},
-		"metric_desc": "max end-to-end latency", "metric_context": "SLA section 4",
-		"metric_keywords":    []any{"latency", "api"},
-		"metric_keywords_en": []any{"latency"},
-	}
-	extractor := &fakeJSONExtractor{outs: []map[string]any{
-		{"winning_metrics": []any{map[string]any{
-			"metric_id": "173_mtc_1", "absorbed_metric_ids": []any{"173_mtc_2"},
-			"metric_name": "Latency", "metric_subject": "gw", "metric_unit": "ms",
-			"metric_value": "250", "source_line_spans": []any{"2"},
-		}}},
-	}}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{rec: DocMetadataInputRecord{ID: 173}}, &fakeMetricsStore{}, extractor, nil)
-	p.batchRecordID = 173
-	p.batchExistingMetrics = []map[string]any{existingRow}
-	p.MergeResolvePromptText = "resolve"
-	p.MergeResolveModelName = "test-merge-model"
-
-	dirty, err := p.mergeAndCollectDirtyMetrics(context.Background(), []map[string]any{
-		{"metric_name": "Latency", "subject": "gw", "unit": "ms", "metric_value": "250", "source_line_spans": []any{float64(2)}},
-	})
-	if err != nil {
-		t.Fatalf("mergeAndCollectDirtyMetrics: %v", err)
-	}
-	if len(dirty) != 1 {
-		t.Fatalf("dirty=%d, want 1", len(dirty))
-	}
-	kw, ok := dirty[0]["keywords"].([]any)
-	if !ok || len(kw) != 2 || kw[0] != "latency" || kw[1] != "api" {
-		t.Fatalf("keywords lost in merged winner: %+v", dirty[0]["keywords"])
-	}
-	kwEn, ok := dirty[0]["keywords_en"].([]any)
-	if !ok || len(kwEn) != 1 || kwEn[0] != "latency" {
-		t.Fatalf("keywords_en lost in merged winner: %+v", dirty[0]["keywords_en"])
-	}
-}
-
-func TestLoadMetricsPromptFromEnv_UsesPromptDir(t *testing.T) {
-	tmp := t.TempDir()
-	promptPath := filepath.Join(tmp, "prompt_extract_metrics_v1.txt")
-	want := "extract metrics from lines"
-	if err := os.WriteFile(promptPath, []byte(want), 0o644); err != nil {
-		t.Fatalf("write prompt: %v", err)
-	}
-
-	t.Setenv("PROMPT_DIR", tmp)
-	t.Setenv("EXTRACT_METRICS_PROMPT", "prompt_extract_metrics_v1.txt")
-
-	got, ref, gotPath, err := loadMetricsPromptFromEnv()
-	if err != nil {
-		t.Fatalf("loadMetricsPromptFromEnv: %v", err)
-	}
-	if got != want {
-		t.Fatalf("promptText=%q, want %q", got, want)
-	}
-	if ref != "prompt_extract_metrics_v1.txt" {
-		t.Fatalf("promptRef=%q", ref)
-	}
-	if gotPath != promptPath {
-		t.Fatalf("promptPath=%q, want %q", gotPath, promptPath)
 	}
 }
 
@@ -1187,18 +495,14 @@ func (e *metricsSeqErrExtractor) ExtractJSON(_ context.Context, _ llmclients.JSO
 
 func makeTestMetricsProcessor(ext LLMJSONExtractor, maxTasks int) *MetricsProcessor {
 	return &MetricsProcessor{
-		Logger:                loggerutil.CreateDefaultLogger("TEST_METRICS"),
-		ProcLogger:            DocProcLogger{DB: nil},
-		Now:                   time.Now,
-		Extractor:             ext,
-		MentionPromptText:     "candidates prompt",
-		MentionPromptRef:      "test-candidates-prompt",
-		MentionModelName:      "test-mention-model",
-		RelationPromptText:    "enrich prompt",
-		RelationPromptRef:     "test-enrich-prompt",
-		RelationModelName:     "test-relation-model",
-		MetricEnrichGroupSize: 1,
-		MaxTasks:              maxTasks,
+		Logger:     loggerutil.CreateDefaultLogger("TEST_METRICS"),
+		ProcLogger: DocProcLogger{DB: nil},
+		Now:        time.Now,
+		Extractor:  ext,
+		PromptText: "metrics prompt",
+		PromptRef:  "test-metrics-prompt",
+		ModelName:  "test-metrics-model",
+		MaxTasks:   maxTasks,
 	}
 }
 
@@ -1320,76 +624,6 @@ func TestNormalizeMetricListPreservesObjects(t *testing.T) {
 	}
 	if objects[0]["object_name"] != "液化气储罐" || objects[0]["object_name_en"] != "LPG storage tank" {
 		t.Fatalf("unexpected objects: %#v", objects)
-	}
-}
-
-func TestBuildMetricRelationBatchPromptIncludesMetricCategorySchema(t *testing.T) {
-	prompt := buildMetricRelationBatchPrompt([]metricCandidate{
-		{
-			CandidateID:    "metric_cand_1",
-			MetricNameHint: "Latency",
-		},
-	})
-	if !strings.Contains(prompt, `"metric_categories"`) {
-		t.Fatalf("metric_categories missing from relation batch schema: %s", prompt)
-	}
-	if !strings.Contains(prompt, `"metric_categories_en"`) {
-		t.Fatalf("metric_categories_en missing from relation batch schema: %s", prompt)
-	}
-	if !strings.Contains(prompt, `"objects"`) || !strings.Contains(prompt, `"object_name"`) {
-		t.Fatalf("objects schema missing from relation batch schema: %s", prompt)
-	}
-}
-
-func TestMetricCandidateTaskIncludesObjectHints(t *testing.T) {
-	prompt := metricCandidateTask("candidate prompt")
-	for _, want := range []string{`"object_hint"`, `"object_type_hint"`, `"object_role_hint"`} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("%s missing from candidate task schema: %s", want, prompt)
-		}
-	}
-}
-
-func TestAnnotateMetricCandidatePayloadAssignsReadableCandidateIDs(t *testing.T) {
-	payload := map[string]any{
-		"language": "zh",
-		"candidates": []any{
-			map[string]any{"metric_name_hint": "一级动态血压分级"},
-			map[string]any{"metric_name_hint": "二级动态血压分级", "candidate_id": "48_9"},
-		},
-	}
-
-	annotateMetricCandidatePayload(payload, 48)
-
-	raw := payload["candidates"].([]any)
-	first := raw[0].(map[string]any)
-	second := raw[1].(map[string]any)
-	if got := asString(first["candidate_id"]); got != "48_1" {
-		t.Fatalf("first candidate_id=%q, want 48_1", got)
-	}
-	if got := asString(second["candidate_id"]); got != "48_9" {
-		t.Fatalf("second candidate_id=%q, want existing id preserved", got)
-	}
-}
-
-func TestBackfillMetricResultCandidateIDsUsesSpanMatch(t *testing.T) {
-	metrics := []map[string]any{
-		{
-			"metric_name":       "Latency",
-			"source_line_spans": []any{"12"},
-		},
-	}
-	candidates := []metricCandidate{{
-		CandidateID: "12_1",
-		SupportingMentions: []map[string]any{{
-			"source_line_spans": []string{"12"},
-		}},
-	}}
-
-	backfillMetricResultCandidateIDs(metrics, candidates)
-
-	if got := asString(metrics[0]["candidate_id"]); got != "12_1" {
-		t.Fatalf("candidate_id=%q, want 12_1", got)
 	}
 }
 
@@ -1578,76 +812,6 @@ func TestMetricsSQLStoreSaveMetricsPersistsMetricCategoriesEn(t *testing.T) {
 	}
 }
 
-func TestMetricsSQLStore_UpsertMetrics_OnConflictUpdatesOnlyGivenRows(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock: %v", err)
-	}
-	defer db.Close()
-
-	store := MetricsSQLStore{DB: db}
-	mock.ExpectExec(`CREATE SCHEMA IF NOT EXISTS kb`).WillReturnResult(sqlmock.NewResult(0, 0))
-	mock.ExpectQuery(`SELECT\s+COALESCE\(NULLIF\(BTRIM\(doc_metadata->>'title'\), ''\), NULLIF\(BTRIM\(title\), ''\), ''\),\s+COALESCE\(NULLIF\(BTRIM\(doc_metadata->>'doc_no'\), ''\), NULLIF\(BTRIM\(doc_no\), ''\), ''\)\s+FROM kb\.inputs\s+WHERE id = \$1`).
-		WithArgs(int64(173)).
-		WillReturnRows(sqlmock.NewRows([]string{"title", "doc_no"}).AddRow("Latency Spec", "SPEC-173"))
-	mock.ExpectExec(`INSERT INTO kb\.metrics`).
-		WithArgs(sqlmock.AnyArg(), int64(173), "173_mtc_1", sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(), sqlmock.AnyArg(),
-			sqlmock.AnyArg(),
-			"适用人群：幼儿", nil, float64(600), float64(1600),
-			`{"method":[{"label":"试验方法","value":"A 法"}]}`, int64(7), nil).
-		WillReturnResult(sqlmock.NewResult(1, 1))
-
-	n, err := store.UpsertMetrics(context.Background(), SaveMetricsRequest{
-		InputRecordID: 173,
-		Language:      "en",
-		Metrics: []map[string]any{
-			{"metric_id": "173_mtc_1", "metric_name": "Latency", "source_line_spans": []any{float64(2)},
-				"condition": "适用人群：幼儿", "condition_en": "ignored for English documents",
-				"value_min": float64(600), "value_max": float64(1600),
-				"frame":        &metricFrame{Method: []metricFrameQualifier{{Label: "试验方法", Value: "A 法"}}},
-				"provision_id": int64(7)},
-		},
-	})
-	if err != nil {
-		t.Fatalf("UpsertMetrics: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("n=%d, want 1", n)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("unmet expectations: %v", err)
-	}
-}
-
-func TestMetricsSQLStore_UpsertMetrics_NoMetricsIsNoop(t *testing.T) {
-	db, mock, err := sqlmock.New()
-	if err != nil {
-		t.Fatalf("sqlmock: %v", err)
-	}
-	defer db.Close()
-
-	store := MetricsSQLStore{DB: db}
-	mock.ExpectExec(`CREATE SCHEMA IF NOT EXISTS kb`).WillReturnResult(sqlmock.NewResult(0, 0))
-
-	n, err := store.UpsertMetrics(context.Background(), SaveMetricsRequest{InputRecordID: 173})
-	if err != nil {
-		t.Fatalf("UpsertMetrics: %v", err)
-	}
-	if n != 0 {
-		t.Fatalf("n=%d, want 0", n)
-	}
-	if err := mock.ExpectationsWereMet(); err != nil {
-		t.Fatalf("unmet expectations: %v", err)
-	}
-}
-
 func TestMetricsSQLStore_GetMetricsByInputRecordID(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -1763,272 +927,12 @@ func TestMetricCategoryKeysFromMetricFallsBackToCategoryPaths(t *testing.T) {
 
 // ── concurrency bound tests ───────────────────────────────────────────────────
 
-// TestMetricsProcessor_Pass1ConcurrencyBound verifies that at most MaxTasks
-// goroutines call the extractor simultaneously during Pass 1.
-func TestMetricsProcessor_Pass1ConcurrencyBound(t *testing.T) {
-	const numChunks = 4
-	const maxTasks = 2
-
-	ext := &metricsBlockingExtractor{
-		ready:   make(chan struct{}),
-		readyAt: maxTasks,
-		gate:    make(chan struct{}, numChunks),
-		out:     pass1NoCandidates,
-	}
-
-	blocks := make([]Block, numChunks)
-	for i := range blocks {
-		blocks[i] = makeMetricsBlock(i+1, i+1)
-	}
-
-	p := makeTestMetricsProcessor(ext, maxTasks)
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := p.extractMetricsFromChunksWithLLM(context.Background(), 1, metricsBlocksToChunks(blocks), "")
-		done <- err
-	}()
-
-	select {
-	case <-ext.ready:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for workers to reach maxTasks in-flight")
-	}
-
-	for range numChunks {
-		ext.gate <- struct{}{}
-	}
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for extraction to complete")
-	}
-
-	ext.mu.Lock()
-	got := ext.MaxInFlight
-	ext.mu.Unlock()
-	if got != maxTasks {
-		t.Errorf("Pass1 MaxInFlight = %d, want %d", got, maxTasks)
-	}
-}
-
-// TestMetricsProcessor_Pass2ConcurrencyBound verifies that at most MaxTasks
-// goroutines call the extractor simultaneously during Pass 2 enrichment.
-func TestMetricsProcessor_Pass2ConcurrencyBound(t *testing.T) {
-	const numChunks = 3
-	const maxTasks = 2
-
-	// Pass 1: numChunks non-blocking calls each returning one candidate.
-	// Pass 2: numChunks blocking calls (MetricEnrichGroupSize=1 → one batch per candidate).
-	ext := &metricsBiPhaseExtractor{
-		totalPass1: numChunks,
-		pass1Out:   pass1WithCandidate(1),
-		ready:      make(chan struct{}),
-		readyAt:    maxTasks,
-		gate:       make(chan struct{}, numChunks),
-		pass2Out:   pass2EnrichOut,
-	}
-
-	blocks := make([]Block, numChunks)
-	for i := range blocks {
-		blocks[i] = makeMetricsBlock(i+1, 1)
-	}
-
-	p := makeTestMetricsProcessor(ext, maxTasks)
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := p.extractMetricsFromChunksWithLLM(context.Background(), 1, metricsBlocksToChunks(blocks), "")
-		done <- err
-	}()
-
-	select {
-	case <-ext.ready:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for Pass 2 workers to reach maxTasks in-flight")
-	}
-
-	for range numChunks {
-		ext.gate <- struct{}{}
-	}
-
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for extraction to complete")
-	}
-
-	ext.mu.Lock()
-	got := ext.MaxInFlight
-	ext.mu.Unlock()
-	if got != maxTasks {
-		t.Errorf("Pass2 MaxInFlight = %d, want %d", got, maxTasks)
-	}
-}
-
-// TestMetricsProcessor_Pass1DeterministicOrder verifies that metrics from
-// sequential pass 1 and pass 2 execution are collected correctly.
-func TestMetricsProcessor_Pass1DeterministicOrder(t *testing.T) {
-	lineNums := []int{10, 20, 30}
-	blocks := make([]Block, len(lineNums))
-	for i, ln := range lineNums {
-		blocks[i] = makeMetricsBlock(i+1, ln)
-	}
-
-	// 3 pass-1 responses + 3 pass-2 enrich responses (one batch per candidate).
-	enrichOut := func(lineNum int) map[string]any {
-		return map[string]any{
-			"language": "en",
-			"metrics": []any{
-				map[string]any{
-					"metric_name":       fmt.Sprintf("Metric%d", lineNum),
-					"metric_value":      "1",
-					"source_line_spans": []any{float64(lineNum)},
-				},
-			},
-			"uncertain_metrics": []any{},
-		}
-	}
-	ext := &metricsSeqErrExtractor{
-		outs: []map[string]any{
-			pass1WithCandidate(lineNums[0]),
-			pass1WithCandidate(lineNums[1]),
-			pass1WithCandidate(lineNums[2]),
-			enrichOut(lineNums[0]),
-			enrichOut(lineNums[1]),
-			enrichOut(lineNums[2]),
-		},
-		errs: []error{nil, nil, nil, nil, nil, nil},
-	}
-
-	p := makeTestMetricsProcessor(ext, 1) // sequential — deterministic call order
-	result, err := p.extractMetricsFromChunksWithLLM(context.Background(), 1, metricsBlocksToChunks(blocks), "")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	// After dedup, 3 distinct metrics (different metric_name values).
-	if len(result.Metrics) != 3 {
-		t.Fatalf("expected 3 metrics after dedup, got %d", len(result.Metrics))
-	}
-}
-
-// TestMetricsProcessor_Pass1FailFast verifies that a Pass 1 LLM error causes
-// extractMetricsFromChunksWithLLM to return that error.
-func TestMetricsProcessor_Pass1FailFast(t *testing.T) {
-	ext := &metricsSeqErrExtractor{
-		outs: []map[string]any{pass1NoCandidates, nil, pass1NoCandidates},
-		errs: []error{nil, errors.New("candidate extraction boom"), nil},
-	}
-
-	blocks := []Block{
-		makeMetricsBlock(1, 1),
-		makeMetricsBlock(2, 2),
-		makeMetricsBlock(3, 3),
-	}
-
-	p := makeTestMetricsProcessor(ext, 1) // sequential so the error always fires
-	_, err := p.extractMetricsFromChunksWithLLM(context.Background(), 1, metricsBlocksToChunks(blocks), "")
-	if err == nil {
-		t.Fatal("expected error, got nil")
-	}
-	if !strings.Contains(err.Error(), "candidate extraction boom") {
-		t.Errorf("error does not contain expected message: %v", err)
-	}
-}
-
-// TestMetricsProcessor_Pass2KeepsSuccessfulBatches verifies that a Pass 2 LLM
-// error does not discard results from batches that completed successfully.
-func TestMetricsProcessor_Pass2KeepsSuccessfulBatches(t *testing.T) {
-	// Pass 1: 2 chunks, each with one candidate → 2 batches for pass 2.
-	// Pass 2: first batch succeeds, second fails.
-	ext := &metricsSeqErrExtractor{
-		outs: []map[string]any{
-			pass1WithCandidate(1),
-			pass1WithCandidate(1),
-			pass2EnrichOut,
-			nil,
-		},
-		errs: []error{nil, nil, nil, errors.New("enrich batch boom")},
-	}
-
-	blocks := []Block{
-		makeMetricsBlock(1, 1),
-		makeMetricsBlock(2, 1),
-	}
-
-	p := makeTestMetricsProcessor(ext, 1) // sequential so the error always fires
-	result, err := p.extractMetricsFromChunksWithLLM(context.Background(), 1, metricsBlocksToChunks(blocks), "")
-	if err != nil {
-		t.Fatalf("unexpected error from Pass 2 caller: %v", err)
-	}
-	if len(result.Metrics) != 1 {
-		t.Fatalf("expected the successful batch result to be retained, got %d metrics", len(result.Metrics))
-	}
-}
-
-func TestMetricsProcessor_InitChunkBatch_SkipsWhenExistsAndNotForced(t *testing.T) {
-	metricsStore := &fakeMetricsStore{exists: true}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{}, metricsStore, &fakeJSONExtractor{}, nil)
-	p.MentionPromptErr = nil
-	p.ModelErr = nil
-	ctx := withDocProcessorFlags(context.Background(), false, false)
-	if err := p.InitChunkBatch(ctx, 173, nil, ""); err != nil {
-		t.Fatalf("InitChunkBatch: %v", err)
-	}
-	if !p.batchSkip {
-		t.Fatalf("expected batchSkip=true when force=false and metrics already exist")
-	}
-	if metricsStore.metricsExistCalls != 1 {
-		t.Fatalf("metricsExistCalls=%d, want 1", metricsStore.metricsExistCalls)
-	}
-}
-
-func TestMetricsProcessor_InitChunkBatch_ForceClearLoadsNoExisting(t *testing.T) {
-	metricsStore := &fakeMetricsStore{existingMetrics: []map[string]any{{"metric_id": "173_mtc_1"}}}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{}, metricsStore, &fakeJSONExtractor{}, nil)
-	p.MentionPromptErr = nil
-	p.ModelErr = nil
-	ctx := withDocProcessorFlags(context.Background(), true, true) // force=true, force_clear=true -> wipe
-	if err := p.InitChunkBatch(ctx, 173, nil, ""); err != nil {
-		t.Fatalf("InitChunkBatch: %v", err)
-	}
-	if p.batchSkip {
-		t.Fatalf("expected no skip on wipe mode")
-	}
-	if !p.batchForceClear {
-		t.Fatalf("expected batchForceClear=true")
-	}
-	if len(p.batchExistingMetrics) != 0 {
-		t.Fatalf("wipe mode must not load existing metrics into the merge path, got %d", len(p.batchExistingMetrics))
-	}
-}
-
-func TestMetricsProcessor_InitChunkBatch_MergeModeLoadsExisting(t *testing.T) {
-	metricsStore := &fakeMetricsStore{existingMetrics: []map[string]any{{"metric_id": "173_mtc_1"}}}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{}, metricsStore, &fakeJSONExtractor{}, nil)
-	p.MentionPromptErr = nil
-	p.ModelErr = nil
-	ctx := withDocProcessorFlags(context.Background(), true, false) // force=true, force_clear=false -> merge
-	if err := p.InitChunkBatch(ctx, 173, nil, ""); err != nil {
-		t.Fatalf("InitChunkBatch: %v", err)
-	}
-	if len(p.batchExistingMetrics) != 1 {
-		t.Fatalf("expected existing metrics loaded for merge mode, got %d", len(p.batchExistingMetrics))
-	}
-}
-
+// A model config error skips the record's batch: no chunk calls and no metric writes.
 func TestMetricsProcessor_ProcessChunk_NoOpWhenSkipping(t *testing.T) {
 	extractor := &fakeJSONExtractor{}
-	p := NewMetricsProcessor(&fakeDocMetadataStore{}, &fakeMetricsStore{exists: true}, extractor, nil)
-	p.MentionPromptErr = nil
-	p.ModelErr = nil
+	store := &fakeMetricsStore{}
+	p := NewMetricsProcessor(&fakeDocMetadataStore{}, store, extractor, nil)
+	p.ModelErr = errors.New("model not configured")
 	ctx := withDocProcessorFlags(context.Background(), false, false)
 	if err := p.InitChunkBatch(ctx, 173, []Chunk{{SeqNo: 0}}, ""); err != nil {
 		t.Fatalf("InitChunkBatch: %v", err)
@@ -2039,6 +943,9 @@ func TestMetricsProcessor_ProcessChunk_NoOpWhenSkipping(t *testing.T) {
 	if extractor.structuredCalledCount != 0 || extractor.calledCount != 0 {
 		t.Fatalf("expected zero LLM calls when skipping, got structured=%d plain=%d",
 			extractor.structuredCalledCount, extractor.calledCount)
+	}
+	if err := p.FinalizeChunkBatch(ctx); err != nil || store.deleteCalled != 0 || store.saveCalled != 0 {
+		t.Fatalf("finalize err=%v delete=%d save=%d, want no writes", err, store.deleteCalled, store.saveCalled)
 	}
 }
 
@@ -2261,7 +1168,7 @@ func TestResolvingMetricsStoreDisabledPassThrough(t *testing.T) {
 	}
 }
 
-func TestResolvingMetricsStoreRoutesBothWritePaths(t *testing.T) {
+func TestResolvingMetricsStoreResolvesOnSaveAndDelegates(t *testing.T) {
 	inner := &fakeMetricsStore{}
 	resolver := &scriptedNameResolver{
 		resolutions: map[string]names.NameResolution{
@@ -2277,15 +1184,6 @@ func TestResolvingMetricsStoreRoutesBothWritePaths(t *testing.T) {
 	}
 	if got := inner.lastSave.Metrics[0]["keyword_concept_id"]; got != "kwc_l" {
 		t.Fatalf("SaveMetrics path did not resolve, keyword_concept_id=%#v", got)
-	}
-
-	if _, err := s.UpsertMetrics(context.Background(), SaveMetricsRequest{
-		Metrics: []map[string]any{{"metric_name": "Luminance"}},
-	}); err != nil {
-		t.Fatalf("UpsertMetrics: %v", err)
-	}
-	if got := inner.lastUpsert.Metrics[0]["keyword_concept_id"]; got != "kwc_l" {
-		t.Fatalf("UpsertMetrics path did not resolve, keyword_concept_id=%#v", got)
 	}
 
 	// The interface's other three methods delegate verbatim to Inner.

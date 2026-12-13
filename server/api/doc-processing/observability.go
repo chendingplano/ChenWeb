@@ -174,7 +174,6 @@ func processorTypeForPhase(phase string) string {
 func processorRequiresLLM(processorName string) bool {
 	switch canonicalOperationName(processorName) {
 	case "extract_doc_metadata",
-		"extract_metrics",
 		"extract_metrics_simple",
 		"extract_provisions",
 		"extract_semantic_projections",

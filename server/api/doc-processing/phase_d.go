@@ -64,7 +64,7 @@ func (p *NormalizeAssertionsProcessor) HandleEvent(context.Context, []byte) erro
 // value_range_type_error flag or kb.metric_value_range_type_map proposal
 // exists -- the two Phase C passes would otherwise race.
 func (p *NormalizeAssertionsProcessor) PostProcessDependsOn() []string {
-	return []string{"extract_metrics", "extract_metrics_simple"}
+	return []string{"extract_metrics_simple"}
 }
 
 func (p *NormalizeAssertionsProcessor) PostProcessIndex(ctx context.Context, recordID int64) error {

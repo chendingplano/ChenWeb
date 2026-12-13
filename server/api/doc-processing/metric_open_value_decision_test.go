@@ -150,10 +150,9 @@ func TestFinalizeChunkBatch_ValuelessRowsNeverReachDecisionModel(t *testing.T) {
 	p.OpenValueJudge = judge
 	p.OpenValueDropMinP = 0.9
 	p.batchRecordID = 416
-	p.batchForceClear = true
 	p.ObjectStore = &fakeArtifactObjectsStore{}
 	p.batchChunks = metricsBlocksToChunks([]Block{makeMetricsBlock(0, 2)})
-	p.batchMentions = []metricCandidateMention{{MetricNameHint: "比能耗", SourceLineSpans: []string{"2"}, HasNormalEvidence: true}}
+	setTestBatchRows(p, extractor.outs[0]["metrics"].([]any))
 	if err := p.FinalizeChunkBatch(context.Background()); err != nil {
 		t.Fatalf("FinalizeChunkBatch: %v", err)
 	}

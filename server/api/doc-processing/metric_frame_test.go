@@ -147,24 +147,6 @@ func TestMetricFrameFromValueToleratesModelOutput(t *testing.T) {
 	}
 }
 
-func TestMetricFrameIdentityKey(t *testing.T) {
-	row := func(conc string, step string) map[string]any {
-		return map[string]any{"frame": &metricFrame{
-			Uses:      []metricFrameResource{{Role: "agent", Name: "葡萄糖注射液", Spec: []metricFrameSpec{{Property: "浓度", Value: conc, Unit: "%"}}}},
-			Procedure: &metricFrameProcedure{Step: step},
-		}}
-	}
-	if metricFramesEqual(row("25", "A.2.4"), row("10", "A.2.4")) {
-		t.Fatal("different strengths compare equal")
-	}
-	if !metricFramesEqual(row("50", "A.2.4"), row("50", "A.3.1")) {
-		t.Fatal("procedure step changed identity")
-	}
-	if !metricFramesEqual(map[string]any{}, map[string]any{"frame": &metricFrame{Procedure: &metricFrameProcedure{Step: "1"}}}) {
-		t.Fatal("procedure-only frame differs from no frame")
-	}
-}
-
 func TestInheritServedQuantityConditionsCopiesFrame(t *testing.T) {
 	gauge := []metricFrameResource{{Role: "apparatus", Name: "握力测试仪(计)"}}
 	served := map[string]any{"metric_name": "量程", "subject": "握力测试仪(计)", "source_line_spans": []any{"116"},

@@ -85,18 +85,25 @@ func TestMetricValueWorkerSQLRoundTrip(t *testing.T) {
 		}
 	}
 	check(structure)
+	// A re-extraction replaces the record's rows: delete, then save.
+	replace := func() (int64, error) {
+		if _, err := store.DeleteMetricsByInputRecordID(ctx, 7); err != nil {
+			return 0, err
+		}
+		return store.SaveMetrics(ctx, req)
+	}
 	structure = map[string]any{"kind": "required_points", "values": []string{"10", "20", "30"}}
 	metric["value_structure"] = structure
 	metric["metric_value"] = "10, 20 and 30"
-	if n, err := store.UpsertMetrics(ctx, req); err != nil || n != 1 {
-		t.Fatalf("upsert = %d, %v", n, err)
+	if n, err := replace(); err != nil || n != 1 {
+		t.Fatalf("replace = %d, %v", n, err)
 	}
 	check(structure)
 	// Legacy/scalar NULL survives both readback paths and is not an unresolved object.
 	metric["value_structure"] = nil
 	metric["metric_value"] = "10"
-	if n, err := store.UpsertMetrics(ctx, req); err != nil || n != 1 {
-		t.Fatalf("scalar upsert = %d, %v", n, err)
+	if n, err := replace(); err != nil || n != 1 {
+		t.Fatalf("scalar replace = %d, %v", n, err)
 	}
 	check(nil)
 	var isNull bool
@@ -104,7 +111,7 @@ func TestMetricValueWorkerSQLRoundTrip(t *testing.T) {
 		t.Fatalf("scalar not SQL NULL: %v, %v", isNull, err)
 	}
 	metric["value_structure"] = structure
-	if _, err := store.UpsertMetrics(ctx, req); err == nil {
+	if _, err := replace(); err == nil {
 		t.Fatal("worker accepted collection members contradicting display")
 	}
 }

@@ -47,14 +47,7 @@ func (s *FixedSizeChunkingService) RuntimeConfig() map[string]any {
 // RuntimeConfig returns effective metric prompts and model references while
 // deliberately excluding API keys and provider credentials.
 func (p *MetricsProcessor) RuntimeConfig() map[string]any {
-	return map[string]any{"mention_prompt": promptConfig(p.MentionPromptPath, p.MentionPromptRef, p.MentionPromptText),
-		"relation_prompt":              promptConfig(p.RelationPromptPath, p.RelationPromptRef, p.RelationPromptText),
-		"merge_resolve_prompt":         promptConfig(p.MergeResolvePromptPath, p.MergeResolvePromptRef, p.MergeResolvePromptText),
-		"model":                        modelConfig(p.ModelRef, p.ModelCfgPath, p.ModelName, p.RelationModelCfg),
-		"mention_model":                modelConfig(p.MentionModelRef, p.MentionModelCfgPath, p.MentionModelName, p.MentionModelCfg),
-		"relation_model":               modelConfig(p.RelationModelRef, p.RelationModelCfgPath, p.RelationModelName, p.RelationModelCfg),
-		"merge_resolve_model":          modelConfig(p.MergeResolveModelRef, p.MergeResolveModelCfgPath, p.MergeResolveModelName, p.MergeResolveModelCfg),
-		"fallback_mention_model":       modelConfig(p.FallbackMentionModelRef, p.FallbackMentionModelCfgPath, p.FallbackMentionModelName, p.FallbackMentionModelCfg),
-		"fallback_merge_resolve_model": modelConfig(p.FallbackMergeResolveModelRef, p.FallbackMergeResolveModelCfgPath, p.FallbackMergeResolveModelName, p.FallbackMergeResolveModelCfg),
-		"enrich_group_size":            p.MetricEnrichGroupSize, "max_tasks": p.MaxTasks}
+	return map[string]any{"prompt": promptConfig(p.PromptPath, p.PromptRef, p.PromptText),
+		"model":     modelConfig(p.ModelRef, p.ModelCfgPath, p.ModelName, p.ModelCfg),
+		"max_tasks": p.MaxTasks}
 }

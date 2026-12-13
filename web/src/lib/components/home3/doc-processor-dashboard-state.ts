@@ -199,7 +199,7 @@ export function buildManualLaunchPayload(
 	return payload;
 }
 
-// ADR 2026081801 task 5.8: extract_metrics still legitimately fails a record
+// ADR 2026081801 task 5.8: the metric processor still legitimately fails a record
 // when a value_range_type string is unreviewed (DR12 keeps this failure --
 // it is not a semantic finding, it is a real "vocabulary needs triage"
 // signal). But it is routine, self-resolving backlog, not breakage, and
@@ -212,9 +212,12 @@ export function buildManualLaunchPayload(
 const MAPPING_TRIAGE_ERROR_SUBSTRING = 'blocked on ungoverned value_range_type vocabulary awaiting review';
 
 // isMappingTriageFailure reports whether a failed status entry is this known,
-// self-explanatory extract_metrics case rather than a genuine failure.
+// self-explanatory metric-processor case rather than a genuine failure. Older
+// records carry the retired extract_metrics; newer ones extract_metrics_simple.
+const METRIC_OPERATIONS = new Set(['extract_metrics', 'extract_metrics_simple']);
+
 export function isMappingTriageFailure(entry: StatusEntry): boolean {
-	if (normalizeOperationName(entry.operation) !== 'extract_metrics') return false;
+	if (!METRIC_OPERATIONS.has(normalizeOperationName(entry.operation))) return false;
 	return (entry.error ?? '').includes(MAPPING_TRIAGE_ERROR_SUBSTRING);
 }
 

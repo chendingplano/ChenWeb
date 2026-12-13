@@ -13,7 +13,7 @@ import (
 	"github.com/chendingplano/shared/go/api/loggerutil"
 )
 
-// This opt-in check exercises both real LLM passes and normalization, without writing metrics
+// This opt-in check exercises the real extract_metrics_simple call and normalization, without writing metrics
 // to the database. Run with mise exec -- env METRIC_QUALITY_LIVE=1 go test
 // ./server/api/doc-processing -run '^TestMetricExtractionQualityLive$' -count=1 -v.
 // METRIC_QUALITY_OUTPUT optionally saves the returned rows for manual review.
@@ -178,25 +178,21 @@ func TestMetricExtractionQualityLive(t *testing.T) {
 		},
 	}
 
-	client, _, err := BuildReviewerLLMClient(os.Getenv("ENRICH_METRICS_MODEL_NAME"))
+	modelRef := firstNonEmptyTrimmed(os.Getenv("EXTRACT_METRICS_SIMPLE_MODEL_NAME"), os.Getenv("ENRICH_METRICS_MODEL_NAME"))
+	client, _, err := BuildReviewerLLMClient(modelRef)
 	if err != nil {
 		t.Fatal(err)
 	}
 	p := NewMetricsProcessor(nil, nil, client, nil)
 	p.ProcLogger = DocProcLogger{} // isolate this quality check from production persistence
 	p.MaxTasks = 1
-	for _, prompt := range []struct {
-		ref string
-		dst *string
-	}{
-		{p.MentionPromptRef, &p.MentionPromptText}, {p.RelationPromptRef, &p.RelationPromptText},
-	} {
-		b, err := os.ReadFile(filepath.Join("..", "..", "..", "prompts", prompt.ref))
-		if err != nil {
-			t.Fatal(err)
-		}
-		*prompt.dst = string(b)
+	p.setSimpleModel(loadModelConfigByRef(modelRef, "MODEL_DEF_FILE"))
+	promptRef := firstNonEmptyTrimmed(os.Getenv("EXTRACT_METRICS_SIMPLE_PROMPT"), "prompt-extract-metric-simple-v2.md")
+	b, err := os.ReadFile(filepath.Join("..", "..", "..", "prompts", promptRef))
+	if err != nil {
+		t.Fatal(err)
 	}
+	p.setSimplePrompt(string(b), promptRef, "", nil)
 	previousStdio := loggerutil.SetStdioOutputEnabled(false)
 	defer loggerutil.SetStdioOutputEnabled(previousStdio)
 	results := map[string][]map[string]any{}
@@ -208,7 +204,7 @@ func TestMetricExtractionQualityLive(t *testing.T) {
 			for _, line := range tc.lines {
 				chunk.Lines = append(chunk.Lines, MarkedLine{Mark: "n", Line: line})
 			}
-			r, err := p.extractMetricsFromChunksWithLLM(ctx, 0, []Chunk{chunk}, "")
+			r, err := p.extractMetricsSimple(ctx, 0, []Chunk{chunk}, "")
 			if err != nil {
 				t.Fatal(err)
 			}

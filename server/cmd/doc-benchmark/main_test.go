@@ -195,7 +195,7 @@ func TestProfileReportCommandRendersMarkdownToFile(t *testing.T) {
 		"# Store-profile report",
 		"test-corpus",
 		"product-specification",
-		"extract_metrics",
+		"extract_metrics_simple",
 		"Structural yield is not semantic correctness.",
 	} {
 		if !strings.Contains(text, want) {
@@ -211,28 +211,28 @@ func TestParseGoldRunEnvelopeRejectsMalformedJSON(t *testing.T) {
 }
 
 func TestParseGoldRunEnvelopeRejectsUnknownTopLevelField(t *testing.T) {
-	raw := []byte(`{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics"],"dry_run":false,"results":[],"extra":true}`)
+	raw := []byte(`{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics_simple"],"dry_run":false,"results":[],"extra":true}`)
 	if _, err := ParseGoldRunEnvelope(raw); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("err=%v, want unknown field", err)
 	}
 }
 
 func TestParseGoldRunEnvelopeRejectsUnknownNestedField(t *testing.T) {
-	raw := []byte(`{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics"],"dry_run":false,"results":[{"document":"doc:a","record_id":1,"results":{"extract_metrics":{"state":"rows","rows":[],"extra":true}}}]}`)
+	raw := []byte(`{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics_simple"],"dry_run":false,"results":[{"document":"doc:a","record_id":1,"results":{"extract_metrics_simple":{"state":"rows","rows":[],"extra":true}}}]}`)
 	if _, err := ParseGoldRunEnvelope(raw); err == nil || !strings.Contains(err.Error(), "unknown field") {
 		t.Fatalf("err=%v, want unknown field", err)
 	}
 }
 
 func TestParseGoldRunEnvelopeRejectsMultipleJSONValues(t *testing.T) {
-	raw := []byte(`{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics"],"dry_run":false,"results":[]} null`)
+	raw := []byte(`{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics_simple"],"dry_run":false,"results":[]} null`)
 	if _, err := ParseGoldRunEnvelope(raw); err == nil || !strings.Contains(err.Error(), "multiple JSON values") {
 		t.Fatalf("err=%v, want multiple JSON values", err)
 	}
 }
 
 func TestParseGoldRunEnvelopeRejectsUnversionedShape(t *testing.T) {
-	raw := []byte(`{"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics"],"dry_run":false,"results":[]}`)
+	raw := []byte(`{"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics_simple"],"dry_run":false,"results":[]}`)
 	if _, err := ParseGoldRunEnvelope(raw); err == nil || !strings.Contains(err.Error(), "schema_version") {
 		t.Fatalf("err=%v, want schema_version error", err)
 	}
@@ -246,17 +246,17 @@ func TestParseGoldRunEnvelopeRejectsInvalidStateCombinations(t *testing.T) {
 	}{
 		{
 			name: "rows without rows field",
-			raw:  `{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics"],"dry_run":false,"results":[{"document":"doc:a","record_id":1,"results":{"extract_metrics":{"state":"rows"}}}]}`,
+			raw:  `{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics_simple"],"dry_run":false,"results":[{"document":"doc:a","record_id":1,"results":{"extract_metrics_simple":{"state":"rows"}}}]}`,
 			want: "rows state requires rows field",
 		},
 		{
 			name: "not registered with rows field",
-			raw:  `{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics"],"dry_run":false,"results":[{"document":"doc:a","record_id":1,"results":{"extract_metrics":{"state":"not_registered","rows":[]}}}]}`,
+			raw:  `{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics_simple"],"dry_run":false,"results":[{"document":"doc:a","record_id":1,"results":{"extract_metrics_simple":{"state":"not_registered","rows":[]}}}]}`,
 			want: "not_registered state must omit rows field",
 		},
 		{
 			name: "run error with processor results",
-			raw:  `{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics"],"dry_run":false,"results":[{"document":"doc:a","record_id":1,"run_error":"boom","results":{"extract_metrics":{"state":"rows","rows":[]}}}]}`,
+			raw:  `{"schema_version":2,"dataset":{"id":"d","version":"1.0.0","content_hash":"sha256:x"},"case_id":"case1","selected_processors":["extract_metrics_simple"],"dry_run":false,"results":[{"document":"doc:a","record_id":1,"run_error":"boom","results":{"extract_metrics_simple":{"state":"rows","rows":[]}}}]}`,
 			want: "run_error must not include processor results",
 		},
 	}
@@ -335,7 +335,7 @@ func writeProfileReportFixture(t *testing.T, mutate func(*docbenchmark.GoldRunEn
 					"store_profile": "product-specification",
 					"document_kind": "enterprise-standard",
 					"expected_processors": {
-						"extract_metrics": "required",
+						"extract_metrics_simple": "required",
 						"extract_provisions": "useful"
 					}
 				},
@@ -343,7 +343,7 @@ func writeProfileReportFixture(t *testing.T, mutate func(*docbenchmark.GoldRunEn
 					"store_profile": "regulated-reference",
 					"document_kind": "authority-standard",
 					"expected_processors": {
-						"extract_metrics": "useful",
+						"extract_metrics_simple": "useful",
 						"extract_provisions": "required"
 					}
 				}
@@ -364,14 +364,14 @@ func writeProfileReportFixture(t *testing.T, mutate func(*docbenchmark.GoldRunEn
 		SchemaVersion:      docbenchmark.GoldRunSchemaVersion,
 		Dataset:            docbenchmark.GoldRunDatasetIdentity{ID: ds.Manifest.DatasetID, Version: ds.Manifest.DatasetVersion, ContentHash: ds.Cases[0].ContentHash},
 		CaseID:             "case1",
-		SelectedProcessors: []string{"extract_metrics", "extract_provisions"},
+		SelectedProcessors: []string{"extract_metrics_simple", "extract_provisions"},
 		DryRun:             false,
 		Results: []docbenchmark.GoldRunDocumentResult{
 			{
 				Document: "doc:cn",
 				RecordID: 1,
 				Results: map[string]docbenchmark.GoldRunProcessorResult{
-					"extract_metrics":    {State: docbenchmark.GoldRunResultRows, Rows: rowsPtr([]map[string]any{})},
+					"extract_metrics_simple":    {State: docbenchmark.GoldRunResultRows, Rows: rowsPtr([]map[string]any{})},
 					"extract_provisions": {State: docbenchmark.GoldRunResultRows, Rows: rowsPtr([]map[string]any{{"id": "p1"}})},
 				},
 			},
@@ -379,7 +379,7 @@ func writeProfileReportFixture(t *testing.T, mutate func(*docbenchmark.GoldRunEn
 				Document: "doc:ent-q-syn-001-2026",
 				RecordID: 2,
 				Results: map[string]docbenchmark.GoldRunProcessorResult{
-					"extract_metrics":    {State: docbenchmark.GoldRunResultRows, Rows: rowsPtr([]map[string]any{{"id": "m1"}})},
+					"extract_metrics_simple":    {State: docbenchmark.GoldRunResultRows, Rows: rowsPtr([]map[string]any{{"id": "m1"}})},
 					"extract_provisions": {State: docbenchmark.GoldRunResultNotRegistered},
 				},
 			},

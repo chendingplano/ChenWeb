@@ -9,7 +9,7 @@ It identifies the provision clause whose criterion the metric row states. No pro
 required to fill it in this phase. Existing rows SHALL NOT be backfilled.
 
 #### Scenario: New metric rows default to no link
-- **WHEN** `extract_metrics` saves metric rows for a record
+- **WHEN** `extract_metrics_simple` saves metric rows for a record
 - **THEN** each saved row SHALL have `provision_id` null
 
 #### Scenario: Link must name an existing provision

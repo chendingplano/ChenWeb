@@ -12,12 +12,12 @@ func TestParseDocProcessingPolicySeedConfig_TwoPoliciesAndOneBinding(t *testing.
 [doc-processing-policy-no-entities-relations]
 description = "Default policy"
 is_default = true
-processors = ["extract_metrics", "generate_topics"]
+processors = ["extract_metrics_simple", "generate_topics"]
 
 [doc-processing-policy-all]
 description = "All processors"
 is_default = false
-processors = ["extract_metrics", "extract_entity", "extract_relation", "generate_topics"]
+processors = ["extract_metrics_simple", "extract_entity", "extract_relation", "generate_topics"]
 
 [doc-processing-policy-bindings]
 Research = "doc-processing-policy-all"
@@ -39,8 +39,8 @@ Research = "doc-processing-policy-all"
 	if noEnt.Description != "Default policy" {
 		t.Errorf("description = %q, want %q", noEnt.Description, "Default policy")
 	}
-	if len(noEnt.Processors) != 2 || noEnt.Processors[0] != "extract_metrics" || noEnt.Processors[1] != "generate_topics" {
-		t.Errorf("processors = %v, want [extract_metrics generate_topics]", noEnt.Processors)
+	if len(noEnt.Processors) != 2 || noEnt.Processors[0] != "extract_metrics_simple" || noEnt.Processors[1] != "generate_topics" {
+		t.Errorf("processors = %v, want [extract_metrics_simple generate_topics]", noEnt.Processors)
 	}
 	all, ok := cfg.Policies["all"]
 	if !ok || all.IsDefault {
@@ -56,7 +56,7 @@ func TestParseDocProcessingPolicySeedConfig_RejectsNonStringDescription(t *testi
 [doc-processing-policy-x]
 description = 123
 is_default = true
-processors = ["extract_metrics"]
+processors = ["extract_metrics_simple"]
 `)
 	if _, err := ParseDocProcessingPolicySeedConfig(data); err == nil {
 		t.Fatal("expected an error for non-string description")
@@ -68,7 +68,7 @@ func TestParseDocProcessingPolicySeedConfig_RejectsNonStringBindingValue(t *test
 [doc-processing-policy-x]
 description = "x"
 is_default = true
-processors = ["extract_metrics"]
+processors = ["extract_metrics_simple"]
 
 [doc-processing-policy-bindings]
 Research = 123
@@ -87,7 +87,7 @@ default = "zh-cn"
 [doc-processing-policy-x]
 description = "x"
 is_default = true
-processors = ["extract_metrics"]
+processors = ["extract_metrics_simple"]
 `)
 	cfg, err := ParseDocProcessingPolicySeedConfig(data)
 	if err != nil {
@@ -134,8 +134,8 @@ func TestLoadDocProcessingPolicySeedConfig_MissingFile(t *testing.T) {
 func TestDocProcessingPolicySeedConfigValidate_Valid(t *testing.T) {
 	cfg := DocProcessingPolicySeedConfig{
 		Policies: map[string]DocProcessingPolicySeedPolicy{
-			"no-entities-relations": {IsDefault: true, Processors: []string{"extract_metrics", "generate_topics"}},
-			"all":                   {IsDefault: false, Processors: []string{"extract_metrics", "extract_entity"}},
+			"no-entities-relations": {IsDefault: true, Processors: []string{"extract_metrics_simple", "generate_topics"}},
+			"all":                   {IsDefault: false, Processors: []string{"extract_metrics_simple", "extract_entity"}},
 		},
 		Bindings: map[string]string{"Research": "all"},
 	}
@@ -150,7 +150,7 @@ func TestDocProcessingPolicySeedConfigValidate_Valid(t *testing.T) {
 func TestDocProcessingPolicySeedConfigValidate_NoDefault(t *testing.T) {
 	cfg := DocProcessingPolicySeedConfig{
 		Policies: map[string]DocProcessingPolicySeedPolicy{
-			"a": {IsDefault: false, Processors: []string{"extract_metrics"}},
+			"a": {IsDefault: false, Processors: []string{"extract_metrics_simple"}},
 		},
 	}
 	if err := cfg.Validate(); err == nil {
@@ -161,8 +161,8 @@ func TestDocProcessingPolicySeedConfigValidate_NoDefault(t *testing.T) {
 func TestDocProcessingPolicySeedConfigValidate_TwoDefaults(t *testing.T) {
 	cfg := DocProcessingPolicySeedConfig{
 		Policies: map[string]DocProcessingPolicySeedPolicy{
-			"a": {IsDefault: true, Processors: []string{"extract_metrics"}},
-			"b": {IsDefault: true, Processors: []string{"extract_metrics"}},
+			"a": {IsDefault: true, Processors: []string{"extract_metrics_simple"}},
+			"b": {IsDefault: true, Processors: []string{"extract_metrics_simple"}},
 		},
 	}
 	if err := cfg.Validate(); err == nil {
@@ -195,7 +195,7 @@ func TestDocProcessingPolicySeedConfigValidate_UnknownProcessor(t *testing.T) {
 func TestDocProcessingPolicySeedConfigValidate_UnknownBindingPolicy(t *testing.T) {
 	cfg := DocProcessingPolicySeedConfig{
 		Policies: map[string]DocProcessingPolicySeedPolicy{
-			"a": {IsDefault: true, Processors: []string{"extract_metrics"}},
+			"a": {IsDefault: true, Processors: []string{"extract_metrics_simple"}},
 		},
 		Bindings: map[string]string{"Research": "does-not-exist"},
 	}

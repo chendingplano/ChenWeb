@@ -28,7 +28,7 @@ func TestMaxDocProcessorTasks(t *testing.T) {
 }
 
 func TestOrderBatchProcessorsSeedFirst(t *testing.T) {
-	metrics := &fakeBatchProc{name: "extract_metrics"} // multi-pass
+	metrics := &fakeBatchProc{name: "extract_metrics_simple"} // multi-pass
 	inv := &fakeBatchProc{name: "extract_inventory_items"}
 	ordered := orderBatchProcessorsSeedFirst([]ChunkBatchProcessor{metrics, inv})
 	if ordered[0].Name() != "extract_inventory_items" {
@@ -36,10 +36,10 @@ func TestOrderBatchProcessorsSeedFirst(t *testing.T) {
 	}
 
 	// All multi-pass — must return original order unchanged.
-	m1 := &fakeBatchProc{name: "extract_metrics"}
+	m1 := &fakeBatchProc{name: "extract_metrics_simple"}
 	m2 := &fakeBatchProc{name: "extract_semantic_projections"}
 	allMulti := orderBatchProcessorsSeedFirst([]ChunkBatchProcessor{m1, m2})
-	if allMulti[0].Name() != "extract_metrics" || allMulti[1].Name() != "extract_semantic_projections" {
+	if allMulti[0].Name() != "extract_metrics_simple" || allMulti[1].Name() != "extract_semantic_projections" {
 		t.Fatalf("all-multi: want original order, got %s,%s", allMulti[0].Name(), allMulti[1].Name())
 	}
 
