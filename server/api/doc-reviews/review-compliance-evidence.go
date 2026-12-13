@@ -11,7 +11,12 @@ import (
 )
 
 var (
-	complianceLatexCmdRe    = regexp.MustCompile(`\\(?:mathrm|text|textbf|mathbf|mathit|operatorname|tag)\b`)
+	// Font commands, and symbol commands whose symbol is not a letter or digit (\circ for the degree
+	// sign in $18^{\circ}$ C, \times, \le ...): their names would otherwise survive as letters
+	// (ChenWeb#134).
+	complianceLatexCmdRe = regexp.MustCompile(`\\(?:mathrm|text|textbf|mathbf|mathit|operatorname|tag|circ|degree|times|cdot|pm|mp|leq|le|geq|ge|neq|ne|sim|approx|ldots|cdots|dots|left|right|qquad|quad)\b`)
+	// An elision in a quote: … or three or more dots.
+	complianceEllipsisRe    = regexp.MustCompile(`…+|\.{3,}`)
 	complianceChunkPrefixRe = regexp.MustCompile(`(?m)^\[\d+(?:\s+[A-Za-z0-9_]+)?\]\s*`)
 	// A row label: "122#r2:", "r2:", "[r2]:" or "[r2]". The bracketed form needs no colon, because
 	// activity and metric texts write rows that way and models copy it (ChenWeb#133).
@@ -49,7 +54,35 @@ func complianceCandidateQuoteMatches(candidateText, quote string) bool {
 	if strings.Contains(complianceLooseText(stripped), lq) {
 		return true
 	}
+	if complianceElidedMatch(stripped, quote) {
+		return true
+	}
 	return complianceTableRowMatch(candidateText, quote)
+}
+
+// complianceElidedMatch accepts a quote that leaves text out with … or ...: every part must be text
+// of source, in order, and at least four letters or digits long (ChenWeb#134).
+func complianceElidedMatch(source, quote string) bool {
+	parts := complianceEllipsisRe.Split(quote, -1)
+	if len(parts) < 2 {
+		return false
+	}
+	ls, found := complianceLooseText(source), 0
+	for _, p := range parts {
+		lp := complianceLooseText(p)
+		if lp == "" {
+			continue
+		}
+		if len([]rune(lp)) < 4 {
+			return false
+		}
+		i := strings.Index(ls, lp)
+		if i < 0 {
+			return false
+		}
+		ls, found = ls[i+len(lp):], found+1
+	}
+	return found >= 2
 }
 
 // complianceTableRowMatch checks whether a pipe-separated quote matches an ordered subset
@@ -58,6 +91,15 @@ func complianceCandidateQuoteMatches(candidateText, quote string) bool {
 func complianceTableRowMatch(sourceText, quote string) bool {
 	if !strings.Contains(quote, "|") {
 		return false
+	}
+	// Lines before the row, such as the table's title, are plain text of the source (ChenWeb#134).
+	if i := strings.LastIndex(quote, "\n"); i >= 0 {
+		head, row := quote[:i], quote[i+1:]
+		lh := complianceLooseText(head)
+		if !strings.Contains(row, "|") || (lh != "" && !strings.Contains(complianceLooseText(sourceText), lh)) {
+			return false
+		}
+		quote = row
 	}
 	qParts := strings.Split(quote, "|")
 	qRowLabel := ""
@@ -169,7 +211,7 @@ func complianceQuoteInLines(lines []complianceInputLine, start, end int, quote s
 		if q := complianceLooseText(quote); q != "" && strings.Contains(complianceLooseText(text), q) {
 			return nil
 		}
-		if complianceTableRowMatch(text, quote) {
+		if complianceElidedMatch(text, quote) || complianceTableRowMatch(text, quote) {
 			return nil
 		}
 	}

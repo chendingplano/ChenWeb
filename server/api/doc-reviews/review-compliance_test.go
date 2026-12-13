@@ -1831,3 +1831,47 @@ func TestComplianceTableRowQuoteBracketLabel(t *testing.T) {
 		t.Error("candidate row quote with [r2] label rejected")
 	}
 }
+
+// Three forms of correct quotes the check used to reject (ChenWeb#134).
+func TestComplianceQuoteFormsAccepted(t *testing.T) {
+	// A degree sign written as ℃ matches the LaTeX $18^{\circ}$ C of the line.
+	lines := []complianceInputLine{{LineNumber: 175, Content: "5.4.2 During defrost the supply air below  $18^{\\circ}$ C lasts at most 1 min, and $a \\times b \\le 5$."}}
+	for _, q := range []string{"During defrost the supply air below 18 ℃ lasts at most 1 min", "a × b ≤ 5"} {
+		if err := complianceQuoteInLines(lines, 175, 175, q, true); err != nil {
+			t.Errorf("quote %q: %v", q, err)
+		}
+	}
+	if err := complianceQuoteInLines(lines, 175, 175, "supply air below 19 ℃", true); err == nil {
+		t.Error("a different temperature was accepted")
+	}
+
+	// A table title line, then a row with cells left out.
+	cand := "Table 4 Noise limits in dB\n[r1] Capacity kW: ≤14 | Type A: 65 | Type B: 67 | Type C: 69"
+	if !complianceCandidateQuoteMatches(cand, "Table 4 Noise limits in dB\n[r1] Capacity kW: ≤14 | Type B: 67") {
+		t.Error("title line plus row subset rejected")
+	}
+	if complianceCandidateQuoteMatches(cand, "Table 5 Other limits\n[r1] Capacity kW: ≤14 | Type B: 67") {
+		t.Error("a title that is not in the text was accepted")
+	}
+	if complianceCandidateQuoteMatches(cand, "Table 4 Noise limits in dB\n[r1] Capacity kW: ≤14 | Type B: 68") {
+		t.Error("a wrong cell value after the title was accepted")
+	}
+
+	// An elided quote: every part is real text, in order.
+	list := "Heaters tested by 6.4.7 shall meet: … a) protection does not trip; … b) defrost works; … c) total defrost time stays below 20 % of the run."
+	for q, want := range map[string]bool{
+		"Heaters tested by 6.4.7 shall meet: … c) total defrost time stays below 20 % of the run": true,
+		"Heaters tested by 6.4.7 shall meet: ... b) defrost works":                                true,
+		"c) total defrost time stays below 20 % … Heaters tested by 6.4.7":                        false, // out of order
+		"Heaters tested by 6.4.7 shall meet: … d) noise stays below 60 dB":                        false, // part not in the text
+		"Heaters tested by 6.4.7 shall meet: … b)":                                                false, // a part shorter than four letters or digits
+	} {
+		if got := complianceCandidateQuoteMatches(list, q); got != want {
+			t.Errorf("elided quote %q: accepted = %v, want %v", q, got, want)
+		}
+	}
+	lines = []complianceInputLine{{LineNumber: 10, Content: "Units shall be tested at rated load, then at minimum load, and the results recorded."}}
+	if err := complianceQuoteInLines(lines, 10, 10, "Units shall be tested at rated load … the results recorded", true); err != nil {
+		t.Errorf("elided document quote: %v", err)
+	}
+}
