@@ -231,9 +231,15 @@ answer yet SHALL send the original input. The chain SHALL NOT raise warnings. Ev
 written to `kb.failed_llm_calls` with the record, review run, aspect, prompt, attempt number, model,
 error, raw answer and whether a later try succeeded.
 
-The correction model SHALL run with `thinking.type = "disabled"`, overriding its model profile's
-thinking setting, including when retrying after a provider failure. The primary and fallback
-models SHALL retain their existing thinking settings.
+The correction and fallback models SHALL run with `thinking.type = "disabled"`, overriding their
+model profiles' thinking settings, including when retrying after a provider failure. The primary
+model SHALL retain its existing thinking setting. (A fallback with thinking enabled passed the
+300-second HTTP limit on 9 of 25 judgement calls; ChenWeb#132.)
+
+When a judgement's `candidate_quote` does not occur in the candidate's text, the error sent to the
+next try SHALL name the other candidate of the same call whose text contains the quote, if any, and
+SHALL show the candidate's closest line when one differs from the quote by at most a tenth of its
+letters and digits (ChenWeb#131).
 
 Each actual request SHALL produce one usage event with its input, response and outcome. Each retry
 SHALL link the immediately preceding failed event using `metadata_json.correcting_call_id` and the
@@ -256,7 +262,15 @@ not a shared client's last-usage state. If capture did not persist an event, no 
 
 #### Scenario: Correction profile enables reasoning
 - **WHEN** the correction model's profile enables thinking and the primary request fails
-- **THEN** the second request sends `thinking.type = "disabled"`, while primary and fallback thinking settings are unchanged
+- **THEN** the second request sends `thinking.type = "disabled"`, while the primary thinking setting is unchanged
+
+#### Scenario: Fallback profile enables reasoning
+- **WHEN** the fallback model's profile enables thinking and the first two tries fail
+- **THEN** the third request sends `thinking.type = "disabled"`
+
+#### Scenario: Quote taken from another candidate
+- **WHEN** a verdict for candidate A quotes text that occurs only in candidate B of the same call
+- **THEN** the error names B as the owner of the text and asks for A's own text, or binding none and verdict unqualified; if a line of A is close to the quote, the error shows that line to copy
 
 #### Scenario: All three tries fail
 - **WHEN** all three tries return wrong answers

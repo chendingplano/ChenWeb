@@ -236,11 +236,7 @@ func complianceTryFromEnv(env, label string) (complianceTry, error) {
 	if ref == "" {
 		return complianceTry{}, fmt.Errorf("%s is not set (the %s model of Compliance Review)", env, label)
 	}
-	thinkingType := ""
-	if label == "correction" {
-		thinkingType = "disabled"
-	}
-	client, model, err := docprocessing.BuildReviewerLLMClientWithThinking(ref, thinkingType)
+	client, model, err := docprocessing.BuildReviewerLLMClientWithThinking(ref, complianceTryThinking(label))
 	if err != nil {
 		return complianceTry{}, fmt.Errorf("%s=%q cannot be used: %v", env, ref, err)
 	}
@@ -249,6 +245,18 @@ func complianceTryFromEnv(env, label string) (complianceTry, error) {
 		return complianceTry{}, fmt.Errorf("%s=%q: client does not support structured output", env, ref)
 	}
 	return complianceTry{client: structured, model: model, label: label}, nil
+}
+
+// complianceTryThinking is the thinking setting of the correction and fallback tries: disabled.
+// They run only after a failed try, on inputs of 10,000 to 20,000 tokens. With thinking a fallback
+// wrote up to 14,000 output tokens and a third of its calls passed the 300-second HTTP limit, which
+// failed the whole call (ChenWeb#132). Without thinking the same request took under a minute.
+func complianceTryThinking(label string) string {
+	switch label {
+	case "correction", "fallback":
+		return "disabled"
+	}
+	return ""
 }
 
 func (r *complianceReviewer) Name() string             { return "compliance" }

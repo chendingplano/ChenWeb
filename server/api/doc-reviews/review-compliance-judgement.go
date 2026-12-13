@@ -330,7 +330,7 @@ func checkComplianceJudgement(parsed map[string]any, s *complianceUnitState, ord
 			continue
 		}
 		got[pair] = true
-		problems = append(problems, checkComplianceVerdict(where, &verdicts[i], s.pool[v.ArtifactKey], lines)...)
+		problems = append(problems, checkComplianceVerdict(where, &verdicts[i], s.pool[v.ArtifactKey], s.pool, lines)...)
 		if verdicts[i].Binding == "" {
 			verdicts[i].Binding = "none"
 		}
@@ -347,7 +347,8 @@ func checkComplianceJudgement(parsed map[string]any, s *complianceUnitState, ord
 	return verdicts, nil
 }
 
-func checkComplianceVerdict(where string, v *complianceVerdict, c *complianceCandidate, lines []complianceInputLine) []string {
+// pool holds every candidate of the call, so a quote taken from another candidate can be named.
+func checkComplianceVerdict(where string, v *complianceVerdict, c *complianceCandidate, pool map[string]*complianceCandidate, lines []complianceInputLine) []string {
 	var problems []string
 	if !complianceOneOf(v.Verdict, verdictCompliant, verdictCompatible, verdictNotCompliant, verdictUndetermined, verdictUnqualified) {
 		problems = append(problems, fmt.Sprintf("%s: verdict %q is not one of compliant, compatible, not_compliant, undetermined, unqualified", where, v.Verdict))
@@ -382,7 +383,18 @@ func checkComplianceVerdict(where string, v *complianceVerdict, c *complianceCan
 		}
 	}
 	if q := strings.TrimSpace(v.CandidateQuote); q != "" && c != nil && !complianceCandidateQuoteMatches(c.Text, q) {
-		problems = append(problems, fmt.Sprintf("%s: candidate_quote %q does not occur in the candidate's text; copy it exactly from the candidate (ChenWeb#130)", where, complianceCap(q, 120)))
+		// Say what went wrong, not only that it did: a retry told just "copy it exactly" repeats the
+		// same quote (ChenWeb#131).
+		owner, line := complianceQuoteOwner(q, c, pool), complianceClosestLine(c.Text, q)
+		if owner != "" && line != "" {
+			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q is text of candidate %s, not of %s; the closest line of %s is “%s”: judge %s on that text and copy it character for character (ChenWeb#131) (MID-20261213-90)", where, complianceCap(q, 120), owner, c.Key, c.Key, complianceCap(line, 200), c.Key))
+		} else if owner != "" {
+			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q is text of candidate %s, not of %s; judge %s on its own text only: quote the %s sentence that states the requirement, or if it states none for this activity, set binding none and verdict unqualified (ChenWeb#131) (MID-20261213-92)", where, complianceCap(q, 120), owner, c.Key, c.Key, c.Key))
+		} else if line != "" {
+			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q differs from the candidate's text, whose closest line is “%s”; copy the quote character for character from that line (ChenWeb#131) (MID-20261213-94)", where, complianceCap(q, 120), complianceCap(line, 200)))
+		} else {
+			problems = append(problems, fmt.Sprintf("%s: candidate_quote %q does not occur in the candidate's text; copy it exactly from the candidate (ChenWeb#130)", where, complianceCap(q, 120)))
+		}
 	}
 	if q := strings.TrimSpace(v.DocumentQuote); q != "" {
 		if !strong && v.DocumentLineStart <= 0 && v.DocumentLineEnd <= 0 {

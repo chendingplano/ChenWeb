@@ -121,8 +121,8 @@ is medium when a valid not compliant verdict remains.
 
 **D10. Three tries.** `callWithTries` runs a structured call on the reviewer's client and model, then
 on clients built with `docprocessing.BuildReviewerLLMClientWithThinking` from
-`DOC_REVIEWER_ERROR_CORRECTION_MODEL_NAME` and `DOC_REVIEWER_FALLBACK_MODEL_NAME` (profile thinking
-setting). Each try uses `MaxRetries: 0`. A wrong answer is a `StructuredOutputError` with a raw answer
+`DOC_REVIEWER_ERROR_CORRECTION_MODEL_NAME` and `DOC_REVIEWER_FALLBACK_MODEL_NAME`, both with
+thinking disabled (the fallback since ChenWeb#132: with thinking it often passed the 300-second limit). Each try uses `MaxRetries: 0`. A wrong answer is a `StructuredOutputError` with a raw answer
 that is neither a provider failure nor a truncation. The correction request is the original input
 plus the text of `correction_prompt` with `{{errors}}` (the CheckParsed message, unwrapped) and
 `{{previous_answer}}` filled in; it is rebuilt from the latest wrong answer for the next try. Each retry records

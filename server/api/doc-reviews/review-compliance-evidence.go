@@ -3,6 +3,7 @@ package docreviews
 import (
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"unicode"
 
@@ -171,4 +172,81 @@ func complianceQuoteInLines(lines []complianceInputLine, start, end int, quote s
 		}
 	}
 	return fmt.Errorf("does not match lines %d-%d", start, end)
+}
+
+// complianceQuoteOwner returns the key of another candidate in pool whose text contains quote, or
+// "" when none does. A model that judges many candidates at once sometimes quotes one candidate's
+// sentence under another's key (ChenWeb#131); naming the owner tells the next try what it mixed up.
+func complianceQuoteOwner(quote string, self *complianceCandidate, pool map[string]*complianceCandidate) string {
+	keys := make([]string, 0, len(pool))
+	for k := range pool {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		c := pool[k]
+		if c == nil || c == self || (self != nil && k == self.Key) {
+			continue
+		}
+		if complianceCandidateQuoteMatches(c.Text, quote) {
+			return k
+		}
+	}
+	return ""
+}
+
+// complianceClosestLine returns the line of text closest to quote when it differs from the quote by
+// at most a few letters or digits (a tenth of the quote, at least two), or "" when no line is that
+// close. Lines are compared without chunk line prefixes, and the quote may be part of a longer line.
+// It lets a retry show a model that swapped or changed a few characters exactly what to copy
+// (ChenWeb#131).
+func complianceClosestLine(text, quote string) string {
+	q := []rune(complianceLooseText(quote))
+	if len(q) < 6 {
+		return ""
+	}
+	limit := len(q) / 10
+	if limit < 2 {
+		limit = 2
+	}
+	best, bestDist := "", limit+1
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(complianceChunkPrefixRe.ReplaceAllString(line, ""))
+		l := []rune(complianceLooseText(line))
+		if len(l) == 0 {
+			continue
+		}
+		if d := complianceSubstringDistance(q, l); d < bestDist {
+			best, bestDist = line, d
+		}
+	}
+	return best
+}
+
+// complianceSubstringDistance is the smallest edit distance between q and any substring of s, with
+// an adjacent swap counting as one edit.
+func complianceSubstringDistance(q, s []rune) int {
+	// rows[i][j]: distance of q[:i] to the best substring of s ending at j.
+	prev2 := make([]int, len(s)+1)
+	prev := make([]int, len(s)+1) // row 0: the substring may start anywhere, so all zero
+	for i := 1; i <= len(q); i++ {
+		cur := make([]int, len(s)+1)
+		cur[0] = i
+		for j := 1; j <= len(s); j++ {
+			cost := 1
+			if q[i-1] == s[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+			if i > 1 && j > 1 && q[i-1] == s[j-2] && q[i-2] == s[j-1] {
+				cur[j] = min(cur[j], prev2[j-2]+1)
+			}
+		}
+		prev2, prev = prev, cur
+	}
+	best := prev[0]
+	for _, d := range prev {
+		best = min(best, d)
+	}
+	return best
 }

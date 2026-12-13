@@ -184,7 +184,7 @@ func checkComplianceSimple(parsed map[string]any, keys, found []string, pool map
 			}
 			v := complianceVerdict{Verdict: a.Verdict, Binding: "mandatory", Summary: "-", CandidateQuote: a.CandidateQuote,
 				DocumentQuote: a.DocumentQuote, DocumentLineStart: a.DocumentLineStart, DocumentLineEnd: a.DocumentLineEnd}
-			problems = append(problems, checkComplianceVerdict("Candidate "+key, &v, pool[found[i]], lines)...)
+			problems = append(problems, checkComplianceVerdict("Candidate "+key, &v, pool[found[i]], pool, lines)...)
 		}
 		answers[key] = a
 	}

@@ -1554,8 +1554,9 @@ func TestComplianceRetryUsageLinks(t *testing.T) {
 				t.Fatalf("requests=%d events=%d", len(requests), len(sink.records))
 			}
 			for i, record := range sink.records {
+				// The correction and fallback tries run without thinking (ChenWeb#132).
 				wantThinking := "enabled"
-				if i == 1 {
+				if i >= 1 {
 					wantThinking = "disabled"
 				}
 				thinking, _ := requests[i]["thinking"].(map[string]any)
@@ -1719,5 +1720,86 @@ func TestComplianceBenchmarkLookupFailureFailsTheUnit(t *testing.T) {
 	}
 	if !failed {
 		t.Errorf("findings = %+v, want the failed lookup recorded", fs)
+	}
+}
+
+// A rejected candidate_quote tells the next try what went wrong (ChenWeb#131): which other
+// candidate the text came from, or the closest line of the candidate to copy.
+func TestComplianceCandidateQuoteRetryIsSpecific(t *testing.T) {
+	s := &complianceUnitState{
+		pool: map[string]*complianceCandidate{
+			"chunk/1":  {Key: "chunk/1", Text: "[380 h2] A.4.3 用积分式电功率计测量耗电量。\n[381 h2] A.4.4 每 $5\\mathrm{min}$ 测量一次温差。"},
+			"chunk/2":  {Key: "chunk/2", Text: "[166] 保护元件不应动作；\n[168] -风机运行噪声应不大于额定值的 $90\\%$ 。\n[169 h2] 5.4.10 低温运行"},
+			"metric/3": {Key: "metric/3", Text: "A.7.1.1 用采集阶段 $35\\mathrm{min}$ 内制热量的平均值作为平均制热量。"},
+		},
+	}
+	verdict := func(key, quote string) map[string]any {
+		return map[string]any{"activity_id": "a1", "artifact_key": key, "verdict": "compatible", "binding": "mandatory",
+			"summary": "s", "candidate_quote": quote}
+	}
+	check := func(key, quote string) string {
+		_, err := checkComplianceJudgement(map[string]any{"verdicts": []any{verdict(key, quote)}}, s, []string{"a1\x00" + key}, nil)
+		if err == nil {
+			t.Fatalf("quote %q for %s accepted", quote, key)
+		}
+		return err.Error()
+	}
+
+	// Another candidate's sentence under this candidate's key: name the owner.
+	msg := check("chunk/1", "A.7.1.1 用采集阶段 $35\\mathrm{min}$ 内制热量的平均值作为平均制热量。")
+	for _, want := range []string{"is text of candidate metric/3, not of chunk/1", "judge chunk/1 on its own text only", "verdict unqualified", "(ChenWeb#131)", "(MID-20261213-92)"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("owner message lacks %q: %s", want, msg)
+		}
+	}
+
+	// Two characters swapped: show the closest line, without its line prefix.
+	msg = check("chunk/2", "——风机运行噪声不应大于额定值的 90%。")
+	for _, want := range []string{"closest line is “-风机运行噪声应不大于额定值的 $90\\%$ 。”", "character for character", "(MID-20261213-94)"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("closest-line message lacks %q: %s", want, msg)
+		}
+	}
+
+	// A sister candidate words the same limit differently and the model quoted it: name the owner
+	// and show this candidate's own closest line.
+	s.pool["chunk/4"] = &complianceCandidate{Key: "chunk/4", Text: "[170] ——风机运行噪声不应大于额定值的 90%。"}
+	msg = check("chunk/2", "——风机运行噪声不应大于额定值的 90%。")
+	for _, want := range []string{"is text of candidate chunk/4, not of chunk/2", "the closest line of chunk/2 is “-风机运行噪声应不大于额定值的 $90\\%$ 。”", "(MID-20261213-90)"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("owner+closest message lacks %q: %s", want, msg)
+		}
+	}
+	delete(s.pool, "chunk/4")
+
+	// Nothing close anywhere: the general message stays.
+	msg = check("chunk/2", "机组应在出厂前完成全部型式试验并出具报告。")
+	if !strings.Contains(msg, "does not occur in the candidate's text") || strings.Contains(msg, "closest line") || strings.Contains(msg, "is text of candidate") {
+		t.Errorf("unrelated quote: %s", msg)
+	}
+}
+
+func TestComplianceSubstringDistance(t *testing.T) {
+	for _, tc := range []struct {
+		q, s string
+		want int
+	}{
+		{"abc", "xxabcxx", 0},
+		{"abdc", "xxabcdxx", 1}, // adjacent swap
+		{"abxc", "abc", 1},
+		{"abc", "", 3},
+	} {
+		if got := complianceSubstringDistance([]rune(tc.q), []rune(tc.s)); got != tc.want {
+			t.Errorf("distance(%q, %q) = %d, want %d", tc.q, tc.s, got, tc.want)
+		}
+	}
+}
+
+// The correction and fallback tries run without thinking (ChenWeb#132).
+func TestComplianceTryThinking(t *testing.T) {
+	for label, want := range map[string]string{"primary": "", "correction": "disabled", "fallback": "disabled"} {
+		if got := complianceTryThinking(label); got != want {
+			t.Errorf("complianceTryThinking(%q) = %q, want %q", label, got, want)
+		}
 	}
 }
