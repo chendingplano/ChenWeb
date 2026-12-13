@@ -44,7 +44,10 @@
 	let candidateCursor = $state<string | undefined>(undefined);
 	let filter = $state<CandidateFilter>('judged');
 	let moreBusy = $state(false);
+	// Candidates are unfolded by default: each one's evidence loads with the list;
+	// `collapsed` holds the ones the user folded.
 	let expanded = $state<Record<number, ComplianceCandidateDetail | 'loading' | string>>({});
+	let collapsed = $state<Record<number, true>>({});
 	let searches = $state<ComplianceSearchSummary[] | null>(null);
 	let searchesBusy = $state(false);
 	let openSearch = $state<number | null>(null);
@@ -116,6 +119,7 @@
 		const key = detailsCacheKey(f.id, language, mode, f.review_status);
 		error = '';
 		expanded = {};
+		collapsed = {};
 		searches = null;
 		openSearch = null;
 		let d = cachedDetails(key);
@@ -138,6 +142,26 @@
 		candidates = d.candidates?.items ?? [];
 		candidateTotal = d.candidates?.total ?? 0;
 		candidateCursor = d.candidates?.next_cursor;
+		void loadEvidence(candidates, f.id);
+	}
+
+	// Loads the evidence of every listed candidate, a few at a time.
+	async function loadEvidence(items: ComplianceCandidateSummary[], findingId: number) {
+		const queue = items.filter((c) => expanded[c.id] === undefined);
+		for (const c of queue) expanded = { ...expanded, [c.id]: 'loading' };
+		const worker = async () => {
+			for (let c = queue.shift(); c; c = queue.shift()) {
+				let value: ComplianceCandidateDetail | string;
+				try {
+					value = await getComplianceCandidate(c.id);
+				} catch (e) {
+					value = e instanceof Error ? e.message : String(e);
+				}
+				if (finding.id !== findingId) return; // another finding was selected meanwhile
+				expanded = { ...expanded, [c.id]: value };
+			}
+		};
+		await Promise.all([worker(), worker(), worker(), worker()]);
 	}
 
 	$effect(() => {
@@ -176,6 +200,7 @@
 			const page = await listFindingCandidates(finding.id, filter, candidateCursor);
 			candidates = [...candidates, ...page.items];
 			candidateCursor = page.next_cursor;
+			void loadEvidence(page.items, finding.id);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -183,18 +208,12 @@
 		}
 	}
 
-	async function toggleCandidate(c: ComplianceCandidateSummary) {
-		if (expanded[c.id] !== undefined) {
-			const { [c.id]: _, ...rest } = expanded;
-			expanded = rest;
-			return;
-		}
-		expanded = { ...expanded, [c.id]: 'loading' };
-		try {
-			const d = await getComplianceCandidate(c.id);
-			expanded = { ...expanded, [c.id]: d };
-		} catch (e) {
-			expanded = { ...expanded, [c.id]: e instanceof Error ? e.message : String(e) };
+	function toggleCandidate(c: ComplianceCandidateSummary) {
+		if (collapsed[c.id]) {
+			const { [c.id]: _, ...rest } = collapsed;
+			collapsed = rest;
+		} else {
+			collapsed = { ...collapsed, [c.id]: true };
 		}
 	}
 
@@ -320,7 +339,7 @@
 				<span class="cf-note">{m.compliance_finding_details_shown({ shown: candidates.length, total: candidateTotal })}</span>
 			</div>
 			{#each candidates as c (c.id)}
-				{@const open = expanded[c.id]}
+				{@const open = collapsed[c.id] ? undefined : expanded[c.id]}
 				<div class="cf-cand">
 					<button type="button" class="cf-cand-head" aria-expanded={open !== undefined} onclick={() => toggleCandidate(c)}>
 						{#if c.verdict && VERDICTS.includes(c.verdict)}

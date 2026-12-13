@@ -46,13 +46,27 @@
 	} from './doc-structure-line-keys.js';
 	import PdfViewWindow from '$lib/components/home3/pdf-view-window.svelte';
 	import { findingShelf } from '$lib/components/home3/finding-shelf-store.svelte';
+	import { listFindingActivities } from '$lib/services/docReviewService';
+	import { readableActivityLabel } from './compliance-finding-panel.js';
 
 	let {
 		darkMode = true,
 		lockedRecordId = null,
 		hideSidebar = false,
-		sidebarOverride
-	}: { darkMode?: boolean; lockedRecordId?: number | null; hideSidebar?: boolean; sidebarOverride?: Snippet } = $props();
+		sidebarOverride,
+		referenceOnly = false,
+		focusLines = []
+	}: {
+		darkMode?: boolean;
+		lockedRecordId?: number | null;
+		hideSidebar?: boolean;
+		sidebarOverride?: Snippet;
+		// A second, read-only viewer beside the reviewed document (the Document
+		// Review report's referenced document): it ignores the report's finding
+		// targets and highlights focusLines once its record has loaded.
+		referenceOnly?: boolean;
+		focusLines?: number[];
+	} = $props();
 
 	// ── Report Finding highlight targets ─────────────────────────────────────
 	// Selecting a finding row (or a reviewer/aspect folder) highlights every
@@ -143,6 +157,8 @@
 			return;
 		}
 		const docLabel = currentInput ? recordDisplayName(currentInput) : msg.doc_structure_reviewed_document();
+		// Compliance findings arrive without a description; their box shows the
+		// finding's title (which names its activities) until the activities load.
 		findingTargets = items.map((f) => ({
 			id: `finding:${f.id}`,
 			recordId: reviewedId,
@@ -150,8 +166,40 @@
 			lines: parseFindingLocation(f.location ?? ''),
 			kind: 'finding' as const,
 			title: msg.doc_structure_finding({ id: f.id }),
-			body: f.description ?? ''
+			body: f.description || f.title || ''
 		}));
+		// A single compliance finding: one box per activity, on that activity's
+		// lines, showing the activity instead of the finding.
+		const only = items.length === 1 ? items[0] : null;
+		if (only && only.counts) {
+			try {
+				const page = await listFindingActivities(only.id);
+				if (token !== findingTargetToken) return;
+				const fallback = parseFindingLocation(only.location ?? '');
+				const targets = page.items.map((a, i) => {
+					const start = a.line_start ?? 0;
+					const end = a.line_end ?? start;
+					const lines = start > 0 ? parseFindingLocation(`${start}-${end}`) : fallback;
+					return {
+						id: i === 0 ? `finding:${only.id}` : `finding:${only.id}:a${a.activity_id}`,
+						recordId: reviewedId,
+						docLabel,
+						lines,
+						kind: 'finding' as const,
+						title: msg.doc_structure_activity_box_title({ label: a.local_label, id: only.id }),
+						body: msg.finding_details_panel_activity_value({
+							label: readableActivityLabel(a.label),
+							kind: a.kind,
+							start: a.line_start ?? 0,
+							end: a.line_end ?? 0
+						})
+					};
+				});
+				if (targets.length) findingTargets = targets;
+			} catch (e) {
+				console.warn('[doc-structure-view] could not load finding activities (MID-20261213-200)', e);
+			}
+		}
 		await showTargetDoc(reviewedId, token);
 	}
 
@@ -211,6 +259,7 @@
 	// in untrack so the resolver's synchronous reads (currentInput, lines) don't
 	// register as dependencies of this effect and cause reload loops.
 	$effect(() => {
+		if (referenceOnly) return;
 		const items = findingShelf.findings;
 		queueMicrotask(() => untrack(() => void resolveFindingTargets(items)));
 	});
@@ -1039,7 +1088,7 @@
 		}
 	}
 
-	// Shared by focusSourceLines/focusExternalArtifact: selects the first
+	// Shared by focusSourceLines and the focusLines prop: selects the first
 	// matching line in the currently-loaded record (driving the PDF page +
 	// highlight), highlights every matching line (for multi-line findings),
 	// and scrolls the Line List so the primary line is centered.
@@ -1084,28 +1133,6 @@
 			await loadStructureForRecord(lockedRecordId);
 		}
 		await highlightLinesInCurrentRecord(lineNumbers);
-	}
-
-	/**
-	 * Externally-driven focus used by the Document Review report's matched_units
-	 * dialog. Switches the panel to a matched artifact's source document (which
-	 * is frequently NOT the locked/reviewed document) and highlights its source
-	 * lines, if any. Leaves the panel on that document; see backToLockedRecord.
-	 */
-	export async function focusExternalArtifact(recordId: number, lineNumbers: number[]) {
-		console.info('[doc-structure-view] focusExternalArtifact', {
-			recordId,
-			lineNumbers,
-			currentRecordId: currentInput?.id ?? null,
-			lockedRecordId
-		});
-		if (!recordId || recordId <= 0) return;
-		if (currentInput?.id !== recordId) {
-			await loadStructureForRecord(recordId);
-		}
-		if (Array.isArray(lineNumbers) && lineNumbers.length > 0) {
-			await highlightLinesInCurrentRecord(lineNumbers);
-		}
 	}
 
 	// Viewing a matched unit's external document instead of the reviewed one
@@ -1428,7 +1455,10 @@
 		// Review report), hide the record browser and auto-load that record.
 		if (lockedRecordId != null && lockedRecordId > 0) {
 			browserCollapsed = true;
-			void loadStructureForRecord(lockedRecordId);
+			const id = lockedRecordId;
+			void loadStructureForRecord(id).then(() => {
+				if (focusLines.length && currentInput?.id === id) void highlightLinesInCurrentRecord(focusLines);
+			});
 		}
 
 		return () => {
@@ -1833,7 +1863,7 @@
 						<span class="external-record-label">{msg.doc_structure_viewing_matched_document({ currentInput: recordDisplayName(currentInput) })}</span>
 					</div>
 				{/if}
-				{#if findingShelf.active && findingDocChips.length > 1}
+				{#if !referenceOnly && findingShelf.active && findingDocChips.length > 1}
 					<div class="finding-doc-chips">
 						<span class="finding-doc-chips-label">{msg.doc_structure_documents()}</span>
 						{#each findingDocChips as chip (chip.recordId)}

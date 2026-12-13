@@ -15,6 +15,7 @@
 	import { readableActivityLabel, verdictCounts } from '$lib/components/home3/compliance-finding-panel.js';
 	import { getKbFrontendConfig } from '$lib/services/kbService';
 	import DocStructureView from '$lib/components/home3/doc-structure-view.svelte';
+	import XIcon from '@lucide/svelte/icons/x';
 	import EditToolDialog from '$lib/components/home3/edit-tool-dialog.svelte';
 	import LlmAutoFixDialog from '$lib/components/home3/llm-auto-fix-dialog.svelte';
 	import { findingShelf } from '$lib/components/home3/finding-shelf-store.svelte';
@@ -253,6 +254,18 @@
 
 	// Reference to the embedded Document Structure panel for programmatic focus.
 	let structureView = $state<DocStructureView | null>(null);
+	// A related artifact's source document, shown in a second viewer beside the
+	// reviewed one. `key` remounts that viewer for every jump.
+	let referencedDoc = $state<{ recordId: number; lines: number[]; key: string } | null>(null);
+	let referenceSeq = 0;
+	function openReferencedDoc(recordId: number, lines: number[]) {
+		if (recordId === inputRecordId) {
+			referencedDoc = null;
+			void structureView?.focusSourceLines(lines);
+			return;
+		}
+		referencedDoc = { recordId, lines, key: `${recordId}:${++referenceSeq}` };
+	}
 
 	/**
 	 * Mirror of server-side parseLocationRange (report.go:382).
@@ -405,15 +418,12 @@
 		findingShelf.requestId = requestId;
 		findingShelf.runId = reportRunId;
 	});
-	// The focus callbacks close over the DocStructureView instance so the shelf's
-	// related_artifacts / matched_units can still drive the PDF panel.
+	// The shelf's related_artifacts / matched_units / candidate jumps open the
+	// referenced document in the second viewer; the reviewed one stays in place.
 	$effect(() => {
 		if (!active) return;
-		const sv = structureView;
-		findingShelf.onFocusMatchedUnit = sv
-			? (recordId, lineNumbers) => void sv.focusExternalArtifact(recordId, lineNumbers)
-			: null;
-		findingShelf.onCloseMatchedUnits = sv ? () => sv.backToLockedRecord() : null;
+		findingShelf.onFocusMatchedUnit = openReferencedDoc;
+		findingShelf.onCloseMatchedUnits = () => (referencedDoc = null);
 	});
 
 	async function load() {
@@ -1037,9 +1047,34 @@
 	></div>
 
 	<!-- RIGHT: Document Structure (line list + PDF) -->
-	<section class="right-panel">
+	<section class="right-panel" class:split={referencedDoc != null}>
 		{#if inputRecordId != null}
-			<DocStructureView bind:this={structureView} darkMode={dark} lockedRecordId={inputRecordId} hideSidebar />
+			<div class="viewer-pane">
+				<DocStructureView bind:this={structureView} darkMode={dark} lockedRecordId={inputRecordId} hideSidebar />
+			</div>
+			{#if referencedDoc}
+				<div class="viewer-pane referenced-pane">
+					<div class="referenced-head">
+						<span class="referenced-title">{msg.doc_review_report_referenced_document()}</span>
+						<button
+							type="button"
+							class="referenced-close"
+							onclick={() => (referencedDoc = null)}
+							title={msg.doc_review_report_close_referenced_document()}
+							aria-label={msg.doc_review_report_close_referenced_document()}
+						><XIcon style="width:14px; height:14px;" /></button>
+					</div>
+					{#key referencedDoc.key}
+						<DocStructureView
+							darkMode={dark}
+							lockedRecordId={referencedDoc.recordId}
+							focusLines={referencedDoc.lines}
+							referenceOnly
+							hideSidebar
+						/>
+					{/key}
+				</div>
+			{/if}
 		{:else if !loading}
 			<div class="state">{msg.doc_review_report_no_source_document_linked_to()}</div>
 		{/if}
@@ -1149,6 +1184,43 @@
 		height: 100%;
 		min-width: 0;
 		overflow: hidden;
+		display: flex;
+	}
+	.viewer-pane {
+		flex: 1 1 0;
+		min-width: 0;
+		height: 100%;
+		overflow: hidden;
+	}
+	.right-panel.split .viewer-pane + .viewer-pane {
+		border-left: 2px solid var(--border);
+	}
+	.referenced-pane {
+		display: flex;
+		flex-direction: column;
+	}
+	.referenced-pane > :global(:last-child) {
+		flex: 1 1 0;
+		min-height: 0;
+	}
+	.referenced-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		padding: 0.25rem 0.6rem;
+		border-bottom: 1px solid var(--border);
+		font-size: 0.78rem;
+	}
+	.referenced-title {
+		font-weight: 600;
+	}
+	.referenced-close {
+		background: transparent;
+		border: none;
+		cursor: pointer;
+		font-size: 1rem;
+		line-height: 1;
+		color: inherit;
 	}
 	.splitter {
 		flex: 0 0 6px;
