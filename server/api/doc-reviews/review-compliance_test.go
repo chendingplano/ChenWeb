@@ -1574,3 +1574,56 @@ func TestComplianceRelevanceIgnoresExtraKeyWhenComplete(t *testing.T) {
 		t.Fatalf("unexpected answers: %+v", ans)
 	}
 }
+
+// ---- benchmark documents (openspec benchmark-documents) ----
+
+func TestComplianceExcludesBenchmarkDocuments(t *testing.T) {
+	r := &complianceReviewer{
+		duplicateIDs: func(_ context.Context, id int64) ([]int64, error) { return []int64{id, 198}, nil },
+		benchmarkIDs: func(context.Context) ([]int64, error) { return []int64{900, 901}, nil },
+	}
+	ids, err := r.excludeIDs(context.Background(), 818)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(ids) != "[818 198 900 901]" {
+		t.Errorf("excluded = %v, want the record, its copy and every benchmark record", ids)
+	}
+
+	// A benchmark document can be reviewed; the other benchmark records are excluded from it.
+	ids, err = r.excludeIDs(context.Background(), 900)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(ids) != "[900 198 901]" {
+		t.Errorf("excluded = %v, want the benchmark record once and the other benchmark record", ids)
+	}
+}
+
+func TestComplianceBenchmarkLookupFailureFailsTheUnit(t *testing.T) {
+	answer := func(stage, input string) (map[string]any, error) {
+		if stage == "detect" {
+			return map[string]any{"activities": []any{map[string]any{"activity": "store fish", "line_start": 3.0, "line_end": 3.0, "object": "fish",
+				"search_queries": []any{[]any{"fish"}}}}}, nil
+		}
+		return nil, fmt.Errorf("unexpected stage %s", stage)
+	}
+	rig := newComplianceTestRig(t, answer, func(req searchengine.Request) []searchengine.Result { return nil })
+	rig.r.benchmarkIDs = func(context.Context) ([]int64, error) { return nil, errors.New("relation does not exist") }
+	fs, err := rig.r.processChunk(context.Background(), 7, 1, complianceTestCfg, complianceChunk(1, "t", "x", "fish are kept in tanks"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rig.searches) != 0 {
+		t.Errorf("searches = %d, want none when the benchmark lookup fails", len(rig.searches))
+	}
+	failed := false
+	for _, f := range fs {
+		if strings.Contains(f.ErrorMsg, "relation does not exist") {
+			failed = true
+		}
+	}
+	if !failed {
+		t.Errorf("findings = %+v, want the failed lookup recorded", fs)
+	}
+}

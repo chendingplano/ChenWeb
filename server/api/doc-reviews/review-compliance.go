@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -103,7 +104,10 @@ type complianceReviewer struct {
 	configErr error
 	// duplicateIDs returns the reviewed record and every record with the same md5 (a field so
 	// tests need no database). Nil means the record alone.
-	duplicateIDs   func(ctx context.Context, recordID int64) ([]int64, error)
+	duplicateIDs func(ctx context.Context, recordID int64) ([]int64, error)
+	// benchmarkIDs returns the records of benchmark documents, which are made up and never
+	// candidates (openspec benchmark-documents; a field so tests need no database). Nil means none.
+	benchmarkIDs   func(ctx context.Context) ([]int64, error)
 	excluded       sync.Map // recordID -> []int64, one lookup per review
 	plans          sync.Map // recordID -> *compliancePlanEntry
 	mentions       sync.Map // recordID -> *complianceMentionsEntry
@@ -129,6 +133,7 @@ func newComplianceReviewer(client LLMJSONExtractor, logger ApiTypes.JimoLogger, 
 		assessmentDate: time.Now().UTC().Format("2006-01-02"),
 		language:       docReviewReportLanguagesFromEnv()[0],
 		duplicateIDs:   func(ctx context.Context, id int64) ([]int64, error) { return sameMD5RecordIDs(ctx, db, id) },
+		benchmarkIDs:   func(ctx context.Context) ([]int64, error) { return benchmarkRecordIDs(ctx, db) },
 		search: func(ctx context.Context, req searchengine.Request) (*searchengine.Response, error) {
 			if len(req.Filters.ExcludeRecordIDs) == 0 {
 				return nil, fmt.Errorf("review search requires the reviewed document ID")
@@ -621,6 +626,33 @@ func parseComplianceQuery(raw any) (complianceQuery, bool) {
 
 // sameMD5RecordIDs returns recordID plus every other record with the same non-empty md5 (a
 // re-uploaded copy of the reviewed file must not ground it).
+// benchmarkRecordIDs returns every kb.inputs record that is a benchmark document: named as one's
+// imported record, or with the MD5 of one's PDF or Markdown file, whatever its status.
+func benchmarkRecordIDs(ctx context.Context, db *sql.DB) ([]int64, error) {
+	rows, err := db.QueryContext(ctx, `SELECT i.id FROM kb.inputs i
+		WHERE i.id IN (SELECT input_record_id FROM testbed.benchmark_documents WHERE input_record_id IS NOT NULL)
+		   OR (COALESCE(i.md5, '') <> '' AND lower(i.md5) IN (
+		       SELECT lower(f.value->>'md5') FROM testbed.benchmark_documents b, jsonb_each(b.files) f
+		       WHERE f.key IN ('document.pdf', 'document.md') AND COALESCE(f.value->>'md5', '') <> ''))
+		ORDER BY i.id`)
+	if err != nil {
+		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-62)", err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-69)", err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-74)", err)
+	}
+	return ids, nil
+}
+
 func sameMD5RecordIDs(ctx context.Context, db *sql.DB, recordID int64) ([]int64, error) {
 	ids := []int64{recordID}
 	rows, err := db.QueryContext(ctx, `SELECT id FROM kb.inputs
@@ -649,6 +681,17 @@ func (r *complianceReviewer) excludeIDs(ctx context.Context, recordID int64) ([]
 		var err error
 		if ids, err = r.duplicateIDs(ctx, recordID); err != nil {
 			return nil, err
+		}
+	}
+	if r.benchmarkIDs != nil {
+		bench, err := r.benchmarkIDs(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range bench {
+			if !slices.Contains(ids, id) {
+				ids = append(ids, id)
+			}
 		}
 	}
 	r.excluded.Store(recordID, ids)
