@@ -820,6 +820,10 @@ relevance_prompt = "prompt-review-compliance-relevance-v5.md"            # one c
 judgement_prompt = "prompt-review-compliance-judgement-v4.md"            # one call per activity or activity group: verdict, summary and quotes per candidate
 verifier_prompt = "prompt-review-compliance-verifier-v6.md"              # checks compliant and not compliant verdicts
 correction_prompt = "prompt-review-compliance-correction-v1.md"          # added to a request whose answer was wrong, for the second and third tries
+simple_version = false    # true: one call per activity (simple_version_prompt) replaces relevance_prompt and judgement_prompt, and there is no verification; effort and verifier_prompt are then unused
+simple_version_prompt = "prompt-review-compliance-simple-v2.md"  # simple version: compliant, not_compliant, relevant or irrelevant per candidate
+scope_check = false       # simple version only: before a compliant or not compliant verdict is kept, one call per pair of documents checks that the candidate's document covers the reviewed document's kind of object
+scope_prompt = "prompt-review-compliance-scope-v1.md"    # scope check: same, broader or other
 thinking_type = "disabled"   # reviewer profile controls the model
 max_search_candidates = 30   # candidates each activity keeps from its search (metric, provision or text activity)
 max_cited_documents = 0   # cited documents an activity searches; 0 = none (their names are still saved)

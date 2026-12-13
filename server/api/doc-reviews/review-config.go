@@ -66,6 +66,14 @@ type ReviewAspectConfig struct {
 	JudgementPrompt  string `toml:"judgement_prompt"`
 	VerifierPrompt   string `toml:"verifier_prompt"`
 	CorrectionPrompt string `toml:"correction_prompt"`
+	// SimpleVersion switches Compliance Review to one call per activity with SimpleVersionPrompt and
+	// no verification; ScopeCheck (simple version only) checks each source document's scope with
+	// ScopePrompt before a compliant or not compliant verdict is kept (openspec
+	// compliance-reviewer-simple-version).
+	SimpleVersion       bool   `toml:"simple_version"`
+	SimpleVersionPrompt string `toml:"simple_version_prompt"`
+	ScopeCheck          bool   `toml:"scope_check"`
+	ScopePrompt         string `toml:"scope_prompt"`
 	// The compliance reviewer's search size and activity limits. Unset means the default
 	// (complianceDefaultMaxSearchCandidates for max_search_candidates, 0 for max_cited_documents,
 	// complianceDefaultMaxActivities for max_metrics and max_provisions).
@@ -204,10 +212,10 @@ func parseDocReviewConfig(raw []byte) (*DocReviewConfig, error) {
 			return nil, err
 		}
 		if aspect == "compliance" && strings.TrimSpace(reviewer.Prompt) != "" {
-			return nil, fmt.Errorf("%s: prompt was renamed to text_activity_prompt; set text_activity_prompt instead (MID-20261213-07)", scope)
+			return nil, fmt.Errorf("%s: prompt was renamed to text_activity_prompt; set text_activity_prompt instead (MID-20261213-15)", scope)
 		}
 		if v := reviewer.MaxSearchCandidates; v != nil && *v <= 0 {
-			return nil, fmt.Errorf("%s max_search_candidates must be a positive integer (MID-20261213-10)", scope)
+			return nil, fmt.Errorf("%s max_search_candidates must be a positive integer (MID-20261213-18)", scope)
 		}
 		for name, v := range map[string]*int{"max_cited_documents": reviewer.MaxCitedDocuments, "max_metrics": reviewer.MaxMetrics, "max_provisions": reviewer.MaxProvisions,
 			"evidence_lines": reviewer.EvidenceLines} {

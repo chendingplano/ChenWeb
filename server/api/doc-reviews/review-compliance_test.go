@@ -311,6 +311,42 @@ func TestComplianceConfigureNamesEverythingMissing(t *testing.T) {
 	}
 }
 
+// The simple version needs simple_version_prompt (and scope_prompt with scope_check) but none of the
+// full version's relevance, judgement and verifier prompts.
+func TestComplianceConfigureSimpleVersion(t *testing.T) {
+	for _, env := range []string{envComplianceCorrectionModel, envComplianceFallbackModel} {
+		t.Setenv(env, "")
+	}
+	r := &complianceReviewer{client: &complianceFakeModel{}, logger: loggerutil.CreateDefaultLogger("TEST_COMPLIANCE")}
+	err := r.configure(ReviewAspectConfig{SimpleVersion: true, ScopeCheck: true})
+	if err == nil {
+		t.Fatal("configure accepted an empty simple-version configuration")
+	}
+	for _, want := range []string{"text_activity_prompt", "simple_version_prompt", "scope_prompt", "correction_prompt"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not name %s: %v", want, err)
+		}
+	}
+	for _, unwanted := range []string{"relevance_prompt", "judgement_prompt", "verifier_prompt"} {
+		if strings.Contains(err.Error(), unwanted) {
+			t.Errorf("simple version must not require %s: %v", unwanted, err)
+		}
+	}
+	err = r.configure(ReviewAspectConfig{SimpleVersion: true})
+	if err == nil || strings.Contains(err.Error(), "scope_prompt") {
+		t.Errorf("without scope_check: err = %v, want no scope_prompt requirement", err)
+	}
+}
+
+// scope_check without simple_version is a configuration error naming both settings.
+func TestComplianceScopeCheckNeedsSimpleVersion(t *testing.T) {
+	r := &complianceReviewer{client: &complianceFakeModel{}, logger: loggerutil.CreateDefaultLogger("TEST_COMPLIANCE")}
+	err := r.configure(ReviewAspectConfig{ScopeCheck: true})
+	if err == nil || !strings.Contains(err.Error(), "scope_check") || !strings.Contains(err.Error(), "simple_version") {
+		t.Errorf("err = %v, want it to name scope_check and simple_version", err)
+	}
+}
+
 // The shipped doc-review.local.toml names an existing prompt file for every compliance prompt key,
 // the correction prompt holds its placeholders and the effort is normal.
 func TestShippedConfigNamesEveryCompliancePrompt(t *testing.T) {
@@ -325,7 +361,8 @@ func TestShippedConfigNamesEveryCompliancePrompt(t *testing.T) {
 	}
 	rc := cfg.Reviewers["compliance"]
 	keys := map[string]string{"text_activity_prompt": rc.TextActivityPrompt, "relevance_prompt": rc.RelevancePrompt,
-		"judgement_prompt": rc.JudgementPrompt, "verifier_prompt": rc.VerifierPrompt, "correction_prompt": rc.CorrectionPrompt}
+		"judgement_prompt": rc.JudgementPrompt, "verifier_prompt": rc.VerifierPrompt, "correction_prompt": rc.CorrectionPrompt,
+		"simple_version_prompt": rc.SimpleVersionPrompt, "scope_prompt": rc.ScopePrompt}
 	for key, file := range keys {
 		if file == "" {
 			t.Errorf("[reviewers.compliance] %s is not set", key)

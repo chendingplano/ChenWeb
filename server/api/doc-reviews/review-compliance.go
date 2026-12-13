@@ -51,6 +51,8 @@ var complianceStageSettings = map[string]string{
 	"judgement":  "judgement_prompt",
 	"verify":     "verifier_prompt",
 	"correction": "correction_prompt",
+	"simple":     "simple_version_prompt",
+	"scope":      "scope_prompt",
 }
 
 type complianceSearchFunc func(ctx context.Context, req searchengine.Request) (*searchengine.Response, error)
@@ -66,6 +68,10 @@ type complianceSettings struct {
 	// EvidenceLines is how many chunk lines before and after a unit's lines its judgement and
 	// verification see.
 	EvidenceLines int
+	// SimpleVersion replaces the relevance check and the judgement with one call per activity and
+	// drops the verification; ScopeCheck checks each source document's scope before a compliant or
+	// not compliant verdict is kept (openspec compliance-reviewer-simple-version).
+	SimpleVersion, ScopeCheck bool
 }
 
 func complianceSettingsFrom(rc ReviewAspectConfig) complianceSettings {
@@ -82,6 +88,8 @@ func complianceSettingsFrom(rc ReviewAspectConfig) complianceSettings {
 		MaxProvisions:       pick(rc.MaxProvisions, complianceDefaultMaxActivities),
 		RelevanceMinScore:   complianceRelevanceMinScore(rc.Effort),
 		EvidenceLines:       pick(rc.EvidenceLines, complianceDefaultEvidenceLines),
+		SimpleVersion:       rc.SimpleVersion,
+		ScopeCheck:          rc.ScopeCheck,
 	}
 }
 
@@ -108,9 +116,14 @@ type complianceReviewer struct {
 	duplicateIDs func(ctx context.Context, recordID int64) ([]int64, error)
 	// benchmarkIDs returns the records of benchmark documents, which are made up and never
 	// candidates (openspec benchmark-documents; a field so tests need no database). Nil means none.
-	benchmarkIDs   func(ctx context.Context) ([]int64, error)
-	excluded       sync.Map // recordID -> []int64, one lookup per review
-	plans          sync.Map // recordID -> *compliancePlanEntry
+	benchmarkIDs func(ctx context.Context) ([]int64, error)
+	excluded     sync.Map // recordID -> []int64, one lookup per review
+	plans        sync.Map // recordID -> *compliancePlanEntry
+	// scopes holds the scope answer of each pair of documents ("reviewed:source" ->
+	// *complianceScopeEntry); scopeDocument loads what the scope call sees of one document (a field so
+	// tests need no database).
+	scopes         sync.Map
+	scopeDocument  func(ctx context.Context, recordID int64) (complianceScopeDocument, error)
 	mentions       sync.Map // recordID -> *complianceMentionsEntry
 	recordFailed   func(ctx context.Context, call llmusage.FailedCall)
 	assessmentDate string
@@ -135,6 +148,9 @@ func newComplianceReviewer(client LLMJSONExtractor, logger ApiTypes.JimoLogger, 
 		language:       docReviewReportLanguagesFromEnv()[0],
 		duplicateIDs:   func(ctx context.Context, id int64) ([]int64, error) { return sameMD5RecordIDs(ctx, db, id) },
 		benchmarkIDs:   func(ctx context.Context) ([]int64, error) { return benchmarkRecordIDs(ctx, db) },
+		scopeDocument: func(ctx context.Context, id int64) (complianceScopeDocument, error) {
+			return complianceScopeDocumentFromDB(ctx, db, id)
+		},
 		search: func(ctx context.Context, req searchengine.Request) (*searchengine.Response, error) {
 			if len(req.Filters.ExcludeRecordIDs) == 0 {
 				return nil, fmt.Errorf("review search requires the reviewed document ID")
@@ -157,15 +173,24 @@ func newComplianceReviewer(client LLMJSONExtractor, logger ApiTypes.JimoLogger, 
 	return r
 }
 
-// configure loads the stage prompts and builds the correction and fallback clients.
-// It reports every missing setting and variable at once, naming each.
+// configure loads the prompts of the stages the mode uses and builds the correction and fallback
+// clients. It reports every missing setting and variable at once, naming each.
 func (r *complianceReviewer) configure(rc ReviewAspectConfig) error {
 	var problems []string
-	refs := map[string]string{
-		"relevance":  rc.RelevancePrompt,
-		"judgement":  rc.JudgementPrompt,
-		"verify":     rc.VerifierPrompt,
-		"correction": rc.CorrectionPrompt,
+	refs := map[string]string{"correction": rc.CorrectionPrompt}
+	if rc.SimpleVersion {
+		refs["simple"] = rc.SimpleVersionPrompt
+		if rc.ScopeCheck {
+			refs["scope"] = rc.ScopePrompt
+		}
+		if rc.Effort != "" || strings.TrimSpace(rc.VerifierPrompt) != "" {
+			r.logger.Info("compliance simple version: effort and verifier_prompt are not used (MID-20261213-87)", "loc", "MID-20261213-87")
+		}
+	} else {
+		refs["relevance"], refs["judgement"], refs["verify"] = rc.RelevancePrompt, rc.JudgementPrompt, rc.VerifierPrompt
+		if rc.ScopeCheck {
+			problems = append(problems, "scope_check is true but simple_version is not: scope_check applies only to the simple version; set simple_version = true or remove scope_check in [reviewers.compliance] of doc-review.local.toml (MID-20261213-92)")
+		}
 	}
 	r.prompts = map[string]compliancePrompt{}
 	// The text-activity prompt is loaded by the review processor and arrives in ReviewerConfig;
@@ -634,19 +659,19 @@ func benchmarkRecordIDs(ctx context.Context, db *sql.DB) ([]int64, error) {
 		       WHERE f.key IN ('document.pdf', 'document.md') AND COALESCE(f.value->>'md5', '') <> ''))
 		ORDER BY i.id`)
 	if err != nil {
-		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-37)", err)
+		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-62)", err)
 	}
 	defer rows.Close()
 	var ids []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-44)", err)
+			return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-69)", err)
 		}
 		ids = append(ids, id)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-49)", err)
+		return nil, fmt.Errorf("benchmark document lookup: %w (MID-20261213-74)", err)
 	}
 	return ids, nil
 }

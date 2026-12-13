@@ -178,6 +178,10 @@ func (r *complianceReviewer) reviewUnit(ctx context.Context, recordID int64, chu
 		s.fail("%v", err)
 		return r.unitFinding(s, cfg)
 	}
+	if r.settings.SimpleVersion {
+		r.reviewUnitSimple(ctx, recordID, chunkIndex, cfg, input, s)
+		return r.unitFinding(s, cfg)
+	}
 	for _, m := range u.Members {
 		if len(found[m.ID]) == 0 {
 			continue
@@ -614,7 +618,8 @@ func (r *complianceReviewer) runContext(cfg ReviewerConfig) *complianceRunContex
 		Models: map[string]string{"primary": cfg.ModelName, "correction": r.correction.model, "fallback": r.fallback.model},
 		Settings: map[string]any{"max_search_candidates": st.MaxSearchCandidates,
 			"max_cited_documents": st.MaxCitedDocuments, "max_metrics": st.MaxMetrics, "max_provisions": st.MaxProvisions,
-			"relevance_min_score": st.RelevanceMinScore, "evidence_lines": st.EvidenceLines, "output_language": r.language},
+			"relevance_min_score": st.RelevanceMinScore, "evidence_lines": st.EvidenceLines, "output_language": r.language,
+			"simple_version": st.SimpleVersion, "scope_check": st.ScopeCheck},
 	}
 }
 
