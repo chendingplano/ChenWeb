@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/chendingplano/shared/go/api/securitylog"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -156,6 +157,10 @@ func main() {
 	} else {
 		logger.Info("observability disabled")
 	}
+	// Security events: every 401/403/405/429 response is logged with the
+	// client's address; ClickHouse copies them into default.security_logs.
+	// Registered first so it sees the final status of every request.
+	e.Use(securitylog.Middleware(logger))
 	e.Use(observability.RequestMiddleware(obsCfg))
 
 	// ✅ Enable CORS

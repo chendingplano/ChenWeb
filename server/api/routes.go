@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/chendingplano/deepdoc/server/api/papersearch"
+	"github.com/chendingplano/shared/go/api/securitylog"
 	"io"
 	"io/fs"
 	"net"
@@ -47,6 +48,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/datasync"
 	"github.com/chendingplano/deepdoc/server/api/dbmainthandler"
 	"github.com/chendingplano/deepdoc/server/api/deployment"
+	"github.com/chendingplano/deepdoc/server/api/devplan"
 	"github.com/chendingplano/deepdoc/server/api/diaryhandler"
 	docreviews "github.com/chendingplano/deepdoc/server/api/doc-reviews"
 	"github.com/chendingplano/deepdoc/server/api/docbenchmarkadminhandler"
@@ -79,7 +81,6 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/promptoptimizerhandler"
 	"github.com/chendingplano/deepdoc/server/api/proxytracehandler"
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
-	"github.com/chendingplano/deepdoc/server/api/devplan"
 	"github.com/chendingplano/deepdoc/server/api/researchdiary"
 	"github.com/chendingplano/deepdoc/server/api/reusablemodules"
 	"github.com/chendingplano/deepdoc/server/api/sitehandler"
@@ -213,22 +214,31 @@ func RegisterRoutes(e *echo.Echo) error {
 				return next(c)
 			}
 
+			// Frontend pages and assets are read-only: only GET and HEAD may
+			// reach the frontend. Anything else on a non-API path (typically
+			// internet scanners POSTing to "/") is answered here, so SvelteKit
+			// never sees it and does not print a 405 stack trace.
+			method := c.Request().Method
+			if isFrontendPath(path) && method != http.MethodGet && method != http.MethodHead {
+				// securitylog.Middleware records the 405 as a security event.
+				c.Response().Header().Set("Allow", "GET, HEAD")
+				return c.String(http.StatusMethodNotAllowed, "Method not allowed (MID-20261215-25)")
+			}
+
 			// Other public paths should be served by frontend
 			if publicPaths[path] {
-				logger.Info("Public frontend URL", "path", path)
+				logger.Info("Public frontend URL", "path", path, "method", method,
+					"remote_addr", c.Request().RemoteAddr,
+					"real_ip", c.RealIP(),
+					"user_agent", c.Request().UserAgent(),
+					"referer", c.Request().Referer())
 				frontendHandler.ServeHTTP(c.Response(), c.Request())
 				return nil
 			}
 
 			// Paths not starting with "/api", "/auth", "/shared_api", "/ws",
 			// or "/_" are treated as frontend routes.
-			if !strings.HasPrefix(path, "/api") &&
-				!strings.HasPrefix(path, "/auth") &&
-				!strings.HasPrefix(path, "/integrations/openmetadata") &&
-				!strings.HasPrefix(path, "/shared_api") &&
-				!strings.HasPrefix(path, "/ws") &&
-				path != "/_" &&
-				!strings.HasPrefix(path, "/_/") {
+			if isFrontendPath(path) {
 
 				// Exclude development-related paths and public static assets
 				// (needed to render pre-login pages such as Main and Login).
@@ -252,8 +262,17 @@ func RegisterRoutes(e *echo.Echo) error {
 				user_info, err := authmiddleware.IsAuthenticated(rc)
 				if err != nil {
 					// Redirect to login (for browser) or 401 (for API-like requests)
-					logger.Info("Not logged in. Redirect to", "error", err, "path", path)
-					if authmiddleware.IsHTMLRequest(c) {
+					isHTML := authmiddleware.IsHTMLRequest(c)
+					status := http.StatusUnauthorized
+					if isHTML {
+						status = http.StatusFound
+					}
+					securitylog.RecordEcho(c, logger, securitylog.EventUnauthenticated, securitylog.OutcomeDenied,
+						"Not logged in; protected page refused (MID-20261215-71)",
+						"loc", "MID-20261215-71",
+						"http_status", status,
+						"error", err.Error())
+					if isHTML {
 						return c.Redirect(http.StatusFound, "/login")
 					}
 					return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Login required"})
@@ -272,6 +291,9 @@ func RegisterRoutes(e *echo.Echo) error {
 
 	handleLogout := func(c echo.Context) error {
 		logger.Info("Handle logout")
+		securitylog.RecordEcho(c, logger, securitylog.EventLogout, securitylog.OutcomeSucceeded,
+			"Security event: logout (MID-20261215-95)",
+			"loc", "MID-20261215-95")
 
 		// Best effort: terminate Kratos session if present.
 		// We forward the incoming browser cookies to Kratos and execute the logout URL.
@@ -1704,4 +1726,17 @@ func envInt(name string, fallback int) int {
 		return value
 	}
 	return fallback
+}
+
+// isFrontendPath reports whether path is served by the web frontend rather
+// than by a Go handler: everything outside the API, auth, websocket and
+// "/_" prefixes.
+func isFrontendPath(path string) bool {
+	return !strings.HasPrefix(path, "/api") &&
+		!strings.HasPrefix(path, "/auth") &&
+		!strings.HasPrefix(path, "/integrations/openmetadata") &&
+		!strings.HasPrefix(path, "/shared_api") &&
+		!strings.HasPrefix(path, "/ws") &&
+		path != "/_" &&
+		!strings.HasPrefix(path, "/_/")
 }
