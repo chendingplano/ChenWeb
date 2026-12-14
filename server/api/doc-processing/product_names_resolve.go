@@ -203,7 +203,9 @@ func (s ProductNameSQLStore) AppendAlias(ctx context.Context, id int64, alias st
 // become a hole in the review queue). Race-safe: two concurrent Phase B runs
 // proposing the same new name converge on one row via the partial unique
 // index on (product_name) WHERE status='proposed' (migration
-// 20260912000003) + ON CONFLICT DO NOTHING, then a re-select.
+// 20260912000003) + ON CONFLICT DO NOTHING, then a re-select. The conflict
+// clause names no index: the row also matches the (source, seq_no,
+// product_name) key, and a race can hit that key first (ChenWeb#152).
 func (s ProductNameSQLStore) CreateProposed(ctx context.Context, name, nameEN string, keywordsJSON []byte, candidates []ProductNameCandidate) (int64, error) {
 	if s.DB == nil {
 		return 0, fmt.Errorf("project db handle is nil")
@@ -223,7 +225,7 @@ func (s ProductNameSQLStore) CreateProposed(ctx context.Context, name, nameEN st
 	err := s.DB.QueryRowContext(ctx, `
 		INSERT INTO kb.product_names (seq_no, product_name, product_name_en, keywords, source, status, extra_info)
 		VALUES (0, $1, $2, $3::jsonb, 'extract_products', 'proposed', $4::jsonb)
-		ON CONFLICT (product_name) WHERE status = 'proposed' DO NOTHING
+		ON CONFLICT DO NOTHING
 		RETURNING id
 	`, name, nameEN, keywordsJSON, extraInfo).Scan(&id)
 	if err == sql.ErrNoRows {
