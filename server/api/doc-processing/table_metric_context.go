@@ -1084,6 +1084,8 @@ func matchTableMetricQuantityRow(g *TableGrid, metric map[string]any) (TableRow,
 	switch unit {
 	case "min":
 		unit = `(?:min|分钟)`
+	case "h":
+		unit = `(?:h|小时)` // ChenWeb#149
 	case "ratio":
 		if !regexp.MustCompile(`^[0-9]+[/:][0-9]+$`).MatchString(value) { // colon ratios: ChenWeb#126
 			return TableRow{}, false
@@ -1113,6 +1115,10 @@ func matchTableMetricQuantityRow(g *TableGrid, metric map[string]any) (TableRow,
 			return TableRow{}, false
 		}
 		pattern = `(?:^|[^\pN.,+\-])` + regexp.QuoteMeta(endpoints[1]) + `(?:` + unit + `)?[~〜–—-]` + regexp.QuoteMeta(endpoints[2]) + unit
+	}
+	// A score header can state the full score before its number: 满分100 (ChenWeb#149).
+	if unitName == "分" && tableMetricScalarPattern.MatchString(value) {
+		pattern = `(?:` + pattern + `|满分` + regexp.QuoteMeta(value) + `)`
 	}
 	if unitName == "次/年" && value == "1" {
 		pattern = `(?:` + pattern + `|每年(?:$|[^\pN一二两三四五六七八九十百千万]))`
