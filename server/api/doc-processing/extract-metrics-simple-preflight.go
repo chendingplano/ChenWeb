@@ -595,7 +595,10 @@ func (p *MetricsProcessor) extractSimpleSelection(ctx context.Context, recordID 
 	}
 	truncated := errors.Is(err, llmclients.ErrStructuredOutputTruncated) || errors.Is(err, llmclients.ErrLLMResponseTruncated)
 	if len(s.units) < 2 || depth >= metricSimpleMaxSplitDepth || (!truncated && depth > 0) ||
-		errors.Is(err, errMetricSimpleRowCitation) || isProviderAccountError(err) {
+		errors.Is(err, errMetricSimpleRowCitation) || isProviderAccountError(err) ||
+		(isTransientProviderError(err) && !isLLMTimeout(err)) {
+		// An overloaded or failing provider fails smaller requests just the same; the call
+		// was already retried. A timeout may come from a long answer, so it may still split.
 		return metricSimpleResult{}, err
 	}
 	p.Logger.Warn("extract metrics simple: splitting failed segment", "record_id", recordID,

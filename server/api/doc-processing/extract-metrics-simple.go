@@ -257,6 +257,10 @@ func (p *MetricsProcessor) extractSimpleChunk(ctx context.Context, recordID int6
 }
 
 // callSimpleChunk makes one unsegmented call. callSuffix distinguishes call log entries.
+// metricSimpleProviderRetryDelays are the waits before retrying a call whose provider was
+// overloaded, failed internally or returned no answer. A timeout is retried once (ChenWeb#143).
+var metricSimpleProviderRetryDelays = []time.Duration{20 * time.Second, 60 * time.Second}
+
 func (p *MetricsProcessor) callSimpleChunk(ctx context.Context, recordID int64, chunk Chunk, lines []MarkedLine, docCtx string, total int, callSuffix string) (metricSimpleResult, error) {
 	return p.callSimpleChunkSelection(ctx, recordID, chunk, lines, docCtx, total, callSuffix, nil)
 }
@@ -276,7 +280,12 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 	if selection != nil {
 		check = func(payload map[string]any) error { return selection.checkCitations(payload, idx) }
 	}
-	payload, err := p.extractMetricSimplePayload(ctx, input, check)
+	payload, attempts, err := retryLLMTransient(ctx, metricSimpleProviderRetryDelays, func(attemptCtx context.Context) (map[string]any, error) {
+		return p.extractMetricSimplePayload(attemptCtx, input, check)
+	})
+	if err != nil && attempts > 1 {
+		err = fmt.Errorf("the model provider was still unavailable after %d attempts (ChenWeb#143) (MID-20261214-89): %w", attempts, err)
+	}
 	if err == nil && selection != nil {
 		payload = repairMetricSimpleFirstRowCitations(payload, idx)
 		payload = repairMetricSimpleDefinitionTableNumbers(payload, idx)
@@ -293,7 +302,7 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 	if err != nil {
 		return metricSimpleResult{}, err
 	}
-	res := metricSimpleResult{language: normalizeMetricSimpleLang(asString(payload["lang"])), calls: 1}
+	res := metricSimpleResult{language: normalizeMetricSimpleLang(asString(payload["lang"])), calls: attempts}
 	discarded := 0
 	rows, _ := payload["m"].([]any)
 	for _, item := range rows {
