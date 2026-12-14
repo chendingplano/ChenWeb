@@ -250,6 +250,26 @@ func pendingCrawlSiteRows(ctx context.Context, db *sql.DB) ([]crawlSiteRow, erro
 	return out, rows.Err()
 }
 
+// crawlSiteRetryDelay is the wait before a second try after a failed exchange. A hub
+// restart lasts seconds; without it the exchange waited a full hour (ChenWeb#153).
+var crawlSiteRetryDelay = time.Minute
+
+// exchangeCrawlSitesWithRetry runs exchange and, if it fails, tries once more after
+// crawlSiteRetryDelay. It returns the second try's result.
+func exchangeCrawlSitesWithRetry(ctx context.Context, exchange func() (int, error)) (int, error) {
+	changed, err := exchange()
+	if err == nil || ctx.Err() != nil {
+		return changed, err
+	}
+	crawlSiteLogger.Info("site-list exchange failed; trying again in a minute (ChenWeb#153) (MID-20261214-64)", "error", err.Error(), "loc", "MID-20261214-64")
+	select {
+	case <-ctx.Done():
+		return changed, err
+	case <-time.After(crawlSiteRetryDelay):
+	}
+	return exchange()
+}
+
 // runCrawlSiteExchange exchanges the lists with the hub one minute after
 // startup and then hourly, when DATA_SYNC_SOURCE_URL and the secret are set.
 func runCrawlSiteExchange(ctx context.Context, db *sql.DB) {
@@ -267,12 +287,14 @@ func runCrawlSiteExchange(ctx context.Context, db *sql.DB) {
 		case <-time.After(wait):
 		}
 		wait = time.Hour
-		changed, err := exchangeCrawlSites(ctx, db, client, hubURL, secret)
+		changed, err := exchangeCrawlSitesWithRetry(ctx, func() (int, error) {
+			return exchangeCrawlSites(ctx, db, client, hubURL, secret)
+		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return
 			}
-			crawlSiteLogger.Warn("site-list exchange failed; retrying in an hour (MID-20261208-75)", "error", err.Error(), "loc", "MID-20261208-75")
+			crawlSiteLogger.Warn("site-list exchange failed again; retrying in an hour (ChenWeb#153) (MID-20261208-75)", "error", err.Error(), "loc", "MID-20261208-75")
 			if saveErr := datasync.SaveSyncError(ctx, db, crawlSiteSyncItem, err.Error()); saveErr != nil {
 				crawlSiteLogger.Warn("could not record the site-list exchange error (MID-20261208-77)", "error", saveErr, "loc", "MID-20261208-77")
 			}
