@@ -2,6 +2,7 @@
 	// The compliance part of the Finding Details panel (openspec compliance-review-storage):
 	// content, activities and judged candidates load when a finding is selected; a candidate's
 	// evidence when it is expanded; search history and results only when asked for.
+	import { untrack } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import { renderTextWithMath } from '$lib/components/shared-ui/markdown-viewer/markdown';
 	import 'katex/dist/katex.min.css';
@@ -46,10 +47,10 @@
 	let candidateCursor = $state<string | undefined>(undefined);
 	let filter = $state<CandidateFilter>('judged');
 	let moreBusy = $state(false);
-	// Candidates are unfolded by default: each one's evidence loads with the list;
-	// `collapsed` holds the ones the user folded.
+	// Candidates are folded by default; `opened` holds the ones the user unfolded.
+	// `expanded` caches each candidate's evidence, loaded the first time it opens.
 	let expanded = $state<Record<number, ComplianceCandidateDetail | 'loading' | string>>({});
-	let collapsed = $state<Record<number, true>>({});
+	let opened = $state<Record<number, true>>({});
 	let searches = $state<ComplianceSearchSummary[] | null>(null);
 	let searchesBusy = $state(false);
 	let openSearch = $state<number | null>(null);
@@ -121,7 +122,7 @@
 		const key = detailsCacheKey(f.id, language, mode, f.review_status);
 		error = '';
 		expanded = {};
-		collapsed = {};
+		opened = {};
 		searches = null;
 		openSearch = null;
 		let d = cachedDetails(key);
@@ -144,10 +145,9 @@
 		candidates = d.candidates?.items ?? [];
 		candidateTotal = d.candidates?.total ?? 0;
 		candidateCursor = d.candidates?.next_cursor;
-		void loadEvidence(candidates, f.id);
 	}
 
-	// Loads the evidence of every listed candidate, a few at a time.
+	// Loads the evidence of the given candidates, a few at a time.
 	async function loadEvidence(items: ComplianceCandidateSummary[], findingId: number) {
 		const queue = items.filter((c) => expanded[c.id] === undefined);
 		for (const c of queue) expanded = { ...expanded, [c.id]: 'loading' };
@@ -172,7 +172,9 @@
 		activities = [];
 		candidates = [];
 		filter = 'judged';
-		void load(f, 'judged');
+		// Untracked: with cached details load() runs synchronously; any state it
+		// reads must not become a dependency of this effect.
+		untrack(() => void load(f, 'judged'));
 	});
 
 	function setFilter(next: CandidateFilter) {
@@ -202,7 +204,6 @@
 			const page = await listFindingCandidates(finding.id, filter, candidateCursor);
 			candidates = [...candidates, ...page.items];
 			candidateCursor = page.next_cursor;
-			void loadEvidence(page.items, finding.id);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		} finally {
@@ -211,12 +212,15 @@
 	}
 
 	function toggleCandidate(c: ComplianceCandidateSummary) {
-		if (collapsed[c.id]) {
-			const { [c.id]: _, ...rest } = collapsed;
-			collapsed = rest;
-		} else {
-			collapsed = { ...collapsed, [c.id]: true };
+		if (opened[c.id]) {
+			const { [c.id]: _, ...rest } = opened;
+			opened = rest;
+			return;
 		}
+		opened = { ...opened, [c.id]: true };
+		if (expanded[c.id] === undefined) void loadEvidence([c], finding.id);
+		// Opening a candidate also shows its source document beside the reviewed one.
+		if (c.candidate_record_id) onOpenCandidate?.(c.candidate_record_id, c.candidate_id);
 	}
 
 	async function toggleSearches() {
@@ -340,17 +344,26 @@
 				<button type="button" class="cf-chip" class:on={filter === 'all'} onclick={() => setFilter('all')}>{m.compliance_finding_details_filter_all()}</button>
 				<span class="cf-note">{m.compliance_finding_details_shown({ shown: candidates.length, total: candidateTotal })}</span>
 			</div>
+		</div>
+		<!-- The list spans both columns, so the blocks use the panel's full width. -->
+		<div class="cf-cand-list">
 			{#each candidates as c (c.id)}
-				{@const open = collapsed[c.id] ? undefined : expanded[c.id]}
-				<div class="cf-cand">
-					<button type="button" class="cf-cand-head" aria-expanded={open !== undefined} onclick={() => toggleCandidate(c)}>
-						{#if c.verdict && VERDICTS.includes(c.verdict)}
-							<span class="cf-verdict cf-verdict-{c.verdict}" title={verdictHint(c.verdict)}>{verdictLabel(c.verdict)}</span>
-						{:else}
-							<span class="cf-status">{statusLabel(c.status)}</span>
-						{/if}
-						<span class="cf-ref">{m.finding_details_panel_record({ related_record_id: c.candidate_record_id ?? '—', related_artifact_id: c.candidate_id })}</span>
+				{@const isOpen = opened[c.id] === true}
+				{@const open = isOpen ? expanded[c.id] : undefined}
+				{@const brief = c.summary || c.document_title || ''}
+				<div class="cf-cand" class:cf-cand-open={isOpen}>
+					<button type="button" class="cf-cand-block" aria-expanded={isOpen} onclick={() => toggleCandidate(c)}>
+						<span class="cf-cand-line">
+							{#if c.verdict && VERDICTS.includes(c.verdict)}
+								<span class="cf-verdict cf-verdict-{c.verdict}" title={verdictHint(c.verdict)}>{verdictLabel(c.verdict)}</span>
+							{:else}
+								<span class="cf-status">{statusLabel(c.status)}</span>
+							{/if}
+							<span class="cf-ref">{m.finding_details_panel_record({ related_record_id: c.candidate_record_id ?? '—', related_artifact_id: c.candidate_id })}</span>
+						</span>
+						{#if brief && !isOpen}<span class="cf-cand-brief">{brief}</span>{/if}
 					</button>
+					{#if isOpen}
 					{#if group}<div class="cf-sub">{m.compliance_finding_details_for_activity({ label: c.local_label, activity: readableActivityLabel(c.activity_label) })}</div>{/if}
 					{#if c.document_title}<div class="cf-sub">{c.document_title}</div>{/if}
 					{#if c.summary}<p class="cf-summary">{@html renderTextWithMath(c.summary)}</p>{/if}
@@ -386,12 +399,9 @@
 								<div><span class="cf-strong">{m.compliance_finding_details_excerpt()}</span> {@html renderTextWithMath(evidenceText(open.evidence, 'candidate_excerpt'))}</div>
 							{/if}
 							{#if open.error_message}<div class="cf-error">{open.error_message}</div>{/if}
-							{#if c.candidate_record_id}
-								<button type="button" class="cf-btn" onclick={() => onOpenCandidate?.(c.candidate_record_id ?? 0, c.candidate_id)}>
-									{m.finding_details_panel_jump_to_this_related_artifact()}
-								</button>
-							{/if}
 						</div>
+					{/if}
+					<button type="button" class="cf-btn" onclick={() => toggleCandidate(c)}>{m.compliance_finding_details_fold()}</button>
 					{/if}
 				</div>
 			{/each}
@@ -445,6 +455,15 @@
 	.cf-label {
 		color: var(--fd-text-2);
 	}
+	.cf-cand-list {
+		grid-column: 1 / -1;
+		min-width: 0;
+		word-break: break-word;
+		background: var(--fd-accent-tint);
+		border-radius: 8px;
+		padding: 0.25rem 0.45rem;
+		margin-top: 0.2rem;
+	}
 	.cf-value {
 		color: var(--fd-text);
 		min-width: 0;
@@ -486,6 +505,7 @@
 		background: var(--fd-accent-tint);
 	}
 	.cf-cand {
+		background: var(--fd-card);
 		border: 1px solid var(--fd-border);
 		border-radius: 6px;
 		padding: 0.35rem 0.5rem;
@@ -503,6 +523,36 @@
 		text-align: left;
 		cursor: pointer;
 		font-size: 0.78rem;
+	}
+	.cf-cand:not(.cf-cand-open):hover {
+		background: var(--fd-accent-tint);
+	}
+	.cf-cand-block {
+		display: flex;
+		flex-direction: column;
+		gap: 0.15rem;
+		width: 100%;
+		background: transparent;
+		border: none;
+		padding: 0;
+		color: inherit;
+		text-align: left;
+		cursor: pointer;
+		font-size: 0.78rem;
+	}
+	.cf-cand-line {
+		display: flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-width: 0;
+	}
+	.cf-cand-brief {
+		color: var(--fd-text-2);
+		font-size: 0.75rem;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 100%;
 	}
 	.cf-ref {
 		color: var(--fd-text-2);

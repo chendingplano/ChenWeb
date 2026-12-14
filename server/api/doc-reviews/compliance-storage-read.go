@@ -461,8 +461,14 @@ func complianceCandidateFilter(filter string) (string, error) {
 }
 
 const complianceCandidateColumns = `c.id, c.activity_id, a.label, a.local_label, c.candidate_type, c.candidate_id,
-	COALESCE(c.candidate_record_id, 0), c.document_title, c.relevance_answer, c.relevance_score, c.kept, c.status,
+	COALESCE(c.candidate_record_id, 0), COALESCE(NULLIF(i.title, ''), c.document_title), c.relevance_answer, c.relevance_score, c.kept, c.status,
 	COALESCE(c.verdict, ''), COALESCE(c.binding, ''), c.summary, c.note, c.display_order`
+
+// complianceCandidateTables joins what complianceCandidateColumns reads. The candidate's
+// document is named by its record's title; the stored file name is the fallback.
+const complianceCandidateTables = `kb.doc_review_compliance_candidates c
+		JOIN kb.doc_review_compliance_activities a ON a.activity_id = c.activity_id
+		LEFT JOIN kb.inputs i ON i.id = c.candidate_record_id`
 
 func scanComplianceCandidate(scan func(...any) error, extra ...any) (ComplianceCandidateSummary, error) {
 	var s ComplianceCandidateSummary
@@ -498,8 +504,7 @@ func (c *DocReviewController) ListFindingCandidates(ctx context.Context, finding
 		return nil, fmt.Errorf("count candidates of finding %d: %w", findingID, err)
 	}
 	rows, err := c.DB.QueryContext(ctx, `SELECT `+complianceCandidateColumns+`
-		FROM kb.doc_review_compliance_candidates c
-		JOIN kb.doc_review_compliance_activities a ON a.activity_id = c.activity_id
+		FROM `+complianceCandidateTables+`
 		WHERE a.finding_id = $1 AND `+cond+` AND (NOT $2 OR (c.display_order, c.id) > ($3, $4))
 		ORDER BY c.display_order, c.id LIMIT $5`, findingID, hasCursor, order, afterID, limit+1)
 	if err != nil {
@@ -529,8 +534,7 @@ func (c *DocReviewController) GetComplianceCandidate(ctx context.Context, candid
 	var evidence string
 	s, err := scanComplianceCandidate(c.DB.QueryRowContext(ctx, `SELECT `+complianceCandidateColumns+`, a.finding_id, c.cosine,
 			c.error_message, c.judgement_order, c.evidence::text
-		FROM kb.doc_review_compliance_candidates c
-		JOIN kb.doc_review_compliance_activities a ON a.activity_id = c.activity_id
+		FROM `+complianceCandidateTables+`
 		WHERE c.id = $1`, candidateID).Scan, &d.FindingID, &cosine, &d.ErrorMessage, &judgementOrder, &evidence)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("candidate %d: %w", candidateID, ErrComplianceNotFound)

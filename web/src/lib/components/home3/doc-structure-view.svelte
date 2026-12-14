@@ -56,7 +56,8 @@
 		sidebarOverride,
 		referenceOnly = false,
 		focusLines = [],
-		initialZoom
+		initialZoom,
+		onZoomChange
 	}: {
 		darkMode?: boolean;
 		lockedRecordId?: number | null;
@@ -70,6 +71,8 @@
 		// PDF zoom when a document opens (0.7 = 70%). When set, it also wins over
 		// the zoom the PDF viewer saved in the browser.
 		initialZoom?: number;
+		// Called whenever the PDF zoom changes, so a parent can reopen at it.
+		onZoomChange?: (zoom: number) => void;
 	} = $props();
 
 	// ── Report Finding highlight targets ─────────────────────────────────────
@@ -395,6 +398,9 @@
 
 	let docPage = $state(1);
 	let pdfZoom = $state(initialZoom ?? 0.5);
+	$effect(() => {
+		onZoomChange?.(pdfZoom);
+	});
 	let pdfNumPages = $state(0);
 
 	// Edit Coordinates mode

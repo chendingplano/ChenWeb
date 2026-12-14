@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { m as msg } from '$lib/paraglide/messages.js';
 	import { onMount } from 'svelte';
+	import { appAuthStore } from '@chendingplano/shared';
 	import {
 		getReport,
 		getRequest,
@@ -259,12 +260,48 @@
 	// reviewed one. `key` remounts that viewer for every jump.
 	let referencedDoc = $state<{ recordId: number; lines: number[]; key: string } | null>(null);
 	let referenceSeq = 0;
+	// PDF zoom of both viewers, kept per user in the browser. The viewers
+	// mount only after the login check (zoomReady), so they open at the zoom
+	// stored for this user.
+	const ZOOM_DEFAULT = 0.7;
+	let zoomStorageKey = '';
+	let zoomReady = $state(false);
+	const storedZoom = { reviewed: ZOOM_DEFAULT, referenced: ZOOM_DEFAULT };
+	let reviewedZoom = $state(ZOOM_DEFAULT);
+	// Zoom of the referenced viewer: a jump while it is open keeps the current
+	// zoom; a fresh open starts at the stored one.
+	let referencedZoom = $state(ZOOM_DEFAULT);
+	async function loadStoredZoom() {
+		await appAuthStore.ready();
+		zoomStorageKey = `chenweb:doc-review-report:${appAuthStore.getUser()?.id ?? 'anonymous'}:zoom`;
+		try {
+			const raw = JSON.parse(localStorage.getItem(zoomStorageKey) ?? 'null');
+			const pick = (v: unknown) => (typeof v === 'number' && v > 0 ? v : ZOOM_DEFAULT);
+			storedZoom.reviewed = pick(raw?.reviewed);
+			storedZoom.referenced = pick(raw?.referenced);
+		} catch {
+			// Unreadable entry: keep the defaults.
+		}
+		reviewedZoom = storedZoom.reviewed;
+		referencedZoom = storedZoom.referenced;
+		zoomReady = true;
+	}
+	function saveZoom(next: { reviewed?: number; referenced?: number }) {
+		Object.assign(storedZoom, next);
+		try {
+			localStorage.setItem(zoomStorageKey, JSON.stringify(storedZoom));
+		} catch {
+			// Storage full or disabled: the zoom is simply not remembered.
+		}
+	}
+	void loadStoredZoom();
 	function openReferencedDoc(recordId: number, lines: number[]) {
 		if (recordId === inputRecordId) {
 			referencedDoc = null;
 			void structureView?.focusSourceLines(lines);
 			return;
 		}
+		if (referencedDoc == null) referencedZoom = storedZoom.referenced;
 		referencedDoc = { recordId, lines, key: `${recordId}:${++referenceSeq}` };
 	}
 
@@ -1072,9 +1109,17 @@
 
 	<!-- RIGHT: Document Structure (line list + PDF) -->
 	<section class="right-panel" class:split={referencedDoc != null}>
-		{#if inputRecordId != null}
-			<div class="viewer-pane">
-				<DocStructureView bind:this={structureView} darkMode={dark} lockedRecordId={inputRecordId} hideSidebar initialZoom={0.7} />
+		{#if inputRecordId != null && zoomReady}
+			<div class="viewer-pane" class:reviewed-pane={referencedDoc != null}>
+				{#if referencedDoc}
+					<div class="referenced-head">
+						<span class="referenced-title">{msg.doc_structure_reviewed_document()}</span>
+					</div>
+				{/if}
+				<DocStructureView bind:this={structureView} darkMode={dark} lockedRecordId={inputRecordId} hideSidebar
+					initialZoom={reviewedZoom}
+					onZoomChange={(z) => saveZoom({ reviewed: z })}
+				/>
 			</div>
 			{#if referencedDoc}
 				<div class="viewer-pane referenced-pane">
@@ -1095,11 +1140,16 @@
 							focusLines={referencedDoc.lines}
 							referenceOnly
 							hideSidebar
+							initialZoom={referencedZoom}
+							onZoomChange={(z) => {
+								referencedZoom = z;
+								saveZoom({ referenced: z });
+							}}
 						/>
 					{/key}
 				</div>
 			{/if}
-		{:else if !loading}
+		{:else if !loading && inputRecordId == null}
 			<div class="state">{msg.doc_review_report_no_source_document_linked_to()}</div>
 		{/if}
 	</section>
@@ -1219,11 +1269,13 @@
 	.right-panel.split .viewer-pane + .viewer-pane {
 		border-left: 2px solid var(--border);
 	}
-	.referenced-pane {
+	.referenced-pane,
+	.reviewed-pane {
 		display: flex;
 		flex-direction: column;
 	}
-	.referenced-pane > :global(:last-child) {
+	.referenced-pane > :global(:last-child),
+	.reviewed-pane > :global(:last-child) {
 		flex: 1 1 0;
 		min-height: 0;
 	}
@@ -1231,7 +1283,10 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		padding: 0.25rem 0.6rem;
+		box-sizing: border-box;
+		height: 2rem;
+		flex: 0 0 auto;
+		padding: 0 0.6rem;
 		border-bottom: 1px solid var(--border);
 		font-size: 0.78rem;
 	}
@@ -1414,7 +1469,7 @@
 		gap: 0.5rem;
 		width: 100%;
 		text-align: left;
-		background: transparent;
+		background: var(--card-bg);
 		border: 1px solid var(--border);
 		border-radius: 7px;
 		padding: 0.4rem 0.7rem;

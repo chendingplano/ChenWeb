@@ -9612,6 +9612,7 @@
 	"compliance_finding_details_verification": "核验：",
 	"compliance_finding_details_verification_rejected": "已否决：{reason}",
 	"compliance_finding_details_excerpt": "审查时的候选内容：",
+	"compliance_finding_details_fold": "收起",
 	"compliance_finding_details_more_candidates": "更多候选",
 	"compliance_finding_details_search_history": "检索记录",
 	"compliance_finding_details_show_searches": "显示检索",
