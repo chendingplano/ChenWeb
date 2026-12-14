@@ -1152,6 +1152,7 @@ func TestExtractProductsMergedForChunk_RejectsMentionShapedPayload(t *testing.T)
 }
 
 func TestProductsPrimaryRetryKeepsItsProviderDuringFallback(t *testing.T) {
+	noChunkProviderRetryWait(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	primaryStarted := make(chan struct{})

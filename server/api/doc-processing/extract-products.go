@@ -1550,9 +1550,12 @@ func (p *ProductsProcessor) extractProductPayloadWithFallback(
 	defer recovery.flush()
 	primaryStart := time.Now()
 	extractor := p.productExtractor(cfg)
-	payload, err := retryLLMTimeout(ctx, func(attemptCtx context.Context) (map[string]any, error) {
+	payload, attempts, err := retryLLMTransient(ctx, chunkProviderRetryDelays, func(attemptCtx context.Context) (map[string]any, error) {
 		return p.extractProductPayload(attemptCtx, extractor, opr, inputText, promptText, promptRef, modelName, sourceLines)
 	})
+	if err != nil && attempts > 1 {
+		err = fmt.Errorf("the model provider was still unavailable after %d attempts (ChenWeb#145) (MID-20261214-57): %w", attempts, err)
+	}
 	if err == nil {
 		return payload, strings.TrimSpace(modelName), extractor, nil
 	}

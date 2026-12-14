@@ -48,24 +48,6 @@ func (l *llmFallbackLog) recordChunk(db *sql.DB, logger ApiTypes.JimoLogger, ope
 	})
 }
 
-func retryLLMTimeout[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
-	retryCtx, finish := llmclients.DeferCallAlerts(ctx)
-	result, err := call(retryCtx)
-	if ctx.Err() != nil {
-		finish(false)
-		return result, err
-	}
-	var timeout net.Error
-	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
-		// A successful timeout retry completes this primary call (ChenWeb#117).
-		result, err = call(retryCtx)
-		finish(err == nil)
-		return result, err
-	}
-	finish(false)
-	return result, err
-}
-
 // providerTransientStatus matches the status of a provider that is overloaded, rate-limited or
 // failing internally (MID_26050141): 429 and 5xx, including the 52x statuses of a proxy in front.
 var providerTransientStatus = regexp.MustCompile(`request failed with status (429|5\d\d)\b`)
@@ -127,3 +109,7 @@ func retryLLMTransient[T any](ctx context.Context, delays []time.Duration, call 
 		}
 	}
 }
+
+// chunkProviderRetryDelays are the waits before retrying a reference or product extraction call
+// whose provider was temporarily unavailable (ChenWeb#145).
+var chunkProviderRetryDelays = []time.Duration{20 * time.Second, 60 * time.Second}

@@ -152,9 +152,12 @@ func (p *ReferencesProcessor) ProcessChunk(ctx context.Context, idx int) error {
 	// be reused by the provider's prompt cache.
 	in.DocumentFirst = false
 	in.Metadata = map[string]any{"chunk_index": idx, "chunk_total": len(p.batchChunks)}
-	raw, err := retryLLMTimeout(ctx, func(attemptCtx context.Context) (map[string]any, error) {
+	raw, attempts, err := retryLLMTransient(ctx, chunkProviderRetryDelays, func(attemptCtx context.Context) (map[string]any, error) {
 		return extractReferenceChunk(attemptCtx, p.Extractor, in)
 	})
+	if err != nil && attempts > 1 {
+		err = fmt.Errorf("the model provider was still unavailable after %d attempts (ChenWeb#145) (MID-20261214-59): %w", attempts, err)
+	}
 	extractor := p.Extractor
 	if err != nil && ctx.Err() == nil {
 		if p.FallbackModelErr != nil {

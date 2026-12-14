@@ -121,6 +121,7 @@ func TestSummaryGenerationSendsCorrectionInstructions(t *testing.T) {
 }
 
 func TestReferencesRetryBeforeFallback(t *testing.T) {
+	noChunkProviderRetryWait(t)
 	for _, tc := range []struct {
 		name                  string
 		retryErr, fallbackErr error
@@ -144,7 +145,7 @@ func TestReferencesRetryBeforeFallback(t *testing.T) {
 			}
 			if tc.retryErr != nil && tc.fallbackErr == nil {
 				mock.ExpectExec("INSERT INTO kb.failed_llm_calls").
-					WithArgs(int64(441), int64(3941), "extract_references", "", "primary", "fallback", context.DeadlineExceeded.Error(), "", 28).
+					WithArgs(int64(441), int64(3941), "extract_references", "", "primary", "fallback", "the model provider was still unavailable after 2 attempts (ChenWeb#145) (MID-20261214-59): "+context.DeadlineExceeded.Error(), "", 28).
 					WillReturnResult(sqlmock.NewResult(0, 1))
 			}
 			err = p.ProcessChunk(withLLMRunID(context.Background(), 3941), 28)
@@ -183,38 +184,4 @@ func (e *referenceFallbackTestExtractor) ExtractJSON(ctx context.Context, in llm
 		return nil, err
 	}
 	return map[string]any{"references": []any{}}, nil
-}
-
-func TestTimeoutRetryKeepsUnrecoveredDiagnostics(t *testing.T) {
-	for _, tc := range []struct {
-		name                  string
-		first, second         error
-		canceled              bool
-		wantCalls, wantAlerts int
-	}{
-		{"both time out", context.DeadlineExceeded, context.DeadlineExceeded, false, 2, 2},
-		{"non-timeout failure", errors.New("provider unavailable"), nil, false, 1, 1},
-		{"caller canceled", context.DeadlineExceeded, nil, true, 1, 1},
-		{"immediate accepted answer keeps correction warning", nil, nil, false, 1, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			calls, alerts := 0, 0
-			_, err := retryLLMTimeout(ctx, func(attemptCtx context.Context) (int, error) {
-				calls++
-				llmclients.ReportCallAlert(attemptCtx, func() { alerts++ })
-				if tc.canceled {
-					cancel()
-				}
-				if calls == 1 {
-					return 0, tc.first
-				}
-				return 0, tc.second
-			})
-			if (err != nil) != (tc.first != nil) || calls != tc.wantCalls || alerts != tc.wantAlerts {
-				t.Fatalf("error=%v calls=%d alerts=%d; want calls=%d alerts=%d", err, calls, alerts, tc.wantCalls, tc.wantAlerts)
-			}
-		})
-	}
 }
