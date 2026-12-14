@@ -1038,7 +1038,7 @@ func TestProductsV2AlertExplainsAcceptedTypeCorrectionAfterRetry(t *testing.T) {
 	if requests != 2 || len(alerts) != 1 {
 		t.Fatalf("requests=%d, alerts=%d", requests, len(alerts))
 	}
-	for _, want := range []string{`t="sc"`, `r="sc"`, `t="sp"`, "valid relationship", "same model", "Attempt 2 passed"} {
+	for _, want := range []string{`t="sc"`, `r="sc"`, `t="sp"`, "valid relationship", "The software sent correction instructions.", "Attempt 2 passed"} {
 		if !strings.Contains(alerts[0].Message, want) {
 			t.Errorf("alert missing %q: %s", want, alerts[0].Message)
 		}
@@ -1199,7 +1199,7 @@ func TestProductsV2AlertExplainsAcceptedObligationCorrectionAfterRetry(t *testin
 	if requests != 2 || len(alerts) != 1 {
 		t.Fatalf("requests=%d alerts=%d", requests, len(alerts))
 	}
-	for _, want := range []string{`r="r" was an obligation code`, `r="req" (requirement_target)`, `o="r" (recommended) remained`, "Attempt 2 passed"} {
+	for _, want := range []string{`r (relationship)="r (recommended)" was an obligation code`, `r (relationship)="req (requirement target)"`, `o (obligation)="r (recommended)" remained`, "Attempt 2 passed"} {
 		if !strings.Contains(alerts[0].Message, want) {
 			t.Errorf("missing %q: %s", want, alerts[0].Message)
 		}
@@ -1213,7 +1213,7 @@ func TestProductsV2ObligationCorrectionRequiresUnambiguousAcceptedRelation(t *te
 	for _, obligation := range []string{"p", "r"} {
 		rejected := wireMap(t, `{"p":[{"n":"sample material","t":"mat","r":"`+obligation+`","o":"`+obligation+`"}]}`)
 		valid := `{"n":"sample material","t":"mat","r":"req","o":"` + obligation + `"}`
-		if got := describeProductCorrection(rejected, wireMap(t, `{"p":[`+valid+`]}`)); !strings.Contains(got, `r="req"`) {
+		if got := describeProductCorrection(rejected, wireMap(t, `{"p":[`+valid+`]}`)); !strings.Contains(got, `r (relationship)="req (requirement target)"`) {
 			t.Fatalf("missing correction: %s", got)
 		}
 		for _, answer := range []string{
@@ -1250,11 +1250,28 @@ func TestProductsV2ExplainsCorrectedCitations(t *testing.T) {
 func TestProductsV2ExplainsCorrectionsWhenOtherFieldsAlsoChange(t *testing.T) {
 	for _, tc := range []struct{ bad, good, want string }{
 		{`{"p":[{"n":"sample device","t":"perf","o":"m","s":[10]}]}`, `{"p":[{"n":"sample device","t":"eq","r":"perf","o":"m","s":[10,11]}]}`, "omitted r"},
-		{`{"p":[{"n":"sample material","t":"eq","r":"r","o":"r","s":[10]}]}`, `{"p":[{"n":"sample material","t":"pc","r":"req","o":"r","s":[10]}]}`, `r="req"`},
+		{`{"p":[{"n":"sample material","t":"eq","r":"r","o":"r","s":[10]}]}`, `{"p":[{"n":"sample material","t":"pc","r":"req","o":"r","s":[10]}]}`, `r (relationship)="req (requirement target)"`},
 		{`{"p":[{"n":"sample part","t":"eq","r":"test","o":"m","s":["20#r1"]}]}`, `{"p":[{"n":"sample part","t":"cmp","r":"test","o":"m","s":["20#h0"]}]}`, "20#h0"},
 	} {
 		if got := describeProductCorrection(wireMap(t, tc.bad), wireMap(t, tc.good)); !strings.Contains(got, tc.want) {
 			t.Errorf("missing %q: %s", tc.want, got)
 		}
+	}
+}
+
+func TestProductObligationErrorExplainsCompactCodes(t *testing.T) {
+	for code, meaning := range map[string]string{"p": "permitted", "r": "recommended"} {
+		t.Run(code, func(t *testing.T) {
+			payload := map[string]any{"v": 2, "p": []any{map[string]any{"n": "example pump", "t": "eq", "r": code, "d": "Example application", "s": []any{10}, "o": code, "q": 1}}}
+			_, err := decodeProductMergedV2(payload, productSourceLines{10: "Example pump application"})
+			if err == nil {
+				t.Fatal("expected invalid relationship")
+			}
+			for _, want := range []string{`r (relationship)="` + code + ` (` + meaning + `)"`, "o (obligation)", "req (requirement target)"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("missing %q: %v", want, err)
+				}
+			}
+		})
 	}
 }

@@ -166,7 +166,7 @@ func describeProductCorrection(rejected, accepted map[string]any) string {
 				corrected = code
 			}
 			if corrected != "" && !ambiguous {
-				descriptions = append(descriptions, fmt.Sprintf("For product %q, r=%q was an obligation code in the relationship field. The accepted answer uses r=%q (%s); o=%q (%s) remained in the obligation field.", name, relationCode, corrected, productV2Relations[corrected], relationCode, productV2Obligations[relationCode]))
+				descriptions = append(descriptions, fmt.Sprintf("For product %q, r (relationship)=\"%s (%s)\" was an obligation code in the relationship field. The accepted answer uses r (relationship)=\"%s (%s)\"; o (obligation)=\"%s (%s)\" remained in the obligation field.", name, relationCode, productV2Obligations[relationCode], corrected, strings.ReplaceAll(productV2Relations[corrected], "_", " "), relationCode, productV2Obligations[relationCode]))
 			}
 		}
 		if productV2Types[typeCode] != "" || productV2Relations[typeCode] == "" {
@@ -255,7 +255,10 @@ func decodeProductMergedV2(payload map[string]any, lines productSourceLines) (ma
 		}
 		if (relationCode == "p" || relationCode == "r") && relationCode == asString(raw["o"]) {
 			codes := provisionV2Enum(productV2Relations)["enum"].([]string)
-			validationErrs = append(validationErrs, fmt.Errorf("product %d %q: r=%q repeats the obligation code from o. Keep the obligation in o; r describes how the document concerns the product. Choose the supported relation from %s (ChenWeb#65)", i+1, name, relationCode, strings.Join(codes, ", ")))
+			for j, code := range codes {
+				codes[j] = code + " (" + strings.ReplaceAll(productV2Relations[code], "_", " ") + ")"
+			}
+			validationErrs = append(validationErrs, fmt.Errorf("product %d %q: r (relationship)=\"%s (%s)\" repeats the obligation code from o (obligation). Keep the obligation in o (obligation); r (relationship) describes how the document concerns the product. Choose the supported relation from %s (ChenWeb#65) (MID-20261214-61)", i+1, name, relationCode, productV2Obligations[relationCode], strings.Join(codes, ", ")))
 			continue
 		}
 		typeCode := asString(raw["t"])
