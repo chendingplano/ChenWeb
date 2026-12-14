@@ -1114,13 +1114,28 @@ func parseAndValidateImageVisionJSON(raw string, logger ApiTypes.JimoLogger) (Im
 	}
 
 	validRels := make([]DocImageObjectRelationRecord, 0, len(payload.Relations))
+	resolveID := func(id string) string {
+		if seenLocalIDs[id] || !strings.HasPrefix(id, "obj") || len(id) <= 3 {
+			return id
+		}
+		for _, c := range id[3:] {
+			if c < '0' || c > '9' {
+				return id
+			}
+		}
+		candidate := "obj_" + id[3:]
+		if seenLocalIDs[candidate] {
+			return candidate
+		}
+		return id
+	}
 	for _, r := range payload.Relations {
-		src := strings.TrimSpace(r.SourceLocalID)
-		dst := strings.TrimSpace(r.TargetLocalID)
+		src := resolveID(strings.TrimSpace(r.SourceLocalID))
+		dst := resolveID(strings.TrimSpace(r.TargetLocalID))
 		relType := strings.TrimSpace(r.RelationType)
 		if relType == "" || !seenLocalIDs[src] || !seenLocalIDs[dst] {
 			if logger != nil {
-				logger.Warn("dropping dangling or invalid image object relation", "source_local_id", src, "target_local_id", dst, "relation_type", relType, "loc", "MID-20261207-85")
+				logger.Warn("dropping dangling or invalid image object relation (ChenWeb#142) (MID-20261214-38)", "source_local_id", src, "target_local_id", dst, "relation_type", relType, "loc", "MID-20261214-38")
 			}
 			continue
 		}

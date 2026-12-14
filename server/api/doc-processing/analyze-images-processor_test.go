@@ -534,3 +534,19 @@ func TestAnalyzeImagesProcessor_RunIDPropagationAndAllocation(t *testing.T) {
 		}
 	})
 }
+
+func TestImageRelationsRepairMissingObjectIDUnderscore(t *testing.T) {
+	raw := `{"description":"diagram","objects":[{"local_id":"obj_11","name":"A"},{"local_id":"obj_5","name":"B"},{"local_id":"obj_9","name":"C"},{"local_id":"obj_8","name":"D"},{"local_id":"obj_6","name":"E"},{"local_id":"obj_3","name":"F"},{"local_id":"obj_4","name":"G"},{"local_id":"obj4","name":"H"}],"relations":[{"source_local_id":"obj_11","target_local_id":"obj5","relation_type":"connects_to"},{"source_local_id":"obj_5","target_local_id":"obj9","relation_type":"branches_to"},{"source_local_id":"obj_8","target_local_id":"obj6","relation_type":"part_of"},{"source_local_id":"obj_3","target_local_id":"obj4","relation_type":"connected_to"},{"source_local_id":"obj_3","target_local_id":"obj99","relation_type":"missing"}]}`
+	res, err := parseAndValidateImageVisionJSON(raw, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Relations) != 4 {
+		t.Fatalf("expected four valid relations, got %+v", res.Relations)
+	}
+	for i, want := range []string{"obj_5", "obj_9", "obj_6", "obj4"} {
+		if got := res.Relations[i].TargetLocalID; got != want {
+			t.Errorf("relation %d target = %q, want %q", i, got, want)
+		}
+	}
+}
