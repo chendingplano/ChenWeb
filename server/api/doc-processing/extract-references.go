@@ -443,7 +443,24 @@ func refOwnTargetType(kind string) string {
 }
 
 func refSpans(v any) []string {
-	items, _ := v.([]any)
+	items, ok := v.([]any)
+	if !ok {
+		// A single positive line number has the same meaning as a one-item
+		// citation array. Do not discard it and pay for a model retry (ChenWeb#137).
+		switch value := v.(type) {
+		case float64:
+			line := strconv.FormatFloat(value, 'f', -1, 64)
+			if n, err := strconv.Atoi(line); err == nil && n > 0 {
+				return []string{line}
+			}
+		case string:
+			line := strings.TrimSpace(value)
+			if n, err := strconv.Atoi(line); err == nil && n > 0 {
+				return []string{strconv.Itoa(n)}
+			}
+		}
+		return nil
+	}
 	var out []string
 	for _, it := range items {
 		s := strings.TrimSpace(asString(it))
