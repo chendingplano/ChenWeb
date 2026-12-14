@@ -271,6 +271,10 @@ func FilterOptions(c echo.Context) error {
 		UNION SELECT 'owner', owner FROM public.jimo_alert_log WHERE NULLIF(BTRIM(owner), '') IS NOT NULL AND LOWER(BTRIM(owner)) <> 'unassigned'
 		UNION SELECT 'resolver', resolver FROM public.jimo_alert_log WHERE NULLIF(BTRIM(resolver), '') IS NOT NULL ORDER BY 1, 2`)
 	if err != nil {
+		if c.Request().Context().Err() == context.Canceled {
+			rc.GetLogger().Info("alert filter options request canceled (ChenWeb#151) (MID-20261214-75)", "loc", "MID-20261214-75")
+			return nil
+		}
 		rc.GetLogger().Error("list alert filter options failed", "error", err)
 		return fail(c, http.StatusInternalServerError, "failed to list filter options (CWB_ALT_053)")
 	}
