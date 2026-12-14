@@ -580,7 +580,8 @@
 													}
 												]
 											},
-											{ id: 'sysadmin-scientific-paper-config', label: m.paper_config_title() }
+											{ id: 'sysadmin-scientific-paper-config', label: m.paper_config_title() },
+											{ id: 'sysadmin-fast-evolve-config', label: m.nav_sysadmin_fast_evolve_config() }
 										]
 									}
 								]

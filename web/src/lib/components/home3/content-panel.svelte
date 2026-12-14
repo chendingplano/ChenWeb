@@ -98,6 +98,7 @@
 	import OntologyFeaturesView from '$lib/components/home3/ontology-features-view.svelte';
 	import OntologyKeywordsView from '$lib/components/home3/ontology-keywords-view.svelte';
 	import ScientificPaperConfigView from '$lib/components/home3/scientific-paper-config-view.svelte';
+	import FastEvolveConfigView from '$lib/components/home3/fast-evolve-config-view.svelte';
 	import DocProcessorDefaultsView from '$lib/components/home3/doc-processor-defaults-view.svelte';
 	import AnalyzeImagesConfigView from '$lib/components/home3/analyze-images-config-view.svelte';
 	import ScientificPaperSearchView from '$lib/components/home3/scientific-paper-search-view.svelte';
@@ -263,6 +264,7 @@
 		{ id: 'apps-user-manual-compliance-review', component: DocumentReviewView },
 		{ id: 'apps-installation-manual-compliance-review', component: DocumentReviewView },
 		{ id: 'sysadmin-scientific-paper-config', component: ScientificPaperConfigView },
+		{ id: 'sysadmin-fast-evolve-config', component: FastEvolveConfigView },
 		{ id: 'sysadmin-config-doc-processors-default', component: DocProcessorDefaultsView },
 		{ id: 'sysadmin-config-doc-processors-analyze-images', component: AnalyzeImagesConfigView },
 		{ id: 'scientific-paper-search', component: ScientificPaperSearchView },

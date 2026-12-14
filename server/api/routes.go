@@ -53,6 +53,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/docbuilder"
 	"github.com/chendingplano/deepdoc/server/api/docgenhandler"
 	"github.com/chendingplano/deepdoc/server/api/dspyhandler"
+	"github.com/chendingplano/deepdoc/server/api/fastevolve"
 	"github.com/chendingplano/deepdoc/server/api/flowhandler"
 	"github.com/chendingplano/deepdoc/server/api/harnessaccounts"
 	"github.com/chendingplano/deepdoc/server/api/harnessfrontend"
@@ -1449,6 +1450,8 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.POST("/admin/benchmark/run-next", docbenchmarkadminhandler.RunNext)
 	apiGroup.GET("/admin/benchmark/jobs", docbenchmarkadminhandler.ListJobs)
 	apiGroup.GET("/admin/benchmark/jobs/:jobId", docbenchmarkadminhandler.GetJob)
+	apiGroup.GET("/admin/fast-evolve/config", fastevolve.GetConfig)
+	apiGroup.PUT("/admin/fast-evolve/config", fastevolve.PutConfig)
 
 	// Diary (My Workspace) endpoints — reads/writes JSON files under DIARY_HOME_DIR.
 	apiGroup.GET("/diary", diaryhandler.List)
