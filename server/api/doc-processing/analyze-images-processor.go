@@ -39,13 +39,16 @@ const (
 
 // AnalyzeImagesConfig holds runtime configuration for the analyze_images processor.
 type AnalyzeImagesConfig struct {
-	VisionModel  string
-	PromptRef    string
-	IncludeTypes map[string]bool
-	Concurrency  int
-	Timeout      time.Duration
-	MaxBytes     int64
-	Reasoning    string
+	VisionModel string
+	// FallbackModel is the backup vision profile (ANALYZE_IMAGES_MODEL_FALLBACK), used for an
+	// image whose primary provider stays unavailable after its retries (ChenWeb#146).
+	FallbackModel string
+	PromptRef     string
+	IncludeTypes  map[string]bool
+	Concurrency   int
+	Timeout       time.Duration
+	MaxBytes      int64
+	Reasoning     string
 }
 
 // ImageVisionRequest describes one image analysis request to a vision backend.
@@ -318,7 +321,7 @@ func (p *AnalyzeImagesProcessor) HandleEvent(ctx context.Context, payload []byte
 				return
 			}
 
-			res, callErr := p.Analyzer.Analyze(workCtx, ImageVisionRequest{
+			res, callErr := p.analyzeImageWithRecovery(workCtx, ImageVisionRequest{
 				RecordID:       rec.ID,
 				UserID:         evt.UserID,
 				RunID:          runID,
@@ -333,7 +336,7 @@ func (p *AnalyzeImagesProcessor) HandleEvent(ctx context.Context, payload []byte
 				Footnote:       disc.Footnote,
 				RelativePath:   disc.RelativePath,
 				ImageBytes:     disc.Bytes,
-			})
+			}, cfg.FallbackModel)
 			if callErr != nil {
 				errOnce.Do(func() {
 					firstErr = fmt.Errorf("analyze image %q: %w (MID-20261207-24)", disc.RelativePath, callErr)
@@ -870,6 +873,7 @@ func LoadAnalyzeImagesConfig() (AnalyzeImagesConfig, error) {
 		}
 		cfg.VisionModel = models[0]
 	}
+	cfg.FallbackModel = strings.TrimSpace(os.Getenv("ANALYZE_IMAGES_MODEL_FALLBACK"))
 
 	return cfg, nil
 }
@@ -1000,6 +1004,43 @@ func (a OpenAIVisionAnalyzer) Analyze(ctx context.Context, req ImageVisionReques
 	}
 
 	return parseAndValidateImageVisionJSON(rawResp, logger)
+}
+
+// analyzeImagesProviderRetryDelays are the waits before retrying an image whose vision
+// provider was temporarily unavailable, such as a proxy's 522 (ChenWeb#146).
+var analyzeImagesProviderRetryDelays = []time.Duration{20 * time.Second, 60 * time.Second}
+
+// analyzeImageWithRecovery retries an image whose provider was temporarily unavailable. If the
+// provider is still unavailable after the retries, it sends the image once to the backup model,
+// when one is configured, and records the primary failure when the backup succeeds. Alerts of
+// recovered attempts are dropped (ChenWeb#146).
+func (p *AnalyzeImagesProcessor) analyzeImageWithRecovery(ctx context.Context, req ImageVisionRequest, fallbackModel string) (ImageVisionResult, error) {
+	ctx = withLLMRunID(withLLMRecordID(ctx, req.RecordID), req.RunID)
+	ctx, recovery := startLLMFallback(ctx)
+	defer recovery.flush()
+	res, attempts, err := retryLLMTransient(ctx, analyzeImagesProviderRetryDelays, func(attemptCtx context.Context) (ImageVisionResult, error) {
+		return p.Analyzer.Analyze(attemptCtx, req)
+	})
+	if err == nil {
+		return res, nil
+	}
+	if attempts > 1 {
+		err = fmt.Errorf("the vision provider was still unavailable after %d attempts (ChenWeb#146) (MID-20261214-1028): %w", attempts, err)
+	}
+	fallbackModel = strings.TrimSpace(fallbackModel)
+	if ctx.Err() != nil || !isTransientProviderError(err) || fallbackModel == "" || fallbackModel == req.VisionModel {
+		return res, err
+	}
+	recovery.warn(p.Logger, "vision provider still unavailable; trying the backup model (ChenWeb#146) (MID-20261214-1034)",
+		"record_id", req.RecordID, "image", req.RelativePath, "model_name", req.VisionModel, "fallback_model", fallbackModel, "error", err, "loc", "MID-20261214-1034")
+	fallbackReq := req
+	fallbackReq.VisionModel = fallbackModel
+	res, fallbackErr := p.Analyzer.Analyze(ctx, fallbackReq)
+	if fallbackErr != nil {
+		return res, fmt.Errorf("the backup vision model %q also failed: %v; primary: %w (ChenWeb#146) (MID-20261214-1040)", fallbackModel, fallbackErr, err)
+	}
+	recovery.record(p.Logger, "analyze_images", req.PromptRef, req.VisionModel, fallbackModel, err)
+	return res, nil
 }
 
 func renderAnalyzeImagesPrompt(template string, req ImageVisionRequest) string {

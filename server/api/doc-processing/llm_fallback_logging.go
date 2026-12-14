@@ -67,6 +67,11 @@ func isTransientProviderError(err error) bool {
 	if isLLMTimeout(err) {
 		return true
 	}
+	// A plain completion, such as an image analysis call, returns the HTTP error itself (ChenWeb#146).
+	var providerErr *llmclients.ProviderError
+	if errors.As(err, &providerErr) && (providerErr.HTTPStatus == 429 || providerErr.HTTPStatus >= 500) {
+		return true
+	}
 	if !errors.Is(err, llmclients.ErrStructuredOutputProvider) {
 		return false
 	}
