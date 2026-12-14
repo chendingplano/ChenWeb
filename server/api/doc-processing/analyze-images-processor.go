@@ -1042,10 +1042,35 @@ type visionJSONObject struct {
 	Name        string         `json:"name"`
 	ObjectType  string         `json:"object_type"`
 	Description string         `json:"description"`
-	Color       string         `json:"color"`
+	Color       visionColor    `json:"color"`
 	Attributes  map[string]any `json:"attributes"`
 	BBox        []float64      `json:"bbox"`
 	Confidence  *float64       `json:"confidence"`
+}
+
+// visionColor accepts an object color as one string or as a list of color
+// names, which the model returns for multi-colored objects (ChenWeb#144).
+// A list is joined into one value, such as "black, white".
+type visionColor string
+
+func (c *visionColor) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err == nil {
+		*c = visionColor(strings.TrimSpace(s))
+		return nil
+	}
+	var list []*string
+	if err := json.Unmarshal(b, &list); err != nil {
+		return fmt.Errorf("object color must be a string or a list of strings, got %s (ChenWeb#144) (MID-20261214-1064)", b)
+	}
+	names := make([]string, 0, len(list))
+	for _, p := range list {
+		if p != nil && strings.TrimSpace(*p) != "" {
+			names = append(names, strings.TrimSpace(*p))
+		}
+	}
+	*c = visionColor(strings.Join(names, ", "))
+	return nil
 }
 
 type visionJSONRel struct {
@@ -1106,7 +1131,7 @@ func parseAndValidateImageVisionJSON(raw string, logger ApiTypes.JimoLogger) (Im
 			ObjectName:    name,
 			ObjectType:    strings.TrimSpace(o.ObjectType),
 			Description:   strings.TrimSpace(o.Description),
-			Color:         strings.TrimSpace(o.Color),
+			Color:         string(o.Color),
 			Attributes:    o.Attributes,
 			ImageBBoxJSON: bboxPtr,
 			Confidence:    clampConfidence(o.Confidence),

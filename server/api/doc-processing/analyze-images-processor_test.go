@@ -550,3 +550,34 @@ func TestImageRelationsRepairMissingObjectIDUnderscore(t *testing.T) {
 		}
 	}
 }
+
+// ChenWeb#144: the model sometimes lists an object's colors as an array.
+// Made-up response with the same shape as the production one.
+func TestImageObjectColorAcceptsList(t *testing.T) {
+	raw := `{"image_type":"schematic","description":"two-view drawing","dominant_colors":["black","white"],"keywords":["drawing"],"objects":[
+{"local_id":"obj_1","name":"housing","object_type":"component","color":["black","white"],"attributes":{"shape":"box"},"bbox":[10,20,300,400],"confidence":0.9},
+{"local_id":"obj_2","name":"terminal","color":["black"]},
+{"local_id":"obj_3","name":"label","color":"red"},
+{"local_id":"obj_4","name":"frame","color":null},
+{"local_id":"obj_5","name":"hatch","color":[" grey ","",null]}
+],"relations":[{"source_local_id":"obj_2","target_local_id":"obj_1","relation_type":"above"}]}`
+	res, err := parseAndValidateImageVisionJSON(raw, nil)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(res.Objects) != 5 || len(res.Relations) != 1 {
+		t.Fatalf("got %d objects, %d relations", len(res.Objects), len(res.Relations))
+	}
+	for i, want := range []string{"black, white", "black", "red", "", "grey"} {
+		if got := res.Objects[i].Color; got != want {
+			t.Errorf("object %d color = %q, want %q", i, got, want)
+		}
+	}
+}
+
+func TestImageObjectColorRejectsObject(t *testing.T) {
+	raw := `{"description":"d","objects":[{"local_id":"obj_1","name":"a","color":{"r":1}}]}`
+	if _, err := parseAndValidateImageVisionJSON(raw, nil); err == nil {
+		t.Fatal("expected an error for a color given as an object")
+	}
+}
