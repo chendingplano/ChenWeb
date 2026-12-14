@@ -10,6 +10,8 @@
 	import JsonSectionsDialog from './json-sections-dialog.svelte';
 	import MatchedUnitsDialog from './matched-units-dialog.svelte';
 	import LlmUsageEventDialog from './llm-usage-event-dialog.svelte';
+	import { renderTextWithMath } from '$lib/components/shared-ui/markdown-viewer/markdown';
+	import 'katex/dist/katex.min.css';
 
 	let {
 		finding,
@@ -325,7 +327,7 @@
 							<div class="fd-note fd-error">{artifactError}</div>
 						{:else if artifactRecord}
 							{#each artifactRows as row, i (i)}
-								<div class="fd-row"><span class="fd-label">{row.label}</span><span class="fd-value">{row.value}</span></div>
+								<div class="fd-row"><span class="fd-label">{row.label}</span><span class="fd-value">{@html renderTextWithMath(row.value)}</span></div>
 							{/each}
 						{:else}
 							<div class="fd-note">{m.finding_details_panel_no_artifact_found_for_this()}</div>
@@ -351,8 +353,8 @@
 					{#if isCompliance}
 						<ComplianceFindingDetails {finding} onOpenCandidate={openCandidate} onViewAudit={openAuditDialog} />
 					{:else}
-					<div class="fd-row"><span class="fd-label">{m.finding_details_panel_text()}</span><span class="fd-value">{finding.description || '—'}</span></div>
-					<div class="fd-row"><span class="fd-label">{m.finding_details_panel_suggestion()}</span><span class="fd-value">{finding.suggestion || '—'}</span></div>
+					<div class="fd-row"><span class="fd-label">{m.finding_details_panel_text()}</span><span class="fd-value">{@html renderTextWithMath(finding.description || '—')}</span></div>
+					<div class="fd-row"><span class="fd-label">{m.finding_details_panel_suggestion()}</span><span class="fd-value">{@html renderTextWithMath(finding.suggestion || '—')}</span></div>
 					<div class="fd-row"><span class="fd-label">{m.finding_details_panel_confidence()}</span><span class="fd-value">{formatConfidence(finding.confidence)}</span></div>
 					<div class="fd-row">
 						<span class="fd-label">{m.finding_details_panel_metadata()}</span>
@@ -382,7 +384,7 @@
 											<span class="fd-related-ref">{m.finding_details_panel_record({ related_record_id: ra.related_record_id, related_artifact_id: ra.related_artifact_id })}</span>
 										</div>
 										{#if ra.summary}
-											<p class="fd-related-summary">{ra.summary}</p>
+											<p class="fd-related-summary">{@html renderTextWithMath(ra.summary)}</p>
 											{#if ra.note}
 												<p class="fd-related-note"><span class="fd-related-note-label">{m.finding_details_panel_verdict_note()}</span> {ra.note}</p>
 											{/if}
@@ -391,7 +393,7 @@
 												{#each ra.fields as f (f.label)}
 													<div class="fd-related-field">
 														<span class="fd-related-field-label">{f.label}</span>
-														<span class="fd-related-field-value">{f.value}</span>
+														<span class="fd-related-field-value">{@html renderTextWithMath(f.value)}</span>
 													</div>
 												{/each}
 											</div>

@@ -109,3 +109,32 @@ function engine(opts: MarkdownOptions): Marked {
 export function renderMarkdown(source: string, opts: MarkdownOptions = {}): string {
 	return engine(opts).parse(source ?? '', { async: false }) as string;
 }
+
+const MATH_SPAN = /\$\$([^$]+?)\$\$|\$([^$\n]+?)\$/g;
+
+/**
+ * Plain text with `$…$` / `$$…$$` LaTeX typeset by KaTeX; everything else is
+ * escaped, never parsed as Markdown. A span KaTeX rejects stays as written.
+ * Safe for `{@html}`; the caller must load `katex/dist/katex.min.css`.
+ */
+export function renderTextWithMath(text: string | null | undefined): string {
+	const source = text ?? '';
+	let out = '';
+	let last = 0;
+	for (const match of source.matchAll(MATH_SPAN)) {
+		const formula = match[1] ?? match[2];
+		let rendered: string;
+		try {
+			rendered = katex.renderToString(formula.trim(), {
+				displayMode: match[1] != null,
+				throwOnError: true,
+				trust: false
+			});
+		} catch {
+			continue;
+		}
+		out += escapeHtml(source.slice(last, match.index)) + rendered;
+		last = match.index! + match[0].length;
+	}
+	return out + escapeHtml(source.slice(last));
+}

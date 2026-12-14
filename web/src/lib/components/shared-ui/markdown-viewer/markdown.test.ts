@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { renderMarkdown } from './markdown';
+import { renderMarkdown, renderTextWithMath } from './markdown';
 
 describe('renderMarkdown', () => {
 	test('renders math in prose and HTML table cells without interpreting code', () => {
@@ -81,5 +81,20 @@ describe('document image bases', () => {
 		expect(renderMarkdown('![figure](javascript:alert(1))', opts)).not.toContain('<img');
 		expect(renderMarkdown('![figure](data:image/png;base64,AA)', opts)).not.toContain('<img');
 		expect(renderMarkdown('![figure](images/figure.png)')).not.toContain('<img');
+	});
+});
+
+describe('renderTextWithMath', () => {
+	test('typesets dollar math and escapes the rest without Markdown', () => {
+		const html = renderTextWithMath('电压 $220\\mathrm{V}$ 单相 <b>*x*</b>，频率 $50\\mathrm{Hz}$。');
+		expect(html.match(/class="katex"/g)).toHaveLength(2);
+		expect(html).not.toContain('$220');
+		expect(html).toContain('&lt;b&gt;*x*&lt;/b&gt;');
+	});
+
+	test('leaves text without math, and math KaTeX rejects, as written', () => {
+		expect(renderTextWithMath('plain & simple')).toBe('plain &amp; simple');
+		expect(renderTextWithMath('bad $\\frac{$ ok')).toBe('bad $\\frac{$ ok');
+		expect(renderTextWithMath(null)).toBe('');
 	});
 });

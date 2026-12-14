@@ -3,6 +3,8 @@
 	// content, activities and judged candidates load when a finding is selected; a candidate's
 	// evidence when it is expanded; search history and results only when asked for.
 	import { m } from '$lib/paraglide/messages.js';
+	import { renderTextWithMath } from '$lib/components/shared-ui/markdown-viewer/markdown';
+	import 'katex/dist/katex.min.css';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import {
 		exportFinding,
@@ -312,14 +314,14 @@
 			</div>
 			{#if verdictSummary}<div>{m.compliance_finding_details_verdicts({ list: verdictSummary })}</div>{/if}
 		{/if}
-		{#if description}<div class="cf-prose">{description}</div>{/if}
+		{#if description}<div class="cf-prose">{@html renderTextWithMath(description)}</div>{/if}
 		{#if !counts && !description && details}<div>—</div>{/if}
 	</div>
 </div>
 {#if errorMessage}
 	<div class="cf-row"><span class="cf-label">{m.compliance_finding_details_error()}</span><span class="cf-value cf-error cf-prose">{errorMessage}</span></div>
 {/if}
-<div class="cf-row"><span class="cf-label">{m.finding_details_panel_suggestion()}</span><span class="cf-value">{suggestion || '—'}</span></div>
+<div class="cf-row"><span class="cf-label">{m.finding_details_panel_suggestion()}</span><span class="cf-value">{@html renderTextWithMath(suggestion || '—')}</span></div>
 <div class="cf-row"><span class="cf-label">{m.finding_details_panel_confidence()}</span><span class="cf-value">{Math.round(finding.confidence * 100)}%</span></div>
 <div class="cf-row">
 	<span class="cf-label">{m.compliance_finding_details_audit()}</span>
@@ -351,8 +353,8 @@
 					</button>
 					{#if group}<div class="cf-sub">{m.compliance_finding_details_for_activity({ label: c.local_label, activity: readableActivityLabel(c.activity_label) })}</div>{/if}
 					{#if c.document_title}<div class="cf-sub">{c.document_title}</div>{/if}
-					{#if c.summary}<p class="cf-summary">{c.summary}</p>{/if}
-					{#if c.note}<p class="cf-sub"><span class="cf-strong">{m.finding_details_panel_verdict_note()}</span> {c.note}</p>{/if}
+					{#if c.summary}<p class="cf-summary">{@html renderTextWithMath(c.summary)}</p>{/if}
+					{#if c.note}<p class="cf-sub"><span class="cf-strong">{m.finding_details_panel_verdict_note()}</span> {@html renderTextWithMath(c.note)}</p>{/if}
 					{#if !c.verdict && c.relevance_answer}
 						<div class="cf-sub">{m.compliance_finding_details_relevance({ answer: c.relevance_answer, score: c.relevance_score ?? '—' })}</div>
 					{/if}
@@ -363,16 +365,16 @@
 					{:else if open}
 						<div class="cf-evidence">
 							{#if evidenceText(open.evidence, 'candidate_quote')}
-								<div><span class="cf-strong">{m.compliance_finding_details_candidate_quote()}</span> {evidenceText(open.evidence, 'candidate_quote')}</div>
+								<div><span class="cf-strong">{m.compliance_finding_details_candidate_quote()}</span> {@html renderTextWithMath(evidenceText(open.evidence, 'candidate_quote'))}</div>
 							{/if}
 							{#if evidenceText(open.evidence, 'document_quote')}
 								<div>
 									<span class="cf-strong">{m.compliance_finding_details_document_quote({ start: String(open.evidence.document_line_start ?? '—'), end: String(open.evidence.document_line_end ?? '—') })}</span>
-									{evidenceText(open.evidence, 'document_quote')}
+									{@html renderTextWithMath(evidenceText(open.evidence, 'document_quote'))}
 								</div>
 							{/if}
 							{#if evidenceText(open.evidence, 'numeric_result')}
-								<div><span class="cf-strong">{m.compliance_finding_details_numeric()}</span> {evidenceText(open.evidence, 'numeric_result')}</div>
+								<div><span class="cf-strong">{m.compliance_finding_details_numeric()}</span> {@html renderTextWithMath(evidenceText(open.evidence, 'numeric_result'))}</div>
 							{/if}
 							{#if evidenceText(open.evidence, 'draft_verdict') && evidenceText(open.evidence, 'draft_verdict') !== open.verdict}
 								<div><span class="cf-strong">{m.compliance_finding_details_draft_verdict()}</span> {verdictLabel(evidenceText(open.evidence, 'draft_verdict'))}</div>
@@ -381,7 +383,7 @@
 								<div><span class="cf-strong">{m.compliance_finding_details_verification()}</span> {verification(open.evidence)}</div>
 							{/if}
 							{#if evidenceText(open.evidence, 'candidate_excerpt')}
-								<div><span class="cf-strong">{m.compliance_finding_details_excerpt()}</span> {evidenceText(open.evidence, 'candidate_excerpt')}</div>
+								<div><span class="cf-strong">{m.compliance_finding_details_excerpt()}</span> {@html renderTextWithMath(evidenceText(open.evidence, 'candidate_excerpt'))}</div>
 							{/if}
 							{#if open.error_message}<div class="cf-error">{open.error_message}</div>{/if}
 							{#if c.candidate_record_id}
