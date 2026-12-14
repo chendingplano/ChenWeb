@@ -1038,7 +1038,7 @@ func TestProductsV2AlertExplainsAcceptedTypeCorrectionAfterRetry(t *testing.T) {
 	if requests != 2 || len(alerts) != 1 {
 		t.Fatalf("requests=%d, alerts=%d", requests, len(alerts))
 	}
-	for _, want := range []string{`t (product type)="sc (scope)"`, `r (relationship)="sc (scope)"`, `t (product type)="sp (specific product)"`, "valid relationship", "The software sent correction instructions.", "Attempt 2 passed"} {
+	for _, want := range []string{`t (product type)="sc (scope)"`, `r (relationship)="sc (scope)"`, `t (product type)="sp (specific product)"`, "valid relationship", "Attempt 2 succeeded."} {
 		if !strings.Contains(alerts[0].Message, want) {
 			t.Errorf("alert missing %q: %s", want, alerts[0].Message)
 		}
@@ -1199,7 +1199,7 @@ func TestProductsV2AlertExplainsAcceptedObligationCorrectionAfterRetry(t *testin
 	if requests != 2 || len(alerts) != 1 {
 		t.Fatalf("requests=%d alerts=%d", requests, len(alerts))
 	}
-	for _, want := range []string{`r (relationship)="r (recommended)" was an obligation code`, `r (relationship)="req (requirement target)"`, `o (obligation)="r (recommended)" remained`, "Attempt 2 passed"} {
+	for _, want := range []string{`r (relationship)="r (recommended)" was an obligation code`, `r (relationship)="req (requirement target)"`, `o (obligation)="r (recommended)" remained`, "Attempt 2 succeeded"} {
 		if !strings.Contains(alerts[0].Message, want) {
 			t.Errorf("missing %q: %s", want, alerts[0].Message)
 		}

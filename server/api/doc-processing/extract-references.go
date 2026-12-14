@@ -11,6 +11,7 @@ package docprocessing
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -197,6 +198,7 @@ func extractReferenceChunk(ctx context.Context, extractor LLMJSONExtractor, in l
 			"type": "object", "required": []string{"references"},
 			"properties": map[string]any{"references": schemaArray()},
 		})
+		contract.DescribeFailure = describeReferenceSourceFailure
 		var bestPartial map[string]any
 		bestCount := -1
 		contract.CheckParsed = func(payload map[string]any) error {
@@ -498,4 +500,34 @@ func countRefBy(ms []RefMention, key func(RefMention) string) map[string]int {
 		out[key(m)]++
 	}
 	return out
+}
+
+// Explain the received value rather than reporting every malformed source as
+// missing. Numeric scalars also explain historical alerts before #137.
+func describeReferenceSourceFailure(payload map[string]any) string {
+	items, _ := payload["references"].([]any)
+	for i, item := range items {
+		row, ok := item.(map[string]any)
+		if !ok {
+			return fmt.Sprintf("The model returned a non-object value for reference %d", i+1)
+		}
+		if strings.TrimSpace(asString(row["cited_raw"])) == "" {
+			return fmt.Sprintf("The model omitted the citation text for reference %d", i+1)
+		}
+		if len(refSpans(row["source_line_spans"])) == 0 {
+			value, _ := json.Marshal(row["source_line_spans"])
+			return fmt.Sprintf("For reference %d, the model returned %s for its source lines; an array of document line numbers is required", i+1, value)
+		}
+	}
+	for i, item := range items {
+		row, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		if value, ok := row["source_line_spans"].(float64); ok {
+			scalar := strconv.FormatFloat(value, 'f', -1, 64)
+			return fmt.Sprintf("For reference %d, the model returned source line %s instead of an array such as [\"%s\"]", i+1, scalar, scalar)
+		}
+	}
+	return ""
 }

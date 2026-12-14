@@ -244,6 +244,4 @@ both the shorthand and its full meaning: `r (relationship)`, `o (obligation)`,
 from that response contract; the same shorthand may mean different things in
 another contract or nested object. Explain allowed compact values as well.
 Keep the compact JSON keys sent to and returned by the model unchanged.
-Recovered structured-output alerts begin with `AlertID: subsequent attempts succeeded`.
-Say “The software sent correction instructions” without repeating the instructions
-or validation explanation; retain the complete instructions in diagnostic attributes.
+Recovered structured-output alerts state the concrete mismatch (what the model returned and what was expected), followed by which attempt succeeded. Keep correction instructions, repeated validation details and model metadata in diagnostic attributes. Do not add generic reassurance or accuracy disclaimers to the message.

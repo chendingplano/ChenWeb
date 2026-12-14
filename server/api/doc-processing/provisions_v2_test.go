@@ -4,6 +4,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -488,7 +489,7 @@ func TestProvisionsV2OutcomeExplainsMissingFlags(t *testing.T) {
 					t.Errorf("missing %q: %s", want, alerts[0].Message)
 				}
 			}
-			if recover && (!strings.Contains(alerts[0].Message, "f (source and verification flags)=0") || calls != 2) {
+			if recover && (!strings.Contains(fmt.Sprint(alerts[0].Attrs["correction_summary"]), "f (source and verification flags)=0") || calls != 2) {
 				t.Error("missing accepted flag or retry")
 			}
 			if !recover && (alerts[0].Level != "ERROR" || calls != 3) {

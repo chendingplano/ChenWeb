@@ -66,3 +66,14 @@ func TestReferenceSavedScalarResponses(t *testing.T) {
 		})
 	}
 }
+
+func TestReferenceFailureExplainsActualReturnedValue(t *testing.T) {
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(`{"references":[{"cited_raw":"sample citation","source_line_spans":117}]}`), &payload); err != nil {
+		t.Fatal(err)
+	}
+	want := `For reference 1, the model returned source line 117 instead of an array such as ["117"]`
+	if got := describeReferenceSourceFailure(payload); got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
