@@ -4,8 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"github.com/chendingplano/shared/go/api/loggerutil"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
@@ -775,5 +778,44 @@ func TestSinkCaptureTimeoutLogsPoolStateAndReturnsError(t *testing.T) {
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("sql expectations: %v", err)
+	}
+}
+
+func TestUsageWarningsIncludePersistedEventID(t *testing.T) {
+	for _, saved := range []bool{true, false} {
+		t.Run(fmt.Sprint(saved), func(t *testing.T) {
+			db, mock, err := sqlmock.New()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			expect := mock.ExpectExec("INSERT INTO llm_usage_event")
+			if saved {
+				expect.WillReturnResult(sqlmock.NewResult(1, 1))
+			} else {
+				expect.WillReturnError(errors.New("database unavailable"))
+			}
+			var alerts []loggerutil.AlertRecord
+			loggerutil.SetAlertSink(func(r loggerutil.AlertRecord) { alerts = append(alerts, r) })
+			t.Cleanup(func() { loggerutil.SetAlertSink(nil) })
+			sink := &Sink{DB: db, NewID: func() string { return "llm-test-saved" }}
+			id, err := sink.Capture(context.Background(), sharedllm.UsageCaptureRecord{UserID: "test-user", ModelName: "test-model"})
+			if (err == nil) != saved {
+				t.Fatalf("unexpected capture error: %v", err)
+			}
+			if len(alerts) != 1 {
+				t.Fatalf("got %d alerts, want linkage warning", len(alerts))
+			}
+			want := "public.llm_usage_event IDs: llm-test-saved"
+			if !saved {
+				want = "public.llm_usage_event ID: unavailable"
+			}
+			if !strings.Contains(alerts[0].Message, want) || alerts[0].Attrs["llm_usage_event_id"] != id {
+				t.Errorf("warning lost persistence outcome: %+v", alerts[0])
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

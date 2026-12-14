@@ -41,7 +41,7 @@ func newUsageEventID() string {
 	return "llm-" + hex.EncodeToString(b[:])
 }
 
-func (s *Sink) Capture(ctx context.Context, record sharedllm.UsageCaptureRecord) (string, error) {
+func (s *Sink) Capture(ctx context.Context, record sharedllm.UsageCaptureRecord) (savedEventID string, resultErr error) {
 	now := time.Now
 	if s.Now != nil {
 		now = s.Now
@@ -85,18 +85,21 @@ func (s *Sink) Capture(ctx context.Context, record sharedllm.UsageCaptureRecord)
 		}
 	}
 
-	if (record.AccountID == "" || record.ProfileID == "") && !isLocalModelHost(record.Metadata["host"]) {
-		sinkLogger.Warn("llm usage event account/profile not fully resolved; event will be logged with available linkage (MID-20260708-01) (ChenWeb#25)",
-			"account_id", record.AccountID,
-			"profile_id", record.ProfileID,
-			"provider", string(record.Provider),
-			"base_url", record.BaseURL,
-			"model", record.ModelName,
-			"profile_name", record.ProfileName,
-			"prompt_name", record.PromptName,
-			"call_loc", record.CallLoc,
-		)
-	}
+	defer func() {
+		if (record.AccountID == "" || record.ProfileID == "") && !isLocalModelHost(record.Metadata["host"]) {
+			sinkLogger.Warn("llm usage event account/profile not fully resolved; event will be logged with available linkage (ChenWeb#25) (MID-20261214-90)",
+				"llm_usage_event_id", savedEventID,
+				"account_id", record.AccountID,
+				"profile_id", record.ProfileID,
+				"provider", string(record.Provider),
+				"base_url", record.BaseURL,
+				"model", record.ModelName,
+				"profile_name", record.ProfileName,
+				"prompt_name", record.PromptName,
+				"call_loc", record.CallLoc,
+			)
+		}
+	}()
 
 	if s.DB == nil {
 		return "", nil
@@ -204,7 +207,7 @@ func (s *Sink) Capture(ctx context.Context, record sharedllm.UsageCaptureRecord)
 		return "", err
 	}
 	if userID == nil {
-		s.alarmForMissingUserID(ctx, record)
+		s.alarmForMissingUserID(ctx, record, eventID)
 	}
 	return eventID, nil
 }
@@ -219,6 +222,7 @@ func (s *Sink) logPoolStateOnTimeout(err error, record sharedllm.UsageCaptureRec
 	}
 	st := s.DB.Stats()
 	sinkLogger.Warn("llm usage write timed out; database pool state (ChenWeb#13) (MID-20261129-21)",
+		"llm_usage_event_id", "",
 		"model", record.ModelName,
 		"call_loc", record.CallLoc,
 		"pool_max_open", st.MaxOpenConnections,
@@ -253,12 +257,12 @@ func isLocalModelHost(host any) bool {
 // unattributed calls in one run doesn't flood the alarms table. Write
 // failures are logged only -- an alarms-table outage must not affect usage
 // capture, which has already succeeded by this point.
-func (s *Sink) alarmForMissingUserID(ctx context.Context, record sharedllm.UsageCaptureRecord) {
+func (s *Sink) alarmForMissingUserID(ctx context.Context, record sharedllm.UsageCaptureRecord, eventID string) {
 	if s.DB == nil {
 		return
 	}
 	const kind = "missing_user_id"
-	message := "llm_usage_event inserted with no user_id; call_loc=" + record.CallLoc + " call_reason=" + record.CallReason
+	message := "llm_usage_event inserted with no user_id; call_loc=" + record.CallLoc + " call_reason=" + record.CallReason + "; public.llm_usage_event.id: " + eventID + " (MID-20261214-65)"
 	var err error
 	switch {
 	case record.RunID != 0:
@@ -271,7 +275,7 @@ ON CONFLICT (record_id, kind) WHERE run_id IS NULL AND record_id IS NOT NULL AND
 		_, err = s.DB.ExecContext(ctx, `INSERT INTO alarms_errors (severity, message, kind) VALUES ('warning',$1,$2)`, message, kind)
 	}
 	if err != nil {
-		sinkLogger.Warn("failed writing missing-user-id alarm", "error", err, "call_loc", record.CallLoc)
+		sinkLogger.Warn("failed writing missing-user-id alarm (MID-20261214-78)", "llm_usage_event_id", eventID, "error", err, "call_loc", record.CallLoc)
 	}
 }
 
