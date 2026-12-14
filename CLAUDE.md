@@ -168,6 +168,24 @@ New tables and fields, and renames of existing ones, follow one rule (openspec
   same name for the same thing.
 * A list of role keys is `access_role` (JSONB array), as in `kb.page_config` and `kb.doc_groups`.
 
+# Development servers
+
+The developer starts the development stack with `mise dev` (API under air, plus Vite).
+Agents must not start, restart or supervise it.
+
+* Do not run `mise dev`, `mise dev-server`, `mise dev-web`, `go tool air` or
+  `server.exe serve` in the background, detached, or with `nohup`, `setsid`,
+  `start_new_session` or similar. This applies to every agent (Claude Code, Codex, others).
+* Do not kill the developer's running dev processes to load new settings. Say that a
+  restart is needed (new environment variables, config, migrations) and let the developer run it.
+* If you must check running code, run a short-lived command (`go build`, `go test`,
+  `go vet`) or a server on a different port that you stop before finishing.
+
+Why: a detached air keeps the environment it was launched with, so later `.env` and
+`mise.local.toml` changes never reach it. It has no Vite, so pages hang. It also holds
+:8080, so the developer's next `mise dev` fails with "port in use". A Codex session did this
+on 2026-12-11 and the leftover server ran for three days.
+
 # Frontend production builds
 
 From `web/`, install with `bun install --frozen-lockfile` and build with `bun run build`.
