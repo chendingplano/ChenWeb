@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	llmclients "github.com/chendingplano/shared/go/api/llm"
@@ -22,12 +23,12 @@ const (
 
 var metricSimpleNumbers = regexp.MustCompile(`[+-]?\d+(?:[.,]\d+)?`)
 var metricSimpleNoteMarker = regexp.MustCompile(`注\s*[0-9]+\s*[:：]`)
-var errMetricSimpleRowCitation = errors.New("split table output requires valid value-row citations in t (source table rows) (ChenWeb#68) (MID-20261214-25)")
+var errMetricSimpleRowCitation = errors.New("split table output requires valid value-row citations in t (source table rows) (ChenWeb#68) (MID-20261214-26)")
 
 type metricSimpleOverlapCitation struct{ line int }
 
 func (e *metricSimpleOverlapCitation) Error() string {
-	return fmt.Sprintf("%v: table %d is overlap context; extract the value from a normal table row and cite that row in t (source table rows) (MID-20261214-30)",
+	return fmt.Sprintf("%v: table %d is overlap context; extract the value from a normal table row and cite that row in t (source table rows) (MID-20261214-31)",
 		errMetricSimpleRowCitation, e.line)
 }
 
@@ -236,6 +237,7 @@ func (s metricSimpleSelection) sourceLines(request []MarkedLine) []MarkedLine {
 // primary with this text instead of failing the segment (ChenWeb#29).
 func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simpleChunkLines) error {
 	payload = repairMetricSimpleFirstRowCitations(payload, idx)
+	payload = repairMetricSimpleDefinitionTableNumbers(payload, idx)
 	payload = s.dropMisownedOverlapForAccountedNotes(payload, idx)
 	payload = dropCopiedOverlapMetrics(payload, idx)
 	var errs []error
@@ -289,7 +291,7 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 					if key == "x" {
 						itemName = "x (set-aside statements)"
 					}
-					errs = append(errs, fmt.Errorf("%s[%d] %q cites source table row %q in t (source table rows), but that row is absent. Return an exact supplied label from %s and include its table line in l (source lines) (ChenWeb#118) (MID-20261214-92)", itemName, i, asString(raw["n"]), label, strings.Join(labels, ", ")))
+					errs = append(errs, fmt.Errorf("%s[%d] %q cites source table row %q in t (source table rows), but that row is absent. Return an exact supplied label from %s and include its table line in l (source lines) (ChenWeb#118) (MID-20261214-94)", itemName, i, asString(raw["n"]), label, strings.Join(labels, ", ")))
 					invalid = true
 				}
 			}
@@ -306,7 +308,7 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 			}
 			if _, err := accept(maps.Clone(raw), spans); err != nil {
 				t, _ := json.Marshal(raw["t"])
-				errs = append(errs, fmt.Errorf("%s[%d] %q cites t (source table rows)=%s: %w (MID-20261214-09)", key, i, strings.TrimSpace(asString(raw["n"])), t, err))
+				errs = append(errs, fmt.Errorf("%s[%d] %q cites t (source table rows)=%s: %w (MID-20261214-11)", key, i, strings.TrimSpace(asString(raw["n"])), t, err))
 			}
 		}
 	}
@@ -718,5 +720,108 @@ func dropCopiedOverlapMetrics(payload map[string]any, idx simpleChunkLines) map[
 	}
 	result := maps.Clone(payload)
 	result["m"] = kept
+	return result
+}
+
+// Repair only an independently cited definition row whose name and numeric
+// boundary are present verbatim. Unknown or ambiguous evidence still retries.
+func repairMetricSimpleDefinitionTableNumbers(payload map[string]any, idx simpleChunkLines) map[string]any {
+	items, ok := payload["x"].([]any)
+	if !ok {
+		return payload
+	}
+	fixed := append([]any(nil), items...)
+	cited := map[string]bool{}
+	for _, item := range items {
+		if row, ok := item.(map[string]any); ok && asString(row["r"]) == "term_definition" {
+			for _, label := range toStringSlice(row["t"]) {
+				cited[label] = true
+			}
+		}
+	}
+	for i, item := range items {
+		raw, ok := item.(map[string]any)
+		if !ok || asString(raw["r"]) != "term_definition" {
+			continue
+		}
+		labels := toStringSlice(raw["t"])
+		if len(labels) != 1 {
+			continue
+		}
+		ref, ok := parseTableRowCitation(labels[0])
+		if !ok {
+			continue
+		}
+		original, ok := idx.byNo[ref.Line]
+		if !ok || original.Line.LineType != "table" {
+			continue
+		}
+		originalExists := false
+		for _, row := range productV2LineRows(ref.Line, llmLineContent("table", ref.Line, original.Line.Content)) {
+			originalExists = originalExists || row.id == ref.Rows[0]
+		}
+		if originalExists {
+			continue
+		}
+		spans := normalizeSourceLineSpans(raw["l"])
+		if len(spans) != 1 || spans[0] != strconv.Itoa(ref.Line) {
+			continue
+		}
+		name := strings.TrimSpace(asString(raw["n"]))
+		prefix := []rune(name)
+		if len(prefix) < 4 {
+			continue
+		}
+		prefix = prefix[:4]
+		letters := true
+		for _, r := range prefix {
+			letters = letters && unicode.IsLetter(r)
+		}
+		if !letters {
+			continue
+		}
+		numbers := metricSimpleNumbers.FindAllString(name, -1)
+		if len(numbers) == 0 {
+			continue
+		}
+		matched := ""
+		ambiguous := false
+		for n, line := range idx.byNo {
+			if n == ref.Line || line.Line.LineType != "table" || normalizeChunkFlag(line.Mark) != "n" {
+				continue
+			}
+			label := fmt.Sprintf("%d#%s", n, ref.Rows[0])
+			if !cited[label] {
+				continue
+			}
+			for _, row := range productV2LineRows(n, llmLineContent("table", n, line.Line.Content)) {
+				if row.id != ref.Rows[0] || !strings.Contains(row.text, string(prefix)) {
+					continue
+				}
+				tokens := metricSimpleNumbers.FindAllString(row.text, -1)
+				matches := true
+				for _, number := range numbers {
+					matches = matches && slices.Contains(tokens, number)
+				}
+				if !matches {
+					continue
+				}
+				if matched != "" && matched != label {
+					ambiguous = true
+				}
+				matched = label
+			}
+		}
+		if matched == "" || ambiguous {
+			continue
+		}
+		row := maps.Clone(raw)
+		number, _, _ := strings.Cut(matched, "#")
+		row["t"] = []any{matched}
+		row["l"] = []any{number}
+		fixed[i] = row
+	}
+	result := maps.Clone(payload)
+	result["x"] = fixed
 	return result
 }
