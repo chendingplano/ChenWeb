@@ -557,6 +557,18 @@ func isAdmin(user *ApiTypes.UserInfo) bool {
 	return admin
 }
 
+// stoppedBySelfRestart reports that the restart command was ended by SIGTERM. When the
+// service restarts its own unit, systemd stops the service and this command with it, so
+// the restart is taking effect (ChenWeb#150).
+func stoppedBySelfRestart(err error) bool {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		return false
+	}
+	status, ok := exitErr.Sys().(syscall.WaitStatus)
+	return ok && status.Signaled() && status.Signal() == syscall.SIGTERM
+}
+
 // Restart handles POST /system-admin/system-monitor/:source/restart.
 func Restart(c echo.Context) error {
 	rc := EchoFactory.NewFromEcho(c, "20261116-901")
@@ -599,6 +611,10 @@ func Restart(c echo.Context) error {
 				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 				defer cancel()
 				if _, err := deployment.RestartUnit(ctx, "chenweb"); err != nil {
+					if stoppedBySelfRestart(err) {
+						logger.Info("system monitor: ChenWeb is stopping for its restart (ChenWeb#150) (MID-20261214-04)", "loc", "MID-20261214-04")
+						return
+					}
 					clearChenWebRestartPending(chenwebRoot())
 					logger.Error("system monitor: ChenWeb restart failed (MID-20261205-51)", "loc", "MID-20261205-51", "error", err)
 				}
