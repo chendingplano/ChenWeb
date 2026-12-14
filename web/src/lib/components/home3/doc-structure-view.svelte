@@ -397,6 +397,8 @@
 	);
 
 	let docPage = $state(1);
+	// Intentional: initialZoom only seeds the zoom; it is re-applied on document change below.
+	// svelte-ignore state_referenced_locally
 	let pdfZoom = $state(initialZoom ?? 0.5);
 	$effect(() => {
 		onZoomChange?.(pdfZoom);

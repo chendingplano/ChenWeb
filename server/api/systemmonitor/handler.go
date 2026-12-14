@@ -147,14 +147,15 @@ func List(c echo.Context) error {
 		var content, state string
 		var truncated bool
 		var health *mirageHealth
-		if s.id == "clickhouse" {
+		switch s.id {
+		case "clickhouse":
 			st := currentClickHouseStatus(c.Request().Context())
 			health = clickHouseHealth(st)
 			state = "ok"
 			if !st.OK {
 				state = "error"
 			}
-		} else if s.id == "mirage" {
+		case "mirage":
 			res := currentMirageStatus(c.Request().Context())
 			st := res.status
 			health = &st.health
@@ -168,7 +169,7 @@ func List(c echo.Context) error {
 			} else if res.recovered {
 				rc.GetLogger().Info("system monitor: Mirage status check recovered (MID-20261210-39)", "loc", "MID-20261210-39", "url", st.health.URL)
 			}
-		} else {
+		default:
 			var err error
 			content, truncated, err = readTail(sourcePath(s), maxBytes)
 			state = "ok"
@@ -223,7 +224,8 @@ func ListSummaries(ctx context.Context, logger ApiTypes.JimoLogger) []MonitorSum
 	rows := make([]MonitorSummary, 0, len(selected))
 	for _, s := range selected {
 		summary := MonitorSummary{ID: s.id, State: "ok", Healthy: true}
-		if s.id == "clickhouse" {
+		switch s.id {
+		case "clickhouse":
 			st := currentClickHouseStatus(ctx)
 			summary.Health = clickHouseHealth(st)
 			summary.Healthy = st.OK
@@ -231,7 +233,7 @@ func ListSummaries(ctx context.Context, logger ApiTypes.JimoLogger) []MonitorSum
 			if !st.OK {
 				summary.State = "error"
 			}
-		} else if s.id == "mirage" {
+		case "mirage":
 			res := currentMirageStatus(ctx)
 			st := res.status
 			healthCopy := st.health
@@ -245,7 +247,7 @@ func ListSummaries(ctx context.Context, logger ApiTypes.JimoLogger) []MonitorSum
 				summary.Healthy = false
 				summary.Detail = st.health.Error
 			}
-		} else {
+		default:
 			_, err := os.Stat(sourcePath(s))
 			if os.IsNotExist(err) {
 				summary.State = "missing"
