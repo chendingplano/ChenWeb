@@ -307,6 +307,10 @@ type ambiguousResolveResult struct {
 	ms       int64
 }
 
+// objectReconcileProviderRetryDelays are the waits before asking the model again when its
+// provider was temporarily unavailable while choosing among tied entries (ChenWeb#148).
+var objectReconcileProviderRetryDelays = []time.Duration{20 * time.Second, 60 * time.Second}
+
 // reconcileArtifactObjectsWithLLM reconciles artifact objects against
 // kb.object_nodes in four phases:
 //
@@ -362,7 +366,12 @@ func reconcileArtifactObjectsWithLLM(ctx context.Context, objects []ArtifactObje
 			func(ctx context.Context, k int) (ambiguousResolveResult, error) {
 				it := items[ambiguousIdx[k]]
 				start := time.Now()
-				decision, resolveErr := llmResolver.ResolveAmbiguousObject(ctx, it.obj, it.candidates)
+				decision, attempts, resolveErr := retryLLMTransient(ctx, objectReconcileProviderRetryDelays, func(attemptCtx context.Context) (AmbiguousObjectLLMDecision, error) {
+					return llmResolver.ResolveAmbiguousObject(attemptCtx, it.obj, it.candidates)
+				})
+				if resolveErr != nil && attempts > 1 {
+					resolveErr = fmt.Errorf("the model provider was still unavailable after %d attempts (ChenWeb#148) (MID-20261214-73): %w", attempts, resolveErr)
+				}
 				ms := time.Since(start).Milliseconds()
 				if logger != nil {
 					if resolveErr != nil {
