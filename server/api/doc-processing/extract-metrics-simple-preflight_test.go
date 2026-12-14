@@ -814,3 +814,34 @@ func TestSimpleCitationsAcceptRedundantProseLine(t *testing.T) {
 		t.Fatal("accepted table number without row")
 	}
 }
+
+func TestDropCopiedOverlapMetricsKeepsAssignedResults(t *testing.T) {
+	lines := []MarkedLine{simpleLine("o", 20, "table", "20#h0: name | value\n20#r1: old | 900"), simpleLine("n", 21, "table", "21#h0: name | value\n21#r1: new | 12"), simpleLine("n", 22, "paragraph", "Support the old quantity.")}
+	idx := newSimpleChunkLines(lines)
+	payload := wireMap(t, `{"m":[{"n":"old","v":"900","l":["21"],"t":["20#r1"]},{"n":"new","v":"12","l":["21"],"t":["21#r1"]}]}`)
+	before, _ := json.Marshal(payload)
+	fixed := dropCopiedOverlapMetrics(payload, idx)
+	if got := len(fixed["m"].([]any)); got != 1 {
+		t.Fatalf("kept %d, want assigned metric only", got)
+	}
+	after, _ := json.Marshal(payload)
+	if string(before) != string(after) {
+		t.Fatal("mutated captured response")
+	}
+	only := map[string]any{"m": payload["m"].([]any)[:1]}
+	if len(dropCopiedOverlapMetrics(only, idx)["m"].([]any)) != 1 {
+		t.Fatal("suppressed needed correction")
+	}
+	raw := payload["m"].([]any)[0].(map[string]any)
+	for _, label := range []string{"20#r99", "21#r1"} {
+		raw["t"] = []any{label}
+		if len(dropCopiedOverlapMetrics(payload, idx)["m"].([]any)) != 2 {
+			t.Fatalf("discarded %s", label)
+		}
+	}
+	raw["t"] = []any{"20#r1"}
+	raw["l"] = []any{"22"}
+	if len(dropCopiedOverlapMetrics(payload, idx)["m"].([]any)) != 2 {
+		t.Fatal("discarded normal prose evidence")
+	}
+}

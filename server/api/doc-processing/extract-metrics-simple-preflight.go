@@ -22,12 +22,12 @@ const (
 
 var metricSimpleNumbers = regexp.MustCompile(`[+-]?\d+(?:[.,]\d+)?`)
 var metricSimpleNoteMarker = regexp.MustCompile(`注\s*[0-9]+\s*[:：]`)
-var errMetricSimpleRowCitation = errors.New("split table output requires valid value-row citations in t (source table rows) (ChenWeb#68) (MID-20261214-24)")
+var errMetricSimpleRowCitation = errors.New("split table output requires valid value-row citations in t (source table rows) (ChenWeb#68) (MID-20261214-25)")
 
 type metricSimpleOverlapCitation struct{ line int }
 
 func (e *metricSimpleOverlapCitation) Error() string {
-	return fmt.Sprintf("%v: table %d is overlap context; extract the value from a normal table row and cite that row in t (source table rows) (MID-20261214-29)",
+	return fmt.Sprintf("%v: table %d is overlap context; extract the value from a normal table row and cite that row in t (source table rows) (MID-20261214-30)",
 		errMetricSimpleRowCitation, e.line)
 }
 
@@ -237,6 +237,7 @@ func (s metricSimpleSelection) sourceLines(request []MarkedLine) []MarkedLine {
 func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simpleChunkLines) error {
 	payload = repairMetricSimpleFirstRowCitations(payload, idx)
 	payload = s.dropMisownedOverlapForAccountedNotes(payload, idx)
+	payload = dropCopiedOverlapMetrics(payload, idx)
 	var errs []error
 	var source []Line
 	for _, line := range idx.ordered {
@@ -288,7 +289,7 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 					if key == "x" {
 						itemName = "x (set-aside statements)"
 					}
-					errs = append(errs, fmt.Errorf("%s[%d] %q cites source table row %q in t (source table rows), but that row is absent. Return an exact supplied label from %s and include its table line in l (source lines) (ChenWeb#118) (MID-20261214-82)", itemName, i, asString(raw["n"]), label, strings.Join(labels, ", ")))
+					errs = append(errs, fmt.Errorf("%s[%d] %q cites source table row %q in t (source table rows), but that row is absent. Return an exact supplied label from %s and include its table line in l (source lines) (ChenWeb#118) (MID-20261214-92)", itemName, i, asString(raw["n"]), label, strings.Join(labels, ", ")))
 					invalid = true
 				}
 			}
@@ -305,7 +306,7 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 			}
 			if _, err := accept(maps.Clone(raw), spans); err != nil {
 				t, _ := json.Marshal(raw["t"])
-				errs = append(errs, fmt.Errorf("%s[%d] %q cites t (source table rows)=%s: %w (MID-20261214-99)", key, i, strings.TrimSpace(asString(raw["n"])), t, err))
+				errs = append(errs, fmt.Errorf("%s[%d] %q cites t (source table rows)=%s: %w (MID-20261214-09)", key, i, strings.TrimSpace(asString(raw["n"])), t, err))
 			}
 		}
 	}
@@ -658,5 +659,64 @@ func repairMetricSimpleFirstRowCitations(payload map[string]any, idx simpleChunk
 		}
 		result[key] = fixed
 	}
+	return result
+}
+
+// Keep assigned work while removing a second extraction of a neighbouring
+// table. An answer with no assigned metrics still needs correction (ChenWeb#92).
+func dropCopiedOverlapMetrics(payload map[string]any, idx simpleChunkLines) map[string]any {
+	items, ok := payload["m"].([]any)
+	if !ok {
+		return payload
+	}
+	var kept []any
+	assigned := false
+	dropped := 0
+	for _, item := range items {
+		raw, ok := item.(map[string]any)
+		if !ok {
+			kept = append(kept, item)
+			continue
+		}
+		refs := simpleMetricRowRefs(raw)
+		overlapOnly := len(refs) > 0
+		for _, ref := range refs {
+			line, exists := idx.byNo[ref.Line]
+			if !exists || line.Line.LineType != "table" {
+				overlapOnly = false
+				continue
+			}
+			text := llmLineContent("table", ref.Line, line.Line.Content)
+			for _, id := range ref.Rows {
+				label := fmt.Sprintf("%d#%s:", ref.Line, id)
+				found := false
+				for _, row := range strings.Split(text, "\n") {
+					found = found || strings.HasPrefix(row, label)
+				}
+				if !found {
+					overlapOnly = false
+				}
+			}
+			if normalizeChunkFlag(line.Mark) == "n" {
+				assigned = true
+				overlapOnly = false
+			}
+		}
+		for _, n := range idx.lineNumbers(normalizeSourceLineSpans(raw["l"])) {
+			if line, ok := idx.byNo[n]; ok && normalizeChunkFlag(line.Mark) == "n" && line.Line.LineType != "table" {
+				overlapOnly = false
+			}
+		}
+		if overlapOnly {
+			dropped++
+			continue
+		}
+		kept = append(kept, item)
+	}
+	if !assigned || dropped == 0 {
+		return payload
+	}
+	result := maps.Clone(payload)
+	result["m"] = kept
 	return result
 }

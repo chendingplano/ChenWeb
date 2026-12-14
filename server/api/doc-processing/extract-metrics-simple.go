@@ -283,9 +283,10 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 		payload = repairMetricSimpleFirstRowCitations(payload, idx)
 		before, _ := payload["m"].([]any)
 		payload = selection.dropMisownedOverlapForAccountedNotes(payload, idx)
+		payload = dropCopiedOverlapMetrics(payload, idx)
 		after, _ := payload["m"].([]any)
 		if discarded := len(before) - len(after); discarded > 0 {
-			p.Logger.Info("discarded overlap metrics from accounted non-quantitative notes (ChenWeb#92) (MID-20261204-86)", "record_id", recordID, "chunk", chunk.SeqNo, "discarded", discarded)
+			p.Logger.Info("discarded metrics owned by overlap tables (ChenWeb#92) (MID-20261214-87)", "record_id", recordID, "chunk", chunk.SeqNo, "discarded", discarded)
 		}
 	}
 	p.logExtractMetricsChunk(ctx, recordID, fmt.Sprintf("%d_s_c%d%s", recordID, chunk.SeqNo, callSuffix),
