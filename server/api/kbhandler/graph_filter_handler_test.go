@@ -11,9 +11,19 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/chendingplano/shared/go/api/ApiTypes"
 	llmclients "github.com/chendingplano/shared/go/api/llm"
 	"github.com/labstack/echo/v4"
 )
+
+func TestKBEmbeddingClientPreservesModelHost(t *testing.T) {
+	for _, host := range []string{"local", "cloud"} {
+		client := newKBEmbeddingClient("test-profile", ApiTypes.LLMModelDef{Host: host}, 60, 0)
+		if client.Host != host {
+			t.Errorf("host = %q, want %q", client.Host, host)
+		}
+	}
+}
 
 type fakeGraphFilterEmbedder struct {
 	vec []float64

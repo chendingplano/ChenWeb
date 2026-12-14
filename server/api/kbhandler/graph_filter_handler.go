@@ -223,6 +223,7 @@ func newKBEmbeddingClient(modelRef string, cfg ApiTypes.LLMModelDef, defaultTime
 		timeoutSec = 60
 	}
 	return &llmclients.OpenAIJSONClient{
+		Host:                strings.TrimSpace(cfg.Host),
 		ModelName:           strings.TrimSpace(cfg.ModelName),
 		APIKey:              strings.TrimSpace(cfg.APIKey),
 		BaseURL:             strings.TrimSpace(cfg.BaseURL),
