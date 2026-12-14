@@ -280,6 +280,7 @@ func (p *MetricsProcessor) callSimpleChunkSelection(ctx context.Context, recordI
 	}
 	payload, err := p.extractMetricSimplePayload(ctx, input, check)
 	if err == nil && selection != nil {
+		payload = repairMetricSimpleFirstRowCitations(payload, idx)
 		before, _ := payload["m"].([]any)
 		payload = selection.dropMisownedOverlapForAccountedNotes(payload, idx)
 		after, _ := payload["m"].([]any)

@@ -235,6 +235,7 @@ func (s metricSimpleSelection) sourceLines(request []MarkedLine) []MarkedLine {
 // rejects. It is the contract's CheckParsed, so a citation slip is retried on the
 // primary with this text instead of failing the segment (ChenWeb#29).
 func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simpleChunkLines) error {
+	payload = repairMetricSimpleFirstRowCitations(payload, idx)
 	payload = s.dropMisownedOverlapForAccountedNotes(payload, idx)
 	var errs []error
 	var source []Line
@@ -608,4 +609,54 @@ func (p *MetricsProcessor) extractSimpleSelection(ctx context.Context, recordID 
 	a.add(b)
 	a.calls++ // failed parent call
 	return a, nil
+}
+
+// Return a copy so raw provider diagnostics retain the original citations.
+func repairMetricSimpleFirstRowCitations(payload map[string]any, idx simpleChunkLines) map[string]any {
+	result := maps.Clone(payload)
+	for _, key := range []string{"m", "x"} {
+		items, ok := payload[key].([]any)
+		if !ok {
+			continue
+		}
+		fixed := make([]any, len(items))
+		for i, item := range items {
+			raw, ok := item.(map[string]any)
+			if !ok {
+				fixed[i] = item
+				continue
+			}
+			row := maps.Clone(raw)
+			for _, field := range []string{"l", "t"} {
+				values, ok := raw[field].([]any)
+				if !ok {
+					continue
+				}
+				values = append([]any(nil), values...)
+				for j, value := range values {
+					label, ok := value.(string)
+					if !ok || !strings.HasSuffix(label, "#r0") {
+						continue
+					}
+					number, _, _ := strings.Cut(label, "#")
+					n, err := strconv.Atoi(number)
+					if err != nil {
+						continue
+					}
+					source, exists := idx.byNo[n]
+					if !exists || source.Line.LineType != "table" {
+						continue
+					}
+					rows := productV2LineRows(n, llmLineContent("table", n, source.Line.Content))
+					if canonical, ok := repairProductV2RowID("r0", rows); ok {
+						values[j] = number + "#" + canonical
+					}
+				}
+				row[field] = values
+			}
+			fixed[i] = row
+		}
+		result[key] = fixed
+	}
+	return result
 }

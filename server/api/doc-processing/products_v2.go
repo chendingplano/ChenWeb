@@ -45,6 +45,9 @@ var productV2ComparisonKey = regexp.MustCompile(`^[<>≤≥]=?-?[0-9]+(?:\.[0-9]
 var productV2Span = regexp.MustCompile(`^([1-9][0-9]*)(?:-([1-9][0-9]*)|#([hr][0-9]+))?$`)
 var productV2NumberedFirstRow = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)*$`)
 
+// A numeric cell distinguishes a first data row from a text-only header (ChenWeb#139).
+var productV2FirstDataValue = regexp.MustCompile(`^[+−–±≤≥<>=\s]*[0-9]+(?:\.[0-9]+)?(?:\s*[~～—–-]\s*[0-9]+(?:\.[0-9]+)?)?\s*%?$`)
+
 // productSourceLines maps each line number a compact merged call sent to the
 // model to its content exactly as sent (llmLineContent: a table line is rendered
 // as "<line>#<row>: …" rows). Image lines are never sent, so they are absent.
@@ -576,10 +579,20 @@ func productV2RowID(label string) bool {
 func repairProductV2RowID(rowID string, lineRows []productV2LineRow) (string, bool) {
 	if rowID == "r0" {
 		for _, row := range lineRows {
+			if strings.HasPrefix(row.id, "h") && row.id != "h0" {
+				return "", false
+			}
+		}
+		for _, row := range lineRows {
 			if row.id == "h0" {
 				cells := splitTrimmedCells(row.text)
 				if len(cells) > 0 && productV2NumberedFirstRow.MatchString(cells[0]) {
 					return "h0", true
+				}
+				for _, cell := range cells[min(1, len(cells)):] {
+					if productV2FirstDataValue.MatchString(cell) {
+						return "h0", true
+					}
 				}
 				return "", false
 			}
