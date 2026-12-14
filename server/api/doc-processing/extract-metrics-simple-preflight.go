@@ -21,12 +21,12 @@ const (
 
 var metricSimpleNumbers = regexp.MustCompile(`[+-]?\d+(?:[.,]\d+)?`)
 var metricSimpleNoteMarker = regexp.MustCompile(`注\s*[0-9]+\s*[:：]`)
-var errMetricSimpleRowCitation = errors.New("split table output requires valid value-row citations in t (ChenWeb#68)")
+var errMetricSimpleRowCitation = errors.New("split table output requires valid value-row citations in t (source table rows) (ChenWeb#68) (MID-20261214-24)")
 
 type metricSimpleOverlapCitation struct{ line int }
 
 func (e *metricSimpleOverlapCitation) Error() string {
-	return fmt.Sprintf("%v: table %d is overlap context; extract the value from a normal table row and cite that row in t",
+	return fmt.Sprintf("%v: table %d is overlap context; extract the value from a normal table row and cite that row in t (source table rows) (MID-20261214-29)",
 		errMetricSimpleRowCitation, e.line)
 }
 
@@ -275,7 +275,11 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 					}
 				}
 				if !valid {
-					errs = append(errs, fmt.Errorf("%s[%d] %q cites source table row %q in t, but that row is absent. Return an exact supplied label from %s and include its table line in l (ChenWeb#118) (MID-20261209-78)", key, i, asString(raw["n"]), label, strings.Join(labels, ", ")))
+					itemName := "m (metrics)"
+					if key == "x" {
+						itemName = "x (set-aside statements)"
+					}
+					errs = append(errs, fmt.Errorf("%s[%d] %q cites source table row %q in t (source table rows), but that row is absent. Return an exact supplied label from %s and include its table line in l (source lines) (ChenWeb#118) (MID-20261214-82)", itemName, i, asString(raw["n"]), label, strings.Join(labels, ", ")))
 					invalid = true
 				}
 			}
@@ -292,7 +296,7 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 			}
 			if _, err := accept(maps.Clone(raw), spans); err != nil {
 				t, _ := json.Marshal(raw["t"])
-				errs = append(errs, fmt.Errorf("%s[%d] %q cites t=%s: %w", key, i, strings.TrimSpace(asString(raw["n"])), t, err))
+				errs = append(errs, fmt.Errorf("%s[%d] %q cites t (source table rows)=%s: %w (MID-20261214-99)", key, i, strings.TrimSpace(asString(raw["n"])), t, err))
 			}
 		}
 	}

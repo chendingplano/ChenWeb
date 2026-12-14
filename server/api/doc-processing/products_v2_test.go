@@ -979,7 +979,7 @@ func TestProductsV2RetryIdentifiesTypeAsSeparateFromRelation(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := decodeProductMergedV2(raw, productSourceLines{143: "Panel rating."})
-	if err == nil || !strings.Contains(err.Error(), `product 1 "Panel": t describes what the product is; r describes its relationship`) {
+	if err == nil || !strings.Contains(err.Error(), `product 1 "Panel": t (product type) describes what the product is; r (relationship) describes its relationship`) {
 		t.Fatalf("missing targeted retry guidance: %v", err)
 	}
 }
@@ -988,7 +988,7 @@ func TestProductsV2ExplainsCorrectedTypeWithoutConfusingRelation(t *testing.T) {
 	rejected := wireMap(t, `{"v":2,"p":[{"n":"sample device","t":"sc","r":"sc","d":"Device scope","s":[10],"o":"d","q":1}]}`)
 	accepted := wireMap(t, `{"v":2,"p":[{"n":"sample device","t":"sp","r":"sc","d":"Device scope","s":[10],"o":"d","q":1}]}`)
 	description := describeProductCorrection(rejected, accepted)
-	for _, want := range []string{`"sample device"`, `t="sc"`, `r="sc"`, "valid relationship", `t="sp"`, "specific_product"} {
+	for _, want := range []string{`"sample device"`, `t (product type)="sc (scope)"`, `r (relationship)="sc (scope)"`, "valid relationship", `t (product type)="sp (specific product)"`, "specific product"} {
 		if !strings.Contains(description, want) {
 			t.Errorf("missing %q in explanation: %s", want, description)
 		}
@@ -1021,7 +1021,7 @@ func TestProductsV2AlertExplainsAcceptedTypeCorrectionAfterRetry(t *testing.T) {
 		answer := bad
 		if requests > 0 {
 			answer = good
-			if !strings.Contains(string(body), "Replace t=") {
+			if !strings.Contains(string(body), "Replace t (product type)=") {
 				t.Error("missing correction in retry")
 			}
 		}
@@ -1038,7 +1038,7 @@ func TestProductsV2AlertExplainsAcceptedTypeCorrectionAfterRetry(t *testing.T) {
 	if requests != 2 || len(alerts) != 1 {
 		t.Fatalf("requests=%d, alerts=%d", requests, len(alerts))
 	}
-	for _, want := range []string{`t="sc"`, `r="sc"`, `t="sp"`, "valid relationship", "The software sent correction instructions.", "Attempt 2 passed"} {
+	for _, want := range []string{`t (product type)="sc (scope)"`, `r (relationship)="sc (scope)"`, `t (product type)="sp (specific product)"`, "valid relationship", "The software sent correction instructions.", "Attempt 2 passed"} {
 		if !strings.Contains(alerts[0].Message, want) {
 			t.Errorf("alert missing %q: %s", want, alerts[0].Message)
 		}
@@ -1060,7 +1060,7 @@ func TestProductsV2MissingRelationWithoutIndependentTypeRequestsCorrection(t *te
 	var raw map[string]any
 	json.Unmarshal([]byte(`{"v":2,"p":[{"n":"sample device","t":"perf","d":"Device must run quietly","s":[10],"o":"m","q":1}]}`), &raw)
 	_, err := decodeProductMergedV2(raw, productSourceLines{10: "sample device must run quietly"})
-	if err == nil || !strings.Contains(err.Error(), "t describes what the product is") || !strings.Contains(err.Error(), "ChenWeb#48") {
+	if err == nil || !strings.Contains(err.Error(), "t (product type) describes what the product is") || !strings.Contains(err.Error(), "ChenWeb#48") {
 		t.Fatalf("missing correction: %v", err)
 	}
 }

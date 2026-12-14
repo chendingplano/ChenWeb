@@ -483,12 +483,12 @@ func TestProvisionsV2OutcomeExplainsMissingFlags(t *testing.T) {
 			if len(alerts) != 1 {
 				t.Fatalf("alerts=%d", len(alerts))
 			}
-			for _, want := range []string{`provision 1 "Sample inspection"`, "explicit in the source", "human verification", "required field f"} {
+			for _, want := range []string{`provision 1 "Sample inspection"`, "explicit in the source", "human verification", "required field f (source and verification flags)"} {
 				if !strings.Contains(alerts[0].Message, want) {
 					t.Errorf("missing %q: %s", want, alerts[0].Message)
 				}
 			}
-			if recover && (!strings.Contains(alerts[0].Message, "f=0") || calls != 2) {
+			if recover && (!strings.Contains(alerts[0].Message, "f (source and verification flags)=0") || calls != 2) {
 				t.Error("missing accepted flag or retry")
 			}
 			if !recover && (alerts[0].Level != "ERROR" || calls != 3) {

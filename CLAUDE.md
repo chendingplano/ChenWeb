@@ -235,3 +235,15 @@ Model settings used by the affected features:
 
 Set these in the launch environment (or the application's loaded `.env`) before using the
 corresponding feature. Optional UI suggestions stay empty when unset.
+
+## Human-readable LLM response diagnostics
+
+When reporting validation errors or corrections for compact LLM responses, include
+both the shorthand and its full meaning: `r (relationship)`, `o (obligation)`,
+`t (product type)`, and `p (permitted)` for an obligation value. Use the meaning
+from that response contract; the same shorthand may mean different things in
+another contract or nested object. Explain allowed compact values as well.
+Keep the compact JSON keys sent to and returned by the model unchanged.
+Recovered structured-output alerts begin with `AlertID: subsequent attempts succeeded`.
+Say “The software sent correction instructions” without repeating the instructions
+or validation explanation; retain the complete instructions in diagnostic attributes.

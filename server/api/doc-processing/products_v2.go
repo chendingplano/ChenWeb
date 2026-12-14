@@ -146,7 +146,7 @@ func describeProductCorrection(rejected, accepted map[string]any) string {
 			afterSpans = spans
 		}
 		if !ambiguousSpans && afterSpans != "" && beforeSpans != afterSpans {
-			descriptions = append(descriptions, fmt.Sprintf("For product %q, source citations in s changed from %s to %s. These citations identify the supplied document lines or table rows supporting the product relationship.", asString(row["n"]), beforeSpans, afterSpans))
+			descriptions = append(descriptions, fmt.Sprintf("For product %q, source citations in s (source line spans) changed from %s to %s. These citations identify the supplied document lines or table rows supporting the product relationship. (MID-20261214-49)", asString(row["n"]), beforeSpans, afterSpans))
 		}
 		if (relationCode == "r" || relationCode == "p") && relationCode == asString(row["o"]) {
 			name := strings.TrimSpace(asString(row["n"]))
@@ -166,7 +166,7 @@ func describeProductCorrection(rejected, accepted map[string]any) string {
 				corrected = code
 			}
 			if corrected != "" && !ambiguous {
-				descriptions = append(descriptions, fmt.Sprintf("For product %q, r (relationship)=\"%s (%s)\" was an obligation code in the relationship field. The accepted answer uses r (relationship)=\"%s (%s)\"; o (obligation)=\"%s (%s)\" remained in the obligation field.", name, relationCode, productV2Obligations[relationCode], corrected, strings.ReplaceAll(productV2Relations[corrected], "_", " "), relationCode, productV2Obligations[relationCode]))
+				descriptions = append(descriptions, fmt.Sprintf("For product %q, r (relationship)=\"%s (%s)\" was an obligation code in the relationship field. The accepted answer uses r (relationship)=\"%s (%s)\"; o (obligation)=\"%s (%s)\" remained in the obligation field. (MID-20261214-69)", name, relationCode, productV2Obligations[relationCode], corrected, strings.ReplaceAll(productV2Relations[corrected], "_", " "), relationCode, productV2Obligations[relationCode]))
 			}
 		}
 		if productV2Types[typeCode] != "" || productV2Relations[typeCode] == "" {
@@ -191,12 +191,12 @@ func describeProductCorrection(rejected, accepted map[string]any) string {
 		if corrected == "" || ambiguous {
 			continue
 		}
-		description := fmt.Sprintf("For product %q, t=%q was a relationship code in the product-type field. The accepted answer uses t=%q (%s).", name, typeCode, corrected, productV2Types[corrected])
+		description := fmt.Sprintf("For product %q, t (product type)=\"%s (%s)\" was a relationship code in the product-type field. The accepted answer uses t (product type)=\"%s (%s)\". (MID-20261214-94)", name, typeCode, strings.ReplaceAll(productV2Relations[typeCode], "_", " "), corrected, strings.ReplaceAll(productV2Types[corrected], "_", " "))
 		if productV2Relations[relationCode] != "" {
 			if _, supplied := row["r"]; supplied {
-				description += fmt.Sprintf(" r=%q (%s) is a valid relationship code and remained in the relationship field.", relationCode, productV2Relations[relationCode])
+				description += fmt.Sprintf(" r (relationship)=\"%s (%s)\" is a valid relationship code and remained in the relationship field. (MID-20261214-97)", relationCode, strings.ReplaceAll(productV2Relations[relationCode], "_", " "))
 			} else {
-				description += fmt.Sprintf(" The rejected answer omitted r; the accepted answer puts r=%q (%s) in the relationship field.", relationCode, productV2Relations[relationCode])
+				description += fmt.Sprintf(" The rejected answer omitted r (relationship); the accepted answer puts r (relationship)=\"%s (%s)\" in the relationship field. (MID-20261214-99)", relationCode, strings.ReplaceAll(productV2Relations[relationCode], "_", " "))
 			}
 		}
 		descriptions = append(descriptions, description)
@@ -251,7 +251,7 @@ func decodeProductMergedV2(payload map[string]any, lines productSourceLines) (ma
 			relationCode = asString(raw["t"])
 		}
 		if relationCode == "" {
-			return nil, fmt.Errorf("(MID_20261118_003) product %d has a blank relation code", i+1)
+			return nil, fmt.Errorf("(MID_20261118_003) product %d has a blank r (relationship) code (MID-20261214-54)", i+1)
 		}
 		if (relationCode == "p" || relationCode == "r") && relationCode == asString(raw["o"]) {
 			codes := provisionV2Enum(productV2Relations)["enum"].([]string)
@@ -268,8 +268,15 @@ func decodeProductMergedV2(payload map[string]any, lines productSourceLines) (ma
 			}
 			if productV2Types[typeCode] == "" {
 				codes := provisionV2Enum(productV2Types)["enum"].([]string)
-				validationErrs = append(validationErrs, fmt.Errorf("product %d %q: t describes what the product is; r describes its relationship to the requirement. Replace t=%q with one of %s (ChenWeb#48)",
-					i+1, name, asString(raw["t"]), strings.Join(codes, ", ")))
+				for j, code := range codes {
+					codes[j] = code + " (" + strings.ReplaceAll(productV2Types[code], "_", " ") + ")"
+				}
+				reportedType := asString(raw["t"])
+				if meaning := productV2Relations[reportedType]; meaning != "" {
+					reportedType += " (" + strings.ReplaceAll(meaning, "_", " ") + ")"
+				}
+				validationErrs = append(validationErrs, fmt.Errorf("product %d %q: t (product type) describes what the product is; r (relationship) describes its relationship to the requirement. Replace t (product type)=%q with one of %s (ChenWeb#48) (MID-20261214-78)",
+					i+1, name, reportedType, strings.Join(codes, ", ")))
 				continue
 			}
 		}
@@ -297,7 +304,7 @@ func decodeProductMergedV2(payload map[string]any, lines productSourceLines) (ma
 			for key := range param {
 				if productV2ComparisonKey.MatchString(key) {
 					if hasValue {
-						return nil, fmt.Errorf("parameter %q has conflicting values; return one value in v (ChenWeb#62)", asString(param["n"]))
+						return nil, fmt.Errorf("parameter %q has conflicting values; return one value in v (parameter value) (ChenWeb#62) (MID-20261214-07)", asString(param["n"]))
 					}
 					value, hasValue = key, true
 				}

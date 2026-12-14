@@ -92,7 +92,7 @@ func describeProvisionFlagFailure(rejected map[string]any) string {
 	var details []string
 	for i, row := range objectItemsFromValue(rejected["p"]) {
 		if _, present := row["f"]; !present {
-			details = append(details, fmt.Sprintf("For provision %d %q, the required field f is missing. It records whether the statement is explicit in the source and whether it needs human verification. The model must supply 0 (neither), 1 (explicit), 2 (verification needed), or 3 (both).", i+1, asString(row["n"])))
+			details = append(details, fmt.Sprintf("For provision %d %q, the required field f (source and verification flags) is missing. It records whether the statement is explicit in the source and whether it needs human verification. The model must supply 0 (neither), 1 (explicit), 2 (verification needed), or 3 (both). (MID-20261214-95)", i+1, asString(row["n"])))
 		}
 	}
 	return strings.Join(details, " ")
@@ -114,7 +114,7 @@ func describeProvisionFlagCorrection(rejected, accepted map[string]any) string {
 		}
 		if count == 1 {
 			if flags, ok := match["f"].(float64); ok && flags >= 0 && flags <= 3 && flags == float64(int(flags)) {
-				details = append(details, fmt.Sprintf("The accepted answer supplied f=%d for provision %q: explicit in source=%t; human verification needed=%t.", int(flags), asString(row["n"]), int(flags)&1 != 0, int(flags)&2 != 0))
+				details = append(details, fmt.Sprintf("The accepted answer supplied f (source and verification flags)=%d for provision %q: explicit in source=%t; human verification needed=%t. (MID-20261214-17)", int(flags), asString(row["n"]), int(flags)&1 != 0, int(flags)&2 != 0))
 			}
 		}
 	}
