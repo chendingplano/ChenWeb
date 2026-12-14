@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { m as msg } from '$lib/paraglide/messages.js';
 	import { browser } from '$app/environment';
 	import { onDestroy, untrack, type ComponentProps, type Snippet } from 'svelte';
@@ -586,38 +587,7 @@
 	}
 
 	function renderSceneBlockHighlights(pageNo: number, viewport: any, overlay: HTMLDivElement) {
-		const HIGHLIGHT_EXPAND_TOP_PX = 2;
-		const HIGHLIGHT_EXPAND_RIGHT_PX = 20;
-		const lines = focusedRawLinesByPage.get(pageNo) ?? [];
-		const rects = lines
-			.map((line) => {
-				if (!Array.isArray(line.coords) || line.coords.length < 4) return null;
-				const vx1 = line.coords[0] * (viewport as { width: number }).width / 1000, vy1 = line.coords[1] * (viewport as { height: number }).height / 1000, vx2 = line.coords[2] * (viewport as { width: number }).width / 1000, vy2 = line.coords[3] * (viewport as { height: number }).height / 1000;
-				return {
-					lineNumber: line.line_number,
-					left: Math.min(vx1, vx2),
-					top: Math.max(0, Math.min(vy1, vy2) - HIGHLIGHT_EXPAND_TOP_PX),
-					rawBottom: Math.max(vy1, vy2),
-					width: Math.abs(vx2 - vx1) + HIGHLIGHT_EXPAND_RIGHT_PX
-				};
-			})
-			.filter((rect): rect is { lineNumber: number; left: number; top: number; rawBottom: number; width: number } => !!rect);
-		for (let i = 0; i < rects.length; i += 1) {
-			const rect = rects[i];
-			const nextRect = rects[i + 1];
-			const isContiguous = nextRect && nextRect.lineNumber === rect.lineNumber + 1;
-			const bottom = isContiguous ? nextRect.top : rect.rawBottom;
-			const height = Math.max(0, bottom - rect.top);
-			if (rect.width < 1 || height < 1) continue;
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.left = `${rect.left}px`;
-			mark.style.top = `${rect.top}px`;
-			mark.style.width = `${rect.width}px`;
-			mark.style.height = `${height}px`;
-			mark.title = `line ${rect.lineNumber}`;
-			overlay.appendChild(mark);
-		}
+		drawLineHighlights(overlay, mineruLineHighlights(focusedRawLinesByPage.get(pageNo) ?? [], viewport, { top: 2, right: 20 }, (ln) => `line ${ln.line_number}`));
 	}
 
 	function formatCreateTime(value: string | undefined) {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { onMount } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
@@ -168,13 +169,7 @@
 	const highlights = (pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement) => drawHighlights(sourceLines, pageNo, viewport, overlay);
 	const candHighlights = (pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement) => drawHighlights(candSourceLines, pageNo, viewport, overlay);
 	function drawHighlights(source: RawLine[], pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement) {
-		for (const line of source.filter((l) => l.page_number === pageNo && l.coords?.length >= 4)) {
-			const [x1, y1, x2, y2] = line.coords;
-			const mark = document.createElement('div'); mark.className = 'pdf-highlight';
-			Object.assign(mark.style, { left: `${Math.min(x1,x2)*viewport.width/1000}px`, top: `${Math.min(y1,y2)*viewport.height/1000}px`,
-				width: `${Math.abs(x2-x1)*viewport.width/1000}px`, height: `${Math.max(2,Math.abs(y2-y1)*viewport.height/1000)}px` });
-			overlay.appendChild(mark);
-		}
+		drawLineHighlights(overlay, mineruLineHighlights(source.filter((l) => l.page_number === pageNo), viewport));
 	}
 </script>
 

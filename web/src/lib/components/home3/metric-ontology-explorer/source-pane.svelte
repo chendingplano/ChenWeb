@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { m } from '$lib/paraglide/messages.js';
 	import SharedPdfViewer from '$lib/components/home3/shared-pdf-viewer.svelte';
 	import type { TableReference } from '../pdf-table-geometry';
@@ -94,23 +95,7 @@
 	});
 
 	function renderHighlights(pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement) {
-		for (const ln of linesByPage.get(pageNo) ?? []) {
-			const c = ln.coords;
-			if (!Array.isArray(c) || c.length < 4) continue;
-			const left = (Math.min(c[0], c[2]) * viewport.width) / MINERU_COORD_SIZE;
-			const top = (Math.min(c[1], c[3]) * viewport.height) / MINERU_COORD_SIZE;
-			const width = (Math.abs(c[2] - c[0]) * viewport.width) / MINERU_COORD_SIZE;
-			const height = (Math.abs(c[3] - c[1]) * viewport.height) / MINERU_COORD_SIZE;
-			if (width < 1 || height < 1) continue;
-			const box = document.createElement('div');
-			box.className = 'pdf-highlight';
-			box.style.left = `${Math.max(0, left - 4)}px`;
-			box.style.top = `${Math.max(0, top - 2)}px`;
-			box.style.width = `${width + 12}px`;
-			box.style.height = `${height + 4}px`;
-			box.title = `line ${ln.line_number}`;
-			overlay.appendChild(box);
-		}
+		drawLineHighlights(overlay, mineruLineHighlights(linesByPage.get(pageNo) ?? [], viewport, { left: 4, right: 8, top: 2, bottom: 2 }, (ln) => `line ${ln.line_number}`));
 	}
 </script>
 

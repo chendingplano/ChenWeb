@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { m } from '$lib/paraglide/messages.js';
 	import KbInputRecordBrowser from '$lib/components/home3/kb-input-record-browser.svelte';
 	import GoldRunFilters from '$lib/components/home3/gold-run-filters.svelte';
@@ -329,21 +330,8 @@
 	}
 
 	function renderTopicHighlights(pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement) {
-		for (const lineItem of selectedLinesByPage.get(pageNo) ?? []) {
-			const [x1, y1, x2, y2] = lineItem.coords;
-			const left = (Math.min(x1, x2) * viewport.width) / 1000;
-			const top = Math.max(0, (Math.min(y1, y2) * viewport.height) / 1000 - 2);
-			const width = (Math.abs(x2 - x1) * viewport.width) / 1000 + 16;
-			const height = Math.max(2, (Math.abs(y2 - y1) * viewport.height) / 1000 + 4);
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.left = `${left}px`;
-			mark.style.top = `${top}px`;
-			mark.style.width = `${width}px`;
-			mark.style.height = `${height}px`;
-			mark.title = `L${lineItem.line_number}`;
-			overlay.appendChild(mark);
-		}
+		const lines = selectedLinesByPage.get(pageNo) ?? [];
+		drawLineHighlights(overlay, mineruLineHighlights(lines, viewport, { right: 16, top: 2, bottom: 2 }, (ln) => `L${ln.line_number}`));
 	}
 
 	function typeTone(type: string): string {

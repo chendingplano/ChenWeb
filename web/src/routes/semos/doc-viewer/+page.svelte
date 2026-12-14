@@ -1,4 +1,5 @@
 <script lang="ts">
+ import { drawLineHighlights } from '$lib/components/home3/pdf-line-highlights';
  import { m } from '$lib/paraglide/messages.js';
  import { onMount } from 'svelte';
  import { theme } from '$lib/stores/theme.svelte';
@@ -175,10 +176,7 @@
   const line = active === 'structure' ? structureLines[selectedIndex]?.line ?? null : null;
   const rect = lineHighlightRect(line, page, viewport);
   if (!rect) return;
-  const mark = document.createElement('div');
-  mark.className = 'pdf-highlight';
-  Object.assign(mark.style, { position: 'absolute', background: 'rgba(250, 253, 125, 0.3)', outline: '1px solid rgba(250, 253, 125, 0.85)', borderRadius: '2px', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px` });
-  overlay.appendChild(mark);
+  drawLineHighlights(overlay, [{ line: null, rect: { left: rect.left, top: rect.top, right: rect.left + rect.width, bottom: rect.top + rect.height } }]);
  }
  function startResize(event: PointerEvent, target: 'record' | 'panes', index?: number) { event.preventDefault(); resizeState = { pointerId: event.pointerId, startX: event.clientX, widths: target === 'record' ? [recordWidth] : [...paneWidths], target, index }; }
  function moveResize(event: PointerEvent) {

@@ -45,6 +45,7 @@
 		docStructureLineKey
 	} from './doc-structure-line-keys.js';
 	import PdfViewWindow from '$lib/components/home3/pdf-view-window.svelte';
+	import { drawLineHighlights, type HighlightRect } from './pdf-line-highlights';
 	import { findingShelf } from '$lib/components/home3/finding-shelf-store.svelte';
 	import { listFindingActivities } from '$lib/services/docReviewService';
 	import { readableActivityLabel } from './compliance-finding-panel.js';
@@ -628,35 +629,46 @@
 			return;
 		}
 
-		const drawMark = (coords: number[], label: string, findingId?: string) => {
-			if (!Array.isArray(coords) || coords.length < 4) return;
+		// A line's padded highlight box in viewport pixels, or null without coords.
+		const markRect = (coords: number[]): HighlightRect | null => {
+			if (!Array.isArray(coords) || coords.length < 4) return null;
 			const [vx1, vy1, vx2, vy2] = mineruToViewport(coords, viewport);
 			const left = Math.max(0, Math.min(vx1, vx2) - 5);
 			const top = Math.max(0, Math.min(vy1, vy2) - 4);
 			const width = Math.abs(vx2 - vx1) + 10;
 			const height = Math.abs(vy2 - vy1) + 8;
-			if (width < 1 || height < 1) return;
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.left = `${left}px`;
-			mark.style.top = `${top}px`;
-			mark.style.width = `${width}px`;
-			mark.style.height = `${height}px`;
-			mark.title = label;
-			if (findingId) mark.dataset.findingId = findingId;
-			overlay.appendChild(mark);
+			if (width < 1 || height < 1) return null;
+			return { left, top, right: left + width, bottom: top + height };
 		};
 
-		if (target && target.page === pageNo) {
-			drawMark(target.coords, target.label);
-		}
+		// Draws the lines (in document order), consecutive lines as one outline.
+		// The first group carries findingId, so the FINDING box and jump find it.
+		const drawMarks = (items: { line: number | null; coords: number[]; label: string }[], findingId?: string) => {
+			const highlights = items.flatMap((it) => {
+				const rect = markRect(it.coords);
+				return rect ? [{ line: it.line, rect, title: it.label }] : [];
+			});
+			const [first] = drawLineHighlights(overlay, highlights);
+			if (findingId && first) first.dataset.findingId = findingId;
+		};
 
-		// Additional lines for multi-line report findings (e.g. location "120-121").
+		// The selected line plus the other lines of a multi-line report finding
+		// (e.g. location "120-121"), drawn together so adjacent lines merge.
+		const selectedMarks: { line: number | null; coords: number[]; label: string }[] = [];
+		if (target && target.page === pageNo) {
+			const primaryLine = selectedLine && selectedLine.page_number === pageNo ? selectedLine.line_number : null;
+			selectedMarks.push({ line: primaryLine, coords: target.coords, label: target.label });
+		}
 		for (const ln of findingHighlightLines) {
 			if (ln.page_number !== pageNo) continue;
 			if (lineKey(ln) === selectedLineKey) continue; // already drawn as primary target
-			drawMark(ln.coords, msg.doc_structure_page_line_2({ page_number: ln.page_number, line_number: ln.line_number }));
+			selectedMarks.push({
+				line: ln.line_number,
+				coords: ln.coords,
+				label: msg.doc_structure_page_line_2({ page_number: ln.page_number, line_number: ln.line_number })
+			});
 		}
+		drawMarks(selectedMarks);
 
 		// Report Finding targets: highlight every target on the active document
 		// and attach a draggable FINDING box, vertically centred on its highlight.
@@ -670,10 +682,12 @@
 				const anchorHere = matched[0] != null && matched[0].page_number === pageNo;
 				let unionTop = Infinity;
 				let unionBottom = -Infinity;
-				onPage.forEach((ln, i) => {
-					// Tag the first mark on the anchor page so the box + jump can find it.
-					const id = anchorHere && i === 0 ? t.id : undefined;
-					drawMark(ln.coords, `${t.title}: line ${ln.line_number}`, id);
+				// Tag the first mark on the anchor page so the box + jump can find it.
+				drawMarks(
+					onPage.map((ln) => ({ line: ln.line_number, coords: ln.coords, label: `${t.title}: line ${ln.line_number}` })),
+					anchorHere ? t.id : undefined
+				);
+				onPage.forEach((ln) => {
 					if (Array.isArray(ln.coords) && ln.coords.length >= 4) {
 						const [, vy1, , vy2] = mineruToViewport(ln.coords, viewport);
 						unionTop = Math.min(unionTop, vy1, vy2);

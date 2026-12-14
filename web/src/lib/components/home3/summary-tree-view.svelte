@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { m } from '$lib/paraglide/messages.js';
 	import { browser } from '$app/environment';
 	import {
@@ -396,30 +397,9 @@
 	const MINERU_COORD_SIZE = 1000;
 
 	function renderSummaryHighlight(pageNo: number, viewport: SummaryPdfViewport, overlay: HTMLDivElement) {
-		const s = selectedSummary;
-		if (!s) return;
-		const targets = (s.targets ?? []).filter(
-			(t) => t.page === pageNo && Array.isArray(t.coords) && t.coords.length >= 4
-		);
-		for (const target of targets) {
-			const c = target.coords;
-			const vx1 = c[0] * viewport.width / MINERU_COORD_SIZE;
-			const vy1 = c[1] * viewport.height / MINERU_COORD_SIZE;
-			const vx2 = c[2] * viewport.width / MINERU_COORD_SIZE;
-			const vy2 = c[3] * viewport.height / MINERU_COORD_SIZE;
-			const left = Math.max(0, Math.min(vx1, vx2) - 5);
-			const top = Math.max(0, Math.min(vy1, vy2) - 4);
-			const width = Math.abs(vx2 - vx1) + 10;
-			const height = Math.abs(vy2 - vy1) + 8;
-			if (width < 1 || height < 1) continue;
-			const box = document.createElement('div');
-			box.className = 'pdf-highlight';
-			box.style.left = `${left}px`;
-			box.style.top = `${top}px`;
-			box.style.width = `${width}px`;
-			box.style.height = `${height}px`;
-			overlay.appendChild(box);
-		}
+		// Targets carry no line numbers, so each stays its own box.
+		const targets = (selectedSummary?.targets ?? []).filter((t) => t.page === pageNo);
+		drawLineHighlights(overlay, mineruLineHighlights(targets, viewport, { left: 5, right: 5, top: 4, bottom: 4 }));
 	}
 
 	// ---------- Handlers ----------

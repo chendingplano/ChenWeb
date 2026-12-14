@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { m as i18n } from '$lib/paraglide/messages.js';
 	import { tick } from 'svelte';
 	import { browser } from '$app/environment';
@@ -533,14 +534,12 @@
 		const lines = selectedLinesByPage.get(pageNo) ?? [];
 		const rect = buildSemanticProjectionHighlightRect(lines, viewport);
 		if (!rect) return;
-		const mark = document.createElement('div');
-		mark.className = 'pdf-highlight';
-		mark.style.left = `${rect.left}px`;
-		mark.style.top = `${rect.top}px`;
-		mark.style.width = `${rect.width}px`;
-		mark.style.height = `${rect.height}px`;
-		mark.title = rect.lineCount === 1 ? '1 line' : `${rect.lineCount} lines`;
-		overlay.appendChild(mark);
+		// One box around all of the item's lines, drawn in the shared highlight style.
+		drawLineHighlights(overlay, [{
+			line: null,
+			rect: { left: rect.left, top: rect.top, right: rect.left + rect.width, bottom: rect.top + rect.height },
+			title: rect.lineCount === 1 ? '1 line' : `${rect.lineCount} lines`
+		}]);
 	}
 
 	function formatMaybeDate(value?: string): string {

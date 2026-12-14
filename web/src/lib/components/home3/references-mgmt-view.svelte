@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { browser } from '$app/environment';
 	import { untrack } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
@@ -287,31 +288,8 @@
 	}
 
 	function renderReferenceHighlights(page: number, viewport: PdfPageViewport, overlay: HTMLDivElement, resolvedTableLines: ReadonlySet<number>) {
-		const pageLines = selectedSourceLines.filter((line) =>
-			line.page_number === page && !resolvedTableLines.has(line.line_number)
-		);
-		if (pageLines.length === 0) return;
-		const lines = pageLines.filter((line) => Array.isArray(line.coords) && line.coords.length >= 4);
-		for (let i = 0; i < lines.length; i += 1) {
-			const line = lines[i];
-			const next = lines[i + 1];
-			const left = Math.min(line.coords[0], line.coords[2]) * viewport.width / 1000;
-			const top = Math.max(0, Math.min(line.coords[1], line.coords[3]) * viewport.height / 1000 - 2);
-			const nextTop = next && next.line_number === line.line_number + 1
-				? Math.min(next.coords[1], next.coords[3]) * viewport.height / 1000 - 2
-				: Math.max(line.coords[1], line.coords[3]) * viewport.height / 1000;
-			const width = Math.abs(line.coords[2] - line.coords[0]) * viewport.width / 1000 + 20;
-			const height = Math.max(0, nextTop - top);
-			if (width < 1 || height < 1) continue;
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.left = `${left}px`;
-			mark.style.top = `${top}px`;
-			mark.style.width = `${width}px`;
-			mark.style.height = `${height}px`;
-			mark.title = `line ${line.line_number}`;
-			overlay.appendChild(mark);
-		}
+		const lines = selectedSourceLines.filter((line) => line.page_number === page && !resolvedTableLines.has(line.line_number));
+		drawLineHighlights(overlay, mineruLineHighlights(lines, viewport, { top: 2, right: 20 }, (ln) => `line ${ln.line_number}`));
 	}
 
 	function mapRecord(input: KbInputRecord) {

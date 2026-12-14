@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	// System Admin -> LLM -> Review Metrics. Search kb.inputs, select a record,
 	// and show (or run) an LLM review of its extracted metrics. See
 	// openspec/changes/llm-review-metrics. Reviews are per UI language, can be
@@ -108,15 +109,7 @@
 			.flatMap(metric => metric.source_table_rows ?? []);
 	}
 	function renderSourceHighlights(pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement, resolvedTableLines: ReadonlySet<number>) {
-		for (const line of rawLines) {
-			if (resolvedTableLines.has(line.line_number)) continue;
-			if (line.page_number !== pageNo || !highlightedLines.includes(line.line_number) || !Array.isArray(line.coords) || line.coords.length < 4) continue;
-			const [x1, y1, x2, y2] = line.coords;
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.cssText = `position:absolute;left:${Math.min(x1,x2)*viewport.width/1000}px;top:${Math.min(y1,y2)*viewport.height/1000}px;width:${Math.abs(x2-x1)*viewport.width/1000+20}px;height:${Math.max(2,Math.abs(y2-y1)*viewport.height/1000)}px;background:rgba(129,140,248,.35);pointer-events:none;`;
-			overlay.appendChild(mark);
-		}
+		drawLineHighlights(overlay, mineruLineHighlights(rawLines.filter((line) => line.page_number === pageNo && highlightedLines.includes(line.line_number) && !resolvedTableLines.has(line.line_number)), viewport, { right: 20 }));
 	}
 
 	// Paraglide reloads the page on a locale switch, so the locale is fixed here.

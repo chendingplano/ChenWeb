@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	// Analyze tab of the Hybrid Search Benchmark (openspec hybrid-search-benchmark-analyze-page):
 	// the question's log on the left, the clicked metric's document on the right (reusable PDF
 	// viewer), and the metric's details in the dashboard's right panel (Metric Detail Visualizer).
@@ -168,21 +169,7 @@
 		overlay: HTMLDivElement,
 		resolvedTableLines: ReadonlySet<number>
 	) {
-		for (const line of rawLines) {
-			if (resolvedTableLines.has(line.line_number)) continue;
-			if (
-				line.page_number !== pageNo ||
-				!highlightedLines.includes(line.line_number) ||
-				!Array.isArray(line.coords) ||
-				line.coords.length < 4
-			)
-				continue;
-			const [x1, y1, x2, y2] = line.coords;
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.cssText = `position:absolute;left:${(Math.min(x1, x2) * viewport.width) / 1000}px;top:${(Math.min(y1, y2) * viewport.height) / 1000}px;width:${(Math.abs(x2 - x1) * viewport.width) / 1000 + 20}px;height:${Math.max(2, (Math.abs(y2 - y1) * viewport.height) / 1000)}px;background:rgba(129,140,248,.35);pointer-events:none;`;
-			overlay.appendChild(mark);
-		}
+		drawLineHighlights(overlay, mineruLineHighlights(rawLines.filter((line) => line.page_number === pageNo && highlightedLines.includes(line.line_number) && !resolvedTableLines.has(line.line_number)), viewport, { right: 20 }));
 	}
 
 	function startResize(event: PointerEvent) {

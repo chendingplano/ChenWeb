@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { m } from '$lib/paraglide/messages.js';
 	import { onMount, onDestroy } from 'svelte';
 	import {
@@ -153,39 +154,7 @@
 	});
 
 	function renderHighlights(pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement) {
-		const lines = selectedLinesByPage.get(pageNo) ?? [];
-		const rects = lines.flatMap((ln) => {
-			if (!Array.isArray(ln.coords) || ln.coords.length < 4) return [];
-			const vx1 = (ln.coords[0] * viewport.width) / 1000;
-			const vy1 = (ln.coords[1] * viewport.height) / 1000;
-			const vx2 = (ln.coords[2] * viewport.width) / 1000;
-			const vy2 = (ln.coords[3] * viewport.height) / 1000;
-			return [
-				{
-					lineNumber: ln.line_number,
-					left: Math.min(vx1, vx2),
-					top: Math.max(0, Math.min(vy1, vy2) - 2),
-					rawBottom: Math.max(vy1, vy2),
-					width: Math.abs(vx2 - vx1) + 20
-				}
-			];
-		});
-		for (let i = 0; i < rects.length; i += 1) {
-			const rect = rects[i];
-			const nextRect = rects[i + 1];
-			const isContiguous = nextRect && nextRect.lineNumber === rect.lineNumber + 1;
-			const bottom = isContiguous ? nextRect.top : rect.rawBottom;
-			const height = Math.max(0, bottom - rect.top);
-			if (rect.width < 1 || height < 1) continue;
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.left = `${rect.left}px`;
-			mark.style.top = `${rect.top}px`;
-			mark.style.width = `${rect.width}px`;
-			mark.style.height = `${height}px`;
-			mark.title = `line ${rect.lineNumber}`;
-			overlay.appendChild(mark);
-		}
+		drawLineHighlights(overlay, mineruLineHighlights(selectedLinesByPage.get(pageNo) ?? [], viewport, { top: 2, right: 20 }, (ln) => `line ${ln.line_number}`));
 	}
 
 	let fileUrl = $derived.by(() =>

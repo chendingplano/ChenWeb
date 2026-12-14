@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { m } from '$lib/paraglide/messages.js';
 	import TopicCard from './topic-card.svelte';
 	import PdfViewWindow from './pdf-view-window.svelte';
@@ -43,26 +44,9 @@
 	});
 
 	function renderTopicHighlight(pageNo: number, viewport: TopicPdfViewport, overlay: HTMLDivElement) {
-		if (!selectedTopic) return;
-		const targets = selectedTopic.targets?.filter(
-			(t: TopicRecordTarget) => t.page === pageNo && Array.isArray(t.coords) && t.coords.length >= 4
-		);
-		if (!targets || targets.length === 0) return;
-		for (const target of targets) {
-			const vx1 = target.coords[0] * viewport.width / 1000, vy1 = target.coords[1] * viewport.height / 1000, vx2 = target.coords[2] * viewport.width / 1000, vy2 = target.coords[3] * viewport.height / 1000;
-			const left = Math.max(0, Math.min(vx1, vx2) - 5);
-			const top = Math.max(0, Math.min(vy1, vy2) - 4);
-			const width = Math.abs(vx2 - vx1) + 10;
-			const height = Math.abs(vy2 - vy1) + 8;
-			if (width < 1 || height < 1) continue;
-			const box = document.createElement('div');
-			box.className = 'pdf-highlight';
-			box.style.left = `${left}px`;
-			box.style.top = `${top}px`;
-			box.style.width = `${width}px`;
-			box.style.height = `${height}px`;
-			overlay.appendChild(box);
-		}
+		// Targets carry no line numbers, so each stays its own box.
+		const targets = (selectedTopic?.targets ?? []).filter((t: TopicRecordTarget) => t.page === pageNo);
+		drawLineHighlights(overlay, mineruLineHighlights(targets, viewport, { left: 5, right: 5, top: 4, bottom: 4 }));
 	}
 
 	function beginResize(event: MouseEvent) {

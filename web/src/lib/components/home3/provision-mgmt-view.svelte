@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { provisionTableReferences } from './provision-table-references';
 	import { m as i18n } from '$lib/paraglide/messages.js';
 	import { tick, untrack, type Snippet } from 'svelte';
@@ -957,35 +958,10 @@
 		const lines = (selectedLinesByPage.get(pageNo) ?? []).filter(
 			(ln) => !resolvedTableLines.has(ln.line_number)
 		);
-		const rects = lines.flatMap((ln) => {
-			if (!Array.isArray(ln.coords) || ln.coords.length < 4) return [];
-			const vx1 = ln.coords[0] * viewport.width / 1000, vy1 = ln.coords[1] * viewport.height / 1000, vx2 = ln.coords[2] * viewport.width / 1000, vy2 = ln.coords[3] * viewport.height / 1000;
-			return [
-				{
-					lineNumber: ln.line_number,
-					left: Math.min(vx1, vx2),
-					top: Math.max(0, Math.min(vy1, vy2) - HIGHLIGHT_EXPAND_TOP_PX),
-					rawBottom: Math.max(vy1, vy2),
-					width: Math.abs(vx2 - vx1) + HIGHLIGHT_EXPAND_RIGHT_PX
-				}
-			];
-		});
-		for (let i = 0; i < rects.length; i += 1) {
-			const rect = rects[i];
-			const nextRect = rects[i + 1];
-			const isContiguous = nextRect && nextRect.lineNumber === rect.lineNumber + 1;
-			const bottom = isContiguous ? nextRect.top : rect.rawBottom;
-			const height = Math.max(0, bottom - rect.top);
-			if (rect.width < 1 || height < 1) continue;
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.left = `${rect.left}px`;
-			mark.style.top = `${rect.top}px`;
-			mark.style.width = `${rect.width}px`;
-			mark.style.height = `${height}px`;
-			mark.title = `line ${rect.lineNumber}`;
-			overlay.appendChild(mark);
-		}
+		drawLineHighlights(
+			overlay,
+			mineruLineHighlights(lines, viewport, { top: HIGHLIGHT_EXPAND_TOP_PX, right: HIGHLIGHT_EXPAND_RIGHT_PX }, (ln) => `line ${ln.line_number}`)
+		);
 		// Draw drag preview lines during active drag
 		if (pdfDragPreviewLines.length > 0) {
 			for (const ln of rawLines) {

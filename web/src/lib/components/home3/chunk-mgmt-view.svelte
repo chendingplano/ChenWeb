@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { m } from '$lib/paraglide/messages.js';
 	import { browser } from '$app/environment';
 	import { onMount, tick, untrack } from 'svelte';
@@ -158,73 +159,8 @@
 		chunkPanelSettings = { ...CHUNK_PANEL_DEFAULT_SETTINGS };
 	}
 
-	function renderChunkHighlights(
-		pageNo: number,
-		viewport: PdfPageViewport,
-		overlay: HTMLDivElement
-	) {
-		const HIGHLIGHT_EXPAND_TOP_PX = 2;
-		const HIGHLIGHT_EXPAND_LEFT_PX = 5;
-		const HIGHLIGHT_EXPAND_RIGHT_PX = 5;
-		const lines = selectedLinesByPage.get(pageNo) ?? [];
-		const rects = lines.flatMap((ln) => {
-			if (!Array.isArray(ln.coords) || ln.coords.length < 4) return [];
-			const vx1 = ln.coords[0] * viewport.width / 1000, vy1 = ln.coords[1] * viewport.height / 1000, vx2 = ln.coords[2] * viewport.width / 1000, vy2 = ln.coords[3] * viewport.height / 1000;
-			return [
-				{
-					lineNumber: ln.line_number,
-					left: Math.max(0, Math.min(vx1, vx2) - HIGHLIGHT_EXPAND_LEFT_PX),
-					right: Math.max(vx1, vx2) + HIGHLIGHT_EXPAND_RIGHT_PX,
-					top: Math.max(0, Math.min(vy1, vy2) - HIGHLIGHT_EXPAND_TOP_PX),
-					bottom: Math.max(vy1, vy2)
-				}
-			];
-		});
-
-		const mergedRects: Array<{
-			firstLineNumber: number;
-			lastLineNumber: number;
-			left: number;
-			right: number;
-			top: number;
-			bottom: number;
-		}> = [];
-		for (const rect of rects) {
-			const prev = mergedRects[mergedRects.length - 1];
-			const isAdjacent = !!prev && rect.lineNumber === prev.lastLineNumber + 1;
-			if (isAdjacent && prev) {
-				prev.lastLineNumber = rect.lineNumber;
-				prev.left = Math.min(prev.left, rect.left);
-				prev.right = Math.max(prev.right, rect.right);
-				prev.bottom = Math.max(prev.bottom, rect.bottom);
-				continue;
-			}
-			mergedRects.push({
-				firstLineNumber: rect.lineNumber,
-				lastLineNumber: rect.lineNumber,
-				left: rect.left,
-				right: rect.right,
-				top: rect.top,
-				bottom: rect.bottom
-			});
-		}
-
-		for (const rect of mergedRects) {
-			const width = Math.max(0, rect.right - rect.left);
-			const height = Math.max(0, rect.bottom - rect.top);
-			if (width < 1 || height < 1) continue;
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.left = `${rect.left}px`;
-			mark.style.top = `${rect.top}px`;
-			mark.style.width = `${width}px`;
-			mark.style.height = `${height}px`;
-			mark.title =
-				rect.firstLineNumber === rect.lastLineNumber
-					? `line ${rect.firstLineNumber}`
-					: `lines ${rect.firstLineNumber}-${rect.lastLineNumber}`;
-			overlay.appendChild(mark);
-		}
+	function renderChunkHighlights(pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement) {
+		drawLineHighlights(overlay, mineruLineHighlights(selectedLinesByPage.get(pageNo) ?? [], viewport, { left: 5, right: 5, top: 2 }, (ln) => `line ${ln.line_number}`));
 	}
 
 	async function loadChunksForRecord(id: number) {

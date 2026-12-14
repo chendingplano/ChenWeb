@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { onDestroy, onMount, type Snippet } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
@@ -86,18 +87,9 @@
 		return [...new Set(found)].sort((a, b) => a - b);
 	}
 	function renderSourceHighlights(pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement, resolvedTableLines: ReadonlySet<number>) {
-		for (const line of sourceLines) {
-			if (resolvedTableLines.has(line.line_number) || line.page_number !== pageNo || !Array.isArray(line.coords) || line.coords.length < 4) continue;
-			const coords = line.coords.slice(0, 4);
-			if (!coords.every(Number.isFinite)) continue;
-			const [x1, y1, x2, y2] = coords;
-			const left = Math.min(x1, x2) * viewport.width / 1000, top = Math.min(y1, y2) * viewport.height / 1000;
-			const width = Math.abs(x2 - x1) * viewport.width / 1000, height = Math.abs(y2 - y1) * viewport.height / 1000;
-			if (width < 1 || height < 1) continue;
-			const mark = document.createElement('div'); mark.className = 'pdf-highlight';
-			mark.style.cssText = 'position:absolute;background:rgba(251,191,36,.22);border:1px solid rgba(245,158,11,.8);box-sizing:border-box;pointer-events:none;';
-			mark.style.left = `${left}px`; mark.style.top = `${top}px`; mark.style.width = `${width}px`; mark.style.height = `${height}px`; overlay.appendChild(mark);
-		}
+		// Table lines are highlighted row by row by the PDF viewer; whole line only when no row was located.
+		const lines = sourceLines.filter((line) => line.page_number === pageNo && !resolvedTableLines.has(line.line_number));
+		drawLineHighlights(overlay, mineruLineHighlights(lines, viewport));
 	}
 	function selectSourceLines(lines: number[], select: ReportBodyProps['selectSource']) {
 		const byNumber = new Map(rawLines.map((line) => [line.line_number, line]));

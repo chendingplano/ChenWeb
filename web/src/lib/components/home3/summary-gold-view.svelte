@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { drawLineHighlights, mineruLineHighlights } from '$lib/components/home3/pdf-line-highlights';
 	import { untrack, onDestroy, type Snippet } from 'svelte';
 	import { m } from '$lib/paraglide/messages.js';
 	import KbInputRecordBrowser from '$lib/components/home3/kb-input-record-browser.svelte';
@@ -191,21 +192,7 @@
 	});
 
 	function renderSummaryHighlights(pageNo: number, viewport: PdfPageViewport, overlay: HTMLDivElement) {
-		for (const line of selectedLinesByPage.get(pageNo) ?? []) {
-			const [x1, y1, x2, y2] = line.coords;
-			const left = Math.min(x1, x2) * viewport.width / 1000;
-			const top = Math.max(0, Math.min(y1, y2) * viewport.height / 1000 - 2);
-			const width = Math.abs(x2 - x1) * viewport.width / 1000 + 20;
-			const height = Math.max(1, Math.abs(y2 - y1) * viewport.height / 1000 + 4);
-			const mark = document.createElement('div');
-			mark.className = 'pdf-highlight';
-			mark.style.left = `${left}px`;
-			mark.style.top = `${top}px`;
-			mark.style.width = `${width}px`;
-			mark.style.height = `${height}px`;
-			mark.title = `line ${line.line_number}`;
-			overlay.appendChild(mark);
-		}
+		drawLineHighlights(overlay, mineruLineHighlights(selectedLinesByPage.get(pageNo) ?? [], viewport, { right: 20, top: 2, bottom: 2 }, (ln) => `line ${ln.line_number}`));
 	}
 
 	function jsonText(value: unknown): string {
