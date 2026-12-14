@@ -484,6 +484,7 @@ func ListUsageEventsAdmin(c echo.Context) error {
 		Prompt:                   c.QueryParam("prompt"),
 		CallReason:               c.QueryParam("call_reason"),
 		CallLoc:                  c.QueryParam("call_loc"),
+		ID:                       strings.TrimSpace(c.QueryParam("id")),
 		MetaKey:                  c.QueryParam("meta_key"),
 		MetaValue:                c.QueryParam("meta_value"),
 		ExcludeProviderBalance:   c.QueryParam("exclude_provider_balance") == "true",

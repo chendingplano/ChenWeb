@@ -540,6 +540,7 @@ type UsageEventAdmin struct {
 // UsageEventAdminFilters holds optional server-side filters for ListUsageEventsAdmin.
 // Zero values mean "no filter" for that field.
 type UsageEventAdminFilters struct {
+	ID                       string
 	Model                    string
 	Prompt                   string
 	CallReason               string
@@ -603,6 +604,9 @@ func buildUsageEventAdminWhere(f UsageEventAdminFilters) (string, []any) {
 		clauses = append(clauses, fmt.Sprintf(clause, len(args)))
 	}
 
+	if f.ID != "" {
+		add("evt.id = $%d", f.ID)
+	}
 	if f.Model != "" {
 		add("evt.model_name ILIKE '%%' || $%d || '%%'", f.Model)
 	}

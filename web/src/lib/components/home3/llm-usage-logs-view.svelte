@@ -143,6 +143,7 @@
 	}
 
 	// --- Filter state ---
+	let filterID = $state('');
 	let filterModel = $state('');
 	let filterPrompt = $state('');
 	let filterCallReason = $state('');
@@ -165,6 +166,7 @@
 	}
 
 	function clearFilters() {
+		filterID = '';
 		filterModel = '';
 		filterPrompt = '';
 		filterCallReason = '';
@@ -217,6 +219,7 @@
 				sort_by: sortBy,
 				sort_dir: sortDir
 			});
+			if (filterID.trim()) params.set('id', filterID.trim());
 			if (filterModel) params.set('model', filterModel);
 			if (filterPrompt) params.set('prompt', filterPrompt);
 			if (filterCallReason) params.set('call_reason', filterCallReason);
@@ -666,6 +669,16 @@
 					type="text"
 					bind:value={filterCallLoc}
 					placeholder={m.llm_usage_logs_contains()}
+					class="rounded px-2 py-1.5 text-sm"
+					style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
+				/>
+			</label>
+			<label class="flex flex-col gap-1">
+				<span style="font-size:11px; color:{textMuted};">{m.llm_usage_logs_id()}</span>
+				<input
+					type="text"
+					bind:value={filterID}
+					placeholder={m.llm_usage_logs_exact()}
 					class="rounded px-2 py-1.5 text-sm"
 					style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
 				/>
