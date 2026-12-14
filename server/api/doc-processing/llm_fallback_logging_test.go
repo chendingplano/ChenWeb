@@ -127,7 +127,7 @@ func TestReferencesRetryBeforeFallback(t *testing.T) {
 		wantCalls             []string
 		wantAlerts            int
 	}{
-		{"retry succeeds", nil, nil, []string{"primary", "primary"}, 1},
+		{"retry succeeds", nil, nil, []string{"primary", "primary"}, 0},
 		{"fallback succeeds", context.DeadlineExceeded, nil, []string{"primary", "primary", "fallback"}, 0},
 		{"fallback fails", context.DeadlineExceeded, errors.New("fallback unavailable"), []string{"primary", "primary", "fallback"}, 3},
 	} {
@@ -183,4 +183,38 @@ func (e *referenceFallbackTestExtractor) ExtractJSON(ctx context.Context, in llm
 		return nil, err
 	}
 	return map[string]any{"references": []any{}}, nil
+}
+
+func TestTimeoutRetryKeepsUnrecoveredDiagnostics(t *testing.T) {
+	for _, tc := range []struct {
+		name                  string
+		first, second         error
+		canceled              bool
+		wantCalls, wantAlerts int
+	}{
+		{"both time out", context.DeadlineExceeded, context.DeadlineExceeded, false, 2, 2},
+		{"non-timeout failure", errors.New("provider unavailable"), nil, false, 1, 1},
+		{"caller canceled", context.DeadlineExceeded, nil, true, 1, 1},
+		{"immediate accepted answer keeps correction warning", nil, nil, false, 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			calls, alerts := 0, 0
+			_, err := retryLLMTimeout(ctx, func(attemptCtx context.Context) (int, error) {
+				calls++
+				llmclients.ReportCallAlert(attemptCtx, func() { alerts++ })
+				if tc.canceled {
+					cancel()
+				}
+				if calls == 1 {
+					return 0, tc.first
+				}
+				return 0, tc.second
+			})
+			if (err != nil) != (tc.first != nil) || calls != tc.wantCalls || alerts != tc.wantAlerts {
+				t.Fatalf("error=%v calls=%d alerts=%d; want calls=%d alerts=%d", err, calls, alerts, tc.wantCalls, tc.wantAlerts)
+			}
+		})
+	}
 }

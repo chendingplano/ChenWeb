@@ -1550,8 +1550,8 @@ func (p *ProductsProcessor) extractProductPayloadWithFallback(
 	defer recovery.flush()
 	primaryStart := time.Now()
 	extractor := p.productExtractor(cfg)
-	payload, err := retryLLMTimeout(ctx, func() (map[string]any, error) {
-		return p.extractProductPayload(ctx, extractor, opr, inputText, promptText, promptRef, modelName, sourceLines)
+	payload, err := retryLLMTimeout(ctx, func(attemptCtx context.Context) (map[string]any, error) {
+		return p.extractProductPayload(attemptCtx, extractor, opr, inputText, promptText, promptRef, modelName, sourceLines)
 	})
 	if err == nil {
 		return payload, strings.TrimSpace(modelName), extractor, nil

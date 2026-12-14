@@ -151,8 +151,8 @@ func (p *ReferencesProcessor) ProcessChunk(ctx context.Context, idx int) error {
 	// be reused by the provider's prompt cache.
 	in.DocumentFirst = false
 	in.Metadata = map[string]any{"chunk_index": idx, "chunk_total": len(p.batchChunks)}
-	raw, err := retryLLMTimeout(ctx, func() (map[string]any, error) {
-		return extractReferenceChunk(ctx, p.Extractor, in)
+	raw, err := retryLLMTimeout(ctx, func(attemptCtx context.Context) (map[string]any, error) {
+		return extractReferenceChunk(attemptCtx, p.Extractor, in)
 	})
 	extractor := p.Extractor
 	if err != nil && ctx.Err() == nil {

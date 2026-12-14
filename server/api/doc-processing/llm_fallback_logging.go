@@ -45,14 +45,20 @@ func (l *llmFallbackLog) recordChunk(db *sql.DB, logger ApiTypes.JimoLogger, ope
 	})
 }
 
-func retryLLMTimeout[T any](ctx context.Context, call func() (T, error)) (T, error) {
-	result, err := call()
+func retryLLMTimeout[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+	retryCtx, finish := llmclients.DeferCallAlerts(ctx)
+	result, err := call(retryCtx)
 	if ctx.Err() != nil {
+		finish(false)
 		return result, err
 	}
 	var timeout net.Error
 	if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout()) {
-		return call()
+		// A successful timeout retry completes this primary call (ChenWeb#117).
+		result, err = call(retryCtx)
+		finish(err == nil)
+		return result, err
 	}
+	finish(false)
 	return result, err
 }
