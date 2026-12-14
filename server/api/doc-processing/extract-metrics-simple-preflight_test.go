@@ -780,3 +780,37 @@ func TestSimpleMissingLineCitationGetsCorrectedBySamePrimary(t *testing.T) {
 		t.Fatalf("requests=%d err=%v result=%v", requests, err, result)
 	}
 }
+
+func TestSimpleCitationsAcceptRedundantProseLine(t *testing.T) {
+	for _, typ := range []string{"paragraph", "table-footnote"} {
+		t.Run(typ, func(t *testing.T) {
+			lines := []MarkedLine{simpleLine("n", 74, typ, "Sample part mass must be at least 12 kg.")}
+			work := newMetricSimpleWork(lines)
+			sel := metricSimpleSelection{work: work, units: work.units}
+			raw := map[string]any{"n": "mass", "s": "sample part", "v": "12", "u": "kg", "r": "lower_bound", "k": "requirement", "l": []any{"74"}, "t": []any{"74"}}
+			payload := map[string]any{"m": []any{raw}}
+			if err := sel.checkCitations(payload, newSimpleChunkLines(lines)); err != nil {
+				t.Fatal(err)
+			}
+			row := expandSimpleMetricRow(raw, newSimpleChunkLines(lines))
+			if len(tableRowRefsFromValue(row["source_table_rows"])) != 0 {
+				t.Fatal("invented table provenance")
+			}
+			if got := simpleMetricLineSpans(raw); len(got) != 1 || got[0] != "74" {
+				t.Fatalf("lost prose source: %v", got)
+			}
+			for _, bad := range []string{"75", "74#r1"} {
+				raw["t"] = []any{bad}
+				if err := sel.checkCitations(payload, newSimpleChunkLines(lines)); err == nil {
+					t.Fatalf("accepted %s", bad)
+				}
+			}
+		})
+	}
+	lines := []MarkedLine{simpleLine("n", 74, "table", `<table><tr><th>mass kg</th></tr><tr><td>12</td></tr></table>`)}
+	work := newMetricSimpleWork(lines)
+	sel := metricSimpleSelection{work: work, units: work.units}
+	if err := sel.checkCitations(map[string]any{"m": []any{map[string]any{"l": []any{"74"}, "t": []any{"74"}}}}, newSimpleChunkLines(lines)); err == nil {
+		t.Fatal("accepted table number without row")
+	}
+}

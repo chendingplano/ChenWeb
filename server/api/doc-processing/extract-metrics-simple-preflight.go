@@ -8,6 +8,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -261,6 +262,13 @@ func (s metricSimpleSelection) checkCitations(payload map[string]any, idx simple
 			}
 			invalid := false
 			for _, label := range toStringSlice(raw["t"]) {
+				// A repeated prose line is redundant, not a fabricated table row
+				// (ChenWeb#138). Expansion keeps l and ignores a non-row t value.
+				if n, err := strconv.Atoi(label); err == nil {
+					if line, ok := idx.byNo[n]; ok && line.Line.LineType != "table" && slices.Contains(normalizeSourceLineSpans(raw["l"]), label) {
+						continue
+					}
+				}
 				ref, valid := parseTableRowCitation(label)
 				grid, exists := tables.grid(ref.Line)
 				if valid && exists {
