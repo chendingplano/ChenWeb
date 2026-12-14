@@ -324,13 +324,15 @@ func (r *complianceReviewer) processChunk(ctx context.Context, recordID int64, i
 		findings = append(findings, f)
 	}
 	units := buildComplianceUnits(members, texts)
-	unitFindings, err := runConcurrent(ctx, complianceUnitConcurrency, len(units), func(unitCtx context.Context, i int) (ReviewFinding, error) {
+	unitFindings, err := runConcurrent(ctx, complianceUnitConcurrency, len(units), func(unitCtx context.Context, i int) ([]ReviewFinding, error) {
 		return r.reviewUnit(unitCtx, recordID, index, cfg, input, units[i]), nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	findings = append(findings, unitFindings...)
+	for _, fs := range unitFindings {
+		findings = append(findings, fs...)
+	}
 	r.logger.Info("compliance review chunk end", "record_id", recordID, "chunk", index,
 		"metric_provision_activities", len(members), "text_activities", len(texts), "units", len(units),
 		"ms_used", time.Since(start).Milliseconds())

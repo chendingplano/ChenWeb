@@ -52,7 +52,10 @@ type complianceUnitState struct {
 	verdicts  []complianceVerdict
 	checks    []complianceCheck
 	models    map[string]string
-	errs      []string
+	// errs are errors of the whole unit; memberErrs those of one activity (by activity ID). Each
+	// activity's finding carries the unit's errors and its own.
+	errs       []string
+	memberErrs map[string][]string
 	// found, relevanceErrs and judgeErrs keep what a failed call left, so the candidate
 	// rows carry the failure: each activity's found candidates and its relevance error, and
 	// the error of each pair whose judgement batch failed.
@@ -154,33 +157,42 @@ func (s *complianceUnitState) fail(format string, args ...any) {
 	s.errs = append(s.errs, fmt.Sprintf(format, args...))
 }
 
-// reviewUnit reviews one text activity or activity group. It never returns an error: a failure is
-// recorded in the finding's error message and the reviewer moves on.
-func (r *complianceReviewer) reviewUnit(ctx context.Context, recordID int64, chunkIndex int, cfg ReviewerConfig, input chunkInput, u *complianceUnit) ReviewFinding {
+// failFor records an error of one activity of the unit.
+func (s *complianceUnitState) failFor(activityID, format string, args ...any) {
+	if s.memberErrs == nil {
+		s.memberErrs = map[string][]string{}
+	}
+	s.memberErrs[activityID] = append(s.memberErrs[activityID], fmt.Sprintf(format, args...))
+}
+
+// reviewUnit reviews one text activity or activity group and returns one finding per activity. It
+// never returns an error: a failure is recorded in the error message of the findings it affects and
+// the reviewer moves on.
+func (r *complianceReviewer) reviewUnit(ctx context.Context, recordID int64, chunkIndex int, cfg ReviewerConfig, input chunkInput, u *complianceUnit) []ReviewFinding {
 	s := &complianceUnitState{unit: u, pool: map[string]*complianceCandidate{}, kept: map[string][]string{}, models: map[string]string{},
 		found: map[string][]string{}, relevanceErrs: map[string]string{}, judgeErrs: map[string]string{}}
 	exclude, err := r.excludeIDs(ctx, recordID)
 	if err != nil {
 		s.fail("excluded records: %v", err)
-		return r.unitFinding(s, cfg)
+		return r.unitFindings(s, cfg)
 	}
 	found := s.found
 	for _, m := range u.Members {
 		res, err := r.searchMember(ctx, exclude, m, s.pool)
 		s.traces = append(s.traces, res.Traces...)
 		if err != nil {
-			s.fail("%s: %v", m.Label, err)
+			s.failFor(m.ID, "%s: %v", m.Label, err)
 			continue
 		}
 		found[m.ID] = res.Found
 	}
 	if err := r.loadCandidateTexts(ctx, s.pool); err != nil {
 		s.fail("%v", err)
-		return r.unitFinding(s, cfg)
+		return r.unitFindings(s, cfg)
 	}
 	if r.settings.SimpleVersion {
 		r.reviewUnitSimple(ctx, recordID, chunkIndex, cfg, input, s)
-		return r.unitFinding(s, cfg)
+		return r.unitFindings(s, cfg)
 	}
 	for _, m := range u.Members {
 		if len(found[m.ID]) == 0 {
@@ -188,7 +200,7 @@ func (r *complianceReviewer) reviewUnit(ctx context.Context, recordID int64, chu
 		}
 		kept, decisions, model, err := r.checkRelevance(ctx, recordID, chunkIndex, cfg, m, found[m.ID], s.pool)
 		if err != nil {
-			s.fail("%s: %v", m.Label, err)
+			s.failFor(m.ID, "%s: %v", m.Label, err)
 			s.relevanceErrs[m.ID] = fmt.Sprintf("relevance check: %v", err)
 			continue
 		}
@@ -199,7 +211,7 @@ func (r *complianceReviewer) reviewUnit(ctx context.Context, recordID int64, chu
 		}
 	}
 	if len(s.kept) == 0 {
-		return r.unitFinding(s, cfg)
+		return r.unitFindings(s, cfg)
 	}
 	n := r.settings.EvidenceLines
 	s.document, s.evidence, s.lines = complianceEvidenceWindow(input.inputJSON, u.LineStart-n, u.LineEnd+n)
@@ -212,10 +224,16 @@ func (r *complianceReviewer) reviewUnit(ctx context.Context, recordID int64, chu
 	for _, batch := range complianceBatches(pairs, complianceJudgementMaxPairs) {
 		verdicts, model, err := r.judge(ctx, recordID, chunkIndex, cfg, s, batch, false)
 		if err != nil {
-			id, _, _ := strings.Cut(batch[0], "\x00")
-			s.fail("judgement of %d candidate(s) from activity %s on: %v", len(batch), id, err)
+			counts := map[string]int{}
 			for _, pair := range batch {
 				s.judgeErrs[pair] = fmt.Sprintf("judgement: %v", err)
+				id, _, _ := strings.Cut(pair, "\x00")
+				counts[id]++
+			}
+			for _, m := range u.Members {
+				if n := counts[m.ID]; n > 0 {
+					s.failFor(m.ID, "judgement of %d candidate(s): %v", n, err)
+				}
 			}
 			continue
 		}
@@ -227,7 +245,7 @@ func (r *complianceReviewer) reviewUnit(ctx context.Context, recordID int64, chu
 		s.verdicts = append(s.verdicts, verdicts...)
 	}
 	r.verify(ctx, recordID, chunkIndex, cfg, s)
-	return r.unitFinding(s, cfg)
+	return r.unitFindings(s, cfg)
 }
 
 // complianceBatches splits pairs into consecutive batches of at most n.
@@ -567,7 +585,13 @@ func (r *complianceReviewer) verifyBatch(ctx context.Context, recordID int64, ch
 			return
 		}
 	}
-	s.fail("verification: %v", err)
+	failed := map[string]bool{}
+	for _, v := range strong {
+		if !failed[v.ActivityID] {
+			failed[v.ActivityID] = true
+			s.failFor(v.ActivityID, "verification: %v", err)
+		}
+	}
 	for i := range s.verdicts {
 		if keys[s.verdicts[i].ActivityID+"\x00"+s.verdicts[i].ArtifactKey] {
 			s.verdicts[i].Verdict = verdictUndetermined
@@ -630,7 +654,74 @@ func complianceVerifierSchema() map[string]any {
 	}
 }
 
-// unitFinding writes one finding for a unit: an assessment when there are verdicts, "no
+// unitFindings writes one finding per activity of the unit. The unit is judged together, but each
+// activity's finding holds only that activity's searches, candidates, verdicts and errors.
+func (r *complianceReviewer) unitFindings(s *complianceUnitState, cfg ReviewerConfig) []ReviewFinding {
+	if len(s.unit.Members) <= 1 {
+		s.errs = append(s.errs, s.memberErrs[firstMemberID(s.unit)]...)
+		return []ReviewFinding{r.unitFinding(s, cfg)}
+	}
+	out := make([]ReviewFinding, 0, len(s.unit.Members))
+	for _, m := range s.unit.Members {
+		out = append(out, r.unitFinding(s.forMember(m), cfg))
+	}
+	return out
+}
+
+func firstMemberID(u *complianceUnit) string {
+	if len(u.Members) == 0 {
+		return ""
+	}
+	return u.Members[0].ID
+}
+
+// forMember is the part of a reviewed unit that belongs to one of its activities.
+func (s *complianceUnitState) forMember(m *complianceMember) *complianceUnitState {
+	pairOf := func(key string) bool { id, _, _ := strings.Cut(key, "\x00"); return id == m.ID }
+	one := &complianceUnitState{
+		unit: &complianceUnit{Members: []*complianceMember{m}, LineStart: m.LineStart, LineEnd: m.LineEnd},
+		pool: s.pool, models: s.models, document: s.document, evidence: s.evidence, lines: s.lines,
+		kept: map[string][]string{}, found: map[string][]string{}, relevanceErrs: map[string]string{}, judgeErrs: map[string]string{},
+		errs: append(append([]string(nil), s.errs...), s.memberErrs[m.ID]...),
+	}
+	if k, ok := s.kept[m.ID]; ok {
+		one.kept[m.ID] = k
+	}
+	if f, ok := s.found[m.ID]; ok {
+		one.found[m.ID] = f
+	}
+	if e, ok := s.relevanceErrs[m.ID]; ok {
+		one.relevanceErrs[m.ID] = e
+	}
+	for pair, e := range s.judgeErrs {
+		if pairOf(pair) {
+			one.judgeErrs[pair] = e
+		}
+	}
+	for _, t := range s.traces {
+		if t.ActivityID == m.ID {
+			one.traces = append(one.traces, t)
+		}
+	}
+	for _, d := range s.relevance {
+		if d.ActivityID == m.ID {
+			one.relevance = append(one.relevance, d)
+		}
+	}
+	for _, v := range s.verdicts {
+		if v.ActivityID == m.ID {
+			one.verdicts = append(one.verdicts, v)
+		}
+	}
+	for _, c := range s.checks {
+		if c.ActivityID == m.ID {
+			one.checks = append(one.checks, c)
+		}
+	}
+	return one
+}
+
+// unitFinding writes one finding for a unit of one activity: an assessment when there are verdicts, "no
 // grounding" when nothing was left to judge, and "incomplete" when an error stopped the review
 // before any verdict. Its activities, searches, candidates and verdicts go to its compliance
 // record (openspec compliance-review-storage); the description holds only finding-level text.

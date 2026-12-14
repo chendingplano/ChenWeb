@@ -78,7 +78,7 @@ func (r *complianceReviewer) reviewUnitSimple(ctx context.Context, recordID int6
 		}
 		if failed != nil {
 			// One failed call fails the activity: all its candidates carry the error, none a verdict.
-			s.fail("%s: simple call: %v (MID-20261213-81)", m.Label, failed)
+			s.failFor(m.ID, "%s: simple call: %v (MID-20261213-81)", m.Label, failed)
 			s.relevanceErrs[m.ID] = fmt.Sprintf("simple call: %v (MID-20261213-82)", failed)
 			continue
 		}
@@ -244,7 +244,7 @@ type complianceScopeEntry struct {
 // document covers the reviewed document's kind of object (scope same or broader). Any other answer,
 // a failed scope call or an unknown source document makes the verdict undetermined with a note.
 func (r *complianceReviewer) applyScopeCheck(ctx context.Context, recordID int64, chunkIndex int, cfg ReviewerConfig, s *complianceUnitState) {
-	reported := map[int64]bool{}
+	reported := map[string]bool{} // activity ID + record ID
 	for i := range s.verdicts {
 		v := &s.verdicts[i]
 		if v.Verdict != verdictCompliant && v.Verdict != verdictNotCompliant {
@@ -258,9 +258,9 @@ func (r *complianceReviewer) applyScopeCheck(ctx context.Context, recordID int64
 		e := r.scopeOf(ctx, recordID, c.RecordID, chunkIndex, cfg)
 		if e.err != nil {
 			v.Verdict, v.Note = verdictUndetermined, "The scope of the candidate's document could not be checked. (MID-20261213-60)"
-			if !reported[c.RecordID] {
-				reported[c.RecordID] = true
-				s.fail("scope check of record %d: %v (MID-20261213-63)", c.RecordID, e.err)
+			if key := fmt.Sprintf("%s/%d", v.ActivityID, c.RecordID); !reported[key] {
+				reported[key] = true
+				s.failFor(v.ActivityID, "scope check of record %d: %v (MID-20261213-63)", c.RecordID, e.err)
 			}
 			continue
 		}

@@ -1296,12 +1296,23 @@ func TestComplianceLargeGroupIsJudgedInBatches(t *testing.T) {
 	if calls := rig.primary.calls("judgement"); len(calls) != 3 {
 		t.Errorf("judgement calls = %d, want 3 (at most %d pairs each)", len(calls), complianceJudgementMaxPairs)
 	}
-	f, ok := findingOfType(fs, "compliance_assessment")
-	if !ok || len(judgedOf(f)) != 45 || f.ErrorMsg != "" {
-		t.Fatalf("finding = %d verdicts, error %q", len(judgedOf(f)), f.ErrorMsg)
+	// The group is judged together, but each activity has its own finding.
+	var assessed []ReviewFinding
+	for _, f := range fs {
+		if f.FindingType == "compliance_assessment" {
+			assessed = append(assessed, f)
+		}
 	}
-	if c := f.Compliance.counts(); c.Activities != 3 || c.Judged != 45 || c.Selected != 45 || c.Relevant != 45 {
-		t.Errorf("counts = %+v", c)
+	if len(assessed) != 3 {
+		t.Fatalf("assessment findings = %d, want 3 (one per activity)", len(assessed))
+	}
+	for i, f := range assessed {
+		if len(judgedOf(f)) != 15 || f.ErrorMsg != "" {
+			t.Errorf("finding %d = %d verdicts, error %q", i, len(judgedOf(f)), f.ErrorMsg)
+		}
+		if c := f.Compliance.counts(); c.Activities != 1 || c.Judged != 15 || c.Selected != 15 || c.Relevant != 15 {
+			t.Errorf("finding %d counts = %+v", i, c)
+		}
 	}
 }
 
@@ -1972,5 +1983,56 @@ func TestComplianceMissingSharedPairMessage(t *testing.T) {
 	_, err := checkComplianceJudgement(parsed, s, []string{"a1\x00provision/1", "a2\x00provision/1"}, nil)
 	if err == nil || !strings.Contains(err.Error(), "Activity a2, candidate provision/1: no verdict; provision/1 is also listed under activity a1, and each activity needs its own verdict") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A group of activities on overlapping lines is judged together, but each activity gets its own
+// finding with only its own candidates, verdicts and errors.
+func TestComplianceGroupWritesOneFindingPerActivity(t *testing.T) {
+	r := &complianceReviewer{client: &complianceFakeModel{}, logger: loggerutil.CreateDefaultLogger("TEST_COMPLIANCE")}
+	members := []*complianceMember{
+		{ID: "a1", Kind: "metric", Label: "电源电压", LineStart: 108, LineEnd: 108, ArtifactID: "818_mtc_1"},
+		{ID: "a2", Kind: "metric", Label: "额定频率", LineStart: 108, LineEnd: 108, ArtifactID: "818_mtc_2"},
+		{ID: "a3", Kind: "provision", Label: "电源要求", LineStart: 107, LineEnd: 108, ArtifactID: "818_prv_1"},
+	}
+	s := &complianceUnitState{
+		unit:   &complianceUnit{Members: members, LineStart: 107, LineEnd: 108},
+		pool:   map[string]*complianceCandidate{"metric/9": {Key: "metric/9", Text: "50 Hz"}, "provision/8": {Key: "provision/8", Text: "220 V"}},
+		models: map[string]string{"judgement": "m"},
+		kept:   map[string][]string{"a1": {"provision/8"}, "a2": {"metric/9"}},
+		relevance: []complianceRelevanceDecision{
+			{ActivityID: "a1", ArtifactKey: "provision/8", Kept: true}, {ActivityID: "a2", ArtifactKey: "metric/9", Kept: true},
+		},
+		verdicts: []complianceVerdict{
+			{ActivityID: "a1", ArtifactKey: "provision/8", Verdict: verdictNotCompliant},
+			{ActivityID: "a2", ArtifactKey: "metric/9", Verdict: verdictCompliant},
+		},
+		traces: []complianceRetrievalTrace{{ActivityID: "a1", Purpose: "activity"}, {ActivityID: "a2", Purpose: "activity"}, {ActivityID: "a3", Purpose: "activity"}},
+	}
+	s.failFor("a3", "电源要求: search failed")
+	fs := r.unitFindings(s, ReviewerConfig{ModelName: "m"})
+	if len(fs) != 3 {
+		t.Fatalf("findings = %d, want one per activity", len(fs))
+	}
+	want := []struct{ title, typ, sev, artifact, loc string }{
+		{"Compliance assessment: 电源电压", "compliance_assessment", "medium", "818_mtc_1", "108-108"},
+		{"Compliance assessment: 额定频率", "compliance_assessment", "info", "818_mtc_2", "108-108"},
+		{"Compliance review incomplete: 电源要求", "compliance_incomplete", "info", "818_prv_1", "107-108"},
+	}
+	for i, w := range want {
+		f := fs[i]
+		if f.Title != w.title || f.FindingType != w.typ || f.Severity != w.sev || f.ArtifactID != w.artifact || f.Location != w.loc {
+			t.Errorf("finding %d = %q %s %s %s %s, want %+v", i, f.Title, f.FindingType, f.Severity, f.ArtifactID, f.Location, w)
+		}
+		acts := f.Compliance.Activities
+		if len(acts) != 1 || acts[0].Label != members[i].Label || len(acts[0].Searches) != 1 {
+			t.Fatalf("finding %d activities = %+v", i, acts)
+		}
+		if i < 2 && (len(acts[0].Candidates) != 1 || acts[0].Candidates[0].Status != candidateJudged) {
+			t.Errorf("finding %d candidates = %+v", i, acts[0].Candidates)
+		}
+	}
+	if fs[0].ErrorMsg != "" || fs[1].ErrorMsg != "" || !strings.Contains(fs[2].ErrorMsg, "search failed") {
+		t.Errorf("errors = %q / %q / %q; want only the provision's", fs[0].ErrorMsg, fs[1].ErrorMsg, fs[2].ErrorMsg)
 	}
 }

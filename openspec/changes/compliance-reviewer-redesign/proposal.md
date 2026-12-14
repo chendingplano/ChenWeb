@@ -17,7 +17,7 @@ call, and never let a single error stop the reviewer.
   copies merge). The model finds only text activities that they do not already state
   (`prompt-review-compliance-v4.md`), and code drops a text activity whose lines lie inside them.
 - **Duplicates.** Exact copies merge; metrics and provisions with overlapping lines form an activity
-  group, judged in one call and written as one finding.
+  group, judged in one call; each activity is written as its own finding (changed 2026-12-13).
 - **Search.** Metric activities search metrics (`top_metrics`), provision activities search provisions
   (`top_provisions`), both by indexed-artifact reference; text activities search provisions, metrics
   and document passages together (`top_artifacts`). Defaults 30. `max_cited_documents` (default 0)

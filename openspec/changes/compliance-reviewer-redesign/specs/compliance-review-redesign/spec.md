@@ -58,12 +58,14 @@ one `compliance_unchecked` finding written with the first chunk.
 
 ### Requirement: Activity groups
 Metric and provision activities of a chunk whose line ranges overlap SHALL form one activity group. A
-group SHALL be judged together and written as one finding; each member SHALL keep its own search,
-relevance decisions and verdicts.
+group SHALL be judged together, and each member SHALL be written as its own finding (changed
+2026-12-13: one finding per activity, not per group). Each member SHALL keep its own search, relevance
+decisions and verdicts, and its finding SHALL hold only those and the errors that concern it.
 
 #### Scenario: Provision and metric on the same line
 - **WHEN** a provision and a metric both come from line 726
-- **THEN** one finding covers both, with verdict lines for each member's candidates
+- **THEN** both are judged in the same judgement call, and two findings are written: one with the
+  provision's candidates and verdicts, one with the metric's
 
 ### Requirement: Text activities skip what metrics and provisions state
 The detect call SHALL receive every metric and provision of the chunk as `existing_activities`,
@@ -188,7 +190,7 @@ candidate is also listed under another activity SHALL be reported with that acti
 
 #### Scenario: Large group judged in several calls
 - **WHEN** a group has three metrics with 15 kept candidates each
-- **THEN** three judgement calls run and the one finding holds all 45 verdicts
+- **THEN** three judgement calls run and each metric's finding holds its own 15 verdicts
 
 #### Scenario: Compliant verdict without a document quote
 - **WHEN** the model returns `compliant` with an empty `document_quote`
