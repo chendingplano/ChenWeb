@@ -677,6 +677,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/system-admin/system-dashboard", systemdashboard.Get)
 	apiGroup.GET("/system-admin/db-connections", systemdashboard.DBConnections)
 	apiGroup.GET("/system-admin/system-monitor", systemmonitor.List)
+	apiGroup.GET("/system-admin/system-monitor/:source/logs/:tabId", systemmonitor.ReadTab)
 	apiGroup.POST("/system-admin/system-monitor/:source/restart", systemmonitor.Restart)
 	apiGroup.POST("/system-admin/system-monitor/:source/processing-pause", systemmonitor.SetProcessingPause)
 	// Deployment page (System Admin > System > Deployment).

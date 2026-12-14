@@ -511,9 +511,21 @@ func TestRestartWritesBeginAndFinishedMarkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "prior log line\n\n===== Restart Doc Processor begin =====\nnew instance started\n===== Restart Doc Processor finished - Servier is ready! =====\n\n"
+	want := "new instance started\n===== Restart Doc Processor finished - Servier is ready! =====\n\n"
 	if string(got) != want {
-		t.Fatalf("log content:\ngot:  %q\nwant: %q", string(got), want)
+		t.Fatalf("active log content:\ngot:  %q\nwant: %q", string(got), want)
+	}
+	tabs := listLogTabs("doc-processor")
+	if len(tabs) != 1 {
+		t.Fatalf("expected 1 archived tab, got %d", len(tabs))
+	}
+	archived, err := os.ReadFile(filepath.Join(historyDir("doc-processor"), tabs[0].ID+".log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArchived := "prior log line\n\n===== Restart Doc Processor begin =====\n"
+	if string(archived) != wantArchived {
+		t.Fatalf("archived log content:\ngot:  %q\nwant: %q", string(archived), wantArchived)
 	}
 }
 

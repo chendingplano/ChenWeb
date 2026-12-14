@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/chendingplano/deepdoc/server/clickhouseconn"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
@@ -63,16 +64,16 @@ func readTail(path string, limit int64) (string, bool, error) {
 	return string(b), truncated, nil
 }
 
-func sourcePath(s source) string {
-	root := os.Getenv("SYSTEM_MONITOR_LOG_ROOT")
-	if root == "" {
-		home, _ := os.UserHomeDir()
-		root = filepath.Join(home, "Apps", "ChenWebLog", "system-monitor")
-	}
+func sourceDir(s source) string {
 	p := os.Getenv(s.env)
 	if p == "" {
-		p = filepath.Join(root, s.fallback)
+		p = filepath.Join(logRoot(), s.fallback)
 	}
+	return p
+}
+
+func sourcePath(s source) string {
+	p := sourceDir(s)
 	if s.directory {
 		// lumberjack writes app.log; filewriter writes log_XX files.
 		candidates, _ := filepath.Glob(filepath.Join(p, "log_*"))
@@ -127,6 +128,7 @@ func List(c echo.Context) error {
 	if !ok {
 		return c.JSON(http.StatusBadRequest, map[string]any{"status": false, "error_msg": "unknown source"})
 	}
+	cleanupExpiredLogsIfNeeded(time.Now())
 	rows := make([]map[string]any, 0, len(selected))
 	hasDevRole := false
 	for _, r := range user.Roles {
@@ -179,6 +181,13 @@ func List(c echo.Context) error {
 		}
 		restartable := restartAvailable(s.id, isDeploy())
 		row := map[string]any{"id": s.id, "content": content, "truncated": truncated, "state": state, "restartable": restartable}
+		if s.id != "clickhouse" {
+			tabs := listLogTabs(s.id)
+			if tabs == nil {
+				tabs = []logTab{}
+			}
+			row["tabs"] = tabs
+		}
 		if health != nil {
 			row["health"] = health
 		}

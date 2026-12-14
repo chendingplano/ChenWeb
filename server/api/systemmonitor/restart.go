@@ -334,19 +334,24 @@ func restartService(ctx context.Context, root string, t restartTarget) ([]byte, 
 	return out, err
 }
 
+func restartSourceID(t restartTarget) string {
+	if t.name == "nats-server" {
+		return "nats"
+	}
+	return t.name
+}
+
 func runRestartService(ctx context.Context, root string, t restartTarget) ([]byte, error) {
 	if t.name == "mirage" {
+		_ = archiveSourceLog("mirage", time.Now())
 		return restartMirage(ctx)
 	}
 	if isDeploy() || usesSystemd(t.name) || (t.name == "nats-server" && usesSystemd("nats")) {
+		_ = archiveSourceLog(restartSourceID(t), time.Now())
 		return deployment.RestartUnit(ctx, t.name)
 	}
 	if t.name == "caddy" || t.name == "nats-server" || t.name == "pdf-parser" || t.name == "deepseek-watcher" {
-		id := t.name
-		if id == "nats-server" {
-			id = "nats"
-		}
-		return restartLocalService(ctx, root, id)
+		return restartLocalService(ctx, root, restartSourceID(t))
 	}
 	if t.name == "kratos" {
 		return restartKratos(ctx, root)
@@ -358,12 +363,16 @@ func runRestartService(ctx context.Context, root string, t restartTarget) ([]byt
 	// The stop task removes the pid file of an earlier start, so the start task does not
 	// take the exiting `go run` wrapper for a running service.
 	dir := filepath.Join(root, t.dir)
-	for _, task := range []string{t.name + "-stop", t.name + "-start"} {
-		taskOut, err := runMise(ctx, dir, task)
-		out.Write(taskOut)
-		if err != nil {
-			return out.Bytes(), err
-		}
+	taskOut, err := runMise(ctx, dir, t.name+"-stop")
+	out.Write(taskOut)
+	if err != nil {
+		return out.Bytes(), err
+	}
+	_ = archiveSourceLog(restartSourceID(t), time.Now())
+	taskOut, err = runMise(ctx, dir, t.name+"-start")
+	out.Write(taskOut)
+	if err != nil {
+		return out.Bytes(), err
 	}
 	pid, err := waitStarted(ctx, root, t.name)
 	if err != nil {
@@ -431,6 +440,7 @@ func restartKratos(ctx context.Context, root string) ([]byte, error) {
 		conn.Close()
 		return nil, fmt.Errorf("Kratos port 4433 is already in use by another process (MID-20261205-22)")
 	}
+	_ = archiveSourceLog("kratos", time.Now())
 	logPath := sourcePath(source{id: "kratos", env: "KRATOS_LOG_FILE", fallback: "kratos.log"})
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
 		return nil, err
@@ -579,6 +589,7 @@ func Restart(c echo.Context) error {
 		}
 		logger.Info("system monitor: ChenWeb restart scheduled (MID-20261205-42)", "loc", "MID-20261205-42")
 		_ = writeRestartMarker("chenweb", true)
+		_ = archiveSourceLog("chenweb", time.Now())
 		_ = markChenWebRestartPending(chenwebRoot())
 		go func() {
 			logger := loggerutil.CreateDefaultLogger("20261205-394")

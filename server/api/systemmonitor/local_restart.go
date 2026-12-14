@@ -110,15 +110,6 @@ func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
 			return nil, fmt.Errorf("mise unavailable: %w (MID-20261206-93)", err)
 		}
 	}
-	logPath := sourcePath(s)
-	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
-		return nil, err
-	}
-	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
-	if err != nil {
-		return nil, err
-	}
-	defer log.Close()
 	pids, err := localServicePIDs(ctx, id, dir)
 	if err != nil {
 		return nil, err
@@ -137,6 +128,16 @@ func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
 			return nil, fmt.Errorf("%s is already in use (MID-20261206-19)", port)
 		}
 	}
+	_ = archiveSourceLog(id, time.Now())
+	logPath := sourcePath(s)
+	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
+		return nil, err
+	}
+	log, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0644)
+	if err != nil {
+		return nil, err
+	}
+	defer log.Close()
 	var cmd *exec.Cmd
 	if id == "deepseek-watcher" {
 		cmd = exec.Command("bash", filepath.Join(dir, "scripts", "deepseek-traffic-watch.sh"))
