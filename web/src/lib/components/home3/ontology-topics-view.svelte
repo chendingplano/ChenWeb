@@ -28,34 +28,6 @@
 	};
 </script>
 
-{#snippet artifactPanel()}
-	<div class="flex flex-col gap-3 text-xs select-text" style="color: {textPrimary};">
-		<h2 class="text-sm font-semibold break-words">
-			{artifactDetail?.title || selectedArtifactKey.replace(':', ' ')}
-		</h2>
-		{#if artifactLoading}
-			<div style="color: {textSecondary};">{m.otop_artifact_loading()}</div>
-		{:else if artifactError}
-			<div style="color: #EF4444;">{artifactError}</div>
-		{:else if artifactDetail}
-			<NameValueVisualizer
-				fields={artifactFields}
-				labelWidth="9rem"
-				ariaLabel={m.otop_artifact_details()}
-			/>
-			{#if artifactBody.trim()}
-				<div class="border-t pt-3" style="border-color: {borderColor};">
-					{#if isMarkdownContent(artifactBody)}
-						<MarkdownViewer source={artifactBody} gfm math allowImages allowHtmlTables />
-					{:else}
-						<RichTextEditor value={artifactBody} editable={false} {darkMode} />
-					{/if}
-				</div>
-			{/if}
-		{/if}
-	</div>
-{/snippet}
-
 <script lang="ts">
 	import { onDestroy, onMount, type Snippet } from 'svelte';
 	import NameValueVisualizer from '$lib/components/shared-ui/name-value/name-value-visualizer.svelte';
@@ -1081,6 +1053,34 @@
 	});
 </script>
 
+{#snippet artifactPanel()}
+	<div class="flex flex-col gap-3 text-xs select-text" style="color: {textPrimary};">
+		<h2 class="text-sm font-semibold wrap-break-word">
+			{artifactDetail?.title || selectedArtifactKey.replace(':', ' ')}
+		</h2>
+		{#if artifactLoading}
+			<div style="color: {textSecondary};">{m.otop_artifact_loading()}</div>
+		{:else if artifactError}
+			<div style="color: #EF4444;">{artifactError}</div>
+		{:else if artifactDetail}
+			<NameValueVisualizer
+				fields={artifactFields}
+				labelWidth="9rem"
+				ariaLabel={m.otop_artifact_details()}
+			/>
+			{#if artifactBody.trim()}
+				<div class="border-t pt-3" style="border-color: {borderColor};">
+					{#if isMarkdownContent(artifactBody)}
+						<MarkdownViewer source={artifactBody} gfm math allowImages allowHtmlTables />
+					{:else}
+						<RichTextEditor value={artifactBody} editable={false} {darkMode} />
+					{/if}
+				</div>
+			{/if}
+		{/if}
+	</div>
+{/snippet}
+
 <div
 	class="@container flex h-full flex-col gap-3 overflow-auto p-4 select-text"
 	style="background: {pageBg}; color: {textPrimary};"
@@ -1538,7 +1538,7 @@
 		>
 			<!-- Left list -->
 			<div
-				class="flex min-w-0 flex-col gap-1.5 overflow-auto rounded-lg border p-2 @3xl:w-[var(--col-left)] @3xl:shrink-0"
+				class="flex min-w-0 flex-col gap-1.5 overflow-auto rounded-lg border p-2 @3xl:w-(--col-left) @3xl:shrink-0"
 				style="background: {cardBg}; border-color: {borderColor};"
 			>
 				{#if loading}
@@ -1590,6 +1590,8 @@
 			</div>
 
 			<!-- Splitter: Left <-> Middle -->
+			<!-- A focusable separator is an interactive window splitter (WAI-ARIA), which Svelte's a11y lint doesn't recognise. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 			<div
 				role="separator"
 				aria-orientation="vertical"
@@ -1737,7 +1739,10 @@
 					{/if}
 
 					<!-- Detail Sub-Tabs: Details | Related Topics -->
-					<div class="flex flex-wrap items-center gap-1.5 border-b pb-2" style="border-color: {borderColor};">
+					<div
+						class="flex flex-wrap items-center gap-1.5 border-b pb-2"
+						style="border-color: {borderColor};"
+					>
 						<button
 							type="button"
 							class="rounded-md px-2.5 py-1 text-xs font-medium"
@@ -1781,7 +1786,10 @@
 										<option value="co_occurrence">{m.otop_rel_family_co_occurrence()}</option>
 										<option value="behavioral">{m.otop_rel_family_behavioral()}</option>
 									</select>
-									<label class="inline-flex items-center gap-1.5 text-xs" style="color: {textSecondary};">
+									<label
+										class="inline-flex items-center gap-1.5 text-xs"
+										style="color: {textSecondary};"
+									>
 										<input
 											type="checkbox"
 											bind:checked={blendedRelations}
@@ -1840,7 +1848,10 @@
 													>
 														{rel.related_label || rel.related_term_id}
 													</button>
-													<span class="rounded px-1.5 py-0.5 text-[10px] font-medium" style="background: {cardBg}; color: {textPrimary};">
+													<span
+														class="rounded px-1.5 py-0.5 text-[10px] font-medium"
+														style="background: {cardBg}; color: {textPrimary};"
+													>
 														{rel.relation_kind}
 													</span>
 													<span class="text-[11px]" style="color: {textSecondary};">
@@ -1889,187 +1900,189 @@
 							{/if}
 						</div>
 					{:else}
-					<!-- Multi-lingual labels editor -->
-					<div class="flex flex-col gap-2">
-						<div class="flex items-center justify-between">
-							<span class="text-xs font-semibold" style="color: {textSecondary};"
-								>{m.otop_labels_heading()}</span
-							>
-							{#if selectedTopic.status !== 'merged'}
-								<button
-									type="button"
-									class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
-									style="border-color: {borderColor}; color: {textPrimary};"
-									onclick={addLabelRow}
+						<!-- Multi-lingual labels editor -->
+						<div class="flex flex-col gap-2">
+							<div class="flex items-center justify-between">
+								<span class="text-xs font-semibold" style="color: {textSecondary};"
+									>{m.otop_labels_heading()}</span
 								>
-									<PlusIcon class="h-3 w-3" />
-									{m.otop_btn_add_label()}
-								</button>
-							{/if}
-						</div>
-
-						{#each editLabels as lbl, idx}
-							<div class="flex flex-wrap items-center gap-2">
-								<select
-									bind:value={lbl.label_role}
-									class="rounded border px-2 py-1 text-xs"
-									style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
-								>
-									<option value="prefLabel">{m.otop_role_pref()}</option>
-									<option value="altLabel">{m.otop_role_alt()}</option>
-									<option value="hiddenLabel">{m.otop_role_hidden()}</option>
-								</select>
-								<select
-									bind:value={lbl.lang}
-									aria-label={m.otop_label_lang_ph()}
-									class="w-44 rounded border px-2 py-1 text-xs"
-									style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
-								>
-									{#each labelLangOptions(labelLangs, lbl.lang) as opt (opt.code)}
-										<option value={opt.code}>{opt.text}</option>
-									{/each}
-								</select>
-								<input
-									type="text"
-									bind:value={lbl.label}
-									placeholder={m.otop_label_text_ph()}
-									class="min-w-40 flex-1 rounded border px-2.5 py-1 text-xs"
-									style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
-								/>
-								<button
-									type="button"
-									class="rounded p-1"
-									style="color: #EF4444;"
-									aria-label={m.otop_btn_remove_label()}
-									onclick={() => removeLabelRow(idx)}
-								>
-									<Trash2Icon class="h-3.5 w-3.5" />
-								</button>
+								{#if selectedTopic.status !== 'merged'}
+									<button
+										type="button"
+										class="inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px]"
+										style="border-color: {borderColor}; color: {textPrimary};"
+										onclick={addLabelRow}
+									>
+										<PlusIcon class="h-3 w-3" />
+										{m.otop_btn_add_label()}
+									</button>
+								{/if}
 							</div>
-						{/each}
-					</div>
 
-					<!-- Definition & Scope Note -->
-					<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
-						<label class="flex flex-col gap-1 text-xs">
-							<span style="color: {textSecondary};">{m.otop_field_definition()}</span>
-							<textarea
-								rows="2"
-								bind:value={editDefinition}
-								placeholder={m.otop_field_definition_ph()}
-								class="rounded-md border p-2 text-xs outline-none"
-								style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
-							></textarea>
-						</label>
-						<label class="flex flex-col gap-1 text-xs">
-							<span style="color: {textSecondary};">{m.otop_field_scope_note()}</span>
-							<textarea
-								rows="2"
-								bind:value={editScopeNote}
-								placeholder={m.otop_field_scope_note_ph()}
-								class="rounded-md border p-2 text-xs outline-none"
-								style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
-							></textarea>
-						</label>
-					</div>
-
-					<!-- Candidate duplicate hints -->
-					{#if (selectedTopic.candidate_matches?.length ?? 0) > 0}
-						<div class="flex flex-col gap-1.5">
-							<span class="text-xs font-semibold" style="color: {textSecondary};"
-								>{m.otop_hints_heading()}</span
-							>
-							{#each selectedTopic.candidate_matches ?? [] as hint}
-								{@const pending = pendingMerges.find((p) => p.term_id === hint.term_id)}
-								{@const blocked =
-									saving ||
-									!!pending ||
-									pendingMerges.some((p) => p.direction === 'current_to_this')}
-								<div
-									class="flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs"
-									style="background: {surface2}; border-color: {pending ? accent : borderColor};"
-								>
-									<div>
-										<span class="font-medium">{hint.pref_label || hint.term_id}</span>
-										<span class="ml-1.5" style="color: {textSecondary};">({hint.term_id})</span>
-										{#if pending}
-											<span class="ml-1.5 italic" style="color: {accent};"
-												>{m.otop_merge_pending()}</span
-											>
-										{/if}
-									</div>
-									{#if isCurator && selectedTopic.status !== 'merged'}
-										<div class="flex items-center gap-1.5">
-											<button
-												type="button"
-												class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
-												style="border-color: {accent}; color: {accent};"
-												disabled={blocked}
-												onclick={() => stageMerge(hint.term_id, 'this_to_current')}
-											>
-												{m.otop_btn_merge_this_to_current()}
-											</button>
-											<button
-												type="button"
-												class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
-												style="border-color: {accent}; color: {accent};"
-												disabled={blocked}
-												onclick={() => stageMerge(hint.term_id, 'current_to_this')}
-											>
-												{m.otop_btn_merge_current_to_this()}
-											</button>
-											<button
-												type="button"
-												class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
-												style="border-color: {borderColor}; color: {textPrimary};"
-												disabled={saving || !pending}
-												onclick={() => undoMerge(hint.term_id)}
-											>
-												{m.otop_btn_undo_merge()}
-											</button>
-										</div>
-									{/if}
+							{#each editLabels as lbl, idx}
+								<div class="flex flex-wrap items-center gap-2">
+									<select
+										bind:value={lbl.label_role}
+										class="rounded border px-2 py-1 text-xs"
+										style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+									>
+										<option value="prefLabel">{m.otop_role_pref()}</option>
+										<option value="altLabel">{m.otop_role_alt()}</option>
+										<option value="hiddenLabel">{m.otop_role_hidden()}</option>
+									</select>
+									<select
+										bind:value={lbl.lang}
+										aria-label={m.otop_label_lang_ph()}
+										class="w-44 rounded border px-2 py-1 text-xs"
+										style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+									>
+										{#each labelLangOptions(labelLangs, lbl.lang) as opt (opt.code)}
+											<option value={opt.code}>{opt.text}</option>
+										{/each}
+									</select>
+									<input
+										type="text"
+										bind:value={lbl.label}
+										placeholder={m.otop_label_text_ph()}
+										class="min-w-40 flex-1 rounded border px-2.5 py-1 text-xs"
+										style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+									/>
+									<button
+										type="button"
+										class="rounded p-1"
+										style="color: #EF4444;"
+										aria-label={m.otop_btn_remove_label()}
+										onclick={() => removeLabelRow(idx)}
+									>
+										<Trash2Icon class="h-3.5 w-3.5" />
+									</button>
 								</div>
 							{/each}
 						</div>
-					{/if}
 
-					<!-- Revision History -->
-					<div class="flex flex-col gap-1.5 border-t pt-3" style="border-color: {borderColor};">
-						<span class="text-xs font-semibold" style="color: {textSecondary};"
-							>{m.otop_revisions_heading()}</span
-						>
-						{#if (selectedTopic.revisions?.length ?? 0) === 0}
-							<div class="text-xs" style="color: {textSecondary};">{m.otop_no_revisions()}</div>
-						{:else}
-							<div class="flex flex-col gap-1">
-								{#each selectedTopic.revisions ?? [] as rev}
+						<!-- Definition & Scope Note -->
+						<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+							<label class="flex flex-col gap-1 text-xs">
+								<span style="color: {textSecondary};">{m.otop_field_definition()}</span>
+								<textarea
+									rows="2"
+									bind:value={editDefinition}
+									placeholder={m.otop_field_definition_ph()}
+									class="rounded-md border p-2 text-xs outline-none"
+									style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+								></textarea>
+							</label>
+							<label class="flex flex-col gap-1 text-xs">
+								<span style="color: {textSecondary};">{m.otop_field_scope_note()}</span>
+								<textarea
+									rows="2"
+									bind:value={editScopeNote}
+									placeholder={m.otop_field_scope_note_ph()}
+									class="rounded-md border p-2 text-xs outline-none"
+									style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
+								></textarea>
+							</label>
+						</div>
+
+						<!-- Candidate duplicate hints -->
+						{#if (selectedTopic.candidate_matches?.length ?? 0) > 0}
+							<div class="flex flex-col gap-1.5">
+								<span class="text-xs font-semibold" style="color: {textSecondary};"
+									>{m.otop_hints_heading()}</span
+								>
+								{#each selectedTopic.candidate_matches ?? [] as hint}
+									{@const pending = pendingMerges.find((p) => p.term_id === hint.term_id)}
+									{@const blocked =
+										saving ||
+										!!pending ||
+										pendingMerges.some((p) => p.direction === 'current_to_this')}
 									<div
-										class="flex flex-wrap items-center justify-between gap-2 rounded px-2 py-1 text-xs"
-										style="background: {surface2};"
+										class="flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs"
+										style="background: {surface2}; border-color: {pending ? accent : borderColor};"
 									>
 										<div>
-											<span class="font-medium">{rev.action}</span>
-											{#if rev.actor}
-												<span style="color: {textSecondary};"> · {rev.actor}</span>
-											{/if}
-											{#if rev.reason}
-												<span style="color: {textSecondary};"> — {rev.reason}</span>
+											<span class="font-medium">{hint.pref_label || hint.term_id}</span>
+											<span class="ml-1.5" style="color: {textSecondary};">({hint.term_id})</span>
+											{#if pending}
+												<span class="ml-1.5 italic" style="color: {accent};"
+													>{m.otop_merge_pending()}</span
+												>
 											{/if}
 										</div>
-										<span class="text-[11px]" style="color: {textSecondary};">
-											{new Date(rev.created_at).toLocaleString()}
-										</span>
+										{#if isCurator && selectedTopic.status !== 'merged'}
+											<div class="flex items-center gap-1.5">
+												<button
+													type="button"
+													class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
+													style="border-color: {accent}; color: {accent};"
+													disabled={blocked}
+													onclick={() => stageMerge(hint.term_id, 'this_to_current')}
+												>
+													{m.otop_btn_merge_this_to_current()}
+												</button>
+												<button
+													type="button"
+													class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
+													style="border-color: {accent}; color: {accent};"
+													disabled={blocked}
+													onclick={() => stageMerge(hint.term_id, 'current_to_this')}
+												>
+													{m.otop_btn_merge_current_to_this()}
+												</button>
+												<button
+													type="button"
+													class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
+													style="border-color: {borderColor}; color: {textPrimary};"
+													disabled={saving || !pending}
+													onclick={() => undoMerge(hint.term_id)}
+												>
+													{m.otop_btn_undo_merge()}
+												</button>
+											</div>
+										{/if}
 									</div>
 								{/each}
 							</div>
 						{/if}
-					</div>
+
+						<!-- Revision History -->
+						<div class="flex flex-col gap-1.5 border-t pt-3" style="border-color: {borderColor};">
+							<span class="text-xs font-semibold" style="color: {textSecondary};"
+								>{m.otop_revisions_heading()}</span
+							>
+							{#if (selectedTopic.revisions?.length ?? 0) === 0}
+								<div class="text-xs" style="color: {textSecondary};">{m.otop_no_revisions()}</div>
+							{:else}
+								<div class="flex flex-col gap-1">
+									{#each selectedTopic.revisions ?? [] as rev}
+										<div
+											class="flex flex-wrap items-center justify-between gap-2 rounded px-2 py-1 text-xs"
+											style="background: {surface2};"
+										>
+											<div>
+												<span class="font-medium">{rev.action}</span>
+												{#if rev.actor}
+													<span style="color: {textSecondary};"> · {rev.actor}</span>
+												{/if}
+												{#if rev.reason}
+													<span style="color: {textSecondary};"> — {rev.reason}</span>
+												{/if}
+											</div>
+											<span class="text-[11px]" style="color: {textSecondary};">
+												{new Date(rev.created_at).toLocaleString()}
+											</span>
+										</div>
+									{/each}
+								</div>
+							{/if}
+						</div>
 					{/if}
 				{/if}
 			</div>
 
 			<!-- Splitter: Middle <-> Right -->
+			<!-- A focusable separator is an interactive window splitter (WAI-ARIA), which Svelte's a11y lint doesn't recognise. -->
+			<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 			<div
 				role="separator"
 				aria-orientation="vertical"
@@ -2091,10 +2104,13 @@
 
 			<!-- Right connected artifacts panel -->
 			<div
-				class="flex min-w-0 flex-col gap-3 overflow-auto rounded-lg border p-4 @3xl:w-[var(--col-right)] @3xl:shrink-0"
+				class="flex min-w-0 flex-col gap-3 overflow-auto rounded-lg border p-4 @3xl:w-(--col-right) @3xl:shrink-0"
 				style="background: {cardBg}; border-color: {borderColor};"
 			>
-				<div class="flex items-center justify-between gap-2 border-b pb-2" style="border-color: {borderColor};">
+				<div
+					class="flex items-center justify-between gap-2 border-b pb-2"
+					style="border-color: {borderColor};"
+				>
 					<h3 class="text-sm font-semibold">{m.otop_detail_tab_artifacts()}</h3>
 					{#if selectedTopic}
 						<span class="text-xs" style="color: {textSecondary};">
@@ -2140,7 +2156,10 @@
 									</button>
 								{/each}
 							</div>
-							<label class="inline-flex items-center gap-1.5 text-xs" style="color: {textSecondary};">
+							<label
+								class="inline-flex items-center gap-1.5 text-xs"
+								style="color: {textSecondary};"
+							>
 								<input
 									type="checkbox"
 									bind:checked={includeNarrower}
@@ -2182,7 +2201,10 @@
 													{art.artifact_type}
 												</span>
 												<code class="text-xs font-medium">{art.artifact_id}</code>
-												<span class="rounded px-1.5 py-0.5 text-[10px]" style="background: {cardBg}; color: {textSecondary};">
+												<span
+													class="rounded px-1.5 py-0.5 text-[10px]"
+													style="background: {cardBg}; color: {textSecondary};"
+												>
 													{art.role}
 												</span>
 												<span class="text-[11px]" style="color: {textSecondary};">
@@ -2243,11 +2265,7 @@
 			style="touch-action: none; border-color: {borderColor}; background: {surface2};"
 		>
 			<h3 id={relTitleId} class="text-sm font-semibold">{m.otop_dialog_rel_title()}</h3>
-			<button
-				type="button"
-				aria-label={m.otop_dialog_cancel()}
-				onclick={() => relDialog?.close()}
-			>
+			<button type="button" aria-label={m.otop_dialog_cancel()} onclick={() => relDialog?.close()}>
 				<XIcon class="h-4 w-4" />
 			</button>
 		</header>
