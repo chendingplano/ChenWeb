@@ -22,6 +22,8 @@
 	import ChevronLeftIcon from '@lucide/svelte/icons/chevron-left';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
+	import CaseSensitiveIcon from '@lucide/svelte/icons/case-sensitive';
+	import WholeWordIcon from '@lucide/svelte/icons/whole-word';
 	import RichTextEditor from '$lib/components/shared-ui/rich-text-editor/RichTextEditor.svelte';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import DatePicker from '$lib/components/shared-ui/date-picker/DatePicker.svelte';
@@ -155,7 +157,11 @@
 	let loading = $state(false);
 	let loadError = $state('');
 	let searchQuery = $state('');
+	let searchWholeWord = $state(false);
+	let searchCaseSensitive = $state(false);
 	let filterTitle = $state('');
+	let titleWholeWord = $state(false);
+	let titleCaseSensitive = $state(false);
 	let filterKeywords = $state('');
 	let filterType = $state('');
 	let filterTimePreset = $state<DiaryTimePreset>('all');
@@ -821,7 +827,11 @@
 
 	function clearFilters() {
 		searchQuery = '';
+		searchWholeWord = false;
+		searchCaseSensitive = false;
 		filterTitle = '';
+		titleWholeWord = false;
+		titleCaseSensitive = false;
 		filterKeywords = '';
 		filterType = '';
 		filterTimePreset = 'all';
@@ -833,7 +843,11 @@
 	let filteredDiaries = $derived.by(() => {
 		const criteria = {
 			searchQuery,
+			searchWholeWord,
+			searchCaseSensitive,
 			titleQuery: filterTitle,
+			titleWholeWord,
+			titleCaseSensitive,
 			keywordsQuery: filterKeywords,
 			docType: filterType,
 			timePreset: filterTimePreset,
@@ -847,7 +861,11 @@
 	let filterSignature = $derived(
 		JSON.stringify([
 			searchQuery,
+			searchWholeWord,
+			searchCaseSensitive,
 			filterTitle,
+			titleWholeWord,
+			titleCaseSensitive,
 			filterKeywords,
 			filterType,
 			filterTimePreset,
@@ -886,7 +904,11 @@
 				STATE_KEY,
 				JSON.stringify({
 					searchQuery,
+					searchWholeWord,
+					searchCaseSensitive,
 					filterTitle,
+					titleWholeWord,
+					titleCaseSensitive,
 					filterKeywords,
 					filterType,
 					filterTimePreset,
@@ -932,7 +954,13 @@
 			if (!raw) return {};
 			const saved = JSON.parse(raw);
 			if (typeof saved.searchQuery === 'string') searchQuery = saved.searchQuery;
+			if (typeof saved.searchWholeWord === 'boolean') searchWholeWord = saved.searchWholeWord;
+			if (typeof saved.searchCaseSensitive === 'boolean')
+				searchCaseSensitive = saved.searchCaseSensitive;
 			if (typeof saved.filterTitle === 'string') filterTitle = saved.filterTitle;
+			if (typeof saved.titleWholeWord === 'boolean') titleWholeWord = saved.titleWholeWord;
+			if (typeof saved.titleCaseSensitive === 'boolean')
+				titleCaseSensitive = saved.titleCaseSensitive;
 			if (typeof saved.filterKeywords === 'string') filterKeywords = saved.filterKeywords;
 			if (typeof saved.filterType === 'string') filterType = saved.filterType;
 			if (isDiaryTimePreset(saved.filterTimePreset)) filterTimePreset = saved.filterTimePreset;
@@ -1005,7 +1033,11 @@
 
 	$effect(() => {
 		searchQuery;
+		searchWholeWord;
+		searchCaseSensitive;
 		filterTitle;
+		titleWholeWord;
+		titleCaseSensitive;
 		filterKeywords;
 		filterType;
 		filterTimePreset;
@@ -2000,6 +2032,34 @@
 											<XIcon class="h-3.5 w-3.5" />
 										</button>
 									{/if}
+									<div class="flex shrink-0 items-center gap-0.5">
+										<button
+											type="button"
+											onclick={() => (searchCaseSensitive = !searchCaseSensitive)}
+											aria-pressed={searchCaseSensitive}
+											aria-label={m.research_diary_filter_case_sensitive()}
+											title={m.research_diary_filter_case_sensitive()}
+											class="rounded border p-0.5 transition-colors hover:opacity-85"
+											style={searchCaseSensitive
+												? `background:${accentTint}; color:${accent}; border-color:${accent};`
+												: `background:transparent; color:${textMuted}; border-color:transparent;`}
+										>
+											<CaseSensitiveIcon class="h-3.5 w-3.5" />
+										</button>
+										<button
+											type="button"
+											onclick={() => (searchWholeWord = !searchWholeWord)}
+											aria-pressed={searchWholeWord}
+											aria-label={m.research_diary_filter_whole_word()}
+											title={m.research_diary_filter_whole_word()}
+											class="rounded border p-0.5 transition-colors hover:opacity-85"
+											style={searchWholeWord
+												? `background:${accentTint}; color:${accent}; border-color:${accent};`
+												: `background:transparent; color:${textMuted}; border-color:transparent;`}
+										>
+											<WholeWordIcon class="h-3.5 w-3.5" />
+										</button>
+									</div>
 								</div>
 								<button
 									type="button"
@@ -2167,6 +2227,34 @@
 												<XIcon class="h-3 w-3" />
 											</button>
 										{/if}
+										<div class="flex shrink-0 items-center gap-0.5">
+											<button
+												type="button"
+												onclick={() => (titleCaseSensitive = !titleCaseSensitive)}
+												aria-pressed={titleCaseSensitive}
+												aria-label={m.research_diary_filter_case_sensitive()}
+												title={m.research_diary_filter_case_sensitive()}
+												class="rounded border p-0.5 transition-colors hover:opacity-85"
+												style={titleCaseSensitive
+													? `background:${accentTint}; color:${accent}; border-color:${accent};`
+													: `background:transparent; color:${textMuted}; border-color:transparent;`}
+											>
+												<CaseSensitiveIcon class="h-3 w-3" />
+											</button>
+											<button
+												type="button"
+												onclick={() => (titleWholeWord = !titleWholeWord)}
+												aria-pressed={titleWholeWord}
+												aria-label={m.research_diary_filter_whole_word()}
+												title={m.research_diary_filter_whole_word()}
+												class="rounded border p-0.5 transition-colors hover:opacity-85"
+												style={titleWholeWord
+													? `background:${accentTint}; color:${accent}; border-color:${accent};`
+													: `background:transparent; color:${textMuted}; border-color:transparent;`}
+											>
+												<WholeWordIcon class="h-3 w-3" />
+											</button>
+										</div>
 									</div>
 								</div>
 

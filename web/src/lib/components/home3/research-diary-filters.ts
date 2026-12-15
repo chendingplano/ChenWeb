@@ -14,9 +14,18 @@ export interface DiaryFilterTarget {
 	updated_at?: string;
 }
 
+export interface DiaryTextMatchOptions {
+	wholeWord?: boolean;
+	caseSensitive?: boolean;
+}
+
 export interface DiaryFilterCriteria {
 	searchQuery: string;
+	searchWholeWord?: boolean;
+	searchCaseSensitive?: boolean;
 	titleQuery?: string;
+	titleWholeWord?: boolean;
+	titleCaseSensitive?: boolean;
 	keywordsQuery?: string;
 	docType: string;
 	timePreset: DiaryTimePreset;
@@ -113,13 +122,38 @@ export function matchesTimeFilter(
 	}
 }
 
-function splitSearchWords(query: string): string[] {
-	return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+const WORD_CHAR_START_RE = /^[\p{L}\p{N}_]/u;
+const WORD_CHAR_END_RE = /[\p{L}\p{N}_]$/u;
+
+function escapeRegExp(value: string): string {
+	return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function containsAllWords(text: string, words: string[]): boolean {
-	const lower = text.toLowerCase();
-	return words.every((w) => lower.includes(w));
+function splitSearchWords(query: string, caseSensitive = false): string[] {
+	const trimmed = query.trim();
+	if (!trimmed) return [];
+	return (caseSensitive ? trimmed : trimmed.toLowerCase()).split(/\s+/).filter(Boolean);
+}
+
+function containsWord(text: string, word: string, options: DiaryTextMatchOptions): boolean {
+	const caseSensitive = Boolean(options.caseSensitive);
+	if (!options.wholeWord) {
+		const haystack = caseSensitive ? text : text.toLowerCase();
+		const needle = caseSensitive ? word : word.toLowerCase();
+		return haystack.includes(needle);
+	}
+	const prefix = WORD_CHAR_START_RE.test(word) ? '(?<![\\p{L}\\p{N}_])' : '';
+	const suffix = WORD_CHAR_END_RE.test(word) ? '(?![\\p{L}\\p{N}_])' : '';
+	const pattern = new RegExp(`${prefix}${escapeRegExp(word)}${suffix}`, caseSensitive ? 'u' : 'iu');
+	return pattern.test(text);
+}
+
+function containsAllWords(
+	text: string,
+	words: string[],
+	options: DiaryTextMatchOptions = {}
+): boolean {
+	return words.every((w) => containsWord(text, w, options));
 }
 
 export function matchesDiaryFilters(
@@ -146,8 +180,12 @@ export function matchesDiaryFilters(
 		}
 	}
 
-	const titleWords = splitSearchWords(criteria.titleQuery ?? '');
-	if (titleWords.length > 0 && !containsAllWords(diary.title, titleWords)) {
+	const titleOptions: DiaryTextMatchOptions = {
+		wholeWord: criteria.titleWholeWord,
+		caseSensitive: criteria.titleCaseSensitive
+	};
+	const titleWords = splitSearchWords(criteria.titleQuery ?? '', Boolean(titleOptions.caseSensitive));
+	if (titleWords.length > 0 && !containsAllWords(diary.title, titleWords, titleOptions)) {
 		return false;
 	}
 
@@ -156,7 +194,11 @@ export function matchesDiaryFilters(
 		return false;
 	}
 
-	const words = splitSearchWords(criteria.searchQuery);
+	const searchOptions: DiaryTextMatchOptions = {
+		wholeWord: criteria.searchWholeWord,
+		caseSensitive: criteria.searchCaseSensitive
+	};
+	const words = splitSearchWords(criteria.searchQuery, Boolean(searchOptions.caseSensitive));
 	if (words.length === 0) return true;
 
 	const candidates = [
@@ -171,5 +213,5 @@ export function matchesDiaryFilters(
 		diary.content,
 		(diary.keywords ?? []).join(' ')
 	];
-	return candidates.some((field) => containsAllWords(field, words));
+	return candidates.some((field) => containsAllWords(field, words, searchOptions));
 }

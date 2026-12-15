@@ -207,4 +207,175 @@ describe('matchesDiaryFilters', () => {
 			matchesDiaryFilters(diary, { ...BASE_CRITERIA, keywordsQuery: 'unrelated' }, getLabel, now)
 		).toBe(false);
 	});
+
+	it('supports whole-word and case-sensitive matching for main search', () => {
+		const diary = makeDiary({
+			title: 'Table Description - kb_topics',
+			summary: 'Schema reference for tables',
+			content: '<p>Contains table_name and C++ notes</p>',
+			keywords: ['table']
+		});
+
+		// Default: substring + case-insensitive
+		expect(
+			matchesDiaryFilters(diary, { ...BASE_CRITERIA, searchQuery: 'tabl' }, getLabel, now)
+		).toBe(true);
+
+		// Whole word: 'tabl' does not match 'Table' or 'tables' or 'table_name'
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, searchQuery: 'tabl', searchWholeWord: true },
+				getLabel,
+				now
+			)
+		).toBe(false);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, searchQuery: 'table_name', searchWholeWord: true },
+				getLabel,
+				now
+			)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, searchQuery: 'table', searchWholeWord: true },
+				getLabel,
+				now
+			)
+		).toBe(true);
+		// Punctuation boundary with wholeWord
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, searchQuery: 'c++', searchWholeWord: true },
+				getLabel,
+				now
+			)
+		).toBe(true);
+
+		// Case sensitive
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, searchQuery: 'Table', searchCaseSensitive: true },
+				getLabel,
+				now
+			)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, searchQuery: 'TABLE', searchCaseSensitive: true },
+				getLabel,
+				now
+			)
+		).toBe(false);
+
+		// Combined whole-word + case-sensitive
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{
+					...BASE_CRITERIA,
+					searchQuery: 'Table',
+					searchWholeWord: true,
+					searchCaseSensitive: true
+				},
+				getLabel,
+				now
+			)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{
+					...BASE_CRITERIA,
+					searchQuery: 'Schema',
+					searchWholeWord: true,
+					searchCaseSensitive: true
+				},
+				getLabel,
+				now
+			)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{
+					...BASE_CRITERIA,
+					searchQuery: 'schema',
+					searchWholeWord: true,
+					searchCaseSensitive: true
+				},
+				getLabel,
+				now
+			)
+		).toBe(false);
+	});
+
+	it('supports whole-word and case-sensitive matching for title filter independently', () => {
+		const diary = makeDiary({
+			title: 'Table Description - kb_topics',
+			summary: 'Unrelated summary',
+			content: '<p>Unrelated body</p>',
+			keywords: ['unrelated']
+		});
+
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, titleQuery: 'tabl', titleWholeWord: true },
+				getLabel,
+				now
+			)
+		).toBe(false);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, titleQuery: 'table', titleWholeWord: true },
+				getLabel,
+				now
+			)
+		).toBe(true);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{ ...BASE_CRITERIA, titleQuery: 'table', titleCaseSensitive: true },
+				getLabel,
+				now
+			)
+		).toBe(false);
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{
+					...BASE_CRITERIA,
+					titleQuery: 'Table',
+					titleWholeWord: true,
+					titleCaseSensitive: true
+				},
+				getLabel,
+				now
+			)
+		).toBe(true);
+
+		// Title options do not leak into main search and vice versa
+		expect(
+			matchesDiaryFilters(
+				diary,
+				{
+					...BASE_CRITERIA,
+					searchQuery: 'table',
+					searchCaseSensitive: false,
+					titleQuery: 'Table',
+					titleCaseSensitive: true
+				},
+				getLabel,
+				now
+			)
+		).toBe(true);
+	});
 });
