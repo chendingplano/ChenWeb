@@ -38,7 +38,7 @@
 	const RAIL_WIDTH_MAX = 320; // maximum draggable rail width in px
 	const SHELF_WIDTH_DEFAULT = 480; // default context shelf width in px
 	const SHELF_WIDTH_MIN = 220; // minimum draggable shelf width in px
-	const SHELF_WIDTH_MAX = 680; // maximum draggable shelf width in px
+	const CONTENT_WIDTH_MIN = 300; // the middle content panel never gets narrower than this when the shelf or rail is dragged wider
 	const AUTO_SHRINK_EXPAND_STORAGE_KEY = 'chenweb:home3:auto-shrink-expand';
 
 	// --- Shadows (adjust here to change depth/elevation) ---
@@ -184,11 +184,21 @@
 	let isDraggingShelf = false;
 	let dragStartX = 0;
 	let dragStartWidth = 0;
+	let dragMaxWidth = 0; // widest the dragged panel may get while the middle content stays >= CONTENT_WIDTH_MIN
+	let bodyEl: HTMLDivElement | null = $state(null);
+
+	// The width the dragged panel may grow by: whatever the middle content panel has beyond its minimum.
+	function contentSpare(): number {
+		const content = bodyEl?.querySelector<HTMLElement>(':scope > main');
+		if (!content) return 0;
+		return Math.max(0, content.getBoundingClientRect().width - CONTENT_WIDTH_MIN);
+	}
 
 	function startRailDrag(e: MouseEvent) {
 		isDraggingRail = true;
 		dragStartX = e.clientX;
 		dragStartWidth = railWidth;
+		dragMaxWidth = Math.min(RAIL_WIDTH_MAX, Math.max(railWidth, railWidth + contentSpare()));
 		document.addEventListener('mousemove', onMouseMove);
 		document.addEventListener('mouseup', onMouseUp);
 		e.preventDefault();
@@ -198,6 +208,7 @@
 		isDraggingShelf = true;
 		dragStartX = e.clientX;
 		dragStartWidth = shelfWidth;
+		dragMaxWidth = Math.max(shelfWidth, shelfWidth + contentSpare());
 		document.addEventListener('mousemove', onMouseMove);
 		document.addEventListener('mouseup', onMouseUp);
 		e.preventDefault();
@@ -206,12 +217,12 @@
 	function onMouseMove(e: MouseEvent) {
 		if (isDraggingRail) {
 			const delta = e.clientX - dragStartX;
-			railWidth = Math.max(RAIL_WIDTH_MIN, Math.min(RAIL_WIDTH_MAX, dragStartWidth + delta));
+			railWidth = Math.max(RAIL_WIDTH_MIN, Math.min(dragMaxWidth, dragStartWidth + delta));
 		}
 		if (isDraggingShelf) {
 			// Dragging shelf left edge: leftward drag = wider shelf
 			const delta = dragStartX - e.clientX;
-			shelfWidth = Math.max(SHELF_WIDTH_MIN, Math.min(SHELF_WIDTH_MAX, dragStartWidth + delta));
+			shelfWidth = Math.max(SHELF_WIDTH_MIN, Math.min(dragMaxWidth, dragStartWidth + delta));
 		}
 	}
 
@@ -311,7 +322,7 @@
 	<SiteHeader config={siteConfig} />
 
 	<!-- Main body: rail + content + shelf -->
-	<div class="flex flex-1 overflow-hidden select-none">
+	<div bind:this={bodyEl} class="flex flex-1 overflow-hidden select-none">
 		<!-- Nav Rail -->
 		<NavRail
 			{darkMode}

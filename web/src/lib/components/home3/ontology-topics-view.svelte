@@ -817,7 +817,7 @@
 </script>
 
 <div
-	class="flex h-full flex-col gap-3 overflow-auto p-4 select-text"
+	class="@container flex h-full flex-col gap-3 overflow-auto p-4 select-text"
 	style="background: {pageBg}; color: {textPrimary};"
 >
 	<!-- Header -->
@@ -880,7 +880,7 @@
 				type="text"
 				bind:value={lookupQuery}
 				placeholder={m.otop_lookup_placeholder()}
-				class="min-w-64 flex-1 rounded-md border px-3 py-1.5 text-sm outline-none"
+				class="min-w-48 flex-1 rounded-md border px-3 py-1.5 text-sm outline-none"
 				style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
 				onkeydown={(e) => e.key === 'Enter' && handleResolve()}
 			/>
@@ -1268,12 +1268,12 @@
 		<!-- Split Pane: Topic List + Detail/Curation + Connected Artifacts -->
 		<div
 			bind:this={splitPaneEl}
-			class="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:gap-0"
+			class="flex min-h-0 flex-1 flex-col gap-3 @3xl:flex-row @3xl:gap-0"
 			style="--col-left: {leftColPct}%; --col-right: {rightColPct}%;"
 		>
 			<!-- Left list -->
 			<div
-				class="flex min-w-0 flex-col gap-1.5 overflow-auto rounded-lg border p-2 lg:w-[var(--col-left)] lg:shrink-0"
+				class="flex min-w-0 flex-col gap-1.5 overflow-auto rounded-lg border p-2 @3xl:w-[var(--col-left)] @3xl:shrink-0"
 				style="background: {cardBg}; border-color: {borderColor};"
 			>
 				{#if loading}
@@ -1334,7 +1334,7 @@
 				aria-valuenow={Math.round(leftColPct)}
 				tabindex="0"
 				title={m.otop_resize_topics_panel()}
-				class="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center select-none lg:flex"
+				class="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center select-none @3xl:flex"
 				onpointerdown={(e) => startColumnResize('left', e)}
 				onkeydown={(e) => onResizerKeydown('left', e)}
 			>
@@ -1346,7 +1346,7 @@
 
 			<!-- Middle detail & curation panel -->
 			<div
-				class="flex min-w-0 flex-col gap-3 overflow-auto rounded-lg border p-4 lg:flex-1"
+				class="flex min-w-0 flex-col gap-3 overflow-auto rounded-lg border p-4 @3xl:flex-1"
 				style="background: {cardBg}; border-color: {borderColor};"
 			>
 				{#if !selectedTopic}
@@ -1750,7 +1750,7 @@
 				aria-valuenow={Math.round(rightColPct)}
 				tabindex="0"
 				title={m.otop_resize_artifacts_panel()}
-				class="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center select-none lg:flex"
+				class="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center select-none @3xl:flex"
 				onpointerdown={(e) => startColumnResize('right', e)}
 				onkeydown={(e) => onResizerKeydown('right', e)}
 			>
@@ -1762,7 +1762,7 @@
 
 			<!-- Right connected artifacts panel -->
 			<div
-				class="flex min-w-0 flex-col gap-3 overflow-auto rounded-lg border p-4 lg:w-[var(--col-right)] lg:shrink-0"
+				class="flex min-w-0 flex-col gap-3 overflow-auto rounded-lg border p-4 @3xl:w-[var(--col-right)] @3xl:shrink-0"
 				style="background: {cardBg}; border-color: {borderColor};"
 			>
 				<div class="flex items-center justify-between gap-2 border-b pb-2" style="border-color: {borderColor};">
