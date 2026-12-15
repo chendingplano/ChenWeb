@@ -19,50 +19,54 @@ const (
 
 // DiaryAutosave represents a user's unsaved auto-saved draft in research.agent_doc_autosaves.
 type DiaryAutosave struct {
-	DiaryID    int64     `json:"diary_id"`
-	UserID     string    `json:"user_id"`
-	Title      string    `json:"title"`
-	Summary    string    `json:"summary"`
-	Keywords   []string  `json:"keywords"`
-	Content    string    `json:"content"`
-	DiaryType  string    `json:"diary_type"`
-	Action     string    `json:"action"`
-	Status     string    `json:"status"`
-	DocumentID string    `json:"document_id"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	DiaryID    int64        `json:"diary_id"`
+	UserID     string       `json:"user_id"`
+	Title      string       `json:"title"`
+	Summary    string       `json:"summary"`
+	Keywords   []string     `json:"keywords"`
+	Topics     []DiaryTopic `json:"topics"`
+	Content    string       `json:"content"`
+	DiaryType  string       `json:"diary_type"`
+	Action     string       `json:"action"`
+	Status     string       `json:"status"`
+	DocumentID string       `json:"document_id"`
+	UpdatedAt  time.Time    `json:"updated_at"`
 }
 
 // DiaryVersion represents a historical snapshot in research.agent_doc_versions.
 type DiaryVersion struct {
-	ID         int64     `json:"id"`
-	DiaryID    int64     `json:"diary_id"`
-	VersionNum int       `json:"version_num"`
-	Title      string    `json:"title"`
-	Summary    string    `json:"summary"`
-	Keywords   []string  `json:"keywords"`
-	Content    string    `json:"content"`
-	DiaryType  string    `json:"diary_type"`
-	Action     string    `json:"action"`
-	Status     string    `json:"status"`
-	DocumentID string    `json:"document_id"`
-	Source     string    `json:"source"`
-	UserID     string    `json:"user_id"`
-	UserName   string    `json:"user_name"`
-	Kept       bool      `json:"kept"`
-	Newest     bool      `json:"newest"`
-	Size       int64     `json:"size"`
-	CreatedAt  time.Time `json:"created_at"`
+	ID         int64        `json:"id"`
+	DiaryID    int64        `json:"diary_id"`
+	VersionNum int          `json:"version_num"`
+	Title      string       `json:"title"`
+	Summary    string       `json:"summary"`
+	Keywords   []string     `json:"keywords"`
+	Topics     []DiaryTopic `json:"topics"`
+	Content    string       `json:"content"`
+	DiaryType  string       `json:"diary_type"`
+	Action     string       `json:"action"`
+	Status     string       `json:"status"`
+	DocumentID string       `json:"document_id"`
+	Source     string       `json:"source"`
+	UserID     string       `json:"user_id"`
+	UserName   string       `json:"user_name"`
+	Kept       bool         `json:"kept"`
+	Newest     bool         `json:"newest"`
+	Size       int64        `json:"size"`
+	CreatedAt  time.Time    `json:"created_at"`
 }
 
 func scanAutosave(scanner interface{ Scan(dest ...any) error }) (*DiaryAutosave, error) {
 	var a DiaryAutosave
 	var kwRaw []byte
+	var topicsRaw []byte
 	if err := scanner.Scan(
 		&a.DiaryID,
 		&a.UserID,
 		&a.Title,
 		&a.Summary,
 		&kwRaw,
+		&topicsRaw,
 		&a.Content,
 		&a.DiaryType,
 		&a.Action,
@@ -80,12 +84,18 @@ func scanAutosave(scanner interface{ Scan(dest ...any) error }) (*DiaryAutosave,
 	if a.Keywords == nil {
 		a.Keywords = []string{}
 	}
+	topics, err := parseTopicsJSON(topicsRaw)
+	if err != nil {
+		return nil, err
+	}
+	a.Topics = topics
 	return &a, nil
 }
 
 func scanVersion(scanner interface{ Scan(dest ...any) error }) (*DiaryVersion, error) {
 	var v DiaryVersion
 	var kwRaw []byte
+	var topicsRaw []byte
 	if err := scanner.Scan(
 		&v.ID,
 		&v.DiaryID,
@@ -93,6 +103,7 @@ func scanVersion(scanner interface{ Scan(dest ...any) error }) (*DiaryVersion, e
 		&v.Title,
 		&v.Summary,
 		&kwRaw,
+		&topicsRaw,
 		&v.Content,
 		&v.DiaryType,
 		&v.Action,
@@ -113,6 +124,11 @@ func scanVersion(scanner interface{ Scan(dest ...any) error }) (*DiaryVersion, e
 	if v.Keywords == nil {
 		v.Keywords = []string{}
 	}
+	topics, err := parseTopicsJSON(topicsRaw)
+	if err != nil {
+		return nil, err
+	}
+	v.Topics = topics
 	v.Size = int64(len(v.Title) + len(v.Summary) + len(v.Content))
 	return &v, nil
 }
@@ -120,7 +136,7 @@ func scanVersion(scanner interface{ Scan(dest ...any) error }) (*DiaryVersion, e
 // GetAutosave returns the user's auto-saved draft for a diary, or (nil, nil) if none exists.
 func GetAutosave(ctx context.Context, db *sql.DB, diaryID int64, userID string) (*DiaryAutosave, error) {
 	row := db.QueryRowContext(ctx, `
-		SELECT diary_id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, updated_at
+		SELECT diary_id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, updated_at
 		FROM research.agent_doc_autosaves
 		WHERE diary_id = $1 AND user_id = $2
 	`, diaryID, userID)
@@ -137,25 +153,30 @@ func UpsertAutosave(ctx context.Context, db *sql.DB, diaryID int64, userID strin
 	if err != nil {
 		return nil, err
 	}
+	topicsBytes, err := json.Marshal(normalizeTopics(input.Topics))
+	if err != nil {
+		return nil, err
+	}
 	diaryType := normalizeDiaryType(input.DiaryType)
 	action := normalizeAction(input.Action)
 	docID := strings.TrimSpace(input.DocumentID)
 
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.agent_doc_autosaves (diary_id, user_id, title, summary, keywords, content, diary_type, action, document_id, status, updated_at)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, NULLIF($10, ''), NOW())
+		INSERT INTO research.agent_doc_autosaves (diary_id, user_id, title, summary, keywords, topics, content, diary_type, action, document_id, status, updated_at)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, NULLIF($11, ''), NOW())
 		ON CONFLICT (diary_id, user_id) DO UPDATE SET
 			title = EXCLUDED.title,
 			summary = EXCLUDED.summary,
 			keywords = EXCLUDED.keywords,
+			topics = EXCLUDED.topics,
 			content = EXCLUDED.content,
 			diary_type = EXCLUDED.diary_type,
 			action = EXCLUDED.action,
 			document_id = EXCLUDED.document_id,
 			status = EXCLUDED.status,
 			updated_at = NOW()
-		RETURNING diary_id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, updated_at
-	`, diaryID, userID, input.Title, input.Summary, string(kwBytes), input.Content, diaryType, action, docID, normalizeStatus(input.Status))
+		RETURNING diary_id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, updated_at
+	`, diaryID, userID, input.Title, input.Summary, string(kwBytes), string(topicsBytes), input.Content, diaryType, action, docID, normalizeStatus(input.Status))
 	return scanAutosave(row)
 }
 
@@ -202,6 +223,10 @@ func RecordVersion(ctx context.Context, db *sql.DB, d *ResearchDiary, source, us
 	if err != nil {
 		return nil, err
 	}
+	topicsBytes, err := json.Marshal(normalizeTopics(d.Topics))
+	if err != nil {
+		return nil, err
+	}
 
 	var latestNum int
 	err = db.QueryRowContext(ctx, `
@@ -217,10 +242,10 @@ func RecordVersion(ctx context.Context, db *sql.DB, d *ResearchDiary, source, us
 	nextNum := latestNum + 1
 
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.agent_doc_versions (diary_id, version_num, title, summary, keywords, content, diary_type, action, document_id, status, source, user_id)
-		VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, NULLIF($10, ''), $11, $12)
-		RETURNING id, diary_id, version_num, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, source, user_id, kept, created_at
-	`, d.ID, nextNum, d.Title, d.Summary, string(kwBytes), d.Content, d.DiaryType, d.Action, d.DocumentID, d.Status, source, userID)
+		INSERT INTO research.agent_doc_versions (diary_id, version_num, title, summary, keywords, topics, content, diary_type, action, document_id, status, source, user_id)
+		VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8, $9, $10, NULLIF($11, ''), $12, $13)
+		RETURNING id, diary_id, version_num, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, source, user_id, kept, created_at
+	`, d.ID, nextNum, d.Title, d.Summary, string(kwBytes), string(topicsBytes), d.Content, d.DiaryType, d.Action, d.DocumentID, d.Status, source, userID)
 	v, err := scanVersion(row)
 	if err != nil {
 		return nil, err
@@ -254,7 +279,7 @@ func PruneVersions(ctx context.Context, db *sql.DB, diaryID int64) error {
 // ListVersions returns all versions of a diary, newest first.
 func ListVersions(ctx context.Context, db *sql.DB, diaryID int64) ([]DiaryVersion, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT id, diary_id, version_num, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, source, user_id, kept, created_at
+		SELECT id, diary_id, version_num, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, source, user_id, kept, created_at
 		FROM research.agent_doc_versions
 		WHERE diary_id = $1
 		ORDER BY created_at DESC, id DESC
@@ -281,7 +306,7 @@ func ListVersions(ctx context.Context, db *sql.DB, diaryID int64) ([]DiaryVersio
 // GetVersion fetches a single diary version by ID.
 func GetVersion(ctx context.Context, db *sql.DB, versionID int64) (*DiaryVersion, error) {
 	row := db.QueryRowContext(ctx, `
-		SELECT id, diary_id, version_num, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, source, user_id, kept, created_at
+		SELECT id, diary_id, version_num, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, source, user_id, kept, created_at
 		FROM research.agent_doc_versions
 		WHERE id = $1
 	`, versionID)
@@ -298,7 +323,7 @@ func KeepVersion(ctx context.Context, db *sql.DB, versionID int64, kept bool) (*
 		UPDATE research.agent_doc_versions
 		SET kept = $2
 		WHERE id = $1
-		RETURNING id, diary_id, version_num, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, source, user_id, kept, created_at
+		RETURNING id, diary_id, version_num, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, source, user_id, kept, created_at
 	`, versionID, kept)
 	v, err := scanVersion(row)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -318,6 +343,7 @@ func RestoreVersion(ctx context.Context, db *sql.DB, versionID int64, userID str
 		Title:      v.Title,
 		Summary:    v.Summary,
 		Keywords:   v.Keywords,
+		Topics:     v.Topics,
 		Content:    v.Content,
 		DiaryType:  v.DiaryType,
 		Action:     v.Action,

@@ -27,6 +27,8 @@
 	import RichTextEditor from '$lib/components/shared-ui/rich-text-editor/RichTextEditor.svelte';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import DatePicker from '$lib/components/shared-ui/date-picker/DatePicker.svelte';
+	import TopicPicker from '$lib/components/shared-ui/topic-picker/TopicPicker.svelte';
+	import type { SelectedTopic } from '$lib/components/shared-ui/topic-picker/topic-picker';
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import ResearchVersionsDialog from './research-versions-dialog.svelte';
@@ -63,6 +65,7 @@
 		title: string;
 		summary: string;
 		keywords: string[];
+		topics?: SelectedTopic[];
 		content: string;
 		diary_type: string;
 		action: string;
@@ -190,6 +193,8 @@
 	let formSummary = $state('');
 	let formKeywords = $state<string[]>([]);
 	let kwInput = $state('');
+	let formTopics = $state<SelectedTopic[]>([]);
+	let topicPickerRef = $state<{ commitPendingInput: () => Promise<boolean> }>();
 	let formContent = $state('');
 	let isEditingMarkdown = $state(false);
 	let formDiaryType = $state('diary');
@@ -218,6 +223,7 @@
 		title?: string;
 		summary?: string;
 		keywords?: string[];
+		topics?: SelectedTopic[];
 		content?: string;
 		diary_type?: string;
 		action?: string;
@@ -228,6 +234,7 @@
 			title: diary.title ?? '',
 			summary: diary.summary ?? '',
 			keywords: Array.isArray(diary.keywords) ? diary.keywords : [],
+			topics: Array.isArray(diary.topics) ? diary.topics : [],
 			content: diary.content ?? '',
 			diary_type: diary.diary_type || 'diary',
 			action: diary.action || 'none',
@@ -241,6 +248,7 @@
 			title: formTitle,
 			summary: formSummary,
 			keywords: formKeywords,
+			topics: formTopics,
 			content: formContent,
 			diary_type: formDiaryType,
 			action: formAction,
@@ -263,6 +271,7 @@
 				formTitle.trim() !== '' ||
 				formSummary.trim() !== '' ||
 				formKeywords.length > 0 ||
+				formTopics.length > 0 ||
 				formContent.replace(/<[^>]*>/g, '').trim() !== ''
 			);
 		}
@@ -300,6 +309,7 @@
 					title: formTitle,
 					summary: formSummary,
 					keywords: formKeywords,
+					topics: formTopics,
 					content: formContent,
 					diary_type: formDiaryType.trim() || 'diary',
 					action: formAction.trim() || 'none',
@@ -365,6 +375,7 @@
 		title: string;
 		summary: string;
 		keywords: string[];
+		topics?: SelectedTopic[];
 		content: string;
 		diary_type: string;
 		action: string;
@@ -375,6 +386,7 @@
 		formSummary = diary.summary ?? '';
 		formKeywords = [...(diary.keywords ?? [])];
 		kwInput = '';
+		formTopics = Array.isArray(diary.topics) ? diary.topics.map((t) => ({ ...t })) : [];
 		formContent = diary.content ?? '';
 		isEditingMarkdown = isMarkdownContent(formContent);
 		formDiaryType = diary.diary_type || 'diary';
@@ -929,6 +941,7 @@
 					formSummary,
 					formKeywords,
 					kwInput,
+					formTopics,
 					formContent,
 					isEditingMarkdown,
 					formDiaryType,
@@ -1007,6 +1020,7 @@
 			if (typeof saved.formSummary === 'string') formSummary = saved.formSummary;
 			if (Array.isArray(saved.formKeywords)) formKeywords = saved.formKeywords;
 			if (typeof saved.kwInput === 'string') kwInput = saved.kwInput;
+			if (Array.isArray(saved.formTopics)) formTopics = saved.formTopics;
 			if (typeof saved.formContent === 'string') formContent = saved.formContent;
 			if (typeof saved.isEditingMarkdown === 'boolean') {
 				isEditingMarkdown = saved.isEditingMarkdown;
@@ -1064,6 +1078,7 @@
 		formSummary;
 		formKeywords;
 		kwInput;
+		formTopics;
 		formContent;
 		isEditingMarkdown;
 		formDiaryType;
@@ -1367,6 +1382,7 @@
 							title: draft.title ?? orig?.title,
 							summary: draft.summary ?? '',
 							keywords: Array.isArray(draft.keywords) ? draft.keywords : [],
+							topics: Array.isArray(draft.topics) ? draft.topics : [],
 							content: draft.content ?? '',
 							diary_type: draft.diary_type || orig?.diary_type || 'diary',
 							action: draft.action || orig?.action || 'none',
@@ -1528,6 +1544,7 @@
 		formSummary = '';
 		formKeywords = [];
 		kwInput = '';
+		formTopics = [];
 		formContent = '';
 		isEditingMarkdown = false;
 		formDiaryType = 'diary';
@@ -1577,6 +1594,7 @@
 						title: draft.title ?? diary.title,
 						summary: draft.summary ?? '',
 						keywords: Array.isArray(draft.keywords) ? draft.keywords : [],
+						topics: Array.isArray(draft.topics) ? draft.topics : [],
 						content: draft.content ?? '',
 						diary_type: draft.diary_type || diary.diary_type || 'diary',
 						action: draft.action || diary.action || 'none',
@@ -1648,6 +1666,10 @@
 		if (kwInput.trim()) {
 			addKeyword();
 		}
+		if (topicPickerRef) {
+			const ok = await topicPickerRef.commitPendingInput();
+			if (!ok) return;
+		}
 		saving = true;
 		saveError = '';
 		clearAutosaveTimer();
@@ -1655,6 +1677,7 @@
 			title: formTitle.trim(),
 			summary: formSummary.trim(),
 			keywords: formKeywords,
+			topics: formTopics,
 			content: formContent,
 			diary_type: formDiaryType.trim() || 'diary',
 			action: formAction.trim() || 'none',
@@ -2447,6 +2470,25 @@
 										</p>
 									{/if}
 
+									{#if diary.topics?.length}
+										<div class="flex flex-wrap gap-1">
+											{#each diary.topics.slice(0, 4) as topic (topic.term_id || topic.label)}
+												<span
+													class="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px]"
+													style="background:{accentTint}; color:{accent};"
+												>
+													<HashIcon class="h-2.5 w-2.5" />
+													{topic.label}
+												</span>
+											{/each}
+											{#if diary.topics.length > 4}
+												<span class="text-[10px]" style="color:{textMuted};">
+													+{diary.topics.length - 4}
+												</span>
+											{/if}
+										</div>
+									{/if}
+
 									{#if diary.keywords?.length}
 										<div class="flex flex-wrap gap-1">
 											{#each diary.keywords.slice(0, 4) as kw}
@@ -3075,6 +3117,24 @@
 								></textarea>
 							</div>
 
+							<!-- Topics -->
+							<div class="flex flex-col gap-1.5">
+								<label
+									for="research-diary-topics"
+									class="text-xs font-semibold"
+									style="color:{textSecondary};"
+								>
+									{m.research_diary_field_topics()}
+								</label>
+								<TopicPicker
+									id="research-diary-topics"
+									bind:this={topicPickerRef}
+									value={formTopics}
+									onChange={(next) => (formTopics = next)}
+									{darkMode}
+								/>
+							</div>
+
 							<!-- Keywords -->
 							<div class="flex flex-col gap-1.5">
 								<label
@@ -3508,6 +3568,29 @@
 								<p class="text-sm leading-relaxed" style="color:{textSecondary};">
 									{activeDiary.summary}
 								</p>
+							</div>
+						{/if}
+
+						{#if activeDiary.topics?.length}
+							<div class="flex flex-wrap items-center gap-1.5">
+								<span class="mr-1 text-xs font-semibold" style="color:{textMuted};"
+									>{m.research_diary_field_topics()}:</span
+								>
+								{#each activeDiary.topics as topic (topic.term_id || topic.label)}
+									<span
+										class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
+										style="background:{accentTint}; color:{accent};"
+										title={topic.term_id || topic.label}
+									>
+										<HashIcon class="h-3 w-3" />
+										{topic.label}
+										{#if topic.status === 'proposed'}
+											<span class="text-[10px] opacity-75"
+												>({m.research_diary_topic_status_proposed()})</span
+											>
+										{/if}
+									</span>
+								{/each}
 							</div>
 						{/if}
 

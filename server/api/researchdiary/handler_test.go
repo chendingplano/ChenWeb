@@ -1,6 +1,8 @@
 package researchdiary
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -14,7 +16,7 @@ import (
 )
 
 var diaryColumns = []string{
-	"id", "user_id", "title", "summary", "keywords", "content",
+	"id", "user_id", "title", "summary", "keywords", "topics", "content",
 	"diary_type", "action", "status", "document_id", "created_at", "updated_at",
 }
 
@@ -27,9 +29,9 @@ func TestListDiaries(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows(diaryColumns).
-		AddRow(1, "alice", "Retrieval Notes", "Hybrid search findings", []byte(`["rag","bm25"]`), "# Notes\nDetails", "diary", "to-read", "", "20261211-01-diary", now, now)
+		AddRow(1, "alice", "Retrieval Notes", "Hybrid search findings", []byte(`["rag","bm25"]`), []byte(`[{"term_id":"topic:demo:1","label":"Hybrid Search","status":"approved"}]`), "# Notes\nDetails", "diary", "to-read", "", "20261211-01-diary", now, now)
 
-	mock.ExpectQuery(`SELECT id, user_id, title, summary, keywords, content, diary_type, action, COALESCE\(status, ''\), document_id, created_at, updated_at\s+FROM research\.agent_docs\s+WHERE`).
+	mock.ExpectQuery(`SELECT id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE\(status, ''\), document_id, created_at, updated_at\s+FROM research\.agent_docs\s+WHERE`).
 		WithArgs("%rag%").
 		WillReturnRows(rows)
 
@@ -66,10 +68,10 @@ func TestCreateDiary(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows(diaryColumns).
-		AddRow(7, "bob", "New Experiment", "Test summary", []byte(`["eval","llm"]`), "Body", "rqmt", "review-later", "", "20261211-01-rqmt", now, now)
+		AddRow(7, "bob", "New Experiment", "Test summary", []byte(`["eval","llm"]`), []byte(`[]`), "Body", "rqmt", "review-later", "", "20261211-01-rqmt", now, now)
 
 	mock.ExpectQuery(`INSERT INTO research\.agent_docs`).
-		WithArgs("bob", "New Experiment", "Test summary", `["eval","llm"]`, "Body", "rqmt", "review-later", "20261211-01-rqmt", "").
+		WithArgs("bob", "New Experiment", "Test summary", `["eval","llm"]`, `[]`, "Body", "rqmt", "review-later", "20261211-01-rqmt", "").
 		WillReturnRows(rows)
 
 	e := echo.New()
@@ -130,10 +132,10 @@ func TestUpdateAndDeleteDiary(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows(diaryColumns).
-		AddRow(7, "bob", "Updated Title", "Updated summary", []byte(`["eval"]`), "Updated body", "design", "put-on-hold", "", "20261211-02-design", now, now)
+		AddRow(7, "bob", "Updated Title", "Updated summary", []byte(`["eval"]`), []byte(`[]`), "Updated body", "design", "put-on-hold", "", "20261211-02-design", now, now)
 
 	mock.ExpectQuery(`UPDATE research\.agent_docs`).
-		WithArgs(int64(7), "Updated Title", "Updated summary", `["eval"]`, "Updated body", "design", "put-on-hold", "20261211-02-design", "").
+		WithArgs(int64(7), "Updated Title", "Updated summary", `["eval"]`, `[]`, "Updated body", "design", "put-on-hold", "20261211-02-design", "").
 		WillReturnRows(rows)
 
 	e := echo.New()
@@ -280,7 +282,7 @@ func TestListWithDBMultiWordQuery(t *testing.T) {
 
 	now := time.Now().UTC()
 	rows := sqlmock.NewRows(diaryColumns).
-		AddRow(10, "cding", "Ontology - Topics", "Summary", []byte(`["ontology","topics"]`), "Content", "rqmt", "none", "", "20261211-01-rqmt", now, now)
+		AddRow(10, "cding", "Ontology - Topics", "Summary", []byte(`["ontology","topics"]`), []byte(`[]`), "Content", "rqmt", "none", "", "20261211-01-rqmt", now, now)
 
 	mock.ExpectQuery(`WHERE \(title ILIKE \$1 AND title ILIKE \$2\)`).
 		WithArgs("%topics%", "%ontology%").
@@ -296,6 +298,64 @@ func TestListWithDBMultiWordQuery(t *testing.T) {
 	}
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatalf("unmet sqlmock expectations: %v", err)
+	}
+}
+
+func TestCreateDiaryProposesMissingCanonicalTopics(t *testing.T) {
+	db, mock, err := sqlmock.New()
+	if err != nil {
+		t.Fatalf("sqlmock.New: %v", err)
+	}
+	defer db.Close()
+
+	origFn := ensureCanonicalTopicFn
+	defer func() { ensureCanonicalTopicFn = origFn }()
+
+	var proposedLabels []string
+	ensureCanonicalTopicFn = func(_ context.Context, _ *sql.DB, tenantID, actor, label, _ string) (DiaryTopic, error) {
+		proposedLabels = append(proposedLabels, label)
+		return DiaryTopic{
+			TermID: "topic:" + tenantID + ":99",
+			Label:  label,
+			Status: "proposed",
+		}, nil
+	}
+
+	expectedTopicsJSON := `[{"term_id":"topic:demo:1","label":"Hybrid Search","status":"approved"},{"term_id":"topic:demo:99","label":"New Topic","status":"proposed"}]`
+	now := time.Now().UTC()
+	rows := sqlmock.NewRows(diaryColumns).
+		AddRow(8, "bob", "Topic Doc", "Summary", []byte(`[]`), []byte(expectedTopicsJSON), "Body", "diary", "none", "", "20261215-01-diary", now, now)
+
+	mock.ExpectQuery(`INSERT INTO research\.agent_docs`).
+		WithArgs("bob", "Topic Doc", "Summary", `[]`, expectedTopicsJSON, "Body", "diary", "none", "20261215-01-diary", "").
+		WillReturnRows(rows)
+
+	e := echo.New()
+	payload := `{"title":"Topic Doc","summary":"Summary","topics":[{"term_id":"topic:demo:1","label":"Hybrid Search","status":"approved"},{"label":"New Topic"}],"content":"Body","diary_type":"diary","action":"none","document_id":"20261215-01-diary"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/research/diaries", strings.NewReader(payload))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	rec := httptest.NewRecorder()
+	c := e.NewContext(req, rec)
+
+	if err := createWithDB(c, db, "bob"); err != nil {
+		t.Fatalf("createWithDB error: %v", err)
+	}
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if len(proposedLabels) != 1 || proposedLabels[0] != "New Topic" {
+		t.Fatalf("expected New Topic to be proposed, got %v", proposedLabels)
+	}
+
+	var got ResearchDiary
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if len(got.Topics) != 2 || got.Topics[1].TermID != "topic:demo:99" || got.Topics[1].Status != "proposed" {
+		t.Fatalf("unexpected topics: %+v", got.Topics)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatalf("unmet sqlmock expectations: %v", err)

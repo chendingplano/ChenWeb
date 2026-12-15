@@ -29,34 +29,43 @@ var (
 	validDocIDPattern = regexp.MustCompile(`^[0-9]{8}-[0-9]{2,}-[a-z0-9][a-z0-9_-]{0,63}$`)
 )
 
+// DiaryTopic represents a canonical topic linked to an agent doc.
+type DiaryTopic struct {
+	TermID string `json:"term_id"`
+	Label  string `json:"label"`
+	Status string `json:"status,omitempty"`
+}
+
 // ResearchDiary represents a row in research.agent_docs.
 type ResearchDiary struct {
-	ID          int64     `json:"id"`
-	UserID      string    `json:"user_id"`
-	UserName    string    `json:"user_name"`
-	Title       string    `json:"title"`
-	Summary     string    `json:"summary"`
-	Keywords    []string  `json:"keywords"`
-	Content     string    `json:"content"`
-	DiaryType   string    `json:"diary_type"`
-	Action      string    `json:"action"`
-	Status      string    `json:"status"`
-	DocumentID  string    `json:"document_id"`
-	HasAutosave bool      `json:"has_autosave"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          int64        `json:"id"`
+	UserID      string       `json:"user_id"`
+	UserName    string       `json:"user_name"`
+	Title       string       `json:"title"`
+	Summary     string       `json:"summary"`
+	Keywords    []string     `json:"keywords"`
+	Topics      []DiaryTopic `json:"topics"`
+	Content     string       `json:"content"`
+	DiaryType   string       `json:"diary_type"`
+	Action      string       `json:"action"`
+	Status      string       `json:"status"`
+	DocumentID  string       `json:"document_id"`
+	HasAutosave bool         `json:"has_autosave"`
+	CreatedAt   time.Time    `json:"created_at"`
+	UpdatedAt   time.Time    `json:"updated_at"`
 }
 
 // DiaryInput holds validated fields for creating or updating a diary.
 type DiaryInput struct {
-	Title      string   `json:"title"`
-	Summary    string   `json:"summary"`
-	Keywords   []string `json:"keywords"`
-	Content    string   `json:"content"`
-	DiaryType  string   `json:"diary_type"`
-	Action     string   `json:"action"`
-	Status     string   `json:"status"`
-	DocumentID string   `json:"document_id"`
+	Title      string       `json:"title"`
+	Summary    string       `json:"summary"`
+	Keywords   []string     `json:"keywords"`
+	Topics     []DiaryTopic `json:"topics"`
+	Content    string       `json:"content"`
+	DiaryType  string       `json:"diary_type"`
+	Action     string       `json:"action"`
+	Status     string       `json:"status"`
+	DocumentID string       `json:"document_id"`
 }
 
 // DiaryOption represents a row in research.agent_doc_types or research.agent_doc_actions.
@@ -139,15 +148,76 @@ func normalizeAction(raw string) string {
 	return s
 }
 
+func normalizeTopics(topics []DiaryTopic) []DiaryTopic {
+	if len(topics) == 0 {
+		return []DiaryTopic{}
+	}
+	seenIDs := make(map[string]struct{}, len(topics))
+	seenLabels := make(map[string]struct{}, len(topics))
+	out := make([]DiaryTopic, 0, len(topics))
+	for _, t := range topics {
+		termID := strings.TrimSpace(t.TermID)
+		label := strings.TrimSpace(t.Label)
+		status := strings.TrimSpace(t.Status)
+		if termID == "" && label == "" {
+			continue
+		}
+		if termID != "" {
+			if _, ok := seenIDs[termID]; ok {
+				continue
+			}
+			seenIDs[termID] = struct{}{}
+		}
+		if label != "" {
+			labelKey := strings.ToLower(label)
+			if termID == "" {
+				if _, ok := seenLabels[labelKey]; ok {
+					continue
+				}
+			}
+			seenLabels[labelKey] = struct{}{}
+		}
+		out = append(out, DiaryTopic{
+			TermID: termID,
+			Label:  label,
+			Status: status,
+		})
+	}
+	return out
+}
+
+func parseTopicsJSON(raw []byte) ([]DiaryTopic, error) {
+	if len(raw) == 0 {
+		return []DiaryTopic{}, nil
+	}
+	var topics []DiaryTopic
+	if err := json.Unmarshal(raw, &topics); err == nil {
+		return normalizeTopics(topics), nil
+	}
+	var labels []string
+	if err := json.Unmarshal(raw, &labels); err != nil {
+		return nil, err
+	}
+	converted := make([]DiaryTopic, 0, len(labels))
+	for _, l := range labels {
+		if trimmed := strings.TrimSpace(l); trimmed != "" {
+			converted = append(converted, DiaryTopic{Label: trimmed})
+		}
+	}
+	return normalizeTopics(converted), nil
+}
+
 func scanDiary(scanner interface{ Scan(dest ...any) error }) (*ResearchDiary, error) {
 	var d ResearchDiary
 	var kwRaw []byte
+	var topicsRaw []byte
 	if err := scanner.Scan(
 		&d.ID,
 		&d.UserID,
 		&d.Title,
 		&d.Summary,
 		&kwRaw,
+		&topicsRaw,
 		&d.Content,
 		&d.DiaryType,
 		&d.Action,
@@ -166,6 +236,11 @@ func scanDiary(scanner interface{ Scan(dest ...any) error }) (*ResearchDiary, er
 	if d.Keywords == nil {
 		d.Keywords = []string{}
 	}
+	topics, err := parseTopicsJSON(topicsRaw)
+	if err != nil {
+		return nil, err
+	}
+	d.Topics = topics
 	return &d, nil
 }
 
@@ -178,12 +253,12 @@ func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error
 
 	if len(words) == 0 {
 		rows, err = db.QueryContext(ctx, `
-			SELECT id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
+			SELECT id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
 			FROM research.agent_docs
 			ORDER BY updated_at DESC, id DESC
 		`)
 	} else {
-		cols := []string{"title", "summary", "content", "user_id", "keywords::text", "diary_type", "action", "document_id"}
+		cols := []string{"title", "summary", "content", "user_id", "keywords::text", "topics::text", "diary_type", "action", "document_id"}
 		args := make([]any, len(words))
 		for i, w := range words {
 			args[i] = "%" + w + "%"
@@ -197,7 +272,7 @@ func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error
 			colClauses[i] = "(" + strings.Join(wordClauses, " AND ") + ")"
 		}
 		sqlQuery := `
-			SELECT id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
+			SELECT id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
 			FROM research.agent_docs
 			WHERE ` + strings.Join(colClauses, "\n\t\t\t   OR ") + `
 			ORDER BY updated_at DESC, id DESC
@@ -226,7 +301,7 @@ func List(ctx context.Context, db *sql.DB, query string) ([]ResearchDiary, error
 // Get fetches a single research diary by ID.
 func Get(ctx context.Context, db *sql.DB, id int64) (*ResearchDiary, error) {
 	row := db.QueryRowContext(ctx, `
-		SELECT id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
+		SELECT id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
 		FROM research.agent_docs
 		WHERE id = $1
 	`, id)
@@ -243,15 +318,19 @@ func Create(ctx context.Context, db *sql.DB, userID string, input DiaryInput) (*
 	if err != nil {
 		return nil, err
 	}
+	topicsBytes, err := json.Marshal(normalizeTopics(input.Topics))
+	if err != nil {
+		return nil, err
+	}
 	diaryType := normalizeDiaryType(input.DiaryType)
 	action := normalizeAction(input.Action)
 	docID := strings.TrimSpace(input.DocumentID)
 
 	row := db.QueryRowContext(ctx, `
-		INSERT INTO research.agent_docs (user_id, title, summary, keywords, content, diary_type, action, document_id, status)
-		VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, NULLIF($9, ''))
-		RETURNING id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
-	`, userID, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), input.Content, diaryType, action, docID, normalizeStatus(input.Status))
+		INSERT INTO research.agent_docs (user_id, title, summary, keywords, topics, content, diary_type, action, document_id, status)
+		VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, $9, NULLIF($10, ''))
+		RETURNING id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
+	`, userID, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), string(topicsBytes), input.Content, diaryType, action, docID, normalizeStatus(input.Status))
 	d, err := scanDiary(row)
 	if err != nil {
 		if isUniqueViolation(err) {
@@ -271,6 +350,10 @@ func Update(ctx context.Context, db *sql.DB, id int64, input DiaryInput) (*Resea
 	if err != nil {
 		return nil, err
 	}
+	topicsBytes, err := json.Marshal(normalizeTopics(input.Topics))
+	if err != nil {
+		return nil, err
+	}
 	diaryType := normalizeDiaryType(input.DiaryType)
 	action := normalizeAction(input.Action)
 	docID := strings.TrimSpace(input.DocumentID)
@@ -280,15 +363,16 @@ func Update(ctx context.Context, db *sql.DB, id int64, input DiaryInput) (*Resea
 		SET title = $2,
 		    summary = $3,
 		    keywords = $4::jsonb,
-		    content = $5,
-		    diary_type = $6,
-		    action = $7,
-		    document_id = $8,
-		    status = NULLIF($9, ''),
+		    topics = $5::jsonb,
+		    content = $6,
+		    diary_type = $7,
+		    action = $8,
+		    document_id = $9,
+		    status = NULLIF($10, ''),
 		    updated_at = NOW()
 		WHERE id = $1
-		RETURNING id, user_id, title, summary, keywords, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
-	`, id, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), input.Content, diaryType, action, docID, normalizeStatus(input.Status))
+		RETURNING id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
+	`, id, strings.TrimSpace(input.Title), strings.TrimSpace(input.Summary), string(kwBytes), string(topicsBytes), input.Content, diaryType, action, docID, normalizeStatus(input.Status))
 	d, err := scanDiary(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound

@@ -130,6 +130,21 @@ func RenderMarkdown(d *ResearchDiary) string {
 	} else {
 		b.WriteString("keywords: []\n")
 	}
+	if len(d.Topics) > 0 {
+		quoted := make([]string, 0, len(d.Topics))
+		for _, t := range d.Topics {
+			label := strings.TrimSpace(t.Label)
+			if label == "" {
+				label = strings.TrimSpace(t.TermID)
+			}
+			if label != "" {
+				quoted = append(quoted, yamlQuote(label))
+			}
+		}
+		fmt.Fprintf(&b, "topics: [%s]\n", strings.Join(quoted, ", "))
+	} else {
+		b.WriteString("topics: []\n")
+	}
 	if d.UserName != "" {
 		fmt.Fprintf(&b, "author: %s\n", yamlQuote(d.UserName))
 	} else if d.UserID != "" {
@@ -154,9 +169,11 @@ func RenderAutosaveMarkdown(a *DiaryAutosave) string {
 		Title:      a.Title,
 		Summary:    a.Summary,
 		Keywords:   a.Keywords,
+		Topics:     a.Topics,
 		Content:    a.Content,
 		DiaryType:  a.DiaryType,
 		Action:     a.Action,
+		Status:     a.Status,
 		DocumentID: a.DocumentID,
 		UpdatedAt:  a.UpdatedAt,
 	})
@@ -171,9 +188,11 @@ func RenderVersionMarkdown(v *DiaryVersion) string {
 		Title:      v.Title,
 		Summary:    v.Summary,
 		Keywords:   v.Keywords,
+		Topics:     v.Topics,
 		Content:    v.Content,
 		DiaryType:  v.DiaryType,
 		Action:     v.Action,
+		Status:     v.Status,
 		DocumentID: v.DocumentID,
 		UpdatedAt:  v.CreatedAt,
 	})
@@ -183,16 +202,23 @@ func RenderVersionMarkdown(v *DiaryVersion) string {
 // falling back to existing fields when omitted from frontmatter.
 func ParseMarkdown(text string, existing *ResearchDiary) DiaryInput {
 	in := DiaryInput{}
+	existingTopicsByLabel := make(map[string]DiaryTopic)
 	if existing != nil {
 		in = DiaryInput{
 			Title:      existing.Title,
 			Summary:    existing.Summary,
 			Keywords:   append([]string(nil), existing.Keywords...),
+			Topics:     append([]DiaryTopic(nil), existing.Topics...),
 			Content:    existing.Content,
 			DiaryType:  existing.DiaryType,
 			Action:     existing.Action,
 			Status:     existing.Status,
 			DocumentID: existing.DocumentID,
+		}
+		for _, t := range existing.Topics {
+			if key := strings.ToLower(strings.TrimSpace(t.Label)); key != "" {
+				existingTopicsByLabel[key] = t
+			}
 		}
 	}
 
@@ -249,6 +275,17 @@ func ParseMarkdown(text string, existing *ResearchDiary) DiaryInput {
 			in.DocumentID = yamlUnquote(val)
 		case "keywords":
 			in.Keywords = parseYAMLStringList(val)
+		case "topics":
+			labels := parseYAMLStringList(val)
+			topics := make([]DiaryTopic, 0, len(labels))
+			for _, label := range labels {
+				if prev, ok := existingTopicsByLabel[strings.ToLower(strings.TrimSpace(label))]; ok {
+					topics = append(topics, prev)
+				} else {
+					topics = append(topics, DiaryTopic{Label: label})
+				}
+			}
+			in.Topics = topics
 		}
 	}
 	return in

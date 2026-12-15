@@ -10,6 +10,7 @@ export interface DiaryFilterTarget {
 	action?: string;
 	content: string;
 	keywords?: string[];
+	topics?: { term_id?: string; label: string; status?: string }[];
 	created_at?: string;
 	updated_at?: string;
 }
@@ -211,7 +212,8 @@ export function matchesDiaryFilters(
 		getTypeLabel(diary.diary_type ?? ''),
 		diary.action ?? '',
 		diary.content,
-		(diary.keywords ?? []).join(' ')
+		(diary.keywords ?? []).join(' '),
+		(diary.topics ?? []).map((t) => t.label).join(' ')
 	];
 	return candidates.some((field) => containsAllWords(field, words, searchOptions));
 }

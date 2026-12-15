@@ -1,6 +1,7 @@
 package researchdiary
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	docprocessing "github.com/chendingplano/deepdoc/server/api/doc-processing"
+	ontologytopics "github.com/chendingplano/deepdoc/server/api/ontology/topics"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
 	"github.com/labstack/echo/v4"
@@ -31,6 +34,60 @@ func resolveDB(override *sql.DB) *sql.DB {
 
 func parseIDParam(c echo.Context) (int64, error) {
 	return strconv.ParseInt(strings.TrimSpace(c.Param("id")), 10, 64)
+}
+
+var ensureCanonicalTopicFn = defaultEnsureCanonicalTopic
+
+func defaultEnsureCanonicalTopic(ctx context.Context, db *sql.DB, tenantID, actor, label, lang string) (DiaryTopic, error) {
+	store := ontologytopics.NewStore(db, docprocessing.EmbedSearchQuery)
+	res, err := store.CreateTopic(ctx, ontologytopics.CreateTopicRequest{
+		TenantID:      tenantID,
+		Label:         label,
+		Lang:          lang,
+		Source:        ontologytopics.SourceManual,
+		Actor:         actor,
+		DirectApprove: false,
+	})
+	if err != nil {
+		return DiaryTopic{}, err
+	}
+	display := strings.TrimSpace(res.Topic.DisplayLabel)
+	if display == "" {
+		display = label
+	}
+	return DiaryTopic{
+		TermID: res.Topic.TermID,
+		Label:  display,
+		Status: res.Topic.Status,
+	}, nil
+}
+
+func resolveTopicsForSave(c echo.Context, db *sql.DB, actor string, rawTopics []DiaryTopic) ([]DiaryTopic, error) {
+	normalized := normalizeTopics(rawTopics)
+	if len(normalized) == 0 {
+		return normalized, nil
+	}
+	tenantID := strings.TrimSpace(c.Request().Header.Get("X-Tenant-ID"))
+	if tenantID == "" {
+		tenantID = ontologytopics.DefaultTenant
+	}
+	lang := strings.TrimSpace(c.QueryParam("lang"))
+	if lang == "" {
+		lang = ontologytopics.DefaultLang
+	}
+	out := make([]DiaryTopic, 0, len(normalized))
+	for _, t := range normalized {
+		if t.TermID != "" {
+			out = append(out, t)
+			continue
+		}
+		ensured, err := ensureCanonicalTopicFn(c.Request().Context(), db, tenantID, actor, t.Label, lang)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ensured)
+	}
+	return normalizeTopics(out), nil
 }
 
 func authenticatedUserID(rc ApiTypes.RequestContext) string {
@@ -211,6 +268,15 @@ func createWithDB(c echo.Context, dbOverride *sql.DB, userIDOverride string) err
 		}
 	}
 
+	if len(input.Topics) > 0 {
+		resolvedTopics, terr := resolveTopicsForSave(c, db, userID, input.Topics)
+		if terr != nil {
+			logger.Error("failed to resolve or propose agent doc topics on create", "loc", "MID-20261215-75", "err", terr)
+			return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to resolve canonical topics (MID-20261215-75)"})
+		}
+		input.Topics = resolvedTopics
+	}
+
 	diary, err := Create(c.Request().Context(), db, userID, input)
 	if errors.Is(err, ErrUnknownStatus) {
 		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Unknown status (MID-20261212-02)"})
@@ -288,6 +354,15 @@ func updateWithDB(c echo.Context, dbOverride *sql.DB) error {
 		} else {
 			input.Content = rewritten
 		}
+	}
+
+	if len(input.Topics) > 0 {
+		resolvedTopics, terr := resolveTopicsForSave(c, db, authenticatedUserID(rc), input.Topics)
+		if terr != nil {
+			logger.Error("failed to resolve or propose agent doc topics on update", "loc", "MID-20261215-63", "id", id, "err", terr)
+			return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to resolve canonical topics (MID-20261215-63)"})
+		}
+		input.Topics = resolvedTopics
 	}
 
 	prev, _ := Get(c.Request().Context(), db, id)
