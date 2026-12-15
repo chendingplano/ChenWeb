@@ -820,7 +820,7 @@
 
 	{#if dialog}
 		{@const d = dialog}
-		<div data-cid="p-24" class="dialog" class:wide={d.type === 'deploy'} bind:this={dialogEl} role="dialog" aria-modal="false" aria-labelledby="dep-dialog-title" style:left="{dialogLeft}px" style:top="{dialogTop}px">
+		<div data-cid="p-31" class="dialog" class:wide={d.type === 'deploy'} bind:this={dialogEl} role="dialog" aria-modal="false" aria-labelledby="dep-dialog-title" style:left="{dialogLeft}px" style:top="{dialogTop}px">
 			<!-- svelte-ignore a11y_no_static_element_interactions -->
 			<div class="dialog-head" onpointerdown={startDrag} onpointermove={moveDrag} onpointerup={() => (drag = null)} onpointercancel={() => (drag = null)} title={m.dep_move_dialog()}>
 				<strong id="dep-dialog-title">
