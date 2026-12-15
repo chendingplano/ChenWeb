@@ -1074,9 +1074,12 @@ func (s *Store) GetTopic(ctx context.Context, tenantID, termID, preferredLang st
 			SELECT COUNT(*) FROM kb.keyword_occurrences WHERE tenant_id = $1 AND canonical_keyword_id = $2`,
 			tenant, termID).Scan(&t.UsageCount)
 	} else {
+		// Uses = documents tagged with the topic + Agent Docs that list it.
 		_ = s.DB.QueryRowContext(ctx, `
-			SELECT COUNT(*) FROM kb.topics WHERE tenant_id = $1 AND canonical_topic_id = $2`,
-			tenant, termID).Scan(&t.UsageCount)
+			SELECT (SELECT COUNT(*) FROM kb.topics WHERE tenant_id = $1 AND canonical_topic_id = $2)
+			     + (SELECT COUNT(*) FROM kb.topic_artifact_links
+			        WHERE tenant_id = $1 AND canonical_topic_id = $2 AND artifact_type = $3 AND status = 'active')`,
+			tenant, termID, ArtifactTypeAgentDoc).Scan(&t.UsageCount)
 	}
 
 	if t.Status == StatusMerged {
@@ -1171,10 +1174,17 @@ func (s *Store) ListTopics(ctx context.Context, filter ListTopicsFilter) ([]Topi
 
 	usageJoinSQL := `
 		LEFT JOIN (
-			SELECT canonical_topic_id AS ref_term_id, COUNT(*) AS cnt
-			FROM kb.topics
-			WHERE tenant_id = $1 AND canonical_topic_id IS NOT NULL
-			GROUP BY canonical_topic_id
+			SELECT ref_term_id, COUNT(*) AS cnt
+			FROM (
+				SELECT canonical_topic_id AS ref_term_id
+				FROM kb.topics
+				WHERE tenant_id = $1 AND canonical_topic_id IS NOT NULL
+				UNION ALL
+				SELECT canonical_topic_id
+				FROM kb.topic_artifact_links
+				WHERE tenant_id = $1 AND artifact_type = 'agent_doc' AND status = 'active'
+			) uses
+			GROUP BY ref_term_id
 		) u ON u.ref_term_id = t.term_id`
 	if s.isKeyword() {
 		usageJoinSQL = `

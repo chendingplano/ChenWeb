@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	ontologytopics "github.com/chendingplano/deepdoc/server/api/ontology/topics"
 )
 
 // ErrNotFound is returned when a diary entry does not exist.
@@ -326,7 +328,13 @@ func Create(ctx context.Context, db *sql.DB, userID string, input DiaryInput) (*
 	action := normalizeAction(input.Action)
 	docID := strings.TrimSpace(input.DocumentID)
 
-	row := db.QueryRowContext(ctx, `
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(ctx, `
 		INSERT INTO research.agent_docs (user_id, title, summary, keywords, topics, content, diary_type, action, document_id, status)
 		VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7, $8, $9, NULLIF($10, ''))
 		RETURNING id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
@@ -339,6 +347,12 @@ func Create(ctx context.Context, db *sql.DB, userID string, input DiaryInput) (*
 		if isForeignKeyViolation(err) {
 			return nil, ErrUnknownStatus
 		}
+		return nil, err
+	}
+	if err := syncTopicLinksTx(ctx, tx, d, userID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
 	return d, nil
@@ -358,7 +372,13 @@ func Update(ctx context.Context, db *sql.DB, id int64, input DiaryInput) (*Resea
 	action := normalizeAction(input.Action)
 	docID := strings.TrimSpace(input.DocumentID)
 
-	row := db.QueryRowContext(ctx, `
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(ctx, `
 		UPDATE research.agent_docs
 		SET title = $2,
 		    summary = $3,
@@ -386,12 +406,24 @@ func Update(ctx context.Context, db *sql.DB, id int64, input DiaryInput) (*Resea
 		}
 		return nil, err
 	}
+	if err := syncTopicLinksTx(ctx, tx, d, d.UserID); err != nil {
+		return nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
 	return d, nil
 }
 
 // Delete removes a research diary by ID.
 func Delete(ctx context.Context, db *sql.DB, id int64) error {
-	res, err := db.ExecContext(ctx, `
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	res, err := tx.ExecContext(ctx, `
 		DELETE FROM research.agent_docs
 		WHERE id = $1
 	`, id)
@@ -405,7 +437,22 @@ func Delete(ctx context.Context, db *sql.DB, id int64) error {
 	if affected == 0 {
 		return ErrNotFound
 	}
-	return nil
+	if err := ontologytopics.SyncArtifactTopicsTx(ctx, tx, ontologytopics.ArtifactTypeAgentDoc, strconv.FormatInt(id, 10), "", nil); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// syncTopicLinksTx records the doc's topics as agent_doc topic links, so the
+// Canonical Topics page counts and lists the doc as a use of each topic.
+func syncTopicLinksTx(ctx context.Context, tx *sql.Tx, d *ResearchDiary, actor string) error {
+	ids := make([]string, 0, len(d.Topics))
+	for _, t := range d.Topics {
+		if t.TermID != "" {
+			ids = append(ids, t.TermID)
+		}
+	}
+	return ontologytopics.SyncArtifactTopicsTx(ctx, tx, ontologytopics.ArtifactTypeAgentDoc, strconv.FormatInt(d.ID, 10), actor, ids)
 }
 
 // ListTypes returns all diary type options ordered by sort_order, then label.

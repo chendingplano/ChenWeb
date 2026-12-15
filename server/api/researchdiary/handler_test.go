@@ -59,6 +59,31 @@ func TestListDiaries(t *testing.T) {
 	}
 }
 
+// expectTopicLinkSync expects the agent_doc topic link sync for a doc whose
+// topics are all active canonical topics with no existing links, then the commit.
+func expectTopicLinkSync(mock sqlmock.Sqlmock, docID string, termIDs ...string) {
+	for _, id := range termIDs {
+		mock.ExpectQuery(`SELECT target_term_id\s+FROM kb\.ontology_term_redirects`).
+			WillReturnRows(sqlmock.NewRows([]string{"target_term_id"}))
+		mock.ExpectQuery(`SELECT status FROM kb\.ontology_terms_current`).
+			WithArgs("demo", id, "topic").
+			WillReturnRows(sqlmock.NewRows([]string{"status"}).AddRow("approved"))
+	}
+	mock.ExpectQuery(`SELECT tenant_id, canonical_topic_id FROM kb\.topic_artifact_links`).
+		WithArgs("agent_doc", docID).
+		WillReturnRows(sqlmock.NewRows([]string{"tenant_id", "canonical_topic_id"}))
+	for _, id := range termIDs {
+		mock.ExpectExec(`INSERT INTO kb\.topic_artifact_links`).
+			WithArgs("demo", id, "agent_doc", docID, sqlmock.AnyArg()).
+			WillReturnResult(sqlmock.NewResult(0, 1))
+	}
+	if len(termIDs) > 0 {
+		mock.ExpectExec(`DELETE FROM kb\.topic_artifact_counts`).WillReturnResult(sqlmock.NewResult(0, 0))
+		mock.ExpectExec(`INSERT INTO kb\.topic_artifact_counts`).WillReturnResult(sqlmock.NewResult(0, int64(len(termIDs))))
+	}
+	mock.ExpectCommit()
+}
+
 func TestCreateDiary(t *testing.T) {
 	db, mock, err := sqlmock.New()
 	if err != nil {
@@ -70,9 +95,11 @@ func TestCreateDiary(t *testing.T) {
 	rows := sqlmock.NewRows(diaryColumns).
 		AddRow(7, "bob", "New Experiment", "Test summary", []byte(`["eval","llm"]`), []byte(`[]`), "Body", "rqmt", "review-later", "", "20261211-01-rqmt", now, now)
 
+	mock.ExpectBegin()
 	mock.ExpectQuery(`INSERT INTO research\.agent_docs`).
 		WithArgs("bob", "New Experiment", "Test summary", `["eval","llm"]`, `[]`, "Body", "rqmt", "review-later", "20261211-01-rqmt", "").
 		WillReturnRows(rows)
+	expectTopicLinkSync(mock, "7")
 
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/research/diaries", strings.NewReader(`{"title":"New Experiment","summary":"Test summary","keywords":["eval","llm","eval"],"content":"Body","diary_type":"rqmt","action":"review-later","document_id":"20261211-01-rqmt"}`))
@@ -106,6 +133,7 @@ func TestCreateDiaryDuplicateDocID(t *testing.T) {
 	}
 	defer db.Close()
 
+	mock.ExpectBegin()
 	mock.ExpectQuery(`INSERT INTO research\.agent_docs`).
 		WillReturnError(errors.New(`pq: duplicate key value violates unique constraint "idx_research_diaries_document_id_unique"`))
 
@@ -134,9 +162,11 @@ func TestUpdateAndDeleteDiary(t *testing.T) {
 	rows := sqlmock.NewRows(diaryColumns).
 		AddRow(7, "bob", "Updated Title", "Updated summary", []byte(`["eval"]`), []byte(`[]`), "Updated body", "design", "put-on-hold", "", "20261211-02-design", now, now)
 
+	mock.ExpectBegin()
 	mock.ExpectQuery(`UPDATE research\.agent_docs`).
 		WithArgs(int64(7), "Updated Title", "Updated summary", `["eval"]`, `[]`, "Updated body", "design", "put-on-hold", "20261211-02-design", "").
 		WillReturnRows(rows)
+	expectTopicLinkSync(mock, "7")
 
 	e := echo.New()
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/research/diaries/7", strings.NewReader(`{"title":"Updated Title","summary":"Updated summary","keywords":["eval"],"content":"Updated body","diary_type":"design","action":"put-on-hold","document_id":"20261211-02-design"}`))
@@ -153,9 +183,11 @@ func TestUpdateAndDeleteDiary(t *testing.T) {
 		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
 	}
 
+	mock.ExpectBegin()
 	mock.ExpectExec(`DELETE FROM research\.agent_docs`).
 		WithArgs(int64(7)).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	expectTopicLinkSync(mock, "7")
 
 	delReq := httptest.NewRequest(http.MethodDelete, "/api/v1/research/diaries/7", nil)
 	delRec := httptest.NewRecorder()
@@ -329,9 +361,12 @@ func TestCreateDiaryProposesMissingCanonicalTopics(t *testing.T) {
 	rows := sqlmock.NewRows(diaryColumns).
 		AddRow(8, "bob", "Topic Doc", "Summary", []byte(`[]`), []byte(expectedTopicsJSON), "Body", "diary", "none", "", "20261215-01-diary", now, now)
 
+	mock.ExpectBegin()
 	mock.ExpectQuery(`INSERT INTO research\.agent_docs`).
 		WithArgs("bob", "Topic Doc", "Summary", `[]`, expectedTopicsJSON, "Body", "diary", "none", "20261215-01-diary", "").
 		WillReturnRows(rows)
+	// Both topics, including the newly proposed one, become agent_doc links.
+	expectTopicLinkSync(mock, "8", "topic:demo:1", "topic:demo:99")
 
 	e := echo.New()
 	payload := `{"title":"Topic Doc","summary":"Summary","topics":[{"term_id":"topic:demo:1","label":"Hybrid Search","status":"approved"},{"label":"New Topic"}],"content":"Body","diary_type":"diary","action":"none","document_id":"20261215-01-diary"}`
