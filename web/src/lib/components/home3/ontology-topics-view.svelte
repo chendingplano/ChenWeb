@@ -31,6 +31,7 @@
 	import { listKnowledgeStores } from '$lib/services/kbService';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
+	import { defaultLabelLang, labelLangOptions, loadLabelLangs } from './ontology-label-langs';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import {
 		listCanonicalTopics,
@@ -528,8 +529,14 @@
 		}
 	}
 
+	// Label languages from config [languages], for the label "Lang" pulldown.
+	let labelLangs = $state<string[]>([]);
+
 	function addLabelRow() {
-		editLabels = [...editLabels, { label: '', lang: uiLang(), label_role: 'altLabel' }];
+		editLabels = [
+			...editLabels,
+			{ label: '', lang: defaultLabelLang(labelLangs), label_role: 'altLabel' }
+		];
 	}
 
 	function removeLabelRow(idx: number) {
@@ -694,6 +701,7 @@
 		else void loadTopics();
 	}
 	onMount(() => {
+		void loadLabelLangs().then((langs) => (labelLangs = langs));
 		selectTopicTenant(tenantId);
 		void listKnowledgeStores()
 			.then(({ results }) => {
@@ -778,14 +786,16 @@
 				style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
 				onkeydown={(e) => e.key === 'Enter' && handleResolve()}
 			/>
-			<input
-				type="text"
+			<select
 				bind:value={lookupLang}
 				aria-label={m.otop_lookup_lang_label()}
-				placeholder={m.otop_label_lang_ph()}
-				class="w-28 rounded-md border px-2.5 py-1.5 text-sm outline-none"
+				class="w-44 rounded-md border px-2.5 py-1.5 text-sm outline-none"
 				style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
-			/>
+			>
+				{#each labelLangOptions(labelLangs, lookupLang) as opt (opt.code)}
+					<option value={opt.code}>{opt.text}</option>
+				{/each}
+			</select>
 			<button
 				type="button"
 				class="inline-flex items-center gap-1.5 rounded-md px-3.5 py-1.5 text-xs font-medium text-white"
@@ -1607,13 +1617,16 @@
 									<option value="altLabel">{m.otop_role_alt()}</option>
 									<option value="hiddenLabel">{m.otop_role_hidden()}</option>
 								</select>
-								<input
-									type="text"
+								<select
 									bind:value={lbl.lang}
-									placeholder={m.otop_label_lang_ph()}
-									class="w-24 rounded border px-2 py-1 text-xs"
+									aria-label={m.otop_label_lang_ph()}
+									class="w-44 rounded border px-2 py-1 text-xs"
 									style="background: {inputBg}; border-color: {borderColor}; color: {textPrimary};"
-								/>
+								>
+									{#each labelLangOptions(labelLangs, lbl.lang) as opt (opt.code)}
+										<option value={opt.code}>{opt.text}</option>
+									{/each}
+								</select>
 								<input
 									type="text"
 									bind:value={lbl.label}

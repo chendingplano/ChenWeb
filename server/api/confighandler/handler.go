@@ -22,6 +22,10 @@ type ConfigResponse struct {
 	// LoginPage selects which login screen the frontend renders. See
 	// config.GetLoginPage for the valid values and fallback behavior.
 	LoginPage string `json:"login_page"`
+	// Languages is [languages].languages from config.toml / config.local.toml
+	// (normalized, see config.GetLanguages); it feeds language pulldowns such
+	// as the ontology label editors.
+	Languages []string `json:"languages"`
 }
 
 type ServerConfig struct {
@@ -82,6 +86,7 @@ func GetConfig(c echo.Context) error {
 		EnableLoginWithGoogle: config.GetEnableLoginWithGoogle(),
 		EnablePhoneLogin:      config.GetEnablePhoneLogin(),
 		LoginPage:             config.GetLoginPage(),
+		Languages:             config.GetLanguages(),
 	}
 
 	return c.JSON(http.StatusOK, response)
