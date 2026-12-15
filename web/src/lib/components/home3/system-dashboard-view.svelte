@@ -20,6 +20,9 @@
 	import AlertTriangleIcon from '@lucide/svelte/icons/triangle-alert';
 	import ActivityIcon from '@lucide/svelte/icons/activity';
 	import DatabaseIcon from '@lucide/svelte/icons/database';
+	import SystemDashboardBackupFlag from './system-dashboard-backup-flag.svelte';
+	import SystemDashboardBackupPanel from './system-dashboard-backup-panel.svelte';
+	import type { BackupReport } from './system-dashboard-backup';
 
 	use([
 		BarChart,
@@ -60,6 +63,7 @@
 		warnings: AlertCounts;
 		alert_trend: TrendPoint[];
 		processes: MonitorProcess[];
+		backup?: BackupReport;
 		error_msg?: string;
 	};
 
@@ -117,6 +121,7 @@
 	let processes = $state<MonitorProcess[]>([]);
 
 	let dbIntervalSec = $state(DB_INTERVAL_DEFAULT_SEC);
+	let backup = $state<BackupReport | null>(null);
 	let dbMonitoring = $state(true);
 	let dbRefreshing = $state(false);
 	let dbError = $state('');
@@ -164,6 +169,7 @@
 			warnings = body.warnings ?? { open: 0, total: 0 };
 			alertTrend = body.alert_trend ?? [];
 			processes = body.processes ?? [];
+			backup = body.backup ?? null;
 			error = '';
 			lastUpdated = new Intl.DateTimeFormat(getLocale() === 'zh-cn' ? 'zh-CN' : 'en-US', {
 				timeStyle: 'medium'
@@ -510,6 +516,8 @@
 		</div>
 	{/if}
 
+	<SystemDashboardBackupFlag report={backup} {darkMode} />
+
 	<!-- KPI Summary Row -->
 	<section class="kpi-grid">
 		<div class="kpi-card" style="background:{cardBg}; border:1px solid {borderColor};">
@@ -574,6 +582,8 @@
 			</div>
 		</div>
 	</section>
+
+	<SystemDashboardBackupPanel report={backup} {darkMode} />
 
 	<!-- Charts Row -->
 	<section class="charts-grid">

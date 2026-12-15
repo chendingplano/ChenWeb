@@ -9,12 +9,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chendingplano/deepdoc/server/api/backuphealth"
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
 	"github.com/chendingplano/deepdoc/server/api/systemmonitor"
 	"github.com/chendingplano/deepdoc/server/buildinfo"
 	"github.com/chendingplano/deepdoc/server/processhealth"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
+	"github.com/chendingplano/shared/go/api/pgbackup"
 	"github.com/labstack/echo/v4"
 )
 
@@ -38,6 +40,7 @@ type dashboardResponse struct {
 	Warnings       alertCounts                    `json:"warnings"`
 	AlertTrend     []trendPoint                   `json:"alert_trend"`
 	Processes      []systemmonitor.MonitorSummary `json:"processes"`
+	Backup         pgbackup.HealthReport          `json:"backup"`
 }
 
 // hooks for unit tests
@@ -45,6 +48,7 @@ var (
 	listMonitorSummaries = systemmonitor.ListSummaries
 	currentServerProcess = func() (buildinfo.Process, error) { return buildinfo.CurrentProcess("server") }
 	currentRelease       = releaseshandler.Current
+	currentBackup        = backuphealth.Current
 	loadHealthState      = processhealth.LoadState
 	findLiveReport       = func(dir, service string) (processhealth.Report, bool) {
 		return processhealth.FindLiveReport(dir, service, nil)
@@ -291,5 +295,6 @@ func Get(c echo.Context) error {
 		Warnings:       warnCounts,
 		AlertTrend:     trend,
 		Processes:      processes,
+		Backup:         currentBackup(ctx, ApiTypes.ProjectDBHandle),
 	})
 }

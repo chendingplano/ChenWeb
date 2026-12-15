@@ -15,6 +15,7 @@ import (
 
 	"github.com/chendingplano/deepdoc/server/api"
 	"github.com/chendingplano/deepdoc/server/api/agentplatformhandler"
+	"github.com/chendingplano/deepdoc/server/api/backuphealth"
 	"github.com/chendingplano/deepdoc/server/api/codemonitor"
 	"github.com/chendingplano/deepdoc/server/api/database"
 	docreviews "github.com/chendingplano/deepdoc/server/api/doc-reviews"
@@ -492,6 +493,8 @@ func main() {
 	defer cancelHealth()
 	monitoragent.Start(healthCtx, logger)
 	go processhealthalarms.Run(healthCtx, ApiTypes.ProjectDBHandle, logger)
+	// Raises an alarm when the database backup (pgbackup) fails; off unless PG_BACKUP_DIR is set.
+	go backuphealth.Run(healthCtx, ApiTypes.ProjectDBHandle, logger)
 	// A database ping that fails for a passing reason (busy pool, server starting) asks for no
 	// restart; every outage and recovery goes to the system log (kb.system_events).
 	dbCheck := &processhealth.DBCheck{DB: project_db, Resource: "project database"}
