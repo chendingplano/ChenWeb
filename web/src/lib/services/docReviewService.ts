@@ -526,6 +526,7 @@ export type ComplianceCandidateSummary = {
 	summary?: string;
 	note?: string;
 	display_order: number;
+	source_line_spans?: string[];
 };
 
 export type ComplianceCandidateDetail = ComplianceCandidateSummary & {

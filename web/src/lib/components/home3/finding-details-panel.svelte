@@ -163,13 +163,15 @@
 	// related_artifacts entry only carries the target's record/artifact id (no
 	// line spans), so the target artifact must be fetched first to read its
 	// source_line_spans.
-	async function openRelatedArtifact(ra: RelatedArtifact) {
+	// lineSpans are used when the artifact has no wiki record to read them from
+	// (text chunks).
+	async function openRelatedArtifact(ra: RelatedArtifact, lineSpans?: string[]) {
 		const recordId = Number(ra.related_record_id);
 		if (!Number.isFinite(recordId) || recordId <= 0) return;
 		relatedArtifactLoadingId = ra.related_artifact_id;
 		try {
 			const artifactType = artifactTypeFromKey(ra.related_artifact_id);
-			let lineNumbers: number[] = [];
+			let lineNumbers: number[] = lineNumbersFromSpans(lineSpans);
 			if (artifactType) {
 				const record = await getArtifactWiki(artifactType, ra.related_artifact_id);
 				lineNumbers = lineNumbersFromSpans(record.source_line_spans);
@@ -197,8 +199,8 @@
 	function openAuditDialog(title: string, record: unknown) {
 		dialog = { kind: 'tree', title, nodes: buildJsonTree(record) };
 	}
-	function openCandidate(recordId: number, artifactId: string) {
-		void openRelatedArtifact({ relationship: '', related_record_id: String(recordId), related_artifact_id: artifactId, summary: '', fields: [] });
+	function openCandidate(recordId: number, artifactId: string, lineSpans?: string[]) {
+		void openRelatedArtifact({ relationship: '', related_record_id: String(recordId), related_artifact_id: artifactId, summary: '', fields: [] }, lineSpans);
 	}
 	// Opens the matched-units dialog drilled into unit `index`, and syncs the
 	// PDF panel to that unit's source document/lines.

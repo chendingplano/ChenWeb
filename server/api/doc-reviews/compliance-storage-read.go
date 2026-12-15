@@ -216,6 +216,10 @@ type ComplianceCandidateSummary struct {
 	Summary           string `json:"summary,omitempty"`
 	Note              string `json:"note,omitempty"`
 	DisplayOrder      int    `json:"display_order"`
+	// SourceLineSpans are the candidate's lines in its document, from its search
+	// index row. Chunks have no other record of their lines, so the report viewer
+	// needs them to scroll to a chunk candidate.
+	SourceLineSpans json.RawMessage `json:"source_line_spans,omitempty"`
 }
 
 // ComplianceCandidateDetail adds what an expanded candidate shows.
@@ -462,21 +466,28 @@ func complianceCandidateFilter(filter string) (string, error) {
 
 const complianceCandidateColumns = `c.id, c.activity_id, a.label, a.local_label, c.candidate_type, c.candidate_id,
 	COALESCE(c.candidate_record_id, 0), COALESCE(NULLIF(i.title, ''), c.document_title), c.relevance_answer, c.relevance_score, c.kept, c.status,
-	COALESCE(c.verdict, ''), COALESCE(c.binding, ''), c.summary, c.note, c.display_order`
+	COALESCE(c.verdict, ''), COALESCE(c.binding, ''), c.summary, c.note, c.display_order,
+	COALESCE(sa.source_line_spans, '[]'::jsonb)::text`
 
 // complianceCandidateTables joins what complianceCandidateColumns reads. The candidate's
 // document is named by its record's title; the stored file name is the fallback.
+// Its line spans come from the search index row the review found it through.
 const complianceCandidateTables = `kb.doc_review_compliance_candidates c
 		JOIN kb.doc_review_compliance_activities a ON a.activity_id = c.activity_id
-		LEFT JOIN kb.inputs i ON i.id = c.candidate_record_id`
+		LEFT JOIN kb.inputs i ON i.id = c.candidate_record_id
+		LEFT JOIN kb.search_artifacts sa ON sa.artifact_type = c.candidate_type AND sa.artifact_id = c.candidate_id`
 
 func scanComplianceCandidate(scan func(...any) error, extra ...any) (ComplianceCandidateSummary, error) {
 	var s ComplianceCandidateSummary
 	var score sql.NullInt64
+	var spans string
 	dest := []any{&s.ID, &s.ActivityID, &s.ActivityLabel, &s.LocalLabel, &s.CandidateType, &s.CandidateID, &s.CandidateRecordID,
-		&s.DocumentTitle, &s.RelevanceAnswer, &score, &s.Kept, &s.Status, &s.Verdict, &s.Binding, &s.Summary, &s.Note, &s.DisplayOrder}
+		&s.DocumentTitle, &s.RelevanceAnswer, &score, &s.Kept, &s.Status, &s.Verdict, &s.Binding, &s.Summary, &s.Note, &s.DisplayOrder, &spans}
 	if err := scan(append(dest, extra...)...); err != nil {
 		return s, err
+	}
+	if spans != "" && spans != "[]" {
+		s.SourceLineSpans = json.RawMessage(spans)
 	}
 	if score.Valid {
 		v := int(score.Int64)

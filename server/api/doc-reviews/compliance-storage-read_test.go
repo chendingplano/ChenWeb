@@ -97,20 +97,23 @@ func TestListFindingCandidatesCursorAndFilter(t *testing.T) {
 	}
 	defer db.Close()
 	cols := []string{"id", "activity_id", "label", "local_label", "candidate_type", "candidate_id", "candidate_record_id", "document_title",
-		"relevance_answer", "relevance_score", "kept", "status", "verdict", "binding", "summary", "note", "display_order"}
+		"relevance_answer", "relevance_score", "kept", "status", "verdict", "binding", "summary", "note", "display_order", "source_line_spans"}
 	mock.ExpectQuery(`SELECT COUNT\(\*\) FROM kb.doc_review_compliance_candidates c .* AND c.status = 'judged'`).
 		WillReturnRows(sqlmock.NewRows([]string{"count"}).AddRow(2))
 	mock.ExpectQuery(`FROM kb.doc_review_compliance_candidates c .* c.status = 'judged' AND .* ORDER BY c.display_order, c.id LIMIT \$5`).
 		WithArgs(int64(11970), false, int64(0), int64(0), 2).
 		WillReturnRows(sqlmock.NewRows(cols).
-			AddRow(1, 5000, "run test", "a1", "provision", "812_prv_167", 812, "GB/T 25127.2", "yes", 7, true, "judged", "compatible", "mandatory", "s", "", 0).
-			AddRow(2, 5000, "run test", "a1", "provision", "811_prv_161", 811, "GB/T 25127.1", "yes", 6, true, "judged", "compatible", "mandatory", "s", "", 1))
+			AddRow(1, 5000, "run test", "a1", "provision", "812_prv_167", 812, "GB/T 25127.2", "yes", 7, true, "judged", "compatible", "mandatory", "s", "", 0, `["251", "252"]`).
+			AddRow(2, 5000, "run test", "a1", "provision", "811_prv_161", 811, "GB/T 25127.1", "yes", 6, true, "judged", "compatible", "mandatory", "s", "", 1, "[]"))
 	page, err := (&DocReviewController{DB: db}).ListFindingCandidates(context.Background(), 11970, "", "", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if page.Total != 2 || len(page.Items) != 1 || page.NextCursor != "0:1" || *page.Items[0].RelevanceScore != 7 {
 		t.Fatalf("page = %+v", page)
+	}
+	if got := string(page.Items[0].SourceLineSpans); got != `["251", "252"]` {
+		t.Fatalf("source_line_spans = %s", got)
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Error(err)

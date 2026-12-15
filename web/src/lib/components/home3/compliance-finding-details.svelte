@@ -33,7 +33,7 @@
 		onViewAudit
 	}: {
 		finding: FindingItem;
-		onOpenCandidate?: (recordId: number, artifactId: string) => void;
+		onOpenCandidate?: (recordId: number, artifactId: string, lineSpans?: string[]) => void;
 		onViewAudit?: (title: string, record: unknown) => void;
 	} = $props();
 
@@ -220,7 +220,7 @@
 		opened = { ...opened, [c.id]: true };
 		if (expanded[c.id] === undefined) void loadEvidence([c], finding.id);
 		// Opening a candidate also shows its source document beside the reviewed one.
-		if (c.candidate_record_id) onOpenCandidate?.(c.candidate_record_id, c.candidate_id);
+		if (c.candidate_record_id) onOpenCandidate?.(c.candidate_record_id, c.candidate_id, c.source_line_spans);
 	}
 
 	async function toggleSearches() {
