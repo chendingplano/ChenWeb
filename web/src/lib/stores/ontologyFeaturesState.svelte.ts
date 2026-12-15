@@ -9,10 +9,11 @@ export interface OntologyFeaturesUIState {
 	viewMode: FeatureViewMode;
 	selectedFeatureId: string | null;
 	activeTab: FeatureDetailTab;
+	detailWidth: number;
 }
 
-// Module-scoped Svelte 5 state preserves filters, selected feature, and active tab
-// across menu navigation within the same browser session.
+// Module-scoped Svelte 5 state preserves filters, selected feature, active tab,
+// and detail panel width across menu navigation within the same browser session.
 export const ontologyFeaturesState = $state<OntologyFeaturesUIState>({
 	search: '',
 	statusFilter: '',
@@ -20,5 +21,6 @@ export const ontologyFeaturesState = $state<OntologyFeaturesUIState>({
 	includeAbandoned: false,
 	viewMode: 'table',
 	selectedFeatureId: null,
-	activeTab: 'overview'
+	activeTab: 'overview',
+	detailWidth: 460
 });

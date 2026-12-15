@@ -155,6 +155,7 @@
 		onMetricDetailsChange,
 		onSummaryDetailsChange,
 		onImageViewerDetailsChange,
+		onArtifactDetailsChange,
 		onReferenceDetailsChange = (_details: KbReferenceDetails | null) => {},
 		onSelectReferences = (
 			_references: {
@@ -184,6 +185,7 @@
 		onMetricDetailsChange?: (details: Snippet | null) => void;
 		onSummaryDetailsChange?: (details: Snippet | null) => void;
 		onImageViewerDetailsChange?: (details: Snippet | null) => void;
+		onArtifactDetailsChange?: (details: Snippet | null) => void;
 		onReferenceDetailsChange?: (details: KbReferenceDetails | null) => void;
 		onSelectReferences?: (
 			references: {
@@ -702,10 +704,10 @@
 		{:else if activeMenu?.childId === 'ke-research-topics'}
 			<ResearchTopicsView {darkMode} />
 		{:else if activeMenu?.childId === 'ontology-topics'}
-			<OntologyTopicsView {darkMode} />
+			<OntologyTopicsView {darkMode} {onArtifactDetailsChange} />
 		{:else if activeMenu?.childId === 'ontology-keywords'}
 			<OntologyKeywordsView {darkMode} />
-		{:else if activeMenu?.childId === 'ontology-features'}
+		{:else if activeMenu?.childId === 'ontology-features' || activeMenu?.childId === 'apps-features'}
 			<OntologyFeaturesView {darkMode} />
 		{:else if activeMenu?.childId === 'ontology-doc-facets'}
 			<DocFacetsView {darkMode} />

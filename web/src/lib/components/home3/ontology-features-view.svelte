@@ -455,7 +455,10 @@
 		if (!vSubTypeParent || !vSubCode.trim() || !vSubLabel.trim()) return;
 		errorMsg = '';
 		try {
-			await createFeatureSubtype(vSubTypeParent, { code: vSubCode.trim(), label: vSubLabel.trim() });
+			await createFeatureSubtype(vSubTypeParent, {
+				code: vSubCode.trim(),
+				label: vSubLabel.trim()
+			});
 			vSubCode = '';
 			vSubLabel = '';
 			await loadVocabularies();
@@ -479,18 +482,89 @@
 		await loadFeatures();
 	});
 
-	const surfaceCls = $derived(darkMode ? 'bg-slate-900 text-slate-100 border-slate-700' : 'bg-white text-slate-900 border-slate-200');
+	const surfaceCls = $derived(
+		darkMode
+			? 'bg-slate-900 text-slate-100 border-slate-700'
+			: 'bg-white text-slate-900 border-slate-200'
+	);
 	const mutedCls = $derived(darkMode ? 'text-slate-400' : 'text-slate-500');
 	const inputCls = $derived(
 		darkMode
 			? 'bg-slate-800 border-slate-700 text-slate-100 rounded px-2.5 py-1.5 text-sm border focus:outline-none focus:ring-1 focus:ring-blue-500'
 			: 'bg-white border-slate-300 text-slate-900 rounded px-2.5 py-1.5 text-sm border focus:outline-none focus:ring-1 focus:ring-blue-500'
 	);
+
+	// Split-pane slider between catalog and detail drawer
+	const MIN_DETAIL_WIDTH = 300;
+	const MIN_CATALOG_WIDTH = 200;
+	let splitContainerEl = $state<HTMLDivElement | null>(null);
+	let resizingDetail = $state(false);
+
+	function maxDetailWidth(): number {
+		if (!splitContainerEl) return 2000;
+		return Math.max(MIN_DETAIL_WIDTH, splitContainerEl.clientWidth - MIN_CATALOG_WIDTH);
+	}
+
+	function clampDetailWidth(width: number): number {
+		return Math.round(Math.max(MIN_DETAIL_WIDTH, Math.min(maxDetailWidth(), width)));
+	}
+
+	function startDetailResize(ev: PointerEvent) {
+		ev.preventDefault();
+		const target = ev.currentTarget as HTMLElement;
+		target.setPointerCapture?.(ev.pointerId);
+		const startX = ev.clientX;
+		const startWidth = ontologyFeaturesState.detailWidth;
+		resizingDetail = true;
+		document.body.style.cursor = 'col-resize';
+
+		function onPointerMove(moveEv: PointerEvent) {
+			const delta = startX - moveEv.clientX;
+			ontologyFeaturesState.detailWidth = clampDetailWidth(startWidth + delta);
+		}
+
+		function onPointerUp() {
+			resizingDetail = false;
+			document.body.style.cursor = '';
+			window.removeEventListener('pointermove', onPointerMove);
+			window.removeEventListener('pointerup', onPointerUp);
+			window.removeEventListener('pointercancel', onPointerUp);
+		}
+
+		window.addEventListener('pointermove', onPointerMove);
+		window.addEventListener('pointerup', onPointerUp);
+		window.addEventListener('pointercancel', onPointerUp);
+	}
+
+	function onDetailResizerKeydown(ev: KeyboardEvent) {
+		const step = ev.shiftKey ? 40 : 16;
+		if (ev.key === 'ArrowLeft') {
+			ev.preventDefault();
+			ontologyFeaturesState.detailWidth = clampDetailWidth(
+				ontologyFeaturesState.detailWidth + step
+			);
+		} else if (ev.key === 'ArrowRight') {
+			ev.preventDefault();
+			ontologyFeaturesState.detailWidth = clampDetailWidth(
+				ontologyFeaturesState.detailWidth - step
+			);
+		} else if (ev.key === 'Home') {
+			ev.preventDefault();
+			ontologyFeaturesState.detailWidth = maxDetailWidth();
+		} else if (ev.key === 'End') {
+			ev.preventDefault();
+			ontologyFeaturesState.detailWidth = MIN_DETAIL_WIDTH;
+		}
+	}
 </script>
 
-<div class="select-text flex flex-col h-full w-full overflow-hidden {darkMode ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'}">
+<div
+	class="flex h-full w-full flex-col overflow-hidden select-text {darkMode
+		? 'bg-slate-950 text-slate-100'
+		: 'bg-slate-50 text-slate-900'}"
+>
 	<!-- Header -->
-	<div class="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-b {surfaceCls}">
+	<div class="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3 {surfaceCls}">
 		<div>
 			<h1 class="text-lg font-semibold">{m.oft_title()}</h1>
 			<p class="text-xs {mutedCls}">{m.oft_subtitle()} · {m.oft_count_label({ count: total })}</p>
@@ -498,21 +572,25 @@
 		<div class="flex items-center gap-2">
 			<button
 				type="button"
-				class="px-3 py-1.5 text-sm rounded bg-blue-600 text-white hover:bg-blue-700"
+				class="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700"
 				onclick={openCreateDialog}
 			>
 				+ {m.oft_new_feature()}
 			</button>
 			<button
 				type="button"
-				class="px-3 py-1.5 text-sm rounded border {darkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-100'}"
+				class="rounded border px-3 py-1.5 text-sm {darkMode
+					? 'border-slate-700 hover:bg-slate-800'
+					: 'border-slate-300 hover:bg-slate-100'}"
 				onclick={openVocabDialog}
 			>
 				{m.oft_manage_vocab()}
 			</button>
 			<button
 				type="button"
-				class="px-3 py-1.5 text-sm rounded border {darkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-300 hover:bg-slate-100'}"
+				class="rounded border px-3 py-1.5 text-sm {darkMode
+					? 'border-slate-700 hover:bg-slate-800'
+					: 'border-slate-300 hover:bg-slate-100'}"
 				onclick={() => loadFeatures()}
 			>
 				{m.oft_refresh()}
@@ -521,7 +599,7 @@
 	</div>
 
 	<!-- Filters -->
-	<div class="flex flex-wrap items-center gap-2 px-4 py-2 border-b {surfaceCls}">
+	<div class="flex flex-wrap items-center gap-2 border-b px-4 py-2 {surfaceCls}">
 		<input
 			type="search"
 			class="{inputCls} w-64"
@@ -529,33 +607,53 @@
 			bind:value={ontologyFeaturesState.search}
 			onkeydown={(e) => e.key === 'Enter' && loadFeatures()}
 		/>
-		<select class={inputCls} bind:value={ontologyFeaturesState.statusFilter} onchange={() => loadFeatures()}>
+		<select
+			class={inputCls}
+			bind:value={ontologyFeaturesState.statusFilter}
+			onchange={() => loadFeatures()}
+		>
 			<option value="">{m.oft_all_statuses()}</option>
 			{#each statuses as st}
 				<option value={st.code}>{st.label}</option>
 			{/each}
 		</select>
-		<select class={inputCls} bind:value={ontologyFeaturesState.typeFilter} onchange={() => loadFeatures()}>
+		<select
+			class={inputCls}
+			bind:value={ontologyFeaturesState.typeFilter}
+			onchange={() => loadFeatures()}
+		>
 			<option value="">{m.oft_all_types()}</option>
 			{#each types as ty}
 				<option value={ty.code}>{ty.label}</option>
 			{/each}
 		</select>
-		<label class="flex items-center gap-1.5 text-xs cursor-pointer">
-			<input type="checkbox" bind:checked={ontologyFeaturesState.includeAbandoned} onchange={() => loadFeatures()} />
+		<label class="flex cursor-pointer items-center gap-1.5 text-xs">
+			<input
+				type="checkbox"
+				bind:checked={ontologyFeaturesState.includeAbandoned}
+				onchange={() => loadFeatures()}
+			/>
 			<span>{m.oft_include_abandoned()}</span>
 		</label>
 		<div class="ml-auto flex items-center gap-1">
 			<button
 				type="button"
-				class="px-2.5 py-1 text-xs rounded border {ontologyFeaturesState.viewMode === 'table' ? 'bg-blue-600 text-white border-blue-600' : darkMode ? 'border-slate-700' : 'border-slate-300'}"
+				class="rounded border px-2.5 py-1 text-xs {ontologyFeaturesState.viewMode === 'table'
+					? 'border-blue-600 bg-blue-600 text-white'
+					: darkMode
+						? 'border-slate-700'
+						: 'border-slate-300'}"
 				onclick={() => (ontologyFeaturesState.viewMode = 'table')}
 			>
 				{m.oft_view_table()}
 			</button>
 			<button
 				type="button"
-				class="px-2.5 py-1 text-xs rounded border {ontologyFeaturesState.viewMode === 'board' ? 'bg-blue-600 text-white border-blue-600' : darkMode ? 'border-slate-700' : 'border-slate-300'}"
+				class="rounded border px-2.5 py-1 text-xs {ontologyFeaturesState.viewMode === 'board'
+					? 'border-blue-600 bg-blue-600 text-white'
+					: darkMode
+						? 'border-slate-700'
+						: 'border-slate-300'}"
 				onclick={() => (ontologyFeaturesState.viewMode = 'board')}
 			>
 				{m.oft_view_board()}
@@ -564,53 +662,66 @@
 	</div>
 
 	{#if errorMsg}
-		<div class="px-4 py-2 text-xs bg-red-600/15 text-red-600 dark:text-red-400 border-b border-red-500/30">
+		<div
+			class="border-b border-red-500/30 bg-red-600/15 px-4 py-2 text-xs text-red-600 dark:text-red-400"
+		>
 			{errorMsg}
 		</div>
 	{/if}
 
 	<!-- Main Split Content -->
-	<div class="flex flex-1 min-h-0 overflow-hidden">
+	<div bind:this={splitContainerEl} class="flex min-h-0 flex-1 overflow-hidden">
 		<!-- Left: Catalog (Table or Board) -->
-		<div class="flex-1 min-w-0 overflow-auto p-3">
+		<div class="min-w-50 flex-1 overflow-auto p-3">
 			{#if loading}
 				<p class="text-sm {mutedCls} p-4">{m.oft_loading()}</p>
 			{:else if features.length === 0}
 				<p class="text-sm {mutedCls} p-4">{m.oft_empty()}</p>
 			{:else if ontologyFeaturesState.viewMode === 'table'}
-				<table class="w-full text-sm border-collapse">
+				<table class="w-full border-collapse text-sm">
 					<thead>
-						<tr class="border-b text-left text-xs {mutedCls} {darkMode ? 'border-slate-800' : 'border-slate-200'}">
-							<th class="py-2 px-2">{m.oft_col_id()}</th>
-							<th class="py-2 px-2">{m.oft_col_name()}</th>
-							<th class="py-2 px-2">{m.oft_col_type()}</th>
-							<th class="py-2 px-2">{m.oft_col_status()}</th>
-							<th class="py-2 px-2">{m.oft_col_links()}</th>
+						<tr
+							class="border-b text-left text-xs {mutedCls} {darkMode
+								? 'border-slate-800'
+								: 'border-slate-200'}"
+						>
+							<th class="px-2 py-2">{m.oft_col_id()}</th>
+							<th class="px-2 py-2">{m.oft_col_name()}</th>
+							<th class="px-2 py-2">{m.oft_col_type()}</th>
+							<th class="px-2 py-2">{m.oft_col_status()}</th>
+							<th class="px-2 py-2">{m.oft_col_links()}</th>
 						</tr>
 					</thead>
 					<tbody>
 						{#each features as feat}
 							<tr
-								class="border-b cursor-pointer transition-colors {darkMode ? 'border-slate-800 hover:bg-slate-800/60' : 'border-slate-200 hover:bg-slate-100'} {ontologyFeaturesState.selectedFeatureId === feat.feature_id ? (darkMode ? 'bg-blue-950/50' : 'bg-blue-50') : ''}"
+								class="cursor-pointer border-b transition-colors {darkMode
+									? 'border-slate-800 hover:bg-slate-800/60'
+									: 'border-slate-200 hover:bg-slate-100'} {ontologyFeaturesState.selectedFeatureId ===
+								feat.feature_id
+									? darkMode
+										? 'bg-blue-950/50'
+										: 'bg-blue-50'
+									: ''}"
 								onclick={() => loadDetail(feat.feature_id)}
 							>
-								<td class="py-2 px-2 font-mono text-xs whitespace-nowrap">{feat.feature_id}</td>
-								<td class="py-2 px-2">
+								<td class="px-2 py-2 font-mono text-xs whitespace-nowrap">{feat.feature_id}</td>
+								<td class="px-2 py-2">
 									<div class="font-medium">{feat.name}</div>
 									{#if feat.summary}
 										<div class="text-xs {mutedCls} line-clamp-1">{feat.summary}</div>
 									{/if}
 								</td>
-								<td class="py-2 px-2 text-xs whitespace-nowrap">{typeLabel(feat.feature_type)}</td>
-								<td class="py-2 px-2 whitespace-nowrap">
+								<td class="px-2 py-2 text-xs whitespace-nowrap">{typeLabel(feat.feature_type)}</td>
+								<td class="px-2 py-2 whitespace-nowrap">
 									<span
-										class="inline-block px-2 py-0.5 rounded-full text-xs font-medium text-white"
+										class="inline-block rounded-full px-2 py-0.5 text-xs font-medium text-white"
 										style="background-color: {statusColor(feat.status)}"
 									>
 										{statusLabel(feat.status)}
 									</span>
 								</td>
-								<td class="py-2 px-2 text-xs {mutedCls} whitespace-nowrap">
+								<td class="px-2 py-2 text-xs {mutedCls} whitespace-nowrap">
 									{feat.document_count ?? 0} / {feat.module_count ?? 0}
 								</td>
 							</tr>
@@ -619,13 +730,16 @@
 				</table>
 			{:else}
 				<!-- Board View grouped by status -->
-				<div class="flex gap-3 overflow-x-auto pb-2 h-full">
+				<div class="flex h-full gap-3 overflow-x-auto pb-2">
 					{#each statuses as st}
 						{@const colItems = features.filter((f) => f.status === st.code)}
-						<div class="w-64 shrink-0 rounded-lg border p-2 flex flex-col gap-2 {surfaceCls}">
+						<div class="flex w-64 shrink-0 flex-col gap-2 rounded-lg border p-2 {surfaceCls}">
 							<div class="flex items-center justify-between px-1">
-								<span class="text-xs font-semibold flex items-center gap-1.5">
-									<span class="w-2.5 h-2.5 rounded-full" style="background-color: {st.color || '#64748b'}"></span>
+								<span class="flex items-center gap-1.5 text-xs font-semibold">
+									<span
+										class="h-2.5 w-2.5 rounded-full"
+										style="background-color: {st.color || '#64748b'}"
+									></span>
 									{st.label}
 								</span>
 								<span class="text-xs {mutedCls}">{colItems.length}</span>
@@ -634,13 +748,18 @@
 								{#each colItems as feat}
 									<button
 										type="button"
-										class="text-left p-2 rounded border transition-colors {darkMode ? 'border-slate-700 hover:bg-slate-800' : 'border-slate-200 hover:bg-slate-50'} {ontologyFeaturesState.selectedFeatureId === feat.feature_id ? 'ring-2 ring-blue-500' : ''}"
+										class="rounded border p-2 text-left transition-colors {darkMode
+											? 'border-slate-700 hover:bg-slate-800'
+											: 'border-slate-200 hover:bg-slate-50'} {ontologyFeaturesState.selectedFeatureId ===
+										feat.feature_id
+											? 'ring-2 ring-blue-500'
+											: ''}"
 										onclick={() => loadDetail(feat.feature_id)}
 									>
 										<div class="font-mono text-[11px] {mutedCls}">{feat.feature_id}</div>
-										<div class="text-sm font-medium mt-0.5">{feat.name}</div>
+										<div class="mt-0.5 text-sm font-medium">{feat.name}</div>
 										{#if feat.summary}
-											<div class="text-xs {mutedCls} line-clamp-2 mt-0.5">{feat.summary}</div>
+											<div class="text-xs {mutedCls} mt-0.5 line-clamp-2">{feat.summary}</div>
 										{/if}
 									</button>
 								{/each}
@@ -651,21 +770,60 @@
 			{/if}
 		</div>
 
+		<!-- Resize Slider -->
+		<!-- A focusable separator is an interactive window splitter (WAI-ARIA), which Svelte's a11y lint doesn't recognise. -->
+		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+		<div
+			role="separator"
+			aria-orientation="vertical"
+			aria-label={m.oft_resize_detail_panel()}
+			aria-valuemin={MIN_DETAIL_WIDTH}
+			aria-valuemax={maxDetailWidth()}
+			aria-valuenow={ontologyFeaturesState.detailWidth}
+			tabindex="0"
+			title={m.oft_resize_detail_panel()}
+			class="group flex w-2.5 shrink-0 cursor-col-resize items-center justify-center border-l transition-colors select-none {darkMode
+				? 'border-slate-700 bg-slate-900/60 hover:bg-blue-500/15'
+				: 'border-slate-200 bg-slate-100/70 hover:bg-blue-500/10'} {resizingDetail
+				? 'bg-blue-500/20'
+				: ''}"
+			onpointerdown={startDetailResize}
+			onkeydown={onDetailResizerKeydown}
+		>
+			<div
+				class="h-10 w-1 rounded-full transition-colors {resizingDetail
+					? 'bg-blue-500'
+					: darkMode
+						? 'bg-slate-600 group-hover:bg-blue-400'
+						: 'bg-slate-300 group-hover:bg-blue-500'}"
+			></div>
+		</div>
+
 		<!-- Right: Feature Detail Drawer -->
-		<div class="w-[460px] shrink-0 border-l flex flex-col min-h-0 overflow-hidden {surfaceCls}">
+		<div
+			class="flex min-h-0 shrink-0 flex-col overflow-hidden {surfaceCls}"
+			style="width: {ontologyFeaturesState.detailWidth}px;"
+		>
 			{#if !detail && !loadingDetail}
 				<div class="p-6 text-sm {mutedCls}">{m.oft_select_prompt()}</div>
 			{:else if loadingDetail && !detail}
 				<div class="p-6 text-sm {mutedCls}">{m.oft_loading()}</div>
 			{:else if detail}
-				<div class="p-3 border-b flex items-center justify-between gap-2 {darkMode ? 'border-slate-800' : 'border-slate-200'}">
+				<div
+					class="flex items-center justify-between gap-2 border-b p-3 {darkMode
+						? 'border-slate-800'
+						: 'border-slate-200'}"
+				>
 					<div class="min-w-0">
-						<span class="font-mono text-xs px-2 py-0.5 rounded bg-blue-600/15 text-blue-600 dark:text-blue-400">{detail.feature_id}</span>
-						<h2 class="text-base font-semibold truncate mt-1">{detail.name}</h2>
+						<span
+							class="rounded bg-blue-600/15 px-2 py-0.5 font-mono text-xs text-blue-600 dark:text-blue-400"
+							>{detail.feature_id}</span
+						>
+						<h2 class="mt-1 truncate text-base font-semibold">{detail.name}</h2>
 					</div>
 					<button
 						type="button"
-						class="px-2 py-1 text-xs rounded text-red-600 hover:bg-red-600/10"
+						class="rounded px-2 py-1 text-xs text-red-600 hover:bg-red-600/10"
 						onclick={handleDeleteCurrent}
 					>
 						{m.oft_delete()}
@@ -673,19 +831,22 @@
 				</div>
 
 				<!-- Detail Tabs -->
-				<div class="flex flex-wrap gap-1 px-3 py-2 border-b text-xs {darkMode ? 'border-slate-800' : 'border-slate-200'}">
-					{#each [
-						['overview', m.oft_tab_overview()],
-						['documents', `${m.oft_tab_documents()} (${detail.documents.length})`],
-						['modules', `${m.oft_tab_modules()} (${detail.modules.length})`],
-						['links', `${m.oft_tab_links()} (${detail.links.length})`],
-						['relations', `${m.oft_tab_relations()} (${detail.relations.length})`],
-						['history', m.oft_tab_history()]
-					] as [tabKey, tabLabel]}
+				<div
+					class="flex flex-wrap gap-1 border-b px-3 py-2 text-xs {darkMode
+						? 'border-slate-800'
+						: 'border-slate-200'}"
+				>
+					{#each [['overview', m.oft_tab_overview()], ['documents', `${m.oft_tab_documents()} (${detail.documents.length})`], ['modules', `${m.oft_tab_modules()} (${detail.modules.length})`], ['links', `${m.oft_tab_links()} (${detail.links.length})`], ['relations', `${m.oft_tab_relations()} (${detail.relations.length})`], ['history', m.oft_tab_history()]] as [tabKey, tabLabel]}
 						<button
 							type="button"
-							class="px-2 py-1 rounded {ontologyFeaturesState.activeTab === tabKey ? 'bg-blue-600 text-white' : darkMode ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}"
-							onclick={() => (ontologyFeaturesState.activeTab = tabKey as typeof ontologyFeaturesState.activeTab)}
+							class="rounded px-2 py-1 {ontologyFeaturesState.activeTab === tabKey
+								? 'bg-blue-600 text-white'
+								: darkMode
+									? 'hover:bg-slate-800'
+									: 'hover:bg-slate-100'}"
+							onclick={() =>
+								(ontologyFeaturesState.activeTab =
+									tabKey as typeof ontologyFeaturesState.activeTab)}
 						>
 							{tabLabel}
 						</button>
@@ -693,21 +854,21 @@
 				</div>
 
 				<!-- Tab Body -->
-				<div class="flex-1 overflow-y-auto p-3 space-y-3 text-sm">
+				<div class="flex-1 space-y-3 overflow-y-auto p-3 text-sm">
 					{#if ontologyFeaturesState.activeTab === 'overview'}
 						<div class="space-y-2.5">
 							<label class="block">
 								<span class="text-xs {mutedCls}">{m.oft_field_name()}</span>
-								<input class="{inputCls} w-full mt-0.5" bind:value={editName} />
+								<input class="{inputCls} mt-0.5 w-full" bind:value={editName} />
 							</label>
 							<label class="block">
 								<span class="text-xs {mutedCls}">{m.oft_field_summary()}</span>
-								<input class="{inputCls} w-full mt-0.5" bind:value={editSummary} />
+								<input class="{inputCls} mt-0.5 w-full" bind:value={editSummary} />
 							</label>
 							<div class="grid grid-cols-2 gap-2">
 								<label class="block">
 									<span class="text-xs {mutedCls}">{m.oft_field_status()}</span>
-									<select class="{inputCls} w-full mt-0.5" bind:value={editStatus}>
+									<select class="{inputCls} mt-0.5 w-full" bind:value={editStatus}>
 										{#each statuses as st}
 											<option value={st.code}>{st.label}</option>
 										{/each}
@@ -715,7 +876,7 @@
 								</label>
 								<label class="block">
 									<span class="text-xs {mutedCls}">{m.oft_field_priority()}</span>
-									<select class="{inputCls} w-full mt-0.5" bind:value={editPriority}>
+									<select class="{inputCls} mt-0.5 w-full" bind:value={editPriority}>
 										<option value="">{m.oft_none()}</option>
 										<option value="p0">P0</option>
 										<option value="p1">P1</option>
@@ -727,7 +888,7 @@
 							<div class="grid grid-cols-2 gap-2">
 								<label class="block">
 									<span class="text-xs {mutedCls}">{m.oft_field_type()}</span>
-									<select class="{inputCls} w-full mt-0.5" bind:value={editType}>
+									<select class="{inputCls} mt-0.5 w-full" bind:value={editType}>
 										{#each types as ty}
 											<option value={ty.code}>{ty.label}</option>
 										{/each}
@@ -735,7 +896,7 @@
 								</label>
 								<label class="block">
 									<span class="text-xs {mutedCls}">{m.oft_field_subtype()}</span>
-									<select class="{inputCls} w-full mt-0.5" bind:value={editSubtype}>
+									<select class="{inputCls} mt-0.5 w-full" bind:value={editSubtype}>
 										<option value="">{m.oft_none()}</option>
 										{#each editSubtypes as sub}
 											<option value={sub.code}>{sub.label}</option>
@@ -745,24 +906,25 @@
 							</div>
 							<label class="block">
 								<span class="text-xs {mutedCls}">{m.oft_field_status_reason()}</span>
-								<input class="{inputCls} w-full mt-0.5" bind:value={editStatusReason} />
+								<input class="{inputCls} mt-0.5 w-full" bind:value={editStatusReason} />
 							</label>
 							<label class="block">
 								<span class="text-xs {mutedCls}">{m.oft_field_description()}</span>
-								<textarea rows="4" class="{inputCls} w-full mt-0.5" bind:value={editDescription}></textarea>
+								<textarea rows="4" class="{inputCls} mt-0.5 w-full" bind:value={editDescription}
+								></textarea>
 							</label>
 							<label class="block">
 								<span class="text-xs {mutedCls}">{m.oft_field_keywords()}</span>
-								<input class="{inputCls} w-full mt-0.5" bind:value={editKeywords} />
+								<input class="{inputCls} mt-0.5 w-full" bind:value={editKeywords} />
 							</label>
 							<label class="block">
 								<span class="text-xs {mutedCls}">{m.oft_field_target_apps()}</span>
-								<input class="{inputCls} w-full mt-0.5" bind:value={editTargetApps} />
+								<input class="{inputCls} mt-0.5 w-full" bind:value={editTargetApps} />
 							</label>
 							<div class="grid grid-cols-2 gap-2">
 								<label class="block">
 									<span class="text-xs {mutedCls}">{m.oft_field_source_type()}</span>
-									<select class="{inputCls} w-full mt-0.5" bind:value={editSourceType}>
+									<select class="{inputCls} mt-0.5 w-full" bind:value={editSourceType}>
 										{#each sourceTypeOptions as opt}
 											<option value={opt.value}>{opt.label}</option>
 										{/each}
@@ -770,21 +932,23 @@
 								</label>
 								<label class="block">
 									<span class="text-xs {mutedCls}">{m.oft_field_source_ref()}</span>
-									<input class="{inputCls} w-full mt-0.5" bind:value={editSourceRef} />
+									<input class="{inputCls} mt-0.5 w-full" bind:value={editSourceRef} />
 								</label>
 							</div>
 							<label class="block">
 								<span class="text-xs {mutedCls}">{m.oft_field_source_detail()}</span>
-								<input class="{inputCls} w-full mt-0.5" bind:value={editSourceDetail} />
+								<input class="{inputCls} mt-0.5 w-full" bind:value={editSourceDetail} />
 							</label>
 							<div class="text-xs {mutedCls} flex flex-wrap gap-3 pt-1">
-								<span>{m.oft_field_creator()}: {detail.creator_name || detail.creator_id || '—'}</span>
+								<span
+									>{m.oft_field_creator()}: {detail.creator_name || detail.creator_id || '—'}</span
+								>
 								<span>{m.oft_field_owner()}: {detail.owner_name || detail.owner_id || '—'}</span>
 							</div>
 							<div class="flex items-center gap-2 pt-2">
 								<button
 									type="button"
-									class="px-3 py-1.5 text-sm rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+									class="rounded bg-blue-600 px-3 py-1.5 text-sm text-white hover:bg-blue-700 disabled:opacity-50"
 									disabled={saving}
 									onclick={handleSaveOverview}
 								>
@@ -814,21 +978,40 @@
 									<option value="plan">{m.oft_dr_plan()}</option>
 									<option value="reference">{m.oft_dr_reference()}</option>
 								</select>
-								<button type="button" class="px-2 py-1 text-xs rounded bg-blue-600 text-white" onclick={handleAddDoc}>{m.oft_add()}</button>
+								<button
+									type="button"
+									class="rounded bg-blue-600 px-2 py-1 text-xs text-white"
+									onclick={handleAddDoc}>{m.oft_add()}</button
+								>
 							</div>
-							<input class="{inputCls} w-full" placeholder={m.oft_doc_ref_placeholder()} bind:value={newDocRef} />
+							<input
+								class="{inputCls} w-full"
+								placeholder={m.oft_doc_ref_placeholder()}
+								bind:value={newDocRef}
+							/>
 							{#if detail.documents.length === 0}
 								<p class="text-xs {mutedCls}">{m.oft_doc_empty()}</p>
 							{:else}
 								{#each detail.documents as doc}
-									<div class="p-2 rounded border flex items-start justify-between gap-2 {darkMode ? 'border-slate-800' : 'border-slate-200'}">
+									<div
+										class="flex items-start justify-between gap-2 rounded border p-2 {darkMode
+											? 'border-slate-800'
+											: 'border-slate-200'}"
+									>
 										<div class="min-w-0">
-											<div class="font-mono text-xs">{doc.doc_ref} <span class="{mutedCls}">({doc.doc_kind} · {doc.doc_role})</span></div>
+											<div class="font-mono text-xs">
+												{doc.doc_ref}
+												<span class={mutedCls}>({doc.doc_kind} · {doc.doc_role})</span>
+											</div>
 											{#if doc.doc_title}
-												<div class="text-xs font-medium mt-0.5">{doc.doc_title}</div>
+												<div class="mt-0.5 text-xs font-medium">{doc.doc_title}</div>
 											{/if}
 										</div>
-										<button type="button" class="text-xs text-red-500 hover:underline" onclick={() => handleRemoveDoc(doc.id)}>{m.oft_remove()}</button>
+										<button
+											type="button"
+											class="text-xs text-red-500 hover:underline"
+											onclick={() => handleRemoveDoc(doc.id)}>{m.oft_remove()}</button
+										>
 									</div>
 								{/each}
 							{/if}
@@ -836,36 +1019,62 @@
 					{:else if ontologyFeaturesState.activeTab === 'modules'}
 						<div class="space-y-2">
 							<div class="flex gap-1.5">
-								<input class="{inputCls} flex-1" placeholder={m.oft_mod_id_placeholder()} bind:value={newModId} />
+								<input
+									class="{inputCls} flex-1"
+									placeholder={m.oft_mod_id_placeholder()}
+									bind:value={newModId}
+								/>
 								<select class={inputCls} bind:value={newModRole}>
 									<option value="implements">{m.oft_mr_implements()}</option>
 									<option value="uses">{m.oft_mr_uses()}</option>
 									<option value="extends">{m.oft_mr_extends()}</option>
 									<option value="candidate">{m.oft_mr_candidate()}</option>
 								</select>
-								<button type="button" class="px-2.5 py-1 text-xs rounded bg-blue-600 text-white" onclick={handleAddModule}>{m.oft_add()}</button>
+								<button
+									type="button"
+									class="rounded bg-blue-600 px-2.5 py-1 text-xs text-white"
+									onclick={handleAddModule}>{m.oft_add()}</button
+								>
 							</div>
 							{#if detail.modules.length === 0}
 								<p class="text-xs {mutedCls}">{m.oft_mod_empty()}</p>
 							{:else}
 								{#each detail.modules as mod}
-									<div class="p-2 rounded border flex items-start justify-between gap-2 {darkMode ? 'border-slate-800' : 'border-slate-200'}">
+									<div
+										class="flex items-start justify-between gap-2 rounded border p-2 {darkMode
+											? 'border-slate-800'
+											: 'border-slate-200'}"
+									>
 										<div class="min-w-0">
-											<div class="font-mono text-xs">{mod.module_id} <span class="{mutedCls}">({mod.relation_role})</span></div>
+											<div class="font-mono text-xs">
+												{mod.module_id} <span class={mutedCls}>({mod.relation_role})</span>
+											</div>
 											{#if mod.module_name}
-												<div class="text-xs font-medium mt-0.5">{mod.module_name}</div>
+												<div class="mt-0.5 text-xs font-medium">{mod.module_name}</div>
 											{/if}
 										</div>
-										<button type="button" class="text-xs text-red-500 hover:underline" onclick={() => handleRemoveModule(mod.id)}>{m.oft_remove()}</button>
+										<button
+											type="button"
+											class="text-xs text-red-500 hover:underline"
+											onclick={() => handleRemoveModule(mod.id)}>{m.oft_remove()}</button
+										>
 									</div>
 								{/each}
 							{/if}
 						</div>
 					{:else if ontologyFeaturesState.activeTab === 'links'}
 						<div class="space-y-2">
-							<input class="{inputCls} w-full" placeholder={m.oft_link_url_placeholder()} bind:value={newLinkUrl} />
+							<input
+								class="{inputCls} w-full"
+								placeholder={m.oft_link_url_placeholder()}
+								bind:value={newLinkUrl}
+							/>
 							<div class="flex gap-1.5">
-								<input class="{inputCls} flex-1" placeholder={m.oft_link_title()} bind:value={newLinkTitle} />
+								<input
+									class="{inputCls} flex-1"
+									placeholder={m.oft_link_title()}
+									bind:value={newLinkTitle}
+								/>
 								<select class={inputCls} bind:value={newLinkType}>
 									<option value="reference">{m.oft_lt_reference()}</option>
 									<option value="competitor">{m.oft_lt_competitor()}</option>
@@ -876,20 +1085,37 @@
 									<option value="demo">{m.oft_lt_demo()}</option>
 									<option value="other">{m.oft_lt_other()}</option>
 								</select>
-								<button type="button" class="px-2.5 py-1 text-xs rounded bg-blue-600 text-white" onclick={handleAddLink}>{m.oft_add()}</button>
+								<button
+									type="button"
+									class="rounded bg-blue-600 px-2.5 py-1 text-xs text-white"
+									onclick={handleAddLink}>{m.oft_add()}</button
+								>
 							</div>
 							{#if detail.links.length === 0}
 								<p class="text-xs {mutedCls}">{m.oft_link_empty()}</p>
 							{:else}
 								{#each detail.links as lk}
-									<div class="p-2 rounded border flex items-start justify-between gap-2 {darkMode ? 'border-slate-800' : 'border-slate-200'}">
+									<div
+										class="flex items-start justify-between gap-2 rounded border p-2 {darkMode
+											? 'border-slate-800'
+											: 'border-slate-200'}"
+									>
 										<div class="min-w-0">
-											<a href={lk.url} target="_blank" rel="noopener noreferrer" class="text-xs text-blue-600 dark:text-blue-400 hover:underline break-all">
+											<a
+												href={lk.url}
+												target="_blank"
+												rel="noopener noreferrer"
+												class="text-xs break-all text-blue-600 hover:underline dark:text-blue-400"
+											>
 												{lk.title || lk.url}
 											</a>
 											<div class="text-[11px] {mutedCls}">{lk.link_type || 'reference'}</div>
 										</div>
-										<button type="button" class="text-xs text-red-500 hover:underline" onclick={() => handleRemoveLink(lk.url)}>{m.oft_remove()}</button>
+										<button
+											type="button"
+											class="text-xs text-red-500 hover:underline"
+											onclick={() => handleRemoveLink(lk.url)}>{m.oft_remove()}</button
+										>
 									</div>
 								{/each}
 							{/if}
@@ -897,7 +1123,11 @@
 					{:else if ontologyFeaturesState.activeTab === 'relations'}
 						<div class="space-y-2">
 							<div class="flex gap-1.5">
-								<input class="{inputCls} flex-1" placeholder={m.oft_rel_target_placeholder()} bind:value={newRelTarget} />
+								<input
+									class="{inputCls} flex-1"
+									placeholder={m.oft_rel_target_placeholder()}
+									bind:value={newRelTarget}
+								/>
 								<select class={inputCls} bind:value={newRelType}>
 									<option value="depends_on">{m.oft_rt_depends_on()}</option>
 									<option value="extends">{m.oft_rt_extends()}</option>
@@ -905,17 +1135,29 @@
 									<option value="conflicts_with">{m.oft_rt_conflicts_with()}</option>
 									<option value="related_to">{m.oft_rt_related_to()}</option>
 								</select>
-								<button type="button" class="px-2.5 py-1 text-xs rounded bg-blue-600 text-white" onclick={handleAddRelation}>{m.oft_add()}</button>
+								<button
+									type="button"
+									class="rounded bg-blue-600 px-2.5 py-1 text-xs text-white"
+									onclick={handleAddRelation}>{m.oft_add()}</button
+								>
 							</div>
 							{#if detail.relations.length === 0}
 								<p class="text-xs {mutedCls}">{m.oft_rel_empty()}</p>
 							{:else}
 								{#each detail.relations as rel}
-									<div class="p-2 rounded border flex items-start justify-between gap-2 {darkMode ? 'border-slate-800' : 'border-slate-200'}">
+									<div
+										class="flex items-start justify-between gap-2 rounded border p-2 {darkMode
+											? 'border-slate-800'
+											: 'border-slate-200'}"
+									>
 										<div class="min-w-0">
 											<div class="text-xs">
 												<span class="font-mono">{rel.relation_type}</span> →
-												<button type="button" class="font-mono text-blue-600 dark:text-blue-400 hover:underline" onclick={() => rel.peer_feature_id && loadDetail(rel.peer_feature_id)}>
+												<button
+													type="button"
+													class="font-mono text-blue-600 hover:underline dark:text-blue-400"
+													onclick={() => rel.peer_feature_id && loadDetail(rel.peer_feature_id)}
+												>
 													{rel.peer_feature_id}
 												</button>
 											</div>
@@ -923,7 +1165,11 @@
 												<div class="text-xs {mutedCls}">{rel.peer_feature_name}</div>
 											{/if}
 										</div>
-										<button type="button" class="text-xs text-red-500 hover:underline" onclick={() => handleRemoveRelation(rel.id)}>{m.oft_remove()}</button>
+										<button
+											type="button"
+											class="text-xs text-red-500 hover:underline"
+											onclick={() => handleRemoveRelation(rel.id)}>{m.oft_remove()}</button
+										>
 									</div>
 								{/each}
 							{/if}
@@ -934,7 +1180,11 @@
 						{:else}
 							<div class="space-y-2">
 								{#each detail.history as h}
-									<div class="p-2 rounded border text-xs {darkMode ? 'border-slate-800' : 'border-slate-200'}">
+									<div
+										class="rounded border p-2 text-xs {darkMode
+											? 'border-slate-800'
+											: 'border-slate-200'}"
+									>
 										<div class="flex justify-between">
 											<span class="font-medium">{h.event_type}</span>
 											<span class={mutedCls}>{new Date(h.created_at).toLocaleString()}</span>
@@ -958,29 +1208,35 @@
 {#if createOpen}
 	<dialog
 		bind:this={createDialogEl}
-		class="select-text resize overflow-auto rounded-lg border shadow-xl p-0 w-[440px] min-w-[340px] min-h-[260px] z-50 {surfaceCls}"
+		class="z-50 min-h-65 w-110 min-w-85 resize overflow-auto rounded-lg border p-0 shadow-xl select-text {surfaceCls}"
 		onclose={() => (createOpen = false)}
 	>
 		<header
 			use:movableDialog={createAnchor}
-			class="select-none cursor-move flex items-center justify-between px-4 py-2.5 border-b {darkMode ? 'border-slate-700 bg-slate-800' : 'border-slate-200 bg-slate-100'}"
+			class="flex cursor-move items-center justify-between border-b px-4 py-2.5 select-none {darkMode
+				? 'border-slate-700 bg-slate-800'
+				: 'border-slate-200 bg-slate-100'}"
 		>
-			<span class="font-semibold text-sm">{m.oft_new_feature()}</span>
-			<button type="button" class="text-xs px-2 py-0.5 rounded hover:bg-black/10" onclick={closeCreateDialog}>{m.oft_close()}</button>
+			<span class="text-sm font-semibold">{m.oft_new_feature()}</span>
+			<button
+				type="button"
+				class="rounded px-2 py-0.5 text-xs hover:bg-black/10"
+				onclick={closeCreateDialog}>{m.oft_close()}</button
+			>
 		</header>
-		<div class="p-4 space-y-2.5 text-sm">
+		<div class="space-y-2.5 p-4 text-sm">
 			<label class="block">
 				<span class="text-xs {mutedCls}">{m.oft_field_name()}</span>
-				<input class="{inputCls} w-full mt-0.5" bind:value={createName} />
+				<input class="{inputCls} mt-0.5 w-full" bind:value={createName} />
 			</label>
 			<label class="block">
 				<span class="text-xs {mutedCls}">{m.oft_field_summary()}</span>
-				<input class="{inputCls} w-full mt-0.5" bind:value={createSummary} />
+				<input class="{inputCls} mt-0.5 w-full" bind:value={createSummary} />
 			</label>
 			<div class="grid grid-cols-2 gap-2">
 				<label class="block">
 					<span class="text-xs {mutedCls}">{m.oft_field_type()}</span>
-					<select class="{inputCls} w-full mt-0.5" bind:value={createType}>
+					<select class="{inputCls} mt-0.5 w-full" bind:value={createType}>
 						{#each types as ty}
 							<option value={ty.code}>{ty.label}</option>
 						{/each}
@@ -988,7 +1244,7 @@
 				</label>
 				<label class="block">
 					<span class="text-xs {mutedCls}">{m.oft_field_status()}</span>
-					<select class="{inputCls} w-full mt-0.5" bind:value={createStatus}>
+					<select class="{inputCls} mt-0.5 w-full" bind:value={createStatus}>
 						{#each statuses as st}
 							<option value={st.code}>{st.label}</option>
 						{/each}
@@ -997,11 +1253,11 @@
 			</div>
 			<label class="block">
 				<span class="text-xs {mutedCls}">{m.oft_field_keywords()}</span>
-				<input class="{inputCls} w-full mt-0.5" bind:value={createKeywords} />
+				<input class="{inputCls} mt-0.5 w-full" bind:value={createKeywords} />
 			</label>
 			<label class="block">
 				<span class="text-xs {mutedCls}">{m.oft_field_source_type()}</span>
-				<select class="{inputCls} w-full mt-0.5" bind:value={createSourceType}>
+				<select class="{inputCls} mt-0.5 w-full" bind:value={createSourceType}>
 					{#each sourceTypeOptions as opt}
 						<option value={opt.value}>{opt.label}</option>
 					{/each}
@@ -1009,13 +1265,19 @@
 			</label>
 			<label class="block">
 				<span class="text-xs {mutedCls}">{m.oft_field_source_detail()}</span>
-				<input class="{inputCls} w-full mt-0.5" bind:value={createSourceDetail} />
+				<input class="{inputCls} mt-0.5 w-full" bind:value={createSourceDetail} />
 			</label>
 			<div class="flex justify-end gap-2 pt-2">
-				<button type="button" class="px-3 py-1.5 text-xs rounded border {darkMode ? 'border-slate-700' : 'border-slate-300'}" onclick={closeCreateDialog}>{m.oft_cancel()}</button>
 				<button
 					type="button"
-					class="px-3 py-1.5 text-xs rounded bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50"
+					class="rounded border px-3 py-1.5 text-xs {darkMode
+						? 'border-slate-700'
+						: 'border-slate-300'}"
+					onclick={closeCreateDialog}>{m.oft_cancel()}</button
+				>
+				<button
+					type="button"
+					class="rounded bg-blue-600 px-3 py-1.5 text-xs text-white hover:bg-blue-700 disabled:opacity-50"
 					disabled={creating || !createName.trim()}
 					onclick={handleCreateFeature}
 				>
@@ -1030,28 +1292,42 @@
 {#if vocabOpen}
 	<dialog
 		bind:this={vocabDialogEl}
-		class="select-text resize overflow-auto rounded-lg border shadow-xl p-0 w-[520px] min-w-[360px] min-h-[300px] z-50 {surfaceCls}"
+		class="z-50 min-h-75 w-130 min-w-90 resize overflow-auto rounded-lg border p-0 shadow-xl select-text {surfaceCls}"
 		onclose={() => (vocabOpen = false)}
 	>
 		<header
 			use:movableDialog={vocabAnchor}
-			class="select-none cursor-move flex items-center justify-between px-4 py-2.5 border-b {darkMode ? 'border-slate-700 bg-slate-800' : 'border-slate-200 bg-slate-100'}"
+			class="flex cursor-move items-center justify-between border-b px-4 py-2.5 select-none {darkMode
+				? 'border-slate-700 bg-slate-800'
+				: 'border-slate-200 bg-slate-100'}"
 		>
-			<span class="font-semibold text-sm">{m.oft_vocab_title()}</span>
-			<button type="button" class="text-xs px-2 py-0.5 rounded hover:bg-black/10" onclick={closeVocabDialog}>{m.oft_close()}</button>
+			<span class="text-sm font-semibold">{m.oft_vocab_title()}</span>
+			<button
+				type="button"
+				class="rounded px-2 py-0.5 text-xs hover:bg-black/10"
+				onclick={closeVocabDialog}>{m.oft_close()}</button
+			>
 		</header>
-		<div class="p-4 space-y-3 text-sm">
+		<div class="space-y-3 p-4 text-sm">
 			<div class="flex gap-2 text-xs">
 				<button
 					type="button"
-					class="px-2.5 py-1 rounded {vocabTab === 'statuses' ? 'bg-blue-600 text-white' : darkMode ? 'bg-slate-800' : 'bg-slate-100'}"
+					class="rounded px-2.5 py-1 {vocabTab === 'statuses'
+						? 'bg-blue-600 text-white'
+						: darkMode
+							? 'bg-slate-800'
+							: 'bg-slate-100'}"
 					onclick={() => (vocabTab = 'statuses')}
 				>
 					{m.oft_vocab_statuses()}
 				</button>
 				<button
 					type="button"
-					class="px-2.5 py-1 rounded {vocabTab === 'types' ? 'bg-blue-600 text-white' : darkMode ? 'bg-slate-800' : 'bg-slate-100'}"
+					class="rounded px-2.5 py-1 {vocabTab === 'types'
+						? 'bg-blue-600 text-white'
+						: darkMode
+							? 'bg-slate-800'
+							: 'bg-slate-100'}"
 					onclick={() => (vocabTab = 'types')}
 				>
 					{m.oft_vocab_types()}
@@ -1074,14 +1350,25 @@
 							<option value="live">{m.oft_pg_live()}</option>
 							<option value="closed">{m.oft_pg_closed()}</option>
 						</select>
-						<button type="button" class="px-2 py-1 text-xs rounded bg-blue-600 text-white" onclick={handleAddStatus}>{m.oft_vocab_add_status()}</button>
+						<button
+							type="button"
+							class="rounded bg-blue-600 px-2 py-1 text-xs text-white"
+							onclick={handleAddStatus}>{m.oft_vocab_add_status()}</button
+						>
 					</div>
 				{/if}
-				<div class="space-y-1 max-h-60 overflow-y-auto">
+				<div class="max-h-60 space-y-1 overflow-y-auto">
 					{#each statuses as st}
-						<div class="flex items-center justify-between px-2 py-1 rounded border text-xs {darkMode ? 'border-slate-800' : 'border-slate-200'}">
+						<div
+							class="flex items-center justify-between rounded border px-2 py-1 text-xs {darkMode
+								? 'border-slate-800'
+								: 'border-slate-200'}"
+						>
 							<div class="flex items-center gap-2">
-								<span class="w-2.5 h-2.5 rounded-full" style="background-color: {st.color || '#64748b'}"></span>
+								<span
+									class="h-2.5 w-2.5 rounded-full"
+									style="background-color: {st.color || '#64748b'}"
+								></span>
 								<span class="font-mono">{st.code}</span>
 								<span class="font-medium">{st.label}</span>
 								<span class={mutedCls}>({st.phase_group})</span>
@@ -1089,7 +1376,11 @@
 							{#if st.is_system}
 								<span class={mutedCls}>{m.oft_vocab_system()}</span>
 							{:else if canManageVocab}
-								<button type="button" class="text-red-500 hover:underline" onclick={() => handleDeleteStatus(st.code)}>{m.oft_delete()}</button>
+								<button
+									type="button"
+									class="text-red-500 hover:underline"
+									onclick={() => handleDeleteStatus(st.code)}>{m.oft_delete()}</button
+								>
 							{/if}
 						</div>
 					{/each}
@@ -1099,7 +1390,11 @@
 					<div class="grid grid-cols-3 gap-1.5">
 						<input class={inputCls} placeholder={m.oft_vocab_code()} bind:value={vTypeCode} />
 						<input class={inputCls} placeholder={m.oft_vocab_label()} bind:value={vTypeLabel} />
-						<button type="button" class="px-2 py-1 text-xs rounded bg-blue-600 text-white" onclick={handleAddType}>{m.oft_vocab_add_type()}</button>
+						<button
+							type="button"
+							class="rounded bg-blue-600 px-2 py-1 text-xs text-white"
+							onclick={handleAddType}>{m.oft_vocab_add_type()}</button
+						>
 					</div>
 					<div class="grid grid-cols-4 gap-1.5 pt-1">
 						<select class={inputCls} bind:value={vSubTypeParent}>
@@ -1109,27 +1404,47 @@
 						</select>
 						<input class={inputCls} placeholder={m.oft_vocab_code()} bind:value={vSubCode} />
 						<input class={inputCls} placeholder={m.oft_vocab_label()} bind:value={vSubLabel} />
-						<button type="button" class="px-2 py-1 text-xs rounded bg-blue-600 text-white" onclick={handleAddSubtype}>{m.oft_vocab_add_subtype()}</button>
+						<button
+							type="button"
+							class="rounded bg-blue-600 px-2 py-1 text-xs text-white"
+							onclick={handleAddSubtype}>{m.oft_vocab_add_subtype()}</button
+						>
 					</div>
 				{/if}
-				<div class="space-y-1.5 max-h-60 overflow-y-auto">
+				<div class="max-h-60 space-y-1.5 overflow-y-auto">
 					{#each types as ty}
-						<div class="p-2 rounded border text-xs {darkMode ? 'border-slate-800' : 'border-slate-200'}">
+						<div
+							class="rounded border p-2 text-xs {darkMode
+								? 'border-slate-800'
+								: 'border-slate-200'}"
+						>
 							<div class="flex items-center justify-between">
-								<div><span class="font-mono">{ty.code}</span> · <span class="font-medium">{ty.label}</span></div>
+								<div>
+									<span class="font-mono">{ty.code}</span> ·
+									<span class="font-medium">{ty.label}</span>
+								</div>
 								{#if ty.is_system}
 									<span class={mutedCls}>{m.oft_vocab_system()}</span>
 								{:else if canManageVocab}
-									<button type="button" class="text-red-500 hover:underline" onclick={() => handleDeleteType(ty.code)}>{m.oft_delete()}</button>
+									<button
+										type="button"
+										class="text-red-500 hover:underline"
+										onclick={() => handleDeleteType(ty.code)}>{m.oft_delete()}</button
+									>
 								{/if}
 							</div>
 							{#if ty.subtypes.length > 0}
-								<div class="mt-1 pl-3 space-y-0.5">
+								<div class="mt-1 space-y-0.5 pl-3">
 									{#each ty.subtypes as sub}
 										<div class="flex items-center justify-between {mutedCls}">
 											<span>↳ {sub.code} · {sub.label}</span>
 											{#if canManageVocab}
-												<button type="button" class="text-red-500 hover:underline" onclick={() => handleDeleteSubtype(ty.code, sub.code)}>{m.oft_delete()}</button>
+												<button
+													type="button"
+													class="text-red-500 hover:underline"
+													onclick={() => handleDeleteSubtype(ty.code, sub.code)}
+													>{m.oft_delete()}</button
+												>
 											{/if}
 										</div>
 									{/each}

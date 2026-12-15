@@ -188,7 +188,10 @@
 				}] : []),
 				{ id: 'apps-product-review', label: m.nav_apps_product_review() },
 				...(pageKey === 'development'
-					? [{ id: 'apps-images', label: m.nav_apps_images() }]
+					? [
+							{ id: 'apps-images', label: m.nav_apps_images() },
+							{ id: 'apps-features', label: m.nav_apps_features() }
+						]
 					: [])
 			]
 		},
