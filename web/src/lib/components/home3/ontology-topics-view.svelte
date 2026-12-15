@@ -1,6 +1,6 @@
 <script module lang="ts">
 	type TabKey = 'queue' | 'all' | 'auto-links';
-	type DetailTabKey = 'details' | 'artifacts' | 'relations';
+	type DetailTabKey = 'details' | 'relations';
 
 	// Persists filters, active tab, lookup query, and selected topic across menu navigation.
 	const persistedState = {
@@ -22,7 +22,9 @@
 		artifactTypeFilter: '',
 		includeNarrower: false,
 		relationFamilyFilter: '',
-		blendedRelations: true
+		blendedRelations: true,
+		leftColPct: 25,
+		rightColPct: 33
 	};
 </script>
 
@@ -86,7 +88,9 @@
 
 	// Navigation-preserved state
 	let activeTab = $state<TabKey>(persistedState.activeTab);
-	let detailTab = $state<DetailTabKey>(persistedState.detailTab);
+	let detailTab = $state<DetailTabKey>(
+		persistedState.detailTab === 'relations' ? 'relations' : 'details'
+	);
 	let search = $state(persistedState.search);
 	let statusFilter = $state(persistedState.statusFilter);
 	let sourceFilter = $state(persistedState.sourceFilter);
@@ -99,6 +103,10 @@
 	let includeNarrower = $state(persistedState.includeNarrower);
 	let relationFamilyFilter = $state(persistedState.relationFamilyFilter);
 	let blendedRelations = $state(persistedState.blendedRelations);
+	let leftColPct = $state(persistedState.leftColPct);
+	let rightColPct = $state(persistedState.rightColPct);
+	let splitPaneEl = $state<HTMLDivElement | null>(null);
+	let activeResizer = $state<'left' | 'right' | null>(null);
 
 	$effect(() => {
 		persistedState.activeTab = activeTab;
@@ -116,6 +124,8 @@
 		persistedState.lookupQuery = lookupQuery;
 		persistedState.lookupLang = lookupLang;
 		persistedState.addAliasOptIn = addAliasOptIn;
+		persistedState.leftColPct = leftColPct;
+		persistedState.rightColPct = rightColPct;
 		persistedState.artifactTypeFilter = artifactTypeFilter;
 		persistedState.includeNarrower = includeNarrower;
 		persistedState.relationFamilyFilter = relationFamilyFilter;
@@ -191,6 +201,12 @@
 	let rejectRemapId = $state('');
 	let rejectReason = $state('');
 
+	const suppressTitleId = `${dialogUid}-suppress-artifact`;
+	let suppressDialog = $state<HTMLDialogElement>();
+	let suppressAnchor = $state<DOMRect>();
+	let suppressTargetArtifact = $state<TopicArtifactLink | null>(null);
+	let suppressSaving = $state(false);
+
 	$effect(() => {
 		if (mergeDialog && mergeAnchor && !mergeDialog.open) {
 			mergeDialog.showModal();
@@ -199,6 +215,11 @@
 	$effect(() => {
 		if (rejectDialog && rejectAnchor && !rejectDialog.open) {
 			rejectDialog.showModal();
+		}
+	});
+	$effect(() => {
+		if (suppressDialog && suppressAnchor && !suppressDialog.open) {
+			suppressDialog.showModal();
 		}
 	});
 
@@ -283,9 +304,8 @@
 				event_type: 'view',
 				dwell_ms: 1500
 			});
-			if (detailTab === 'artifacts') {
-				void loadTopicArtifacts(res.topic.term_id);
-			} else if (detailTab === 'relations') {
+			void loadTopicArtifacts(res.topic.term_id);
+			if (detailTab === 'relations') {
 				void loadTopicRelations(res.topic.term_id);
 			}
 		} catch (e) {
@@ -325,6 +345,24 @@
 			await loadTopicArtifacts(selectedTopic.term_id);
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	function openSuppressArtifactDialog(art: TopicArtifactLink, ev: MouseEvent) {
+		suppressTargetArtifact = art;
+		suppressAnchor = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+	}
+
+	async function confirmSuppressArtifact() {
+		if (!suppressTargetArtifact) return;
+		suppressSaving = true;
+		try {
+			await handleUpdateArtifactLink(suppressTargetArtifact.id, 'suppress');
+			suppressDialog?.close();
+			suppressAnchor = undefined;
+			suppressTargetArtifact = null;
+		} finally {
+			suppressSaving = false;
 		}
 	}
 
@@ -423,12 +461,71 @@
 		}
 	}
 
+	const MIN_LEFT_COL_PCT = 15;
+	const MIN_MID_COL_PCT = 22;
+	const MIN_RIGHT_COL_PCT = 18;
+
+	function clampLeftColPct(pct: number): number {
+		const maxLeft = 100 - rightColPct - MIN_MID_COL_PCT;
+		return Math.min(Math.max(pct, MIN_LEFT_COL_PCT), Math.max(MIN_LEFT_COL_PCT, maxLeft));
+	}
+
+	function clampRightColPct(pct: number): number {
+		const maxRight = 100 - leftColPct - MIN_MID_COL_PCT;
+		return Math.min(Math.max(pct, MIN_RIGHT_COL_PCT), Math.max(MIN_RIGHT_COL_PCT, maxRight));
+	}
+
+	function startColumnResize(side: 'left' | 'right', event: PointerEvent) {
+		if (!splitPaneEl || event.button !== 0) return;
+		event.preventDefault();
+		const containerWidth = splitPaneEl.getBoundingClientRect().width;
+		if (containerWidth <= 0) return;
+		const startX = event.clientX;
+		const startLeft = leftColPct;
+		const startRight = rightColPct;
+		activeResizer = side;
+		const prevCursor = document.body.style.cursor;
+		document.body.style.cursor = 'col-resize';
+
+		function onPointerMove(moveEvent: PointerEvent) {
+			const deltaPct = ((moveEvent.clientX - startX) / containerWidth) * 100;
+			if (side === 'left') {
+				leftColPct = clampLeftColPct(startLeft + deltaPct);
+			} else {
+				rightColPct = clampRightColPct(startRight - deltaPct);
+			}
+		}
+
+		function onPointerUp() {
+			activeResizer = null;
+			document.body.style.cursor = prevCursor;
+			window.removeEventListener('pointermove', onPointerMove);
+			window.removeEventListener('pointerup', onPointerUp);
+			window.removeEventListener('pointercancel', onPointerUp);
+		}
+
+		window.addEventListener('pointermove', onPointerMove);
+		window.addEventListener('pointerup', onPointerUp);
+		window.addEventListener('pointercancel', onPointerUp);
+	}
+
+	function onResizerKeydown(side: 'left' | 'right', event: KeyboardEvent) {
+		const step = event.shiftKey ? 5 : 2;
+		if (event.key === 'ArrowLeft') {
+			event.preventDefault();
+			if (side === 'left') leftColPct = clampLeftColPct(leftColPct - step);
+			else rightColPct = clampRightColPct(rightColPct + step);
+		} else if (event.key === 'ArrowRight') {
+			event.preventDefault();
+			if (side === 'left') leftColPct = clampLeftColPct(leftColPct + step);
+			else rightColPct = clampRightColPct(rightColPct - step);
+		}
+	}
+
 	function switchDetailTab(tab: DetailTabKey) {
 		detailTab = tab;
 		if (!selectedTopic) return;
-		if (tab === 'artifacts') {
-			void loadTopicArtifacts(selectedTopic.term_id);
-		} else if (tab === 'relations') {
+		if (tab === 'relations') {
 			void loadTopicRelations(selectedTopic.term_id);
 		}
 	}
@@ -686,6 +783,7 @@
 		statusBanner = '';
 		topicArtifacts = [];
 		topicArtifactFacets = [];
+		topicArtifactsTotal = 0;
 		selectTopicTenant(id);
 		tenantId = id;
 		selectedTermId = '';
@@ -1167,11 +1265,15 @@
 			</select>
 		</div>
 
-		<!-- Split Pane: Topic List + Detail/Curation -->
-		<div class="grid min-h-0 flex-1 grid-cols-1 gap-3 lg:grid-cols-12">
+		<!-- Split Pane: Topic List + Detail/Curation + Connected Artifacts -->
+		<div
+			bind:this={splitPaneEl}
+			class="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row lg:gap-0"
+			style="--col-left: {leftColPct}%; --col-right: {rightColPct}%;"
+		>
 			<!-- Left list -->
 			<div
-				class="flex flex-col gap-1.5 overflow-auto rounded-lg border p-2 lg:col-span-5"
+				class="flex min-w-0 flex-col gap-1.5 overflow-auto rounded-lg border p-2 lg:w-[var(--col-left)] lg:shrink-0"
 				style="background: {cardBg}; border-color: {borderColor};"
 			>
 				{#if loading}
@@ -1222,9 +1324,29 @@
 				{/if}
 			</div>
 
-			<!-- Right detail & curation panel -->
+			<!-- Splitter: Left <-> Middle -->
 			<div
-				class="flex flex-col gap-3 overflow-auto rounded-lg border p-4 lg:col-span-7"
+				role="separator"
+				aria-orientation="vertical"
+				aria-label={m.otop_resize_topics_panel()}
+				aria-valuemin={MIN_LEFT_COL_PCT}
+				aria-valuemax={Math.max(MIN_LEFT_COL_PCT, Math.round(100 - rightColPct - MIN_MID_COL_PCT))}
+				aria-valuenow={Math.round(leftColPct)}
+				tabindex="0"
+				title={m.otop_resize_topics_panel()}
+				class="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center select-none lg:flex"
+				onpointerdown={(e) => startColumnResize('left', e)}
+				onkeydown={(e) => onResizerKeydown('left', e)}
+			>
+				<div
+					class="h-10 w-1 rounded-full transition-colors"
+					style="background: {activeResizer === 'left' ? accent : borderColor};"
+				></div>
+			</div>
+
+			<!-- Middle detail & curation panel -->
+			<div
+				class="flex min-w-0 flex-col gap-3 overflow-auto rounded-lg border p-4 lg:flex-1"
 				style="background: {cardBg}; border-color: {borderColor};"
 			>
 				{#if !selectedTopic}
@@ -1316,7 +1438,7 @@
 						</div>
 					{/if}
 
-					<!-- Detail Sub-Tabs: Details | Artifacts | Related Topics -->
+					<!-- Detail Sub-Tabs: Details | Related Topics -->
 					<div class="flex flex-wrap items-center gap-1.5 border-b pb-2" style="border-color: {borderColor};">
 						<button
 							type="button"
@@ -1331,16 +1453,6 @@
 						<button
 							type="button"
 							class="rounded-md px-2.5 py-1 text-xs font-medium"
-							style={detailTab === 'artifacts'
-								? `background: ${accent}; color: #FFFFFF;`
-								: `background: ${surface2}; color: ${textSecondary};`}
-							onclick={() => switchDetailTab('artifacts')}
-						>
-							{m.otop_detail_tab_artifacts()}
-						</button>
-						<button
-							type="button"
-							class="rounded-md px-2.5 py-1 text-xs font-medium"
 							style={detailTab === 'relations'
 								? `background: ${accent}; color: #FFFFFF;`
 								: `background: ${surface2}; color: ${textSecondary};`}
@@ -1350,115 +1462,7 @@
 						</button>
 					</div>
 
-					{#if detailTab === 'artifacts'}
-						<!-- Artifacts Collection Tab -->
-						<div class="flex flex-col gap-2.5">
-							<div class="flex flex-wrap items-center justify-between gap-2">
-								<div class="flex flex-wrap items-center gap-1.5">
-									<button
-										type="button"
-										class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
-										style={artifactTypeFilter === ''
-											? `background: ${accent}; border-color: ${accent}; color: #FFFFFF;`
-											: `border-color: ${borderColor}; color: ${textSecondary};`}
-										onclick={() => {
-											artifactTypeFilter = '';
-											if (selectedTopic) void loadTopicArtifacts(selectedTopic.term_id);
-										}}
-									>
-										{m.otop_artifacts_all({ count: String(topicArtifactsTotal) })}
-									</button>
-									{#each topicArtifactFacets as facet}
-										<button
-											type="button"
-											class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
-											style={artifactTypeFilter === facet.artifact_type
-												? `background: ${accent}; border-color: ${accent}; color: #FFFFFF;`
-												: `border-color: ${borderColor}; color: ${textSecondary};`}
-											onclick={() => {
-												artifactTypeFilter = facet.artifact_type;
-												if (selectedTopic) void loadTopicArtifacts(selectedTopic.term_id);
-											}}
-										>
-											{facet.artifact_type} ({facet.count})
-										</button>
-									{/each}
-								</div>
-								<label class="inline-flex items-center gap-1.5 text-xs" style="color: {textSecondary};">
-									<input
-										type="checkbox"
-										bind:checked={includeNarrower}
-										onchange={() => selectedTopic && loadTopicArtifacts(selectedTopic.term_id)}
-									/>
-									<span>{m.otop_artifacts_include_narrower()}</span>
-								</label>
-							</div>
-
-							{#if topicArtifactsLoading}
-								<div class="py-6 text-center text-xs" style="color: {textSecondary};">
-									{m.otop_btn_resolving()}
-								</div>
-							{:else if topicArtifacts.length === 0}
-								<div class="py-6 text-center text-xs" style="color: {textSecondary};">
-									{m.otop_artifacts_empty()}
-								</div>
-							{:else}
-								<div class="flex flex-col gap-1.5">
-									{#each topicArtifacts as art}
-										<div
-											class="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs"
-											style="background: {surface2}; border-color: {borderColor};"
-										>
-											<div class="min-w-0 flex-1">
-												<div class="flex flex-wrap items-center gap-1.5">
-													<span
-														class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
-														style="background: rgba(99,102,241,0.16); color: {accent};"
-													>
-														{art.artifact_type}
-													</span>
-													<code class="text-xs font-medium">{art.artifact_id}</code>
-													<span class="rounded px-1.5 py-0.5 text-[10px]" style="background: {cardBg}; color: {textSecondary};">
-														{art.role}
-													</span>
-													<span class="text-[11px]" style="color: {textSecondary};">
-														{Math.round(art.relevance_score * 100)}% · {art.assignment_method}
-													</span>
-													{#if art.input_record_id}
-														<span class="text-[11px]" style="color: {textSecondary};">
-															· {m.otop_artifacts_record_badge({ id: String(art.input_record_id) })}
-														</span>
-													{/if}
-												</div>
-											</div>
-											{#if isCurator}
-												<div class="flex items-center gap-1.5">
-													{#if art.assignment_method !== 'manual'}
-														<button
-															type="button"
-															class="rounded border px-2 py-0.5 text-[11px]"
-															style="border-color: #10B981; color: #10B981;"
-															onclick={() => handleUpdateArtifactLink(art.id, 'confirm')}
-														>
-															{m.otop_artifacts_btn_confirm()}
-														</button>
-													{/if}
-													<button
-														type="button"
-														class="rounded border px-2 py-0.5 text-[11px]"
-														style="border-color: #EF4444; color: #EF4444;"
-														onclick={() => handleUpdateArtifactLink(art.id, 'suppress')}
-													>
-														{m.otop_artifacts_btn_suppress()}
-													</button>
-												</div>
-											{/if}
-										</div>
-									{/each}
-								</div>
-							{/if}
-						</div>
-					{:else if detailTab === 'relations'}
+					{#if detailTab === 'relations'}
 						<!-- Related Topics Tab -->
 						<div class="flex flex-col gap-2.5">
 							<div class="flex flex-wrap items-center justify-between gap-2">
@@ -1735,6 +1739,154 @@
 					{/if}
 				{/if}
 			</div>
+
+			<!-- Splitter: Middle <-> Right -->
+			<div
+				role="separator"
+				aria-orientation="vertical"
+				aria-label={m.otop_resize_artifacts_panel()}
+				aria-valuemin={MIN_RIGHT_COL_PCT}
+				aria-valuemax={Math.max(MIN_RIGHT_COL_PCT, Math.round(100 - leftColPct - MIN_MID_COL_PCT))}
+				aria-valuenow={Math.round(rightColPct)}
+				tabindex="0"
+				title={m.otop_resize_artifacts_panel()}
+				class="group hidden w-3 shrink-0 cursor-col-resize items-center justify-center select-none lg:flex"
+				onpointerdown={(e) => startColumnResize('right', e)}
+				onkeydown={(e) => onResizerKeydown('right', e)}
+			>
+				<div
+					class="h-10 w-1 rounded-full transition-colors"
+					style="background: {activeResizer === 'right' ? accent : borderColor};"
+				></div>
+			</div>
+
+			<!-- Right connected artifacts panel -->
+			<div
+				class="flex min-w-0 flex-col gap-3 overflow-auto rounded-lg border p-4 lg:w-[var(--col-right)] lg:shrink-0"
+				style="background: {cardBg}; border-color: {borderColor};"
+			>
+				<div class="flex items-center justify-between gap-2 border-b pb-2" style="border-color: {borderColor};">
+					<h3 class="text-sm font-semibold">{m.otop_detail_tab_artifacts()}</h3>
+					{#if selectedTopic}
+						<span class="text-xs" style="color: {textSecondary};">
+							{topicArtifactsTotal}
+						</span>
+					{/if}
+				</div>
+
+				{#if !selectedTopic}
+					<div class="py-12 text-center text-xs" style="color: {textSecondary};">
+						{m.otop_select_prompt()}
+					</div>
+				{:else}
+					<div class="flex flex-col gap-2.5">
+						<div class="flex flex-wrap items-center justify-between gap-2">
+							<div class="flex flex-wrap items-center gap-1.5">
+								<button
+									type="button"
+									class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+									style={artifactTypeFilter === ''
+										? `background: ${accent}; border-color: ${accent}; color: #FFFFFF;`
+										: `border-color: ${borderColor}; color: ${textSecondary};`}
+									onclick={() => {
+										artifactTypeFilter = '';
+										if (selectedTopic) void loadTopicArtifacts(selectedTopic.term_id);
+									}}
+								>
+									{m.otop_artifacts_all({ count: String(topicArtifactsTotal) })}
+								</button>
+								{#each topicArtifactFacets as facet}
+									<button
+										type="button"
+										class="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+										style={artifactTypeFilter === facet.artifact_type
+											? `background: ${accent}; border-color: ${accent}; color: #FFFFFF;`
+											: `border-color: ${borderColor}; color: ${textSecondary};`}
+										onclick={() => {
+											artifactTypeFilter = facet.artifact_type;
+											if (selectedTopic) void loadTopicArtifacts(selectedTopic.term_id);
+										}}
+									>
+										{facet.artifact_type} ({facet.count})
+									</button>
+								{/each}
+							</div>
+							<label class="inline-flex items-center gap-1.5 text-xs" style="color: {textSecondary};">
+								<input
+									type="checkbox"
+									bind:checked={includeNarrower}
+									onchange={() => selectedTopic && loadTopicArtifacts(selectedTopic.term_id)}
+								/>
+								<span>{m.otop_artifacts_include_narrower()}</span>
+							</label>
+						</div>
+
+						{#if topicArtifactsLoading}
+							<div class="py-6 text-center text-xs" style="color: {textSecondary};">
+								{m.otop_btn_resolving()}
+							</div>
+						{:else if topicArtifacts.length === 0}
+							<div class="py-6 text-center text-xs" style="color: {textSecondary};">
+								{m.otop_artifacts_empty()}
+							</div>
+						{:else}
+							<div class="flex flex-col gap-1.5">
+								{#each topicArtifacts as art}
+									<div
+										class="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs"
+										style="background: {surface2}; border-color: {borderColor};"
+									>
+										<div class="min-w-0 flex-1">
+											<div class="flex flex-wrap items-center gap-1.5">
+												<span
+													class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
+													style="background: rgba(99,102,241,0.16); color: {accent};"
+												>
+													{art.artifact_type}
+												</span>
+												<code class="text-xs font-medium">{art.artifact_id}</code>
+												<span class="rounded px-1.5 py-0.5 text-[10px]" style="background: {cardBg}; color: {textSecondary};">
+													{art.role}
+												</span>
+												<span class="text-[11px]" style="color: {textSecondary};">
+													{Math.round(art.relevance_score * 100)}% · {art.assignment_method}
+												</span>
+												{#if art.input_record_id}
+													<span class="text-[11px]" style="color: {textSecondary};">
+														· {m.otop_artifacts_record_badge({ id: String(art.input_record_id) })}
+													</span>
+												{/if}
+											</div>
+										</div>
+										{#if isCurator}
+											<div class="flex items-center gap-1.5">
+												{#if art.assignment_method !== 'manual'}
+													<button
+														type="button"
+														class="rounded border px-2 py-0.5 text-[11px]"
+														style="border-color: #10B981; color: #10B981;"
+														onclick={() => handleUpdateArtifactLink(art.id, 'confirm')}
+													>
+														{m.otop_artifacts_btn_confirm()}
+													</button>
+												{/if}
+												<button
+													type="button"
+													class="rounded border px-2 py-0.5 text-[11px]"
+													style="border-color: #EF4444; color: #EF4444;"
+													onclick={(e) => openSuppressArtifactDialog(art, e)}
+												>
+													{m.otop_artifacts_btn_suppress()}
+												</button>
+											</div>
+										{/if}
+									</div>
+								{/each}
+							</div>
+						{/if}
+					</div>
+				{/if}
+			</div>
 		</div>
 	{/if}
 </div>
@@ -1973,6 +2125,65 @@
 					onclick={confirmReject}
 				>
 					{m.otop_dialog_confirm_reject()}
+				</button>
+			</div>
+		</div>
+	</dialog>
+{/if}
+
+<!-- Movable Suppress Artifact Confirmation Dialog -->
+{#if suppressAnchor && suppressTargetArtifact}
+	<dialog
+		bind:this={suppressDialog}
+		aria-labelledby={suppressTitleId}
+		onclose={() => {
+			suppressAnchor = undefined;
+			suppressTargetArtifact = null;
+		}}
+		class="fixed m-0 max-w-[90vw] min-w-80 resize overflow-auto rounded-lg border p-0 shadow-xl select-text"
+		style="background: {cardBg}; border-color: {borderColor}; color: {textPrimary};"
+	>
+		<header
+			use:movableDialog={suppressAnchor}
+			class="flex cursor-move items-center justify-between border-b px-4 py-2.5"
+			style="touch-action: none; border-color: {borderColor}; background: {surface2};"
+		>
+			<h3 id={suppressTitleId} class="text-sm font-semibold">
+				{m.otop_dialog_suppress_artifact_title()}
+			</h3>
+			<button
+				type="button"
+				aria-label={m.otop_dialog_cancel()}
+				onclick={() => suppressDialog?.close()}
+			>
+				<XIcon class="h-4 w-4" />
+			</button>
+		</header>
+		<div class="flex flex-col gap-3 p-4 text-xs">
+			<p style="color: {textSecondary};">
+				{m.otop_dialog_suppress_artifact_body({
+					type: suppressTargetArtifact.artifact_type,
+					id: suppressTargetArtifact.artifact_id
+				})}
+			</p>
+			<div class="flex justify-end gap-2 pt-1">
+				<button
+					type="button"
+					class="rounded border px-3 py-1.5"
+					style="border-color: {borderColor};"
+					disabled={suppressSaving}
+					onclick={() => suppressDialog?.close()}
+				>
+					{m.otop_dialog_cancel()}
+				</button>
+				<button
+					type="button"
+					class="rounded px-3 py-1.5 font-medium text-white"
+					style="background: #EF4444;"
+					disabled={suppressSaving}
+					onclick={confirmSuppressArtifact}
+				>
+					{m.otop_dialog_suppress_artifact_confirm()}
 				</button>
 			</div>
 		</div>

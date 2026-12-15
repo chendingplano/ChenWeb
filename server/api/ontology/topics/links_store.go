@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -447,6 +448,28 @@ func (s *Store) UpdateArtifactLink(ctx context.Context, req UpdateTopicArtifactL
 	}
 	if len(evRaw) > 0 {
 		_ = json.Unmarshal(evRaw, &link.Evidence)
+	}
+
+	if nextStatus == LinkStatusSuppressed && link.ArtifactType == ArtifactTypeAgentDoc {
+		if docID, pErr := strconv.ParseInt(strings.TrimSpace(link.ArtifactID), 10, 64); pErr == nil && docID > 0 {
+			if _, rErr := tx.ExecContext(ctx, `
+				UPDATE research.agent_docs
+				SET topics = COALESCE((
+					SELECT jsonb_agg(elem)
+					FROM jsonb_array_elements(COALESCE(topics, '[]'::jsonb)) AS elem
+					WHERE elem->>'term_id' <> $1
+				), '[]'::jsonb),
+				    updated_at = NOW()
+				WHERE id = $2
+				  AND EXISTS (
+					SELECT 1
+					FROM jsonb_array_elements(COALESCE(topics, '[]'::jsonb)) AS elem
+					WHERE elem->>'term_id' = $1
+				  )
+			`, link.CanonicalTopicID, docID); rErr != nil {
+				return TopicArtifactLink{}, fmt.Errorf("remove topic %s from agent_doc %d: %w (MID-20261215-70)", link.CanonicalTopicID, docID, rErr)
+			}
+		}
 	}
 
 	if err := s.refreshTopicArtifactCountsTx(ctx, tx, tenant, []string{link.CanonicalTopicID}); err != nil {
