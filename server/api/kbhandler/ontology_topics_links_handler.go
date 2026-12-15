@@ -1,6 +1,7 @@
 package kbhandler
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -114,6 +115,32 @@ func ListArtifactCanonicalTopics(c echo.Context) error {
 		"results": items,
 		"total":   len(items),
 	})
+}
+
+// GetOntologyArtifactDetail handles GET /api/v1/kb/ontology/artifacts/:artifact_type/:artifact_id.
+// It returns the fields the Canonical Topics page shows for a linked artifact.
+func GetOntologyArtifactDetail(c echo.Context) error {
+	rc := EchoFactory.NewFromEcho(c, "20261215-01")
+	defer rc.Close()
+	logger := rc.GetLogger()
+	user := rc.IsAuthenticated()
+	if user == nil {
+		return c.JSON(http.StatusUnauthorized, errorResponse{Status: false, ErrorMsg: "authentication required (MID-20261215-128)"})
+	}
+
+	artType := strings.TrimSpace(c.Param("artifact_type"))
+	artID := strings.TrimSpace(c.Param("artifact_id"))
+	store := newOntologyTopicStore()
+	detail, err := store.GetArtifactDetail(ontologyRequestContext(c, user), resolveTopicTenantID(c, ""), artType, artID)
+	if err != nil {
+		logger.Error("get artifact detail failed", "loc", "MID-20261215-136", "artifact_type", artType, "artifact_id", artID, "error", err)
+		if errors.Is(err, ontologytopics.ErrInvalidInput) {
+			return c.JSON(http.StatusNotFound, errorResponse{Status: false, ErrorMsg: err.Error()})
+		}
+		return c.JSON(http.StatusInternalServerError, errorResponse{Status: false, ErrorMsg: "failed to load artifact (MID-20261215-140)"})
+	}
+	logger.Info("artifact detail loaded", "loc", "MID-20261215-142", "artifact_type", artType, "artifact_id", artID, "fields", len(detail.Fields))
+	return c.JSON(http.StatusOK, map[string]any{"status": true, "artifact": detail})
 }
 
 // AttachArtifactCanonicalTopics handles POST /api/v1/kb/ontology/artifacts/:artifact_type/:artifact_id/topics.

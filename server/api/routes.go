@@ -1070,6 +1070,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.PATCH("/kb/ontology/topic-relations/:id", kbhandler.UpdateOntologyTopicRelation)
 	apiGroup.DELETE("/kb/ontology/topic-relations/:id", kbhandler.DeleteOntologyTopicRelation)
 	apiGroup.GET("/kb/ontology/artifacts/:artifact_type/:artifact_id/topics", kbhandler.ListArtifactCanonicalTopics)
+	apiGroup.GET("/kb/ontology/artifacts/:artifact_type/:artifact_id", kbhandler.GetOntologyArtifactDetail)
 	apiGroup.POST("/kb/ontology/artifacts/:artifact_type/:artifact_id/topics", kbhandler.AttachArtifactCanonicalTopics)
 	apiGroup.GET("/kb/ontology/artifacts/:artifact_type/:artifact_id/related-by-topic", kbhandler.GetRelatedArtifactsByTopic)
 	// Canonical Keywords Ontology (20261211-02-rqmt)

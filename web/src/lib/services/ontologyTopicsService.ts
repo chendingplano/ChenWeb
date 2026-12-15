@@ -420,6 +420,26 @@ export async function listTopicArtifacts(
 	return parseJSON<TopicCollectionResponse>(res);
 }
 
+export interface TopicArtifactDetail {
+	artifact_type: string;
+	artifact_id: string;
+	title: string;
+	input_record_id?: number;
+	fields: { name: string; value: string }[];
+}
+
+export async function getTopicArtifactDetail(
+	artifactType: string,
+	artifactId: string
+): Promise<TopicArtifactDetail> {
+	const res = await topicFetch(
+		`/api/v1/kb/ontology/artifacts/${encodeURIComponent(artifactType)}/${encodeURIComponent(artifactId)}`,
+		{ credentials: 'include' }
+	);
+	const data = await parseJSON<{ status: boolean; artifact: TopicArtifactDetail }>(res);
+	return data.artifact;
+}
+
 export async function updateTopicArtifactLink(
 	linkId: number,
 	payload: { role?: string; status?: 'active' | 'suppressed'; confirm?: boolean }

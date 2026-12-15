@@ -49,6 +49,7 @@
 		productDetails = null,
 		summaryDetails = null,
 		imageViewerDetails = null,
+		artifactDetails = null,
 		referenceDetails = null,
 		width = 280,
 		onDragStart,
@@ -61,6 +62,7 @@
 		productDetails?: Snippet | null;
 		summaryDetails?: Snippet | null;
 		imageViewerDetails?: Snippet | null;
+		artifactDetails?: Snippet | null;
 		referenceDetails?: KbReferenceDetails | null;
 		selectedMetrics?: {
 			production: Record<string, unknown> | null;
@@ -353,7 +355,8 @@
 			provisionDetails != null ||
 			productDetails != null ||
 			summaryDetails != null ||
-			imageViewerDetails != null}
+			imageViewerDetails != null ||
+			artifactDetails != null}
 	>
 		<!-- Header -->
 		<div class="flex items-center justify-between pt-1 pl-1">
@@ -365,6 +368,7 @@
 				{:else if selectedReferences}{msg.rsc_reference_details()}
 				{:else if summaryDetails}{msg.sgv_summary_detail()}
 				{:else if imageViewerDetails}{msg.imgv_details_heading()}
+				{:else if artifactDetails}{msg.otop_artifact_details()}
 				{:else if provisionDetails}{msg.context_shelf_provision_details()}
 				{:else if productDetails}{msg.context_shelf_product_details()}
 				{:else if metricDetails && activeMenu?.childId === 'sysadmin-llm-models'}{msg.llm_server_button()}
@@ -482,6 +486,10 @@
 		{:else if imageViewerDetails}
 			<div class="details-scroll" style="scrollbar-color:{textMuted} transparent;">
 				{@render imageViewerDetails?.()}
+			</div>
+		{:else if artifactDetails}
+			<div class="details-scroll" style="scrollbar-color:{textMuted} transparent;">
+				{@render artifactDetails?.()}
 			</div>
 		{:else if provisionDetails}
 			<div class="details-scroll" style="scrollbar-color:{textMuted} transparent;">

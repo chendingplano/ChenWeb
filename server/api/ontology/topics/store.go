@@ -829,8 +829,8 @@ func (s *Store) CreateTopic(ctx context.Context, req CreateTopicRequest) (Create
 	}
 
 	props := make(map[string]any)
-	if len(req.CandidateMatches) > 0 {
-		props["candidate_matches"] = req.CandidateMatches
+	if hints := filterDuplicateHints(req.CandidateMatches); len(hints) > 0 {
+		props["candidate_matches"] = hints
 	}
 	if len(req.DefinitionsByLang) > 0 {
 		props["definitions_by_lang"] = req.DefinitionsByLang
@@ -1068,6 +1068,9 @@ func (s *Store) GetTopic(ctx context.Context, tenantID, termID, preferredLang st
 		t.DisplayLabel = disp.Label
 		t.DisplayLang = disp.Lang
 	}
+	if t.CandidateMatches, err = s.currentDuplicateHints(ctx, tenant, t.TermID, t.CandidateMatches, preferredLang); err != nil {
+		return Topic{}, err
+	}
 
 	if s.isKeyword() {
 		_ = s.DB.QueryRowContext(ctx, `
@@ -1136,9 +1139,9 @@ func (s *Store) ListTopics(ctx context.Context, filter ListTopicsFilter) ([]Topi
 
 	if filter.HasCandidates != nil {
 		if *filter.HasCandidates {
-			where = append(where, "jsonb_array_length(COALESCE(t.properties->'candidate_matches', '[]'::jsonb)) > 0")
+			where = append(where, duplicateHintCountSQL+" > 0")
 		} else {
-			where = append(where, "jsonb_array_length(COALESCE(t.properties->'candidate_matches', '[]'::jsonb)) = 0")
+			where = append(where, duplicateHintCountSQL+" = 0")
 		}
 	}
 
@@ -1163,13 +1166,13 @@ func (s *Store) ListTopics(ctx context.Context, filter ListTopicsFilter) ([]Topi
 	orderSQL := "usage_count DESC, t.create_time DESC"
 	switch filter.SortBy {
 	case "candidates":
-		orderSQL = "jsonb_array_length(COALESCE(t.properties->'candidate_matches', '[]'::jsonb)) DESC, usage_count DESC, t.create_time DESC"
+		orderSQL = duplicateHintCountSQL + " DESC, usage_count DESC, t.create_time DESC"
 	case "created_at":
 		orderSQL = "t.create_time DESC"
 	case "updated_at":
 		orderSQL = "t.modify_time DESC"
 	case "usage", "":
-		orderSQL = "usage_count DESC, jsonb_array_length(COALESCE(t.properties->'candidate_matches', '[]'::jsonb)) DESC, t.create_time DESC"
+		orderSQL = "usage_count DESC, " + duplicateHintCountSQL + " DESC, t.create_time DESC"
 	}
 
 	usageJoinSQL := `
@@ -1260,6 +1263,9 @@ func (s *Store) ListTopics(ctx context.Context, filter ListTopicsFilter) ([]Topi
 		if disp, ok := SelectDisplayLabel(labels, filter.PreferredLang, s.defaultLang()); ok {
 			list[i].DisplayLabel = disp.Label
 			list[i].DisplayLang = disp.Lang
+		}
+		if list[i].CandidateMatches, err = s.currentDuplicateHints(ctx, tenant, list[i].TermID, list[i].CandidateMatches, filter.PreferredLang); err != nil {
+			return nil, 0, err
 		}
 		if list[i].Status == StatusMerged {
 			if target, ferr := s.followRedirect(ctx, s.DB, tenant, list[i].TermID); ferr == nil && target != list[i].TermID {
@@ -2150,6 +2156,75 @@ func (s *Store) recordRevision(ctx context.Context, q queryer, tenantID, termID,
 	return err
 }
 
+// duplicateHintCountSQL counts a topic's stored hints that reach
+// DuplicateHintMinScore, matching what filterDuplicateHints returns.
+var duplicateHintCountSQL = fmt.Sprintf(`(SELECT COUNT(*) FROM jsonb_array_elements(COALESCE(t.properties->'candidate_matches', '[]'::jsonb)) h
+	WHERE COALESCE((h->>'score')::float8, 0) >= %v)`, DuplicateHintMinScore)
+
+// filterDuplicateHints keeps the candidates similar enough to be likely
+// duplicates. Topics created before the cut-off existed stored every Resolve
+// candidate, so it is applied on read as well as on write.
+func filterDuplicateHints(cands []TopicCandidate) []TopicCandidate {
+	var out []TopicCandidate
+	for _, c := range cands {
+		if c.Score >= DuplicateHintMinScore {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// currentDuplicateHints brings a topic's stored hints up to date. Hints are
+// saved when the topic is created, so a hinted topic may since have been
+// merged (follow the redirect to the live topic and show its label), rejected
+// or deprecated (drop it), or merged into this very topic (drop it).
+func (s *Store) currentDuplicateHints(ctx context.Context, tenant, selfID string, hints []TopicCandidate, lang string) ([]TopicCandidate, error) {
+	if len(hints) == 0 {
+		return hints, nil
+	}
+	out := make([]TopicCandidate, 0, len(hints))
+	seen := map[string]bool{selfID: true}
+	for _, h := range hints {
+		id, err := s.followRedirect(ctx, s.DB, tenant, h.TermID)
+		if err != nil {
+			return nil, err
+		}
+		if seen[id] {
+			continue
+		}
+		var status string
+		err = s.DB.QueryRowContext(ctx, `
+			SELECT status FROM kb.ontology_terms_current
+			WHERE tenant_id = $1 AND term_id = $2 AND term_kind = $3`,
+			tenant, id, s.termKind()).Scan(&status)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if status != StatusApproved && status != StatusProposed {
+			continue
+		}
+		seen[id] = true
+		h.Status = status
+		if id != h.TermID {
+			h.RedirectedFrom = h.TermID
+			h.TermID = id
+			labels, err := s.loadLabelsForTerm(ctx, s.DB, tenant, id)
+			if err != nil {
+				return nil, err
+			}
+			if disp, ok := SelectDisplayLabel(labels, lang, s.defaultLang()); ok {
+				h.PrefLabel = disp.Label
+				h.PrefLabelLang = disp.Lang
+			}
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
 func parseTopicProperties(raw []byte, t *Topic) {
 	if len(raw) == 0 {
 		return
@@ -2161,7 +2236,7 @@ func parseTopicProperties(raw []byte, t *Topic) {
 	if b, ok := m["candidate_matches"]; ok {
 		var cands []TopicCandidate
 		if json.Unmarshal(b, &cands) == nil {
-			t.CandidateMatches = cands
+			t.CandidateMatches = filterDuplicateHints(cands)
 		}
 	}
 	if b, ok := m["definitions_by_lang"]; ok {

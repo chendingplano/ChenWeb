@@ -14,6 +14,12 @@ const (
 	DefaultLang              = "en"
 	DefaultTopK              = 10
 	DefaultAutoLinkThreshold = 0.86
+	// DuplicateHintMinScore is the lowest candidate score kept as a "likely
+	// duplicate" hint on a topic. Resolve still shows lower-scoring candidates
+	// for picking; only the stored hints are cut. With bge-m3, unrelated short
+	// labels score about 0.45-0.56 and true duplicates (incl. translations)
+	// 0.75 or more.
+	DuplicateHintMinScore = 0.72
 
 	StatusProposed   = "proposed"
 	StatusApproved   = "approved"

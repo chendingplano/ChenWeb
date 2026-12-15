@@ -28,8 +28,40 @@
 	};
 </script>
 
+{#snippet artifactPanel()}
+	<div class="flex flex-col gap-3 text-xs select-text" style="color: {textPrimary};">
+		<h2 class="text-sm font-semibold break-words">
+			{artifactDetail?.title || selectedArtifactKey.replace(':', ' ')}
+		</h2>
+		{#if artifactLoading}
+			<div style="color: {textSecondary};">{m.otop_artifact_loading()}</div>
+		{:else if artifactError}
+			<div style="color: #EF4444;">{artifactError}</div>
+		{:else if artifactDetail}
+			<NameValueVisualizer
+				fields={artifactFields}
+				labelWidth="9rem"
+				ariaLabel={m.otop_artifact_details()}
+			/>
+			{#if artifactBody.trim()}
+				<div class="border-t pt-3" style="border-color: {borderColor};">
+					{#if isMarkdownContent(artifactBody)}
+						<MarkdownViewer source={artifactBody} gfm math allowImages allowHtmlTables />
+					{:else}
+						<RichTextEditor value={artifactBody} editable={false} {darkMode} />
+					{/if}
+				</div>
+			{/if}
+		{/if}
+	</div>
+{/snippet}
+
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount, type Snippet } from 'svelte';
+	import NameValueVisualizer from '$lib/components/shared-ui/name-value/name-value-visualizer.svelte';
+	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
+	import RichTextEditor from '$lib/components/shared-ui/rich-text-editor/RichTextEditor.svelte';
+	import { isMarkdownContent } from '$lib/components/home3/research-diary-markdown';
 	import { listKnowledgeStores } from '$lib/services/kbService';
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
@@ -45,6 +77,8 @@
 		updateCanonicalTopic,
 		approveCanonicalTopic,
 		mergeCanonicalTopic,
+		getTopicArtifactDetail,
+		type TopicArtifactDetail,
 		rejectCanonicalTopic,
 		listSemanticAutoLinks,
 		overrideSemanticAutoLink,
@@ -73,9 +107,17 @@
 	import SaveIcon from '@lucide/svelte/icons/save';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
+	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import XIcon from '@lucide/svelte/icons/x';
 
-	let { darkMode = true }: { darkMode: boolean } = $props();
+	let {
+		darkMode = true,
+		onArtifactDetailsChange
+	}: {
+		darkMode: boolean;
+		// Shows the clicked artifact in the dashboard's right panel (null clears it).
+		onArtifactDetailsChange?: (details: Snippet | null) => void;
+	} = $props();
 
 	let pageBg = $derived(darkMode ? '#141824' : '#F4F6FA');
 	let cardBg = $derived(darkMode ? '#1C2131' : '#FFFFFF');
@@ -152,6 +194,113 @@
 	let editDefinition = $state('');
 	let editScopeNote = $state('');
 	let saving = $state(false);
+	let editingTitle = $state(false);
+
+	// Artifact shown in the right panel.
+	let selectedArtifactKey = $state('');
+	let artifactDetail = $state<TopicArtifactDetail | null>(null);
+	let artifactLoading = $state(false);
+	let artifactError = $state('');
+
+	const artifactFieldLabels: Record<string, () => string> = {
+		diary_type: m.otop_art_f_diary_type,
+		status: m.otop_art_f_status,
+		summary: m.otop_art_f_summary,
+		updated_at: m.otop_art_f_updated_at,
+		doc_no: m.otop_art_f_doc_no,
+		type: m.otop_art_f_type,
+		source: m.otop_art_f_source,
+		file_name: m.otop_art_f_file_name,
+		publish_date: m.otop_art_f_publish_date,
+		summary_level: m.otop_art_f_summary_level,
+		language: m.otop_art_f_language,
+		summary_text: m.otop_art_f_summary_text,
+		summary_text_en: m.otop_art_f_summary_text_en,
+		canonical_name: m.otop_art_f_canonical_name,
+		manufacturer: m.otop_art_f_manufacturer,
+		brand: m.otop_art_f_brand,
+		model_number: m.otop_art_f_model_number,
+		part_number: m.otop_art_f_part_number,
+		evidence_quote: m.otop_art_f_evidence_quote,
+		confidence: m.otop_art_f_confidence,
+		descriptive_name_en: m.otop_art_f_descriptive_name_en,
+		semantic_projection: m.otop_art_f_semantic_projection,
+		semantic_projection_en: m.otop_art_f_semantic_projection_en,
+		secondary_label: m.otop_art_f_secondary_label,
+		source_title: m.otop_art_f_source_title,
+		snippet_basis: m.otop_art_f_snippet_basis
+	};
+
+	// The agent doc body is shown by a document viewer below the fields.
+	const artifactBody = $derived(
+		artifactDetail?.artifact_type === 'agent_doc'
+			? (artifactDetail.fields.find((f) => f.name === 'content')?.value ?? '')
+			: ''
+	);
+	const artifactFields = $derived(
+		artifactDetail
+			? [
+					{
+						key: 'type',
+						label: m.otop_art_f_artifact_type(),
+						values: [{ text: artifactDetail.artifact_type, mono: true }]
+					},
+					{
+						key: 'id',
+						label: m.otop_art_f_artifact_id(),
+						values: [{ text: artifactDetail.artifact_id, mono: true }]
+					},
+					{
+						key: 'record',
+						label: m.otop_art_f_record(),
+						values: [artifactDetail.input_record_id ? String(artifactDetail.input_record_id) : null]
+					},
+					...artifactDetail.fields
+						.filter((f) => !(artifactDetail?.artifact_type === 'agent_doc' && f.name === 'content'))
+						.map((f) => ({
+							key: f.name,
+							label: artifactFieldLabels[f.name]?.() ?? f.name,
+							values: [f.value]
+						}))
+				]
+			: []
+	);
+
+	async function openArtifact(art: TopicArtifactLink) {
+		const key = `${art.artifact_type}:${art.artifact_id}`;
+		selectedArtifactKey = key;
+		artifactDetail = null;
+		artifactError = '';
+		artifactLoading = true;
+		try {
+			const detail = await getTopicArtifactDetail(art.artifact_type, art.artifact_id);
+			if (selectedArtifactKey === key) artifactDetail = detail;
+		} catch (e) {
+			if (selectedArtifactKey === key) artifactError = e instanceof Error ? e.message : String(e);
+		} finally {
+			if (selectedArtifactKey === key) artifactLoading = false;
+		}
+	}
+
+	$effect(() => {
+		onArtifactDetailsChange?.(selectedArtifactKey ? (artifactPanel as unknown as Snippet) : null);
+	});
+	onDestroy(() => onArtifactDetailsChange?.(null));
+	let titleDraft = $state('');
+
+	// Duplicate-hint merges are staged here and carried out by Save Changes.
+	// this_to_current: the hint topic merges into the selected topic.
+	// current_to_this: the selected topic merges into the hint topic.
+	type PendingMerge = { term_id: string; direction: 'this_to_current' | 'current_to_this' };
+	let pendingMerges = $state<PendingMerge[]>([]);
+	let savedFields = $state('');
+	const fieldsDirty = $derived(
+		JSON.stringify([editLabels, editDefinition, editScopeNote]) !== savedFields
+	);
+	const hasUnsavedChanges = $derived(fieldsDirty || pendingMerges.length > 0);
+
+	let unsavedDialog = $state<HTMLDialogElement>();
+	let unsavedNextTermId = $state<string | null>(null);
 
 	// Interactive resolution panel state
 	let resolving = $state(false);
@@ -288,6 +437,9 @@
 
 	async function loadTopicDetail(termId: string) {
 		selectedTermId = termId;
+		editingTitle = false;
+		pendingMerges = [];
+		if (termId !== selectedTopic?.term_id) selectedArtifactKey = '';
 		try {
 			const res = await getCanonicalTopic(termId, uiLang());
 			selectedTopic = res.topic;
@@ -299,6 +451,7 @@
 				lang: l.lang,
 				label_role: l.label_role
 			}));
+			savedFields = JSON.stringify([editLabels, editDefinition, editScopeNote]);
 			void recordTopicInteractionEvent({
 				canonical_topic_id: res.topic.term_id,
 				event_type: 'view',
@@ -640,22 +793,132 @@
 		editLabels = editLabels.filter((_, i) => i !== idx);
 	}
 
-	async function handleSaveEdits() {
+	function startTitleEdit() {
 		if (!selectedTopic) return;
+		titleDraft = selectedTopic.display_label || '';
+		editingTitle = true;
+	}
+
+	// Writes the edited title into the prefLabel of the displayed language and
+	// saves through the same path as the Save Changes button.
+	async function commitTitleEdit() {
+		if (!editingTitle || !selectedTopic) return;
+		editingTitle = false;
+		const text = titleDraft.trim();
+		if (text === '' || text === selectedTopic.display_label) return;
+		const lang = selectedTopic.display_lang || defaultLabelLang(labelLangs);
+		const idx = editLabels.findIndex(
+			(l) => l.label_role === 'prefLabel' && l.lang.toLowerCase() === lang.toLowerCase()
+		);
+		if (idx >= 0) {
+			editLabels[idx].label = text;
+		} else {
+			editLabels = [...editLabels, { label: text, lang, label_role: 'prefLabel' }];
+		}
 		saving = true;
 		errorMsg = '';
 		statusBanner = '';
 		try {
-			const updated = await updateCanonicalTopic(selectedTopic.term_id, {
-				labels: editLabels.filter((l) => l.label.trim() !== ''),
-				definition: editDefinition,
-				scope_note: editScopeNote
-			});
-			selectedTopic = updated;
+			await saveFieldEdits();
 			statusBanner = m.otop_status_saved();
 			await loadTopics();
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : String(e);
+		} finally {
+			saving = false;
+		}
+	}
+
+	// Opens another topic, asking first when this one has unsaved changes.
+	function selectTopic(termId: string) {
+		if (selectedTopic && termId !== selectedTopic.term_id && hasUnsavedChanges) {
+			unsavedNextTermId = termId;
+			return;
+		}
+		void loadTopicDetail(termId);
+	}
+
+	$effect(() => {
+		if (unsavedDialog && unsavedNextTermId && !unsavedDialog.open) {
+			unsavedDialog.showModal();
+		}
+	});
+
+	async function resolveUnsaved(choice: 'save' | 'discard' | 'cancel') {
+		const next = unsavedNextTermId;
+		unsavedDialog?.close();
+		unsavedNextTermId = null;
+		if (!next || choice === 'cancel') return;
+		if (choice === 'save') {
+			const ok = await handleSaveEdits();
+			if (!ok) return;
+		}
+		await loadTopicDetail(next);
+	}
+
+	function stageMerge(termId: string, direction: PendingMerge['direction']) {
+		pendingMerges = [...pendingMerges, { term_id: termId, direction }];
+	}
+
+	function undoMerge(termId: string) {
+		pendingMerges = pendingMerges.filter((p) => p.term_id !== termId);
+	}
+
+	async function saveFieldEdits() {
+		if (!selectedTopic) return;
+		const updated = await updateCanonicalTopic(selectedTopic.term_id, {
+			labels: editLabels.filter((l) => l.label.trim() !== ''),
+			definition: editDefinition,
+			scope_note: editScopeNote
+		});
+		selectedTopic = updated;
+		savedFields = JSON.stringify([editLabels, editDefinition, editScopeNote]);
+	}
+
+	// Carries out staged merges: other topics into the current one first, then
+	// the current one into its target. Each finished merge leaves the pending
+	// list, so a failure part-way can be retried without repeating work.
+	async function applyPendingMerges() {
+		if (!selectedTopic || pendingMerges.length === 0) return;
+		const currentId = selectedTopic.term_id;
+		let openId = currentId;
+		let mergedIn = 0;
+		let targetLabel = '';
+		for (const p of pendingMerges.filter((x) => x.direction === 'this_to_current')) {
+			const target = await mergeCanonicalTopic(p.term_id, { target_term_id: currentId });
+			targetLabel = target.display_label || target.term_id;
+			mergedIn++;
+			undoMerge(p.term_id);
+		}
+		const outward = pendingMerges.find((x) => x.direction === 'current_to_this');
+		if (outward) {
+			const target = await mergeCanonicalTopic(currentId, { target_term_id: outward.term_id });
+			openId = target.term_id;
+			pendingMerges = [];
+			statusBanner = m.otop_status_merged({ target: target.display_label || target.term_id });
+		} else if (mergedIn > 0) {
+			statusBanner = m.otop_status_merged_count({ count: String(mergedIn), target: targetLabel });
+		}
+		await loadTopicDetail(openId);
+	}
+
+	async function handleSaveEdits(): Promise<boolean> {
+		if (!selectedTopic) return false;
+		saving = true;
+		errorMsg = '';
+		statusBanner = '';
+		try {
+			if (fieldsDirty || pendingMerges.length === 0) {
+				await saveFieldEdits();
+				statusBanner = m.otop_status_saved();
+			}
+			await applyPendingMerges();
+			await loadTopics();
+			return true;
+		} catch (e) {
+			errorMsg = e instanceof Error ? e.message : String(e);
+			await loadTopics();
+			return false;
 		} finally {
 			saving = false;
 		}
@@ -673,7 +936,9 @@
 				scope_note: editScopeNote
 			});
 			selectedTopic = updated;
+			savedFields = JSON.stringify([editLabels, editDefinition, editScopeNote]);
 			statusBanner = m.otop_status_approved();
+			await applyPendingMerges();
 			await loadTopics();
 		} catch (e) {
 			errorMsg = e instanceof Error ? e.message : String(e);
@@ -1294,7 +1559,7 @@
 								: 'transparent'}; border-color: {selectedTopic?.term_id === t.term_id
 								? accent
 								: borderColor};"
-							onclick={() => loadTopicDetail(t.term_id)}
+							onclick={() => selectTopic(t.term_id)}
 						>
 							<div class="flex items-center justify-between gap-2">
 								<span class="truncate text-sm font-medium">{t.display_label || t.term_id}</span>
@@ -1357,9 +1622,42 @@
 					<div class="flex flex-wrap items-start justify-between gap-2">
 						<div>
 							<div class="flex items-center gap-2">
-								<h2 class="text-base font-semibold">
-									{selectedTopic.display_label || selectedTopic.term_id}
-								</h2>
+								{#if editingTitle}
+									<!-- svelte-ignore a11y_autofocus -->
+									<input
+										type="text"
+										bind:value={titleDraft}
+										aria-label={m.otop_title_edit()}
+										autofocus
+										class="rounded border px-2 py-0.5 text-base font-semibold"
+										style="background: {inputBg}; border-color: {accent}; color: {textPrimary};"
+										onkeydown={(e) => {
+											if (e.key === 'Enter') void commitTitleEdit();
+											else if (e.key === 'Escape') editingTitle = false;
+										}}
+										onblur={() => void commitTitleEdit()}
+									/>
+								{:else if isCurator && (selectedTopic.status === 'proposed' || selectedTopic.status === 'approved')}
+									<button
+										type="button"
+										class="group inline-flex items-center gap-1.5 text-left"
+										title={m.otop_title_edit()}
+										disabled={saving}
+										onclick={startTitleEdit}
+									>
+										<h2 class="text-base font-semibold">
+											{selectedTopic.display_label || selectedTopic.term_id}
+										</h2>
+										<PencilIcon
+											class="h-3.5 w-3.5 opacity-50 group-hover:opacity-100"
+											style="color: {textSecondary};"
+										/>
+									</button>
+								{:else}
+									<h2 class="text-base font-semibold">
+										{selectedTopic.display_label || selectedTopic.term_id}
+									</h2>
+								{/if}
 								<span
 									class="rounded px-2 py-0.5 text-xs font-medium"
 									style={statusBadgeStyle(selectedTopic.status)}
@@ -1538,7 +1836,7 @@
 														type="button"
 														class="font-semibold underline-offset-2 hover:underline"
 														style="color: {accent};"
-														onclick={() => loadTopicDetail(rel.related_term_id)}
+														onclick={() => selectTopic(rel.related_term_id)}
 													>
 														{rel.related_label || rel.related_term_id}
 													</button>
@@ -1682,23 +1980,54 @@
 								>{m.otop_hints_heading()}</span
 							>
 							{#each selectedTopic.candidate_matches ?? [] as hint}
+								{@const pending = pendingMerges.find((p) => p.term_id === hint.term_id)}
+								{@const blocked =
+									saving ||
+									!!pending ||
+									pendingMerges.some((p) => p.direction === 'current_to_this')}
 								<div
-									class="flex items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs"
-									style="background: {surface2}; border-color: {borderColor};"
+									class="flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-xs"
+									style="background: {surface2}; border-color: {pending ? accent : borderColor};"
 								>
 									<div>
 										<span class="font-medium">{hint.pref_label || hint.term_id}</span>
 										<span class="ml-1.5" style="color: {textSecondary};">({hint.term_id})</span>
+										{#if pending}
+											<span class="ml-1.5 italic" style="color: {accent};"
+												>{m.otop_merge_pending()}</span
+											>
+										{/if}
 									</div>
 									{#if isCurator && selectedTopic.status !== 'merged'}
-										<button
-											type="button"
-											class="rounded border px-2 py-0.5 text-[11px]"
-											style="border-color: {accent}; color: {accent};"
-											onclick={(e) => openMergeDialog(e, hint.term_id)}
-										>
-											{m.otop_btn_merge_into()}
-										</button>
+										<div class="flex items-center gap-1.5">
+											<button
+												type="button"
+												class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
+												style="border-color: {accent}; color: {accent};"
+												disabled={blocked}
+												onclick={() => stageMerge(hint.term_id, 'this_to_current')}
+											>
+												{m.otop_btn_merge_this_to_current()}
+											</button>
+											<button
+												type="button"
+												class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
+												style="border-color: {accent}; color: {accent};"
+												disabled={blocked}
+												onclick={() => stageMerge(hint.term_id, 'current_to_this')}
+											>
+												{m.otop_btn_merge_current_to_this()}
+											</button>
+											<button
+												type="button"
+												class="rounded border px-2 py-0.5 text-[11px] disabled:opacity-40"
+												style="border-color: {borderColor}; color: {textPrimary};"
+												disabled={saving || !pending}
+												onclick={() => undoMerge(hint.term_id)}
+											>
+												{m.otop_btn_undo_merge()}
+											</button>
+										</div>
 									{/if}
 								</div>
 							{/each}
@@ -1834,9 +2163,17 @@
 								{#each topicArtifacts as art}
 									<div
 										class="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-xs"
-										style="background: {surface2}; border-color: {borderColor};"
+										style="background: {surface2}; border-color: {selectedArtifactKey ===
+										`${art.artifact_type}:${art.artifact_id}`
+											? accent
+											: borderColor};"
 									>
-										<div class="min-w-0 flex-1">
+										<button
+											type="button"
+											class="min-w-0 flex-1 cursor-pointer text-left"
+											title={m.otop_artifact_open()}
+											onclick={() => openArtifact(art)}
+										>
 											<div class="flex flex-wrap items-center gap-1.5">
 												<span
 													class="rounded px-1.5 py-0.5 text-[10px] font-semibold"
@@ -1857,7 +2194,7 @@
 													</span>
 												{/if}
 											</div>
-										</div>
+										</button>
 										{#if isCurator}
 											<div class="flex items-center gap-1.5">
 												{#if art.assignment_method !== 'manual'}
@@ -1975,6 +2312,53 @@
 					onclick={confirmAddRelation}
 				>
 					{m.otop_dialog_rel_confirm()}
+				</button>
+			</div>
+		</div>
+	</dialog>
+{/if}
+
+<!-- Unsaved changes prompt -->
+{#if unsavedNextTermId}
+	<dialog
+		bind:this={unsavedDialog}
+		aria-labelledby="{dialogUid}-unsaved"
+		onclose={() => (unsavedNextTermId = null)}
+		class="m-auto max-w-[90vw] min-w-85 rounded-lg border p-0 shadow-xl"
+		style="background: {cardBg}; border-color: {borderColor}; color: {textPrimary};"
+	>
+		<header
+			class="border-b px-4 py-2.5"
+			style="border-color: {borderColor}; background: {surface2};"
+		>
+			<h3 id="{dialogUid}-unsaved" class="text-sm font-semibold">{m.otop_unsaved_title()}</h3>
+		</header>
+		<div class="flex flex-col gap-3 p-4 text-xs">
+			<p style="color: {textSecondary};">{m.otop_unsaved_body()}</p>
+			<div class="flex justify-end gap-2 pt-1">
+				<button
+					type="button"
+					class="rounded border px-3 py-1.5"
+					style="border-color: {borderColor};"
+					onclick={() => resolveUnsaved('cancel')}
+				>
+					{m.otop_dialog_cancel()}
+				</button>
+				<button
+					type="button"
+					class="rounded border px-3 py-1.5"
+					style="border-color: #EF4444; color: #EF4444;"
+					onclick={() => resolveUnsaved('discard')}
+				>
+					{m.otop_unsaved_discard()}
+				</button>
+				<button
+					type="button"
+					class="rounded px-3 py-1.5 font-medium text-white"
+					style="background: {accent};"
+					onclick={() => resolveUnsaved('save')}
+				>
+					{m.otop_unsaved_save()}
 				</button>
 			</div>
 		</div>
