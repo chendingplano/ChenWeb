@@ -33,9 +33,12 @@
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import ResearchVersionsDialog from './research-versions-dialog.svelte';
 	import {
+		extractDocNoHighlightTerms,
+		getHighlightSegments,
 		isDiaryTimePreset,
 		matchesDiaryFilters,
-		type DiaryTimePreset
+		type DiaryTimePreset,
+		type HighlightTerm
 	} from './research-diary-filters';
 	import {
 		MD_SPLITTER_WIDTH,
@@ -869,6 +872,30 @@
 		};
 		return diaries.filter((d) => matchesDiaryFilters(d, criteria, getTypeLabel));
 	});
+
+	let searchHighlightTerms = $derived<HighlightTerm[]>(
+		searchQuery.trim()
+			? [{ query: searchQuery, wholeWord: searchWholeWord, caseSensitive: searchCaseSensitive }]
+			: []
+	);
+	let titleHighlightTerms = $derived<HighlightTerm[]>(
+		filterTitle.trim()
+			? [
+					...searchHighlightTerms,
+					{ query: filterTitle, wholeWord: titleWholeWord, caseSensitive: titleCaseSensitive }
+				]
+			: searchHighlightTerms
+	);
+	let keywordsHighlightTerms = $derived<HighlightTerm[]>(
+		filterKeywords.trim()
+			? [...searchHighlightTerms, { query: filterKeywords, wholeWord: false, caseSensitive: false }]
+			: searchHighlightTerms
+	);
+	let docNoHighlightTerms = $derived<HighlightTerm[]>(
+		filterDocNo.trim()
+			? [...searchHighlightTerms, ...extractDocNoHighlightTerms(filterDocNo)]
+			: searchHighlightTerms
+	);
 
 	let filterSignature = $derived(
 		JSON.stringify([
@@ -1848,6 +1875,16 @@
 	}
 </script>
 
+{#snippet highlightedText(text: string, terms: HighlightTerm[])}
+	{#each getHighlightSegments(text, terms) as seg}
+		{#if seg.matched}
+			<mark class="rounded-[2px]" style="background-color:#ffff00; color:#000000;">{seg.text}</mark>
+		{:else}
+			{seg.text}
+		{/if}
+	{/each}
+{/snippet}
+
 {#snippet addTypeForm()}
 	<div
 		class="mt-1 flex flex-col gap-2 rounded-lg border p-2.5"
@@ -2421,7 +2458,7 @@
 											class="flex min-w-0 items-center gap-1.5 text-xs font-semibold"
 											style="color:{textPrimary};"
 										>
-											<span class="line-clamp-1">{diary.title}</span>
+											<span class="line-clamp-1">{@render highlightedText(diary.title, titleHighlightTerms)}</span>
 											{#if diary.has_autosave}
 												<span
 													class="inline-flex shrink-0 items-center rounded px-1 py-0.5 text-[10px] font-medium"
@@ -2466,7 +2503,7 @@
 											class="line-clamp-2 text-[11px] leading-relaxed"
 											style="color:{textSecondary};"
 										>
-											{diary.summary}
+											{@render highlightedText(diary.summary, searchHighlightTerms)}
 										</p>
 									{/if}
 
@@ -2478,7 +2515,7 @@
 													style="background:{accentTint}; color:{accent};"
 												>
 													<HashIcon class="h-2.5 w-2.5" />
-													{topic.label}
+													<span>{@render highlightedText(topic.label, searchHighlightTerms)}</span>
 												</span>
 											{/each}
 											{#if diary.topics.length > 4}
@@ -2497,7 +2534,7 @@
 													style="background:{surface3}; color:{textSecondary};"
 												>
 													<TagIcon class="h-2.5 w-2.5" />
-													{kw}
+													<span>{@render highlightedText(kw, keywordsHighlightTerms)}</span>
 												</span>
 											{/each}
 											{#if diary.keywords.length > 4}
@@ -2518,14 +2555,14 @@
 												style="background:{surface3}; color:{textPrimary};"
 											>
 												<FileTextIcon class="h-2.5 w-2.5 shrink-0" />
-												{diary.document_id}
+												<span>{@render highlightedText(diary.document_id, docNoHighlightTerms)}</span>
 											</span>
 										{/if}
 										<span
 											class="inline-flex items-center gap-1 rounded px-1.5 py-0.5"
 											style="background:{accentTint}; color:{accent};"
 										>
-											{getTypeLabel(diary.diary_type)}
+											<span>{@render highlightedText(getTypeLabel(diary.diary_type), searchHighlightTerms)}</span>
 										</span>
 										{#if diary.action && diary.action !== 'none'}
 											<span
@@ -2533,7 +2570,7 @@
 												style="background:{surface3}; color:{textSecondary};"
 											>
 												<FlagIcon class="h-2.5 w-2.5 shrink-0" />
-												{getActionLabel(diary.action)}
+												<span>{@render highlightedText(getActionLabel(diary.action), searchHighlightTerms)}</span>
 											</span>
 										{/if}
 										<span class="inline-flex items-center gap-1">
@@ -2547,7 +2584,7 @@
 									>
 										<span class="inline-flex items-center gap-1 truncate">
 											<UserIcon class="h-2.5 w-2.5 shrink-0" />
-											{diary.user_name || '—'}
+											<span class="truncate">{@render highlightedText(diary.user_name || '—', searchHighlightTerms)}</span>
 										</span>
 										<span class="inline-flex shrink-0 items-center gap-1">
 											<CalendarIcon class="h-2.5 w-2.5" />

@@ -20,6 +20,17 @@ export interface DiaryTextMatchOptions {
 	caseSensitive?: boolean;
 }
 
+export interface HighlightSegment {
+	text: string;
+	matched: boolean;
+}
+
+export interface HighlightTerm {
+	query: string;
+	wholeWord?: boolean;
+	caseSensitive?: boolean;
+}
+
 export interface DiaryFilterCriteria {
 	searchQuery: string;
 	searchWholeWord?: boolean;
@@ -216,4 +227,70 @@ export function matchesDiaryFilters(
 		(diary.topics ?? []).map((t) => t.label).join(' ')
 	];
 	return candidates.some((field) => containsAllWords(field, words, searchOptions));
+}
+
+export function extractDocNoHighlightTerms(pattern: string): HighlightTerm[] {
+	const trimmed = pattern.trim();
+	if (!trimmed) return [];
+	if (!trimmed.includes('*') && !trimmed.includes('?')) {
+		return [{ query: trimmed, wholeWord: false, caseSensitive: false }];
+	}
+	return trimmed
+		.split(/[*?]+/)
+		.filter(Boolean)
+		.map((part) => ({ query: part, wholeWord: false, caseSensitive: false }));
+}
+
+export function getHighlightSegments(text: string, terms: HighlightTerm[]): HighlightSegment[] {
+	if (!text) return [];
+	if (terms.length === 0) return [{ text, matched: false }];
+
+	const ranges: [number, number][] = [];
+	for (const term of terms) {
+		const caseSensitive = Boolean(term.caseSensitive);
+		const words = splitSearchWords(term.query, caseSensitive);
+		for (const word of words) {
+			const prefix = term.wholeWord && WORD_CHAR_START_RE.test(word) ? '(?<![\\p{L}\\p{N}_])' : '';
+			const suffix = term.wholeWord && WORD_CHAR_END_RE.test(word) ? '(?![\\p{L}\\p{N}_])' : '';
+			const regex = new RegExp(
+				`${prefix}${escapeRegExp(word)}${suffix}`,
+				caseSensitive ? 'gu' : 'giu'
+			);
+			let match: RegExpExecArray | null;
+			while ((match = regex.exec(text)) !== null) {
+				if (match[0].length === 0) {
+					regex.lastIndex += 1;
+					continue;
+				}
+				ranges.push([match.index, match.index + match[0].length]);
+			}
+		}
+	}
+
+	if (ranges.length === 0) return [{ text, matched: false }];
+
+	ranges.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+	const merged: [number, number][] = [];
+	for (const [start, end] of ranges) {
+		const last = merged[merged.length - 1];
+		if (last && start <= last[1]) {
+			if (end > last[1]) last[1] = end;
+		} else {
+			merged.push([start, end]);
+		}
+	}
+
+	const segments: HighlightSegment[] = [];
+	let cursor = 0;
+	for (const [start, end] of merged) {
+		if (start > cursor) {
+			segments.push({ text: text.slice(cursor, start), matched: false });
+		}
+		segments.push({ text: text.slice(start, end), matched: true });
+		cursor = end;
+	}
+	if (cursor < text.length) {
+		segments.push({ text: text.slice(cursor), matched: false });
+	}
+	return segments;
 }

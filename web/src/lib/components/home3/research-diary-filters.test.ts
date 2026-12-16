@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+	extractDocNoHighlightTerms,
+	getHighlightSegments,
 	isDiaryTimePreset,
 	matchesDiaryFilters,
 	matchesDocumentNoPattern,
@@ -377,5 +379,77 @@ describe('matchesDiaryFilters', () => {
 				now
 			)
 		).toBe(true);
+	});
+});
+
+describe('getHighlightSegments', () => {
+	it('returns empty array for empty text and unhighlighted text when no terms', () => {
+		expect(getHighlightSegments('', [{ query: 'foo' }])).toEqual([]);
+		expect(getHighlightSegments('Compliance Review', [])).toEqual([
+			{ text: 'Compliance Review', matched: false }
+		]);
+		expect(getHighlightSegments('Compliance Review', [{ query: '   ' }])).toEqual([
+			{ text: 'Compliance Review', matched: false }
+		]);
+	});
+
+	it('highlights case-insensitive matches while preserving original casing', () => {
+		expect(
+			getHighlightSegments('Compliance Review: compliance rules', [{ query: 'compliance' }])
+		).toEqual([
+			{ text: 'Compliance', matched: true },
+			{ text: ' Review: ', matched: false },
+			{ text: 'compliance', matched: true },
+			{ text: ' rules', matched: false }
+		]);
+	});
+
+	it('respects caseSensitive and wholeWord options', () => {
+		expect(
+			getHighlightSegments('Table table tabular', [
+				{ query: 'Table', caseSensitive: true, wholeWord: true }
+			])
+		).toEqual([
+			{ text: 'Table', matched: true },
+			{ text: ' table tabular', matched: false }
+		]);
+
+		expect(
+			getHighlightSegments('Table table tabular', [
+				{ query: 'table', caseSensitive: false, wholeWord: true }
+			])
+		).toEqual([
+			{ text: 'Table', matched: true },
+			{ text: ' ', matched: false },
+			{ text: 'table', matched: true },
+			{ text: ' tabular', matched: false }
+		]);
+	});
+
+	it('merges overlapping and adjacent matches across multiple terms', () => {
+		expect(
+			getHighlightSegments('compliance review', [{ query: 'comp' }, { query: 'compliance' }])
+		).toEqual([
+			{ text: 'compliance', matched: true },
+			{ text: ' review', matched: false }
+		]);
+
+		expect(
+			getHighlightSegments('foobar', [{ query: 'foo' }, { query: 'bar' }])
+		).toEqual([{ text: 'foobar', matched: true }]);
+	});
+
+	it('extracts literal highlight terms from document ID wildcard patterns', () => {
+		expect(extractDocNoHighlightTerms('')).toEqual([]);
+		expect(extractDocNoHighlightTerms('*')).toEqual([]);
+		expect(extractDocNoHighlightTerms('20261215')).toEqual([
+			{ query: '20261215', wholeWord: false, caseSensitive: false }
+		]);
+		const terms = extractDocNoHighlightTerms('20261215-*-devdoc');
+		expect(getHighlightSegments('20261215-03-devdoc', terms)).toEqual([
+			{ text: '20261215-', matched: true },
+			{ text: '03', matched: false },
+			{ text: '-devdoc', matched: true }
+		]);
 	});
 });
