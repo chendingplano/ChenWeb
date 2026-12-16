@@ -2,7 +2,7 @@
 
 People using the Chat page have no way to see, read, edit or point an assistant at files on the
 server. They type paths by hand and cannot check them. This change is step 1 of the Chat Explorer
-design (devdoc `KnowledgeStore/doc-repo/devdocs/202611/2026113001-devdoc-chat-file-explorer.md`):
+design (devdoc `20261130-01-devdoc`):
 private Cloud Files per user, shared folders with grants, and an Explorer tab that browses,
 previews, edits and attaches them. Later steps (walled-off workspaces, the Cloud File driver and
 locks, code workspaces) build on the file roots, grants, drafts and versions added here.

@@ -4,7 +4,7 @@ Chat is for using language models with the knowledge base on almost any task, an
 works best in a folder of its own. Today every Chat session of every gateway runs in one fixed
 folder (`CLAUDE_CODE_WORKSPACE` and its three siblings, all the SemOS developer's code folder).
 This change is the first half of step 2 of the Chat Explorer design (devdoc
-`2026113001-devdoc-chat-file-explorer.md`, section "Workspaces"): every user gets workspaces,
+`20261130-01-devdoc`, section "Workspaces"): every user gets workspaces,
 each with a `CLAUDE.md` they own and a skills folder, and each Chat session runs in one of them.
 The second half, walling sessions off in containers, is a separate change; until it is built
 Chat stays admin-only, as it is today.

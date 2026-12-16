@@ -63,7 +63,7 @@
 
 ## 10. Documentation and catalogue
 
-- [x] 10.1 Rewrite devdoc `2026111901-devdoc-release-management.md` with the `create-devdoc` skill; add the release steps to devdoc `2026111602` and the runbook's "Deployment page" section
+- [x] 10.1 Rewrite devdoc `20261119-01-devdoc` with the `create-devdoc` skill; add the release steps to devdoc `2026111602` and the runbook's "Deployment page" section
 - [x] 10.2 `ChenWeb/CLAUDE.md`: rule to record each fix with `release-tool add-item` (issue number when one exists)
 - [x] 10.3 Catalogue: no catalogued module is used after the switch to Typst; the earlier note on module 20261109-02 (row `use_when` and doc) was reverted and `modules.py check` re-run
 - [ ] 10.4 When `deployment-page` is archived, note that `release-deployment` replaces its "Deploy shows the archive before it starts" requirement

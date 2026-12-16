@@ -1,6 +1,6 @@
 ## Why
 
-Knowledge Desk conversations (`kb.agentic_conversations`) are the real sessions for Pi-backed guides: ChenWeb stores every turn and replays the earlier text to a fresh, one-turn Pi session each time. That replay has no budget. Long conversations get more expensive every turn. Eventually they either exceed the 128 KiB gateway request limit or overflow the model's context window, and the turn fails. Follow-up questions lose track of what was cited, dropped turns leave two user messages in a row, and every conversation is titled "New conversation". The devdoc (`2026093001-devdoc-pi-agentic-services.md` §2.3.2, finding 7) records these gaps. They need fixing before the pilot puts real users on long conversations.
+Knowledge Desk conversations (`kb.agentic_conversations`) are the real sessions for Pi-backed guides: ChenWeb stores every turn and replays the earlier text to a fresh, one-turn Pi session each time. That replay has no budget. Long conversations get more expensive every turn. Eventually they either exceed the 128 KiB gateway request limit or overflow the model's context window, and the turn fails. Follow-up questions lose track of what was cited, dropped turns leave two user messages in a row, and every conversation is titled "New conversation". The devdoc (`20260930-01-devdoc` §2.3.2, finding 7) records these gaps. They need fixing before the pilot puts real users on long conversations.
 
 ## What Changes
 

@@ -5,7 +5,7 @@ of Cloud File sync. But no computer can sync yet, because the program that runs 
 computers does not exist. Step 3b builds that program: the Cloud File driver. It keeps a SemOS
 folder on a Mac, Linux or Windows computer in step with the user's Cloud Files and the Shared
 Files they choose, in both directions, as the
-[Cloud File driver devdoc](../../../../KnowledgeStore/doc-repo/devdocs/202611/2026113002-devdoc-cloud-file-driver.md)
+Cloud File driver devdoc (20261130-02-devdoc)
 describes. The owner wants to install it on a Mac and on the Linux machine and test it there.
 
 ## What Changes

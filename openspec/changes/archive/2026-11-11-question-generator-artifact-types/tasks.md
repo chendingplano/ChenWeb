@@ -39,6 +39,6 @@
 
 ## 7. Docs and commit
 
-- [x] 7.1 Update devdoc `2026102401-devdoc-question-generator.md`: purposes, registry targets, eligibility and cap, artifact prompt, new columns, 409 field rename, benchmark still metric-only.
+- [x] 7.1 Update devdoc `20261024-01-devdoc`: purposes, registry targets, eligibility and cap, artifact prompt, new columns, 409 field rename, benchmark still metric-only.
 - [x] 7.2 Answer the workspace "What knowledge changed?" checklist in the final report; no catalogue registration (design: Reused modules).
 - [x] 7.3 Commit ChenWeb by explicit paths only (the `chunk-hybrid-search` files in the working copy are not ours), diff every committed file, then the KnowledgeStore devdoc separately; `jj log` shows only the expected commits.

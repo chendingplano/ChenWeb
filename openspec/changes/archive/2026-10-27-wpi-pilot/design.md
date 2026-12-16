@@ -1,6 +1,6 @@
 ## Context
 
-Devdoc `KnowledgeStore/doc-repo/devdocs/202610/2026102601-devdoc-web-page-interpreter.md`
+Devdoc `20261026-01-devdoc`
 is the design source; its §8 defines this pilot and its §3–§7 define the concepts used here
 (WPI app, layout template, pane, panel, page, element, layouter, action, input doc). This
 document fixes the technical choices and the exact descriptor format the pilot accepts.

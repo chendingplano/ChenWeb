@@ -78,7 +78,7 @@
 
 ## 10. Docs and catalogue
 
-- [x] 10.1 Update the production runbook `KnowledgeStore/doc-repo/devdocs/202609/2026090701-devdoc-deploy-start-system-onto.md`: one-time setup, button workflow, running the scripts as `gui`, the new archive name
+- [x] 10.1 Update the production runbook `20260907-01-devdoc`: one-time setup, button workflow, running the scripts as `gui`, the new archive name
 - [x] 10.2 New devdoc for the Deployment page with the `create-devdoc` skill (runner, markers, tables, failure handling)
 - [x] 10.3 Register `system-monitor-view.svelte` (embedded log window with `sourceId`) with the `create-reusable-module` skill; run the catalogue check
   (It was already catalogued as `20261115-01`; updated its row and doc to 1.2.0 instead.)

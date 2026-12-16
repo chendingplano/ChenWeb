@@ -4,7 +4,7 @@ The WPI pilot (`wpi-pilot`) stores page-specific elements and actions as descrip
 own (`customer-email`, `save-customer`, …), each naming a hard-coded kind in `element_type`
 or `action_type`. Every new page therefore adds new stored definitions that authors must
 search through, and stored descriptors mix definitions with what are really single uses.
-Devdoc `2026102601-devdoc-web-page-interpreter` §3.5, §3.6 and §5 (revised 2026-10-27)
+Devdoc `20261026-01-devdoc` §3.5, §3.6 and §5 (revised 2026-10-27)
 replace this with a class/instance model: a small, stable set of element and action
 *classes*, each mapping to the code that implements it, and *instances* written inside the
 pages that use them. This change implements that model.

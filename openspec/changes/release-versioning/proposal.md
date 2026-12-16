@@ -67,7 +67,7 @@ before it starts", which always offers the newest archive) is in the unarchived
   (version); Paraglide messages (en, zh-cn).
 - **Production box:** PDFs are compiled with the `typst` and Chinese fonts already installed
   there; nothing new to install. The `chenweb` service imports release files at start.
-- **Docs:** devdoc `2026111901-devdoc-release-management.md` is superseded; deployment devdoc
+- **Docs:** devdoc `20261119-01-devdoc` is superseded; deployment devdoc
   `2026111602` and the runbook gain the release steps; `ChenWeb/CLAUDE.md` gains the rule to
   add a release item for each fix.
 - **Reusable modules searched** (`find-reusable-module`: pdf render/generate, pdf viewer,

@@ -6,7 +6,7 @@ DeepSeek Harness, Pi) run on the server, today unwalled, in one fixed folder per
 harness routes are admin-only. Nothing in ChenWeb lets a user browse arbitrary server folders,
 keep private files, share them, or point an assistant at them.
 
-The plain-language design is devdoc `2026113001-devdoc-chat-file-explorer.md`; this change is its
+The plain-language design is devdoc `20261130-01-devdoc`; this change is its
 build step 1. Later steps add walled-off workspaces (step 2), the sync service, Cloud File driver
 and locks (step 3), and code workspaces (step 4). Choices here keep those steps possible without
 rework: files are addressed by root and relative path, the assistant path of a file comes from

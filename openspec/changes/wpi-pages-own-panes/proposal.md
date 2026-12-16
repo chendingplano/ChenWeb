@@ -1,7 +1,7 @@
 ## Why
 
 The guiding design of the Web Page Interpreter was revised on 2026-10-29 and clarified on
-2026-10-30 (devdoc `KnowledgeStore/doc-repo/devdocs/202610/2026102601-devdoc-web-page-interpreter.md`):
+2026-10-30 (devdoc `20261026-01-devdoc`):
 an app no longer divides the screen; each page divides its own space into panes with a page
 layouter, and a panel holds the elements of one pane. Every use of a class copies the class,
 so a later change to a class reaches only new copies. The code still follows the earlier

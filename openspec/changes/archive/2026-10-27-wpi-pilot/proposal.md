@@ -1,7 +1,7 @@
 ## Why
 
 Every ChenWeb page is hand-written Svelte, so frontend code grows with the number of pages.
-Devdoc `2026102601-devdoc-web-page-interpreter` (the WPI guiding document) proposes a Web
+Devdoc `20261026-01-devdoc` (the WPI guiding document) proposes a Web
 Page Interpreter: apps, pages, elements and actions described as JSON descriptors stored in
 the database and drawn by one interpreter. This change builds the pilot defined in its §8 —
 a menu-driven app whose list and form pages load and save records, built only from

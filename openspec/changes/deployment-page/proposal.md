@@ -72,7 +72,7 @@ None. System Monitor has no spec; its `source` filter is an internal extension.
   `gui`'s SSH key on the relay (the deploy now downloads as `gui`, not root); set
   `[deployment] role = "deploy"` in the box's `config.local.toml`.
 - **Docs:** the production runbook
-  (`KnowledgeStore/doc-repo/devdocs/202609/2026090701-devdoc-deploy-start-system-onto.md`)
+  (`20260907-01-devdoc`)
   gets the one-time setup and the button workflow; a new devdoc describes the feature.
 - **Reusable modules:** searched the catalogue for step runners, job status, process
   control, log monitors and run IDs; the only match is `20261108-01` Shared ID Manager,

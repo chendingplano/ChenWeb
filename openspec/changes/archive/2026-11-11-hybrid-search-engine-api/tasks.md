@@ -94,7 +94,7 @@
 
 > Docs 2026-11-11: capsule rewritten (§2, §8, §9, §11, §13.2); Artifact Search row and
 > `module-artifact-search.md` at 1.1.0 (`modules.py check`: in sync); devdoc
-> `KnowledgeStore/doc-repo/devdocs/202611/2026111104-devdoc-search-engine-api.md`.
+> `20261111-04-devdoc`.
 
 > Archived 2026-11-11 with 4.3 open. 4.1 and 4.2 are covered by tests committed just before the archive
 > (jj `vqxy`): `TestKeywordExtractionFallbackAndClause` and `TestKeywordClauseCombinesWholeTermsAndWeights` in

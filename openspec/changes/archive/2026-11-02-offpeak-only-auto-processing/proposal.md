@@ -1,7 +1,7 @@
 ## Why
 
 Most LLM work in the doc-processor runs on DeepSeek, which charges more and is less available
-during its peak window (see `2026092402-devdoc-peak-hours-admin.md`). Uploads today start
+during its peak window (see `20260924-02-devdoc`). Uploads today start
 processing immediately, whatever the time. An upload mode that defers LLM work to off-peak hours
 cuts cost without anyone having to time their uploads by hand.
 

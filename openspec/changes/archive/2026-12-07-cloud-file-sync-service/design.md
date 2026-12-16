@@ -5,7 +5,7 @@ live on disk under each root's folder; there is **no file index table**, only ve
 trash rows keyed by `(root_id, path)`. Chat assistants write straight to disk. Every SemOS write
 already goes through `Service` (naming rules, grant checks, `capture` of an untracked on-disk
 copy as a `server` version, `MovePaths` on rename). The devdoc
-`2026113002-devdoc-cloud-file-driver.md` fixes the user-visible behaviour; this design fixes the
+`20261130-02-devdoc` fixes the user-visible behaviour; this design fixes the
 server mechanics. Owner decisions (2026-12-06): server first, server-sent events with a change
 cursor, random hashed per-device key.
 

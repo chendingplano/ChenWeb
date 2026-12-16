@@ -1,6 +1,6 @@
 ## Context
 
-The Question Generator (devdoc `2026102401-devdoc-question-generator.md`) samples metrics of a
+The Question Generator (devdoc `20261024-01-devdoc`) samples metrics of a
 document from `kb.metrics`, sends each with a ±10-line source context to `QUESTION_GEN_MODEL_NAME`,
 and saves one one-hop, one two-hop and one multi-hop question per metric in
 `testbed.generated_questions`. Purpose is fixed to `search_metrics`. Its code lives in

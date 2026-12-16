@@ -64,7 +64,7 @@ question generation is not moved onto the registry.
   stays `QUESTION_GEN_MODEL_NAME`.
 - **Frontend**: `question-generator-view.svelte`, `questionGeneratorService.ts`, new `qg_*` keys in
   `web/messages/en.json` and `zh-cn.json`.
-- **Docs**: devdoc `2026102401-devdoc-question-generator.md`.
+- **Docs**: devdoc `20261024-01-devdoc`.
 - **Reusable modules**: searched the catalogue (`search artifact registry`, `source line context`,
   `llm json extraction`, `question generator benchmark`, `document lines load`, capability
   `llm-input`). The only candidate, 20261110-01 Compact Document Lines, renders lines without the

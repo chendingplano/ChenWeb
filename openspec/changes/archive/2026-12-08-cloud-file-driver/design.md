@@ -15,7 +15,7 @@ Step 3a built the sync service in `server/api/cloudfiles`. Its main parts:
 A fingerprint is the lowercase hex sha256 of the file's bytes. The server is the judge of every
 rule: grants, locks, naming rules, conflicts. The driver only has to behave well and recover.
 The user-visible behaviour is fixed by the
-[Cloud File driver devdoc](../../../../KnowledgeStore/doc-repo/devdocs/202611/2026113002-devdoc-cloud-file-driver.md).
+Cloud File driver devdoc (20261130-02-devdoc).
 This design fixes how the program is built. The owner will first test on a Mac and on the
 Linux machine, which has no desktop session and is usually reached over SSH.
 

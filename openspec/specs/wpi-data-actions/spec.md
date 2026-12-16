@@ -9,17 +9,17 @@ go to the database as parameters, and saves are validated on the server with per
 ### Requirement: Only stored actions run
 `POST /api/v1/wpi/actions/run` SHALL run only `load`, `save`, `query` and `load-file` action
 instances written in stored pages, named by `ref` as
-`{"kind": "page", "id": page ID, "pointer": JSON Pointer}`. The system SHALL load the
-instance's action class, check the instance against it and run the merged instance. The
-request SHALL NOT be able to supply a table name, column name, statement, file or action
-body. A logged-in user SHALL be required.
+`{"kind": "page", "id": page ID, "pointer": JSON Pointer}`. The system SHALL check the
+instance against the class copy it holds and run the instance merged with that copy; it SHALL
+NOT read the stored action class. The request SHALL NOT be able to supply a table name, column
+name, statement, file or action body. A logged-in user SHALL be required.
 
 #### Scenario: Action instance by pointer
 - **WHEN** a logged-in user runs `{"ref": {"kind": "page", "id": "customer-form", "pointer": "/save_action"}, "input_doc": {...}}`
-- **THEN** the system runs the page's `save` instance merged with the `save` class
+- **THEN** the system runs the page's `save` instance merged with its copy of the `save` class
 
 #### Scenario: Nested instance
-- **WHEN** a logged-in user runs `{"ref": {"kind": "page", "id": "customers", "pointer": "/elements/1/on_row_click/input"}, "args": {"id": 7}}`
+- **WHEN** a logged-in user runs `{"ref": {"kind": "page", "id": "customers", "pointer": "/panels/main/elem_list/1/on_row_click/input"}, "args": {"id": 7}}`
 - **THEN** the system runs the `load` instance nested in that `open-page` with `id` 7
 
 #### Scenario: Other reference kinds

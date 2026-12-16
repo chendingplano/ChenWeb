@@ -57,4 +57,4 @@ that locks now refuse writes by other users.
 - Dependency: `fsnotify` (already in `ChenWeb/go.mod`).
 - Reusable modules: Cloud File Service module doc/version updated; searched the catalogue and
   code, found no sync, watcher or lock module.
-- Devdoc: `2026113002-devdoc-cloud-file-driver.md` is updated to say what 3a built.
+- Devdoc: `20261130-02-devdoc` is updated to say what 3a built.
