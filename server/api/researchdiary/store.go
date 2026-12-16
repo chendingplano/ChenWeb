@@ -314,6 +314,28 @@ func Get(ctx context.Context, db *sql.DB, id int64) (*ResearchDiary, error) {
 	return d, err
 }
 
+// GetByDocumentID fetches a single research diary by its document ID
+// (YYYYMMDD-NN-<type>). The caller checks the ID's format first.
+func GetByDocumentID(ctx context.Context, db *sql.DB, documentID string) (*ResearchDiary, error) {
+	row := db.QueryRowContext(ctx, `
+		SELECT id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE(status, ''), document_id, created_at, updated_at
+		FROM research.agent_docs
+		WHERE document_id = $1
+		ORDER BY id
+		LIMIT 1
+	`, documentID)
+	d, err := scanDiary(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	return d, err
+}
+
+// IsDocumentID reports whether s has the document ID format YYYYMMDD-NN-<type>.
+func IsDocumentID(s string) bool {
+	return validDocIDPattern.MatchString(s)
+}
+
 // Create inserts a new research diary and returns the stored row.
 func Create(ctx context.Context, db *sql.DB, userID string, input DiaryInput) (*ResearchDiary, error) {
 	kwBytes, err := json.Marshal(normalizeKeywords(input.Keywords))

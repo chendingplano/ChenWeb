@@ -39,6 +39,8 @@
 		onOpenHarnessSession: (entry: HarnessSession) => void;
 		onNewSession: () => void;
 		onDecide: (requestId: string, decision: HarnessDecision) => void;
+		/** Reload offers after turns that edited files (openspec send-page-and-page-actions). */
+		onReloadPage?: () => void;
 		onClose: () => void;
 	}
 
@@ -58,6 +60,7 @@
 		onOpenHarnessSession,
 		onNewSession,
 		onDecide,
+		onReloadPage,
 		onClose
 	}: Props = $props();
 
@@ -342,6 +345,7 @@
 					{running}
 					colors={harnessColors}
 					{onDecide}
+					{onReloadPage}
 				/>
 			{:else if !isHarness && dialogs.length > 0}
 				<div class="space-y-3">

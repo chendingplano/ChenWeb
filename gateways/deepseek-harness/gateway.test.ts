@@ -154,6 +154,13 @@ describe("deepseek harness gateway", () => {
     }
   });
 
+  test("a turn with a picture is refused: this agent does not accept pictures", async () => {
+    const { call } = gateway(answer);
+    const response = await call("POST", "/v1/turns", { message: "x", image: { mediaType: "image/png", data: "QUJD" } });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("does not accept pictures");
+  });
+
   test("a chosen model is set before the prompt", async () => {
     const { call, events, dsh } = gateway(answer);
     const lines = await events(await call("POST", "/v1/turns", { message: "hi", model: "deepseek-official:deepseek-v4-pro" }));

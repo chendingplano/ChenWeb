@@ -116,6 +116,7 @@ export type HarnessEvent =
 			reason?: string;
 	  }
 	| { type: 'status'; status: 'retrying'; attempt: number }
+	| { type: 'page_action'; requestId: string; action: string; args: Record<string, unknown> }
 	| {
 			type: 'result';
 			status: 'completed' | 'interrupted' | 'max_turns' | 'error';
@@ -146,7 +147,15 @@ export type HarnessTurn = {
 	permission_mode?: HarnessPermissionMode;
 	/** The workspace the session works in (openspec chat-workspaces); none uses the gateway's default folder. */
 	workspace_id?: number;
+	/** One picture sent with the message (openspec send-page-and-page-actions); only for harnesses in HARNESS_TAKES_PICTURES. */
+	image?: { media_type: 'image/jpeg' | 'image/png'; data: string };
 };
+
+/** Harnesses whose gateway accepts a picture with a message. The others refuse a turn that carries one. */
+export const HARNESS_TAKES_PICTURES: ReadonlySet<string> = new Set(['claude-code']);
+
+/** Harnesses whose sessions have ChenWeb's page-action tools (openspec send-page-and-page-actions). */
+export const HARNESS_HAS_PAGE_ACTIONS: ReadonlySet<string> = new Set(['claude-code']);
 
 export type HarnessDecision = {
 	behavior: 'allow' | 'deny';
@@ -243,6 +252,27 @@ export async function decideHarnessPermission(
 	await json<unknown>(res);
 }
 
+/** Tells the gateway how a page action went; the agent's tool call returns this message. */
+export async function answerHarnessPageAction(
+	harness: string,
+	sessionId: string,
+	requestId: string,
+	answer: { ok: boolean; message: string },
+	workspaceId?: number,
+	fetchFn: typeof fetch = fetch
+): Promise<void> {
+	const res = await fetchFn(
+		harnessPath(harness, inWorkspace(`/sessions/${encodeURIComponent(sessionId)}/page-actions/${encodeURIComponent(requestId)}`, workspaceId)),
+		{
+			method: 'POST',
+			credentials: 'same-origin',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify(answer)
+		}
+	);
+	await json<unknown>(res);
+}
+
 export async function interruptHarnessTurn(
 	harness: string,
 	sessionId: string,
@@ -278,20 +308,17 @@ const pause = (ms: number, signal?: AbortSignal) =>
  * the connection dropped) the turn keeps running on the harness, and this
  * attaches to it again and carries on from the last event it received.
  * Aborting signal stops following; it does not interrupt the turn
- * (interruptHarnessTurn does).
+ * (interruptHarnessTurn does). onEvent also gets the event's number, which
+ * followHarnessTurn takes to carry on after a page reload.
  */
 export async function streamHarnessTurn(
 	harness: string,
 	turn: HarnessTurn,
-	onEvent: (event: HarnessEvent) => void,
+	onEvent: (event: HarnessEvent, id: number) => void,
 	signal?: AbortSignal,
 	fetchFn: typeof fetch = fetch
 ): Promise<void> {
-	let sessionId = turn.session_id;
-	let lastId = -1;
-	let ended = false;
-
-	let res = await fetchFn(harnessPath(harness, '/turns'), {
+	const res = await fetchFn(harnessPath(harness, '/turns'), {
 		method: 'POST',
 		credentials: 'same-origin',
 		headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
@@ -302,6 +329,45 @@ export async function streamHarnessTurn(
 		await json<unknown>(res);
 		throw new Error('The harness returned no stream');
 	}
+	await followStream(harness, res, { sessionId: turn.session_id, lastId: -1, workspaceId: turn.workspace_id }, onEvent, signal, fetchFn);
+}
+
+/**
+ * Follows a session's running (or just finished) turn from after event number
+ * `after`, as streamHarnessTurn would have (openspec send-page-and-page-actions:
+ * the chat comes back after a page reload). Resolves false when there is no
+ * turn to follow.
+ */
+export async function followHarnessTurn(
+	harness: string,
+	sessionId: string,
+	after: number,
+	onEvent: (event: HarnessEvent, id: number) => void,
+	workspaceId?: number,
+	signal?: AbortSignal,
+	fetchFn: typeof fetch = fetch
+): Promise<boolean> {
+	const res = await fetchFn(
+		harnessPath(harness, inWorkspace(`/sessions/${encodeURIComponent(sessionId)}/events?after=${after}`, workspaceId)),
+		{ credentials: 'same-origin', headers: { Accept: 'text/event-stream' }, signal }
+	);
+	if (!res.ok || !res.body) return false;
+	await followStream(harness, res, { sessionId, lastId: after, workspaceId }, onEvent, signal, fetchFn);
+	return true;
+}
+
+async function followStream(
+	harness: string,
+	first: Response,
+	start: { sessionId?: string; lastId: number; workspaceId?: number },
+	onEvent: (event: HarnessEvent, id: number) => void,
+	signal: AbortSignal | undefined,
+	fetchFn: typeof fetch
+): Promise<void> {
+	let sessionId = start.sessionId;
+	let lastId = start.lastId;
+	let ended = false;
+	let res = first;
 
 	// Reads one stream to its end; ended is set when the turn's last event arrived.
 	async function follow(stream: ReadableStream<Uint8Array>) {
@@ -326,7 +392,7 @@ export async function streamHarnessTurn(
 				const event = JSON.parse(data) as HarnessEvent;
 				if (event.type === 'session') sessionId = event.sessionId;
 				if (event.type === 'result' || event.type === 'error') ended = true;
-				onEvent(event);
+				onEvent(event, lastId);
 			}
 		}
 	}
@@ -339,7 +405,7 @@ export async function streamHarnessTurn(
 			if (signal?.aborted) return undefined;
 			try {
 				const again = await fetchFn(
-					harnessPath(harness, inWorkspace(`/sessions/${encodeURIComponent(sessionId!)}/events?after=${lastId}`, turn.workspace_id)),
+					harnessPath(harness, inWorkspace(`/sessions/${encodeURIComponent(sessionId!)}/events?after=${lastId}`, start.workspaceId)),
 					{ credentials: 'same-origin', headers: { Accept: 'text/event-stream' }, signal }
 				);
 				if (again.ok && again.body) return again;

@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
+	import { goto } from '$app/navigation';
 	import { m } from '$lib/paraglide/messages.js';
 	import { appAuthStore } from '@chendingplano/shared';
 	import {
@@ -22,15 +23,37 @@
 		listHarnessSessions,
 		streamHarnessTurn,
 		HarnessRequestError,
+		HARNESS_TAKES_PICTURES,
+		agentForHarness,
+		answerHarnessPageAction,
+		followHarnessTurn,
 		type HarnessDecision,
+		type HarnessEvent,
 		type HarnessSession
 	} from '$lib/services/harnessFrontendService';
 	import {
 		applyEvent,
 		itemsFromHistory,
 		withDecision,
+		withPageActionResult,
 		type HarnessItem
 	} from '$lib/components/shared-ui/harness-conversation';
+	import { buildPageContext, withPageContext, type Occurrence, type SentPage } from '$lib/page-tabs/component-ids';
+	import {
+		collectOccurrences,
+		mainContentSource,
+		pageOutline,
+		pageSelection,
+		undrawnRegions,
+		viewChildOf,
+		NOT_PAGE
+	} from '$lib/page-tabs/page-dom';
+	import { afterTurn } from '$lib/page-tabs/edit-tools';
+	import { capturePage, type PagePicture } from '$lib/page-chat/page-capture';
+	import { highlightComponent, runPageAction } from '$lib/page-chat/page-actions';
+	import { agentDocWindows } from '$lib/page-chat/agent-doc-windows.svelte';
+	import AgentDocWindows from '$lib/page-chat/AgentDocWindows.svelte';
+	import { loadChat, loadLast, saveChat, saveLast, type SavedTab } from '$lib/page-chat/page-chat-state';
 	import { filesApi } from '$lib/components/shared-ui/file-explorer/explorer-api';
 	import DesktopChatComposer, {
 		type ModelChoice,
@@ -40,9 +63,11 @@
 
 	interface Props {
 		alwaysShowDock: boolean;
+		/** Hide the composer and history window but keep the conversation (the page chat button). */
+		hidden?: boolean;
 	}
 
-	let { alwaysShowDock }: Props = $props();
+	let { alwaysShowDock, hidden = false }: Props = $props();
 
 	type ChatSession = {
 		id: string;
@@ -107,6 +132,26 @@
 
 	let draft = $state('');
 	let historyOpen = $state(true);
+
+	// /send-page (openspec send-page-and-page-actions): the page captured for the next message.
+	type CapturedPage = {
+		address: string;
+		view: string | null;
+		child: string | null;
+		occurrences: Occurrence[];
+		page: Omit<SentPage, 'picture'>;
+		picture: PagePicture | null;
+	};
+	let attachedPage = $state<CapturedPage | null>(null);
+	let continueOffer = $state<SavedTab | null>(null);
+
+	// Kept across pages and reloads (page-chat-state.ts).
+	let chatUser = '';
+	let runningTurn: { tabId: string; after: number } | null = null;
+	const handledActions = new Set<string>();
+	// Set when the page is being left: a turn cut off by that keeps running and is followed again.
+	let leaving = false;
+	const following = new AbortController();
 	let commandNotice = $state<string | null>(null);
 	let composerRef = $state<DesktopChatComposer>();
 
@@ -125,9 +170,11 @@
 			: skillNames.filter((name) => name.toLowerCase().includes(skillQuery!.toLowerCase()))
 	);
 
+	const SEND_PAGE = '/send-page';
+	const slashCommands = $derived([SEND_PAGE, ...settings.slashCommands.filter((command) => command !== SEND_PAGE)]);
 	const slashMatches = $derived(
 		draft.startsWith('/')
-			? settings.slashCommands.filter((command) =>
+			? slashCommands.filter((command) =>
 					command.toLowerCase().includes(draft.toLowerCase())
 				)
 			: []
@@ -173,6 +220,32 @@
 	function updateSession(id: string, change: (session: ChatSession) => ChatSession) {
 		sessions = sessions.map((session) => (session.id === id ? change(session) : session));
 	}
+
+	function savedTab(session: ChatSession): SavedTab {
+		return {
+			id: session.id,
+			title: session.title,
+			harness: session.harness!,
+			harnessSessionId: session.harnessSessionId,
+			provider: session.provider,
+			workspaceId: session.workspaceId
+		};
+	}
+
+	/** Saves this tab's conversations so the chat comes back on the next page or after a reload. */
+	function persist() {
+		if (!chatUser) return;
+		const tabs = sessions.filter((session) => session.harness).map(savedTab);
+		saveChat(chatUser, { tabs, activeSessionId, running: runningTurn, handled: [...handledActions] });
+		const active = sessions.find((session) => session.id === activeSessionId);
+		if (active?.harness && active.harnessSessionId) saveLast(chatUser, savedTab(active));
+	}
+
+	$effect(() => {
+		void sessions;
+		void activeSessionId;
+		persist();
+	});
 
 	function addNotice(id: string, detail: string) {
 		updateSession(id, (session) => ({
@@ -359,7 +432,7 @@
 		}
 	}
 
-	async function openHarnessSession(entry: HarnessSession) {
+	async function openHarnessSession(entry: HarnessSession, workspaceId = selectedWorkspaceId ?? undefined) {
 		const harness = selectedHarness;
 		if (!harness) return;
 		const open = sessions.find(
@@ -372,14 +445,10 @@
 		const id = newHarnessTab(harness, {
 			sessionId: entry.sessionId,
 			title: entry.title || entry.firstPrompt || '',
-			workspaceId: selectedWorkspaceId ?? undefined
+			workspaceId
 		});
 		try {
-			const messages = await getHarnessMessages(
-				harness,
-				entry.sessionId,
-				selectedWorkspaceId ?? undefined
-			);
+			const messages = await getHarnessMessages(harness, entry.sessionId, workspaceId);
 			updateSession(id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
 		} catch (error) {
 			addNotice(
@@ -448,7 +517,7 @@
 		return m.chatter_01_walled_not_available({ agent: selectedAgent, loc });
 	}
 
-	async function sendHarnessMessage(input: string, sessionId = activeSession?.id) {
+	async function sendHarnessMessage(input: string, sessionId = activeSession?.id, page: CapturedPage | null = null) {
 		const tab = sessions.find((session) => session.id === sessionId);
 		if (!tab?.harness || tab.running) return;
 		if (
@@ -458,16 +527,33 @@
 		) {
 			const fresh = newHarnessTab(tab.harness, { workspaceId: tab.workspaceId });
 			addNotice(fresh, m.chatter_01_new_session_for_provider());
-			return sendHarnessMessage(input, fresh);
+			return sendHarnessMessage(input, fresh, page);
 		}
 		const { id, harness } = tab;
-		const message = toHarnessSkillSyntax(harness, input);
+		const sendPicture = Boolean(page?.picture && HARNESS_TAKES_PICTURES.has(harness));
+		const message = page
+			? withPageContext(
+					toHarnessSkillSyntax(harness, input),
+					buildPageContext({ ...page, text: input, page: { ...page.page, picture: sendPicture } })
+				)
+			: toHarnessSkillSyntax(harness, input);
+		const turnStart = tab.items?.length ?? 0;
 		updateSession(id, (session) => ({
 			...session,
 			running: true,
 			title:
 				session.harnessSessionId || session.items?.length ? session.title : input.slice(0, 40),
-			items: [...(session.items ?? []), { kind: 'user', id: `user-${Date.now()}`, text: message }]
+			items: [
+				...(session.items ?? []),
+				{
+					kind: 'user',
+					id: `user-${Date.now()}`,
+					text: message,
+					picture: sendPicture ? `data:${page!.picture!.mediaType};base64,${page!.picture!.data}` : undefined,
+					pictureNote:
+						page?.picture && !sendPicture ? m.page_chat_picture_not_sent({ agent: selectedAgent }) : undefined
+				}
+			]
 		}));
 		const model = modelChoices.some((choice) => choice.value === selectedModel)
 			? selectedModel
@@ -480,19 +566,15 @@
 					message,
 					model,
 					permission_mode: modeChoices.length ? selectedMode : undefined,
-					workspace_id: tab.workspaceId
+					workspace_id: tab.workspaceId,
+					image: sendPicture ? { media_type: page!.picture!.mediaType, data: page!.picture!.data } : undefined
 				},
-				(event) => {
-					updateSession(id, (session) => ({
-						...session,
-						harnessSessionId:
-							event.type === 'session' ? event.sessionId : session.harnessSessionId,
-						provider: event.type === 'session' ? (event.provider ?? '') : session.provider,
-						items: applyEvent(session.items ?? [], event)
-					}));
-				}
+				(event, eventId) => onTurnEvent(id, event, eventId),
+				following.signal
 			);
+			offerReload(id, turnStart);
 		} catch (error) {
+			if (leaving || following.signal.aborted) return;
 			addNotice(
 				id,
 				error instanceof HarnessRequestError && error.code === 'assistant_not_available'
@@ -504,8 +586,177 @@
 						})
 			);
 		} finally {
-			updateSession(id, (session) => ({ ...session, running: false }));
+			if (!leaving && !following.signal.aborted) {
+				runningTurn = null;
+				updateSession(id, (session) => ({ ...session, running: false }));
+			}
 		}
+	}
+
+	/** One streamed event of a turn in tab tabId; eventId is its number, for following it after a reload. */
+	function onTurnEvent(tabId: string, event: HarnessEvent, eventId: number) {
+		runningTurn = { tabId, after: eventId };
+		updateSession(tabId, (session) => ({
+			...session,
+			harnessSessionId: event.type === 'session' ? event.sessionId : session.harnessSessionId,
+			provider: event.type === 'session' ? (event.provider ?? '') : session.provider,
+			items: applyEvent(session.items ?? [], event)
+		}));
+		if (event.type === 'page_action') void handlePageAction(tabId, event);
+	}
+
+	/** After a turn that edited files, offers to reload the page (the agent's change may need it). */
+	function offerReload(tabId: string, turnStart: number) {
+		const items = sessions.find((session) => session.id === tabId)?.items ?? [];
+		const tools = items.slice(turnStart).flatMap((item) => (item.kind === 'tool' ? [item.name] : []));
+		if (afterTurn(tools) !== 'reload') return;
+		updateSession(tabId, (session) => ({
+			...session,
+			items: [...(session.items ?? []), { kind: 'reload_offer', id: `reload-${Date.now()}` }]
+		}));
+	}
+
+	function reloadPage() {
+		leaving = true;
+		persist();
+		location.reload();
+	}
+
+	/**
+	 * Does what the agent asked in this page, then tells the agent how it went.
+	 * A replayed request (after a reload) that was already answered is skipped.
+	 */
+	async function handlePageAction(tabId: string, event: Extract<HarnessEvent, { type: 'page_action' }>) {
+		if (handledActions.has(event.requestId)) return;
+		handledActions.add(event.requestId);
+		persist();
+		const tab = sessions.find((session) => session.id === tabId);
+		if (!tab?.harness || !tab.harnessSessionId) return;
+		const result = await runPageAction(event.action, event.args ?? {}, {
+			origin: location.origin,
+			openAgentDoc: (documentId) => agentDocWindows.open(documentId),
+			goTo: (path) => void goto(path),
+			reload: () => location.reload(),
+			highlight: (componentId) => highlightComponent(componentId)
+		});
+		updateSession(tabId, (session) => ({
+			...session,
+			items: withPageActionResult(session.items ?? [], event.requestId, result.ok, result.message)
+		}));
+		try {
+			await answerHarnessPageAction(tab.harness, tab.harnessSessionId, event.requestId, { ok: result.ok, message: result.message }, tab.workspaceId);
+		} catch (error) {
+			addNotice(tabId, `${error instanceof Error ? error.message : String(error)} (MID-20261216-49)`);
+			return;
+		}
+		if (result.after) {
+			// Leaving this page: what the turn does next is followed on the next one.
+			if (event.action === 'reload_page') leaving = true;
+			persist();
+			result.after();
+		}
+	}
+
+	/** Captures the page for /send-page: a picture (when it can be made) and a description. */
+	async function capturePageForMessage(): Promise<CapturedPage> {
+		let picture: PagePicture | null = null;
+		try {
+			picture = await capturePage(document);
+		} catch (error) {
+			console.warn('page picture failed (MID-20261216-66)', error);
+		}
+		const address = location.pathname + location.search + location.hash;
+		const { view, child } = viewChildOf(address);
+		const occurrences = collectOccurrences(document)
+			.filter((occurrence) => !occurrence.element.closest(NOT_PAGE))
+			.map(({ cid, tag, text, source }) => ({ cid, tag, text, source }));
+		return {
+			address,
+			view,
+			child,
+			occurrences,
+			page: {
+				title: document.title,
+				mainSource: mainContentSource(document),
+				selection: pageSelection(document),
+				outline: pageOutline(document),
+				undrawn: undrawnRegions(document)
+			},
+			picture
+		};
+	}
+
+	const attachedLabel = $derived(
+		attachedPage
+			? attachedPage.picture
+				? m.page_chat_page_attached({ title: attachedPage.page.title || attachedPage.address })
+				: m.page_chat_page_attached_text_only({ title: attachedPage.page.title || attachedPage.address })
+			: ''
+	);
+
+	/** Follows a turn that was still running when the page was left (after a reload or a page change). */
+	async function resumeTurn(tabId: string, after: number) {
+		const tab = sessions.find((session) => session.id === tabId);
+		if (!tab?.harness || !tab.harnessSessionId) return;
+		const turnStart = tab.items?.length ?? 0;
+		updateSession(tabId, (session) => ({ ...session, running: true }));
+		try {
+			const followed = await followHarnessTurn(
+				tab.harness,
+				tab.harnessSessionId,
+				after,
+				(event, eventId) => onTurnEvent(tabId, event, eventId),
+				tab.workspaceId,
+				following.signal
+			);
+			if (followed) offerReload(tabId, turnStart);
+		} catch (error) {
+			if (leaving || following.signal.aborted) return;
+			addNotice(tabId, `${error instanceof Error ? error.message : String(error)} (MID-20261216-15)`);
+		} finally {
+			if (!leaving && !following.signal.aborted) {
+				runningTurn = null;
+				updateSession(tabId, (session) => ({ ...session, running: false }));
+			}
+		}
+	}
+
+	/** Brings back this browser tab's conversations, and the running turn if there was one. */
+	async function restoreChat() {
+		const saved = loadChat(chatUser);
+		if (!saved) {
+			continueOffer = loadLast(chatUser);
+			return;
+		}
+		for (const id of saved.handled) handledActions.add(id);
+		runningTurn = saved.running ?? null;
+		const restored = saved.tabs.filter((tab) => !sessions.some((session) => session.id === tab.id));
+		sessions = [...sessions, ...restored.map((tab) => ({ ...tab, dialogs: [], items: [] as HarnessItem[] }))];
+		if (sessions.some((session) => session.id === saved.activeSessionId)) activeSessionId = saved.activeSessionId;
+		const active = sessions.find((session) => session.id === saved.activeSessionId);
+		if (active?.harness) {
+			savedAgent = agentForHarness(active.harness) || savedAgent;
+			if (active.harnessSessionId) {
+				try {
+					const messages = await getHarnessMessages(active.harness, active.harnessSessionId, active.workspaceId);
+					updateSession(active.id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
+				} catch (error) {
+					addNotice(active.id, `${error instanceof Error ? error.message : String(error)} (MID-20261216-44)`);
+				}
+			}
+		}
+		if (saved.running && sessions.some((session) => session.id === saved.running!.tabId)) {
+			void resumeTurn(saved.running.tabId, saved.running.after);
+		}
+	}
+
+	async function continueLastConversation() {
+		const last = continueOffer;
+		continueOffer = null;
+		if (!last?.harnessSessionId) return;
+		const agent = agentForHarness(last.harness);
+		if (agent && settings.agents.includes(agent)) selectAgent(agent);
+		await openHarnessSession({ sessionId: last.harnessSessionId, title: last.title } as HarnessSession, last.workspaceId);
 	}
 
 	async function stopHarnessTurn() {
@@ -556,13 +807,37 @@
 		const input = draft.trim();
 		if (!input) return;
 		commandNotice = null;
+
+		// /send-page [text]: handled here, never sent to the agent.
+		const sendPage = /^\/send-page(?:\s+([\s\S]*))?$/.exec(input);
+		if (sendPage) {
+			if (!HARNESS_BY_AGENT[selectedAgent]) {
+				commandNotice = m.page_chat_send_page_needs_agent();
+				return;
+			}
+			draft = '';
+			const page = await capturePageForMessage();
+			const text = sendPage[1]?.trim();
+			if (!text) {
+				attachedPage = page;
+				composerRef?.focusAt(0);
+				return;
+			}
+			setHistoryOpen(true);
+			ensureActiveTab();
+			await sendHarnessMessage(text, activeSession?.id, page);
+			return;
+		}
+
 		setHistoryOpen(true);
 		ensureActiveTab();
 
 		if (!activeSession) return;
 		if (activeSession.harness) {
 			draft = '';
-			await sendHarnessMessage(input);
+			const page = attachedPage;
+			attachedPage = null;
+			await sendHarnessMessage(input, activeSession.id, page);
 			return;
 		}
 
@@ -651,6 +926,7 @@
 
 		const userId = appAuthStore.getUser()?.id;
 		if (userId) {
+			chatUser = userId;
 			selectionStorageKey = `chenweb:chatter:${userId}:selection`;
 			try {
 				const saved = JSON.parse(localStorage.getItem(selectionStorageKey) ?? 'null');
@@ -665,11 +941,32 @@
 			}
 		}
 
+		window.addEventListener('pagehide', leavePage);
+
 		void loadWorkspaces();
+		await restoreChat();
 		await Promise.all([loadSettings(), loadPrompts(), loadSlashCommands(), loadSessions()]);
+	});
+
+	function leavePage() {
+		leaving = true;
+		persist();
+	}
+
+	onDestroy(() => {
+		// onDestroy also runs after server rendering, where there is no window and nothing to save.
+		if (typeof window === 'undefined') return;
+		window.removeEventListener('pagehide', leavePage);
+		// Moving to a page with its own chat (the desktop, or away from it): that chat follows the turn.
+		persist();
+		following.abort();
 	});
 </script>
 
+<!-- Agent doc windows the agent opened on this page (part of the page, so they are in its picture). -->
+<AgentDocWindows />
+
+<div data-page-chat class={hidden ? 'hidden' : 'contents'}>
 <!-- Chat History Mini-Window (opened on the right of desktop, moveable, resizeable, closeable) -->
 <DesktopChatHistoryWindow
 	open={historyOpen}
@@ -687,6 +984,7 @@
 	onOpenHarnessSession={openHarnessSession}
 	onNewSession={newSession}
 	onDecide={decideHarness}
+	onReloadPage={reloadPage}
 	onClose={() => setHistoryOpen(false)}
 />
 
@@ -734,4 +1032,15 @@
 	}}
 	onSkillKeydown={handleSkillKeydown}
 	onInsertSkill={insertSkill}
+	attachedPage={attachedPage ? { label: attachedLabel } : null}
+	onRemoveAttachedPage={() => (attachedPage = null)}
+	offer={continueOffer
+		? {
+				text: m.page_chat_continue_offer({ title: continueOffer.title || continueOffer.harness }),
+				accept: m.page_chat_continue(),
+				onAccept: () => void continueLastConversation(),
+				onDismiss: () => (continueOffer = null)
+			}
+		: null}
 />
+</div>

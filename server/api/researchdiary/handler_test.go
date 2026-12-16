@@ -396,3 +396,67 @@ func TestCreateDiaryProposesMissingCanonicalTopics(t *testing.T) {
 		t.Fatalf("unmet sqlmock expectations: %v", err)
 	}
 }
+
+func TestGetByDocumentID(t *testing.T) {
+	now := time.Now().UTC()
+	run := func(t *testing.T, docID string, setup func(sqlmock.Sqlmock)) (*httptest.ResponseRecorder, sqlmock.Sqlmock) {
+		t.Helper()
+		db, mock, err := sqlmock.New()
+		if err != nil {
+			t.Fatalf("sqlmock.New: %v", err)
+		}
+		t.Cleanup(func() { db.Close() })
+		if setup != nil {
+			setup(mock)
+		}
+		e := echo.New()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/research/diaries/by-document-id/x", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+		c.SetParamNames("documentId")
+		c.SetParamValues(docID)
+		if err := getByDocumentIDWithDB(c, db); err != nil {
+			t.Fatalf("getByDocumentIDWithDB: %v", err)
+		}
+		return rec, mock
+	}
+	const query = `SELECT id, user_id, title, summary, keywords, topics, content, diary_type, action, COALESCE\(status, ''\), document_id, created_at, updated_at\s+FROM research\.agent_docs\s+WHERE document_id = \$1`
+
+	t.Run("found", func(t *testing.T) {
+		rec, mock := run(t, "20261125-01-devdoc", func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(query).WithArgs("20261125-01-devdoc").
+				WillReturnRows(sqlmock.NewRows(diaryColumns).AddRow(7, "", "Chat page tabs", "s", []byte(`[]`), []byte(`[]`), "body", "devdoc", "none", "", "20261125-01-devdoc", now, now))
+		})
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var got ResearchDiary
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil || got.ID != 7 || got.DocumentID != "20261125-01-devdoc" {
+			t.Fatalf("unexpected body %s (err %v)", rec.Body.String(), err)
+		}
+		if err := mock.ExpectationsWereMet(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("not found", func(t *testing.T) {
+		rec, _ := run(t, "20990101-01-devdoc", func(mock sqlmock.Sqlmock) {
+			mock.ExpectQuery(query).WithArgs("20990101-01-devdoc").WillReturnRows(sqlmock.NewRows(diaryColumns))
+		})
+		if rec.Code != http.StatusNotFound || !strings.Contains(rec.Body.String(), "20990101-01-devdoc") {
+			t.Fatalf("expected 404 naming the ID, got %d: %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	for _, bad := range []string{"../x", "", "2026-x", "20261125-01-", "20261125-1-devdoc"} {
+		t.Run("malformed "+bad, func(t *testing.T) {
+			rec, mock := run(t, bad, nil)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("expected 400, got %d", rec.Code)
+			}
+			if err := mock.ExpectationsWereMet(); err != nil {
+				t.Fatalf("no query expected: %v", err)
+			}
+		})
+	}
+}

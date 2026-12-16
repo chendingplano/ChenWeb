@@ -42,6 +42,8 @@ export const isSessionId = (value: unknown): value is string => typeof value ===
 export function validateTurnRequest(value: unknown): TurnRequest {
   const r = (value ?? {}) as Partial<TurnRequest>;
   if (typeof r !== "object" || typeof r.message !== "string" || !r.message.trim() || r.message.length > 100_000) throw new Error("invalid turn request");
+  // Pictures are for agents that take them (Claude Code); the browser does not send them here.
+  if ((r as { image?: unknown }).image !== undefined) throw new Error("this agent does not accept pictures");
   if (r.sessionId !== undefined && !isSessionId(r.sessionId)) throw new Error("invalid session id");
   if (r.permissionMode !== undefined && !PERMISSION_MODES.includes(r.permissionMode)) throw new Error("invalid permission mode");
   if (r.model !== undefined && (typeof r.model !== "string" || !MODEL.test(r.model))) throw new Error("invalid model");

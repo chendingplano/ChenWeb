@@ -137,6 +137,13 @@ describe("turns", () => {
     expect(starts[1].sandboxPolicy).toEqual({ type: "readOnly", networkAccess: false });
   });
 
+  test("a turn with a picture is refused: this agent does not accept pictures", async () => {
+    const { call } = gateway(answer);
+    const response = await call("POST", "/v1/turns", { message: "x", image: { mediaType: "image/png", data: "QUJD" } });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("does not accept pictures");
+  });
+
   test("a new thread starts on the chosen model", async () => {
     const { codex, call, events } = gateway(answer);
     const lines = await events(await call("POST", "/v1/turns", { message: "hi", model: "gpt-5.6-luna" }));

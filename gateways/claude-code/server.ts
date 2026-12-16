@@ -5,6 +5,7 @@ import type { SessionStore } from "@anthropic-ai/claude-agent-sdk";
 import type { SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { toHistoryMessage, isSessionId, validateDecision, validateTurnRequest, type FrontendPermissionMode, type HarnessEvent, type ModelOption } from "./protocol.ts";
 import { ManagedEnvError, checkAnthropicSettings } from "./settingscheck.ts";
+import { texts as pageActionTexts, validatePageActionAnswer } from "./page-actions.ts";
 import { LiveSession, SessionBusyError, claudeCodeOptions, type SessionEnvironment, type SessionProvider } from "./session.ts";
 import { KeyFile, keyName } from "../common/keyfile.ts";
 import { Bindings, ProviderStore, ProviderUnavailableError, activePlan, providerPrefix, providerSettingsEnv, resolveModel, writeSessionSettings } from "./providers.ts";
@@ -18,6 +19,9 @@ import { ClaudeLoginManager, claudeExecutable } from "./login.ts";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+
+// Read the page-action tool texts now, so a missing or broken prompt file stops the start, not a turn.
+pageActionTexts();
 
 // Harness front-end protocol v1 for Claude Code. ChenWeb is the only client;
 // every route requires the gateway secret.
@@ -199,6 +203,13 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       return json(resolved ? 200 : 404, { status: resolved ? "resolved" : "not_found" });
     }
 
+    const pageAction = path.match(/^\/v1\/sessions\/([^/]+)\/page-actions\/([^/]+)$/);
+    if (request.method === "POST" && pageAction) {
+      let answer; try { answer = validatePageActionAnswer(await readJSON(request, 16 * 1024)); } catch { return json(400, { error: "invalid page action answer: expected { ok: boolean, message: string } (MID-20261216-05)" }); }
+      const resolved = live.get(decodeURIComponent(pageAction[1]!))?.answerPageAction(decodeURIComponent(pageAction[2]!), answer) ?? false;
+      return json(resolved ? 200 : 404, { status: resolved ? "resolved" : "not_found" });
+    }
+
     const followed = path.match(/^\/v1\/sessions\/([^/]+)\/events$/);
     if (request.method === "GET" && followed) {
       const after = Number(url.searchParams.get("after") ?? "-1");
@@ -216,7 +227,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     }
 
     if (request.method !== "POST" || path !== "/v1/turns") return json(404, { error: "not found" });
-    let turn; try { turn = validateTurnRequest(await readJSON(request, 512 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-19:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-19)` }); }
+    let turn; try { turn = validateTurnRequest(await readJSON(request, 4 * 1024 * 1024)); } catch (e) { console.error("turn request rejected MID-20261128-19:", e instanceof Error ? e.message : e); return json(400, { error: `invalid turn request: ${e instanceof Error ? e.message : "unreadable body"} (MID-20261128-19)` }); }
     let session = turn.sessionId ? live.get(turn.sessionId) : undefined;
     if (turn.sessionId && !session && !(await known(turn.sessionId))) return json(404, { error: "session not found" });
     // A session belongs to the account it started on; a turn on another account restarts it.
@@ -280,7 +291,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
       cancel() { activeSession.detach(emit); },
     });
     const emit = (event: HarnessEvent) => { try { controller.enqueue(encoder.encode(`${JSON.stringify(event)}\n`)); } catch { /* disconnected client */ } };
-    activeSession.runTurn(turn.message, turn.permissionMode, sdkModel, emit)
+    activeSession.runTurn(turn.message, turn.permissionMode, sdkModel, emit, turn.image)
       .then(() => { if (session.provider && resolved && session.id) support?.bindings.set(session.id, session.provider.id, `${resolved.provider.id}:${resolved.model.alias}`); })
       .catch((error) => emit({ type: "error", message: error instanceof SessionBusyError ? "A turn is already running." : "The turn could not start." }))
       .finally(() => { try { controller.close(); } catch { /* already closed */ } });

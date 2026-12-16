@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -294,5 +295,62 @@ func TestWorkspaceFolderReachesTheGateway(t *testing.T) {
 	request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"hi"}`)
 	if body := (*calls)[len(*calls)-1].body; body["cwd"] != nil || body["instructions"] != nil {
 		t.Fatalf("default turn sent %v", body)
+	}
+}
+
+func TestTurnPassesAPictureAndRefusesBadOnes(t *testing.T) {
+	e, calls := fakeGateway(t)
+	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
+	for _, body := range []string{
+		`{"message":"hi","image":{"media_type":"image/gif","data":"QUJD"}}`,
+		`{"message":"hi","image":{"media_type":"image/png","data":""}}`,
+		`{"message":"hi","image":{"media_type":"image/png","data":"not base64!"}}`,
+		`{"message":"hi","image":{"media_type":"image/png","data":"` + strings.Repeat("A", MaxTurnImageBase64+4) + `"}}`,
+	} {
+		if rec := request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%.80s status=%d", body, rec.Code)
+		}
+	}
+	if len(*calls) != 0 {
+		t.Fatal("a turn with a bad picture reached the gateway")
+	}
+	rec := request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"look","image":{"media_type":"image/jpeg","data":"QUJD"}}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	image, _ := (*calls)[0].body["image"].(map[string]any)
+	if image["mediaType"] != "image/jpeg" || image["data"] != "QUJD" {
+		t.Fatalf("gateway got image %v", (*calls)[0].body["image"])
+	}
+	rec = request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/turns", `{"message":"no picture"}`)
+	if _, has := (*calls)[1].body["image"]; rec.Code != http.StatusOK || has {
+		t.Fatalf("status=%d, picture sent without one: %v", rec.Code, (*calls)[1].body)
+	}
+}
+
+func TestPageActionAnswersReachTheGatewayAndEventsAreRelayed(t *testing.T) {
+	e, calls := fakeGateway(t)
+	withUser(t, &ApiTypes.UserInfo{UserId: "admin", Roles: []string{"admin"}})
+	path := "/api/v1/harness-frontend/claude-code/sessions/" + session + "/page-actions/0f8b2c1e-1111-2222-3333-444444444444"
+	for _, body := range []string{`{"message":"x"}`, `{"ok":"yes","message":"x"}`, `{"ok":true,"message":"x","extra":1}`, `{"ok":true,"message":"` + strings.Repeat("x", 2001) + `"}`} {
+		if rec := request(e, http.MethodPost, path, body); rec.Code != http.StatusBadRequest {
+			t.Fatalf("%.60s status=%d", body, rec.Code)
+		}
+	}
+	if rec := request(e, http.MethodPost, "/api/v1/harness-frontend/claude-code/sessions/"+session+"/page-actions/bad%20id", `{"ok":true,"message":"x"}`); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad request id status=%d", rec.Code)
+	}
+	if len(*calls) != 0 {
+		t.Fatal("an invalid answer reached the gateway")
+	}
+	if rec := request(e, http.MethodPost, path, `{"ok":true,"message":"Opened agent doc 20261125-01-devdoc"}`); rec.Code != http.StatusOK {
+		t.Fatalf("answer status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	call := (*calls)[0]
+	if call.method != http.MethodPost || call.path != "/v1/sessions/"+session+"/page-actions/0f8b2c1e-1111-2222-3333-444444444444" || call.body["ok"] != true || call.body["message"] != "Opened agent doc 20261125-01-devdoc" {
+		t.Fatalf("gateway call %+v", call)
+	}
+	if !slices.Contains(eventTypes, "page_action") {
+		t.Fatal("page_action events are not relayed to the browser")
 	}
 }

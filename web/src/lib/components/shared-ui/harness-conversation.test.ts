@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { formatDuration, answeredInput, applyEvent, itemsFromHistory, questionsOf, renderMarkdown, toolSummary, withDecision, type HarnessItem } from './harness-conversation';
+import { formatDuration, answeredInput, applyEvent, itemsFromHistory, questionsOf, renderMarkdown, toolSummary, withDecision, withPageActionResult, type HarnessItem } from './harness-conversation';
 
 describe('harness conversation', () => {
 	test('a turn header gets model, start, time and tokens from the result', () => {
@@ -62,5 +62,18 @@ describe('harness conversation', () => {
 		expect(html).not.toContain('<script>');
 		expect(html).not.toContain('javascript:');
 		expect(html).toContain('href="https://a.b"');
+	});
+});
+
+describe('page actions in the transcript', () => {
+	test('a page_action event adds one pending line, even when replayed; its result is recorded', () => {
+		const event = { type: 'page_action', requestId: 'r1', action: 'open_agent_doc', args: { document_id: '20261125-01-devdoc' } } as const;
+		let items = applyEvent([], event);
+		items = applyEvent(items, event);
+		expect(items).toEqual([
+			{ kind: 'page_action', id: 'page-action-r1', requestId: 'r1', action: 'open_agent_doc', args: { document_id: '20261125-01-devdoc' }, state: 'pending' }
+		]);
+		items = withPageActionResult(items, 'r1', false, 'No agent doc 20261125-01-devdoc');
+		expect(items[0]).toMatchObject({ state: 'failed', message: 'No agent doc 20261125-01-devdoc' });
 	});
 });

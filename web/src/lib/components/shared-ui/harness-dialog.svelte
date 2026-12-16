@@ -2,6 +2,8 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import WrenchIcon from '@lucide/svelte/icons/wrench';
 	import ShieldQuestionIcon from '@lucide/svelte/icons/shield-question';
+	import MousePointerClickIcon from '@lucide/svelte/icons/mouse-pointer-click';
+	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
 	import type { HarnessDecision } from '$lib/services/harnessFrontendService';
 	import { splitPageContext } from '$lib/page-tabs/component-ids';
 	import {
@@ -28,13 +30,32 @@
 		items,
 		running = false,
 		colors,
-		onDecide
+		onDecide,
+		onReloadPage
 	}: {
 		items: HarnessItem[];
 		running?: boolean;
 		colors: Colors;
 		onDecide: (requestId: string, decision: HarnessDecision) => void;
+		/** Shown on reload offers; without it, offers are not shown (openspec send-page-and-page-actions). */
+		onReloadPage?: () => void;
 	} = $props();
+
+	function actionText(item: Extract<HarnessItem, { kind: 'page_action' }>): string {
+		const arg = (key: string) => String(item.args[key] ?? '');
+		switch (item.action) {
+			case 'open_agent_doc':
+				return m.harness_dialog_action_open_agent_doc({ id: arg('document_id') });
+			case 'open_page':
+				return m.harness_dialog_action_open_page({ path: arg('path') });
+			case 'highlight':
+				return m.harness_dialog_action_highlight({ id: arg('component_id') });
+			case 'reload_page':
+				return m.harness_dialog_action_reload_page();
+			default:
+				return m.harness_dialog_action_other({ action: item.action });
+		}
+	}
 
 	// Answers picked for each open AskUserQuestion request, by question text.
 	let picks = $state<Record<string, Record<string, string[]>>>({});
@@ -75,6 +96,12 @@
 					style="background:{colors.accent}; color:white; border:1px solid {colors.accent};"
 				>
 					{parts.text}
+					{#if item.picture}
+						<img src={item.picture} alt={m.harness_dialog_picture_alt()} class="mt-1.5 max-h-32 rounded border border-white/40" data-sent-picture />
+					{/if}
+					{#if item.pictureNote}
+						<div class="mt-1 text-xs opacity-85" data-picture-note>{item.pictureNote}</div>
+					{/if}
 					{#if parts.context}
 						<details class="mt-1 text-xs opacity-85" data-page-context>
 							<summary class="cursor-pointer">{m.harness_dialog_page_context()}</summary>
@@ -204,6 +231,33 @@
 					</span>
 				{/if}
 			</div>
+		{:else if item.kind === 'page_action'}
+			<div class="flex flex-wrap items-center gap-1 text-xs" style="color:{colors.textSecondary};" data-page-action={item.state}>
+				<MousePointerClickIcon class="h-3.5 w-3.5" />
+				<span class="font-semibold" style="color:{colors.textPrimary};">{actionText(item)}</span>
+				{#if item.state === 'pending'}
+					<span style="color:{colors.textMuted};">{m.harness_dialog_action_pending()}</span>
+				{:else if item.state === 'done'}
+					<span style="color:#16A34A;">{m.harness_dialog_action_done()}</span>
+				{:else}
+					<span style="color:#F87171;">{m.harness_dialog_action_failed({ detail: item.message ?? '' })}</span>
+				{/if}
+			</div>
+		{:else if item.kind === 'reload_offer'}
+			{#if onReloadPage}
+				<div class="flex flex-wrap items-center gap-2 text-xs" style="color:{colors.textSecondary};" data-reload-offer>
+					<span>{m.harness_dialog_reload_offer()}</span>
+					<button
+						type="button"
+						class="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 font-semibold"
+						style="background:{colors.accent}; color:white;"
+						onclick={onReloadPage}
+					>
+						<RotateCwIcon class="h-3.5 w-3.5" />
+						{m.harness_dialog_reload_button()}
+					</button>
+				</div>
+			{/if}
 		{:else if item.kind === 'notice'}
 			<div class="text-xs" style="color:{item.code === 'error' ? '#F87171' : colors.textMuted};">
 				{noticeText(item)}

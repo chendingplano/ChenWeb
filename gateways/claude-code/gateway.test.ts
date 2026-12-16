@@ -20,6 +20,7 @@ function fakeClaude(step: Step) {
   const calls: Options[] = [];
   const settings: { env: Record<string, string> }[] = [];
   const received: string[] = [];
+  const contents: unknown[] = [];
   const modes: string[] = [];
   const models: string[] = [];
   let interrupted = false;
@@ -30,7 +31,9 @@ function fakeClaude(step: Step) {
     async function* run(): AsyncGenerator<SDKMessage> {
       let first = true;
       for await (const input of params.prompt) {
-        const text = String(input.message.content);
+        contents.push(input.message.content);
+        const content = input.message.content;
+        const text = Array.isArray(content) ? content.filter((b) => (b as { type: string }).type === "text").map((b) => (b as { text: string }).text).join("") : String(content);
         received.push(text);
         if (first) { first = false; yield { type: "system", subtype: "init", session_id: sessionId, model: "claude-opus-5-5", cwd: params.options.cwd, permissionMode: params.options.permissionMode } as unknown as SDKMessage; }
         interrupted = false;
@@ -44,7 +47,7 @@ function fakeClaude(step: Step) {
       setModel: async (model: string) => { models.push(model); },
     });
   }) as unknown as QueryFn;
-  return { query, calls, settings, received, modes, models, wasInterrupted: () => interrupted };
+  return { query, calls, settings, received, contents, modes, models, wasInterrupted: () => interrupted };
 }
 
 const result = (status = "success", extra: Record<string, unknown> = {}) => ({ type: "result", subtype: status, is_error: status !== "success", session_id: SESSION, duration_ms: 12, num_turns: 1, total_cost_usd: 0.01, result: "done", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }, ...extra }) as unknown as SDKMessage;
@@ -63,9 +66,9 @@ const store = (sessions: string[] = [SESSION]): SessionStoreApi => ({
 // An empty config folder, so the tests never read the developer's own Claude Code settings.
 const emptyConfigDir = () => mkdtempSync(join(tmpdir(), "gw-cfg-"));
 
-function gateway(step: Step, options: { sessions?: string[]; idleMs?: number; detachMs?: number; models?: () => Promise<ModelOption[]>; configDir?: string; providers?: ProviderSupport } = {}) {
+function gateway(step: Step, options: { sessions?: string[]; idleMs?: number; detachMs?: number; pageActionTimeoutMs?: number; models?: () => Promise<ModelOption[]>; configDir?: string; providers?: ProviderSupport } = {}) {
   const claude = fakeClaude(step);
-  const handler = createGatewayHandler({ secret: SECRET, sessions: store(options.sessions), models: options.models, providers: options.providers, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin", CLAUDE_CONFIG_DIR: options.configDir ?? emptyConfigDir() }, idleMs: options.idleMs ?? 60_000, detachMs: options.detachMs } });
+  const handler = createGatewayHandler({ secret: SECRET, sessions: store(options.sessions), models: options.models, providers: options.providers, environment: { query: claude.query, cwd: "/work", env: { PATH: "/bin", CLAUDE_CONFIG_DIR: options.configDir ?? emptyConfigDir() }, idleMs: options.idleMs ?? 60_000, detachMs: options.detachMs, pageActionTimeoutMs: options.pageActionTimeoutMs } });
   const call = (method: string, path: string, body?: unknown, secret = SECRET) =>
     handler(new Request(`http://gateway.test${path}`, { method, headers: { authorization: `Bearer ${secret}` }, body: body === undefined ? undefined : JSON.stringify(body) }));
   const events = async (response: Response) => (await response.text()).trim().split("\n").map((line) => JSON.parse(line));
@@ -105,6 +108,38 @@ describe("turns", () => {
     expect(options.settingSources).toEqual(["user", "project", "local"]);
     expect(options.cwd).toBe("/work");
     expect(options.persistSession).toBeUndefined();
+  });
+
+  test("a picture goes to Claude Code before the text, in one user message", async () => {
+    const { claude, call, events } = gateway(answer);
+    const lines = await events(await call("POST", "/v1/turns", { message: "what is wrong here?", image: { mediaType: "image/jpeg", data: "QUJD" } }));
+    expect(lines.at(-1).status).toBe("completed");
+    expect(claude.contents[0]).toEqual([
+      { type: "image", source: { type: "base64", media_type: "image/jpeg", data: "QUJD" } },
+      { type: "text", text: "what is wrong here?" },
+    ]);
+    expect(claude.received).toEqual(["what is wrong here?"]);
+  });
+
+  test("a turn without a picture still sends plain text", async () => {
+    const { claude, call, events } = gateway(answer);
+    await events(await call("POST", "/v1/turns", { message: "hi" }));
+    expect(claude.contents[0]).toBe("hi");
+  });
+
+  test("pictures of other types, bad data or too large are refused", async () => {
+    const { claude, call } = gateway(answer);
+    for (const image of [
+      { mediaType: "image/gif", data: "QUJD" },
+      { mediaType: "image/png", data: "not base64!" },
+      { mediaType: "image/png", data: "" },
+      { mediaType: "image/png", data: "A".repeat(3 * 1024 * 1024 + 4) },
+    ]) {
+      const response = await call("POST", "/v1/turns", { message: "x", image });
+      expect(response.status).toBe(400);
+      expect((await response.json()).error).toContain("invalid image");
+    }
+    expect(claude.calls).toHaveLength(0);
   });
 
   test("a second turn goes to the same live session with only the new message", async () => {
@@ -374,7 +409,8 @@ describe("provider sessions", () => {
     expect(stream[0]).toMatchObject({ type: "session", model: "acme:fast", provider: "acme" });
     const options = claude.calls[0]!;
     expect(options.model).toBeUndefined();
-    expect(JSON.stringify(options)).not.toContain("acme-payg-secret");
+    // The page-action tool server object is cyclic and holds no key; leave it out.
+    expect(JSON.stringify({ ...options, mcpServers: undefined })).not.toContain("acme-payg-secret");
     expect(claude.settings[0]!.env).toEqual({
       API_TIMEOUT_MS: "3000000", ANTHROPIC_BASE_URL: "https://api.acme.example/anthropic", ANTHROPIC_AUTH_TOKEN: "acme-payg-secret", ANTHROPIC_MODEL: "acme-fast-1",
       ANTHROPIC_DEFAULT_OPUS_MODEL: "acme-fast-1", ANTHROPIC_DEFAULT_SONNET_MODEL: "acme-fast-1", ANTHROPIC_DEFAULT_HAIKU_MODEL: "acme-fast-1", CLAUDE_CODE_SUBAGENT_MODEL: "acme-fast-1",
@@ -545,5 +581,97 @@ describe("session folders", () => {
     const { claude, call } = gateway(answer);
     await (await call("POST", "/v1/turns", { message: "hi" })).text();
     expect(claude.calls[0]!.systemPrompt).toEqual({ type: "preset", preset: "claude_code" });
+  });
+});
+
+
+// Page actions (openspec send-page-and-page-actions).
+type ToolCall = (args: Record<string, unknown>, extra: unknown) => Promise<{ content: { type: string; text: string }[]; isError?: boolean }>;
+const pageTool = (options: Options, name: string) =>
+  ((options.mcpServers as unknown as Record<string, { instance: { _registeredTools: Record<string, { handler: ToolCall }> } }>)["chenweb-page"]!.instance._registeredTools[name]!.handler);
+
+/** Calls a page tool during the turn and reports what it returned. */
+const callsPageTool = (name: string, args: Record<string, unknown>): Step => async function* ({ options }) {
+  const answer = await pageTool(options, name)(args, {});
+  yield text(`${answer.isError ? "failed" : "ok"}: ${answer.content[0]!.text}`);
+  yield result();
+};
+
+/** Reads a turn's NDJSON stream line by line, calling onEvent for each event. */
+async function readEvents(response: Response, onEvent: (event: Record<string, unknown>) => Promise<void> | void) {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  const all: Record<string, unknown>[] = [];
+  let buffer = "";
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += value;
+    let at: number;
+    while ((at = buffer.indexOf("\n")) >= 0) {
+      const event = JSON.parse(buffer.slice(0, at)); buffer = buffer.slice(at + 1);
+      all.push(event); await onEvent(event);
+    }
+  }
+  return all;
+}
+
+describe("page actions", () => {
+  test("the tool texts come from the prompt file, which has every section", async () => {
+    const { PAGE_ACTION_PROMPT_FILE, PAGE_ACTION_TOOLS, pageActionTexts } = await import("./page-actions.ts");
+    const texts = pageActionTexts(await Bun.file(PAGE_ACTION_PROMPT_FILE).text());
+    for (const name of ["instructions", ...PAGE_ACTION_TOOLS] as const) expect(texts[name].length).toBeGreaterThan(40);
+    expect(texts.open_agent_doc).toContain("do not search for or read");
+    expect(() => pageActionTexts("## instructions\nx\n## open_page\ny")).toThrow("open_agent_doc, highlight, reload_page");
+  });
+
+  test("each session gets the page tools, allowed without asking, next to Claude Code's own", async () => {
+    const { claude, call, events } = gateway(answer);
+    await events(await call("POST", "/v1/turns", { message: "hi" }));
+    const options = claude.calls[0]!;
+    expect(Object.keys(options.mcpServers ?? {})).toEqual(["chenweb-page"]);
+    expect(options.allowedTools).toEqual(["mcp__chenweb-page__open_agent_doc", "mcp__chenweb-page__open_page", "mcp__chenweb-page__highlight", "mcp__chenweb-page__reload_page"]);
+    expect(options.tools).toEqual({ type: "preset", preset: "claude_code" });
+    expect(options.settingSources).toEqual(["user", "project", "local"]);
+  });
+
+  test("a tool call becomes a page_action event and returns the page's answer", async () => {
+    const { call } = gateway(callsPageTool("open_agent_doc", { document_id: "20261125-01-devdoc" }));
+    const seen = await readEvents(await call("POST", "/v1/turns", { message: "open the agent doc 20261125-01-devdoc" }), async (event) => {
+      if (event.type !== "page_action") return;
+      expect(event).toMatchObject({ action: "open_agent_doc", args: { document_id: "20261125-01-devdoc" } });
+      const answered = await call("POST", `/v1/sessions/${SESSION}/page-actions/${event.requestId}`, { ok: true, message: "Opened agent doc 20261125-01-devdoc" });
+      expect(answered.status).toBe(200);
+    });
+    expect(seen.find((e) => e.type === "text")).toEqual({ type: "text", text: "ok: Opened agent doc 20261125-01-devdoc" });
+  });
+
+  test("a failed action is returned to Claude Code as an error", async () => {
+    const { call } = gateway(callsPageTool("open_page", { path: "https://example.com" }));
+    const seen = await readEvents(await call("POST", "/v1/turns", { message: "go" }), async (event) => {
+      if (event.type === "page_action") await call("POST", `/v1/sessions/${SESSION}/page-actions/${event.requestId}`, { ok: false, message: "Only ChenWeb paths can be opened" });
+    });
+    expect(seen.find((e) => e.type === "text")).toEqual({ type: "text", text: "failed: Only ChenWeb paths can be opened" });
+  });
+
+  test("a page that does not answer times out", async () => {
+    const { call } = gateway(callsPageTool("reload_page", {}), { pageActionTimeoutMs: 30 });
+    const seen = await readEvents(await call("POST", "/v1/turns", { message: "reload" }), () => {});
+    expect(String(seen.find((e) => e.type === "text")?.text)).toStartWith("failed: The page did not answer");
+  });
+
+  test("answers to unknown requests and malformed answers are refused", async () => {
+    const { call, events } = gateway(answer);
+    await events(await call("POST", "/v1/turns", { message: "hi" }));
+    expect((await call("POST", `/v1/sessions/${SESSION}/page-actions/nope`, { ok: true, message: "x" })).status).toBe(404);
+    expect((await call("POST", `/v1/sessions/${SESSION}/page-actions/nope`, { ok: "yes" })).status).toBe(400);
+  });
+
+  test("outside a turn there is no page to ask", async () => {
+    let tools: Options | undefined;
+    const { call, events } = gateway(async function* ({ options }) { tools = options; yield result(); });
+    await events(await call("POST", "/v1/turns", { message: "hi" }));
+    const answer = await pageTool(tools!, "highlight")({ component_id: "p-1-2" }, {});
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0]!.text).toContain("No ChenWeb page is attached");
   });
 });

@@ -62,7 +62,19 @@ type TurnRequest struct {
 	// Account is whose subscription or API key the session uses; nil for an assistant with no
 	// account choice. It holds a secret and goes to the gateway only.
 	Account *harnessaccounts.Account `json:"account,omitempty"`
+	// Image is one picture sent with the message (openspec send-page-and-page-actions);
+	// only gateways for agents that take pictures accept it.
+	Image *TurnImage `json:"image,omitempty"`
 }
+
+// TurnImage is a JPEG or PNG picture, base64-encoded, at most MaxTurnImageBase64 characters.
+type TurnImage struct {
+	MediaType string `json:"mediaType"`
+	Data      string `json:"data"`
+}
+
+// MaxTurnImageBase64 caps a turn's picture (base64 characters, about 2.25 MB of image).
+const MaxTurnImageBase64 = 3 * 1024 * 1024
 
 // inFolder adds the session folder to a gateway path; an empty folder keeps the default.
 func inFolder(path, cwd string) string {
@@ -194,6 +206,16 @@ func (h *Host) Interrupt(ctx context.Context, cwd, sessionID string) (Response, 
 
 func (h *Host) Decide(ctx context.Context, cwd, sessionID, requestID string, decision Decision) (Response, error) {
 	return h.relay(ctx, http.MethodPost, inFolder("/v1/sessions/"+url.PathEscape(sessionID)+"/permissions/"+url.PathEscape(requestID), cwd), decision)
+}
+
+// PageActionAnswer is how a page action went in the browser; the agent's tool call returns Message.
+type PageActionAnswer struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+func (h *Host) AnswerPageAction(ctx context.Context, cwd, sessionID, requestID string, answer PageActionAnswer) (Response, error) {
+	return h.relay(ctx, http.MethodPost, inFolder("/v1/sessions/"+url.PathEscape(sessionID)+"/page-actions/"+url.PathEscape(requestID), cwd), answer)
 }
 
 // Events follows the current or last turn of a session after event number

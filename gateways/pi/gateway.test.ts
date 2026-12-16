@@ -141,6 +141,13 @@ describe("pi gateway", () => {
     expect(pi.spawns.at(-1)).toEqual(["--append-system-prompt", "SemOS guidance"]);
   });
 
+  test("a turn with a picture is refused: this agent does not accept pictures", async () => {
+    const { call } = gateway(answer);
+    const response = await call("POST", "/v1/turns", { message: "x", image: { mediaType: "image/png", data: "QUJD" } });
+    expect(response.status).toBe(400);
+    expect((await response.json()).error).toContain("does not accept pictures");
+  });
+
   test("requires the secret", async () => {
     const { call } = gateway(answer);
     expect((await call("GET", "/health", undefined, "wrong")).status).toBe(401);

@@ -1,4 +1,4 @@
-import { toBlob } from 'html-to-image';
+import { captureNode } from '$lib/page-chat/page-capture';
 
 // Page images (OpenSpec wpi-page-images): the editor captures the page as the
 // author sees it and uploads it before the page is saved.
@@ -14,7 +14,8 @@ export function keepNode(node: Node): boolean {
 
 // capturePageImage renders the editor's page preview as a PNG.
 export async function capturePageImage(surface: HTMLElement, backgroundColor: string): Promise<Blob> {
-	const blob = await toBlob(surface, { pixelRatio: 1, cacheBust: true, backgroundColor, filter: keepNode });
+	const canvas = await captureNode(surface, { pixelRatio: 1, backgroundColor, filter: keepNode });
+	const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
 	if (!blob) throw new Error('page image capture produced no image');
 	return blob;
 }

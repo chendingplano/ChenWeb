@@ -65,9 +65,10 @@ All routes require `Authorization: Bearer $CLAUDE_CODE_GATEWAY_SECRET`.
 | `PUT` / `DELETE /v1/providers/:id/plans/:plan/key` | Set or remove a key (write-only) |
 | `GET /v1/sessions?limit&offset` | Claude Code's sessions in the workspace |
 | `GET /v1/sessions/:id/messages?limit&offset` | A session's history from Claude Code's transcript (thinking omitted) |
-| `POST /v1/turns` `{sessionId?, message, permissionMode?, model?}` | Runs a turn; NDJSON events: `session`, `text`, `tool_use`, `tool_result`, `permission_request`, `status`, `result`, `error` |
+| `POST /v1/turns` `{sessionId?, message, permissionMode?, model?, image?}` | Runs a turn; NDJSON events: `session`, `text`, `tool_use`, `tool_result`, `permission_request`, `page_action`, `status`, `result`, `error`. `image` is `{mediaType: image/jpeg or image/png, data: base64}`, at most 3 MiB of base64, sent to Claude Code before the text (`/send-page`) |
 | `POST /v1/sessions/:id/interrupt` | Interrupts the running turn |
 | `POST /v1/sessions/:id/permissions/:requestId` `{behavior, updatedInput?, message?}` | Answers a permission request |
+| `POST /v1/sessions/:id/page-actions/:requestId` `{ok, message}` | The browser tab's answer to a `page_action` event; Claude Code gets `message` as the tool's result. A tab that does not answer in 15 seconds fails the action |
 
 ## Run
 
@@ -86,6 +87,7 @@ CLAUDE_CODE_GATEWAY_SECRET=... CLAUDE_CODE_WORKSPACE=/Users/cding/Workspace bun 
 | `CLAUDE_CODE_GATEWAY_USE_API_KEY` | unset | `1` uses `ANTHROPIC_API_KEY` instead of the Claude Code login |
 | `CLAUDE_CODE_STATE_DIR` | `~/.config/chenweb/claude-code-gateway` | Provider table, session bindings, session settings files |
 | `CLAUDE_CODE_PROVIDER_KEYS_FILE` | `~/.config/chenweb/provider-keys.env` | Provider keys, owner-only |
+| `PAGE_ACTIONS_PROMPT_FILE` | `prompts/prompt-page-actions-v1.md` | Instructions and descriptions of the page-action tools (`open_agent_doc`, `open_page`, `highlight`, `reload_page`); read at start, which fails if a section is missing |
 
 In ChenWeb, set `CLAUDE_CODE_GATEWAY_URL=http://127.0.0.1:4318` and the same `CLAUDE_CODE_GATEWAY_SECRET`. The routes under `/api/v1/harness-frontend/claude-code/...` are admin-only, because Claude Code has shell and file access as this machine's user.
 

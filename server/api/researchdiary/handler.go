@@ -188,6 +188,12 @@ func getWithDB(c echo.Context, dbOverride *sql.DB) error {
 		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to load research diary (MID-20261211-24)"})
 	}
 
+	return respondWithDiary(c, rc, db, diary)
+}
+
+// respondWithDiary adds the author's name and the caller's autosave flag, then
+// writes the doc.
+func respondWithDiary(c echo.Context, rc ApiTypes.RequestContext, db *sql.DB, diary *ResearchDiary) error {
 	authorDiary := []ResearchDiary{*diary}
 	populateAuthorNames(rc, authorDiary)
 	diary.UserName = authorDiary[0].UserName
@@ -197,6 +203,42 @@ func getWithDB(c echo.Context, dbOverride *sql.DB) error {
 		}
 	}
 	return c.JSON(http.StatusOK, diary)
+}
+
+// HandleGetByDocumentID handles GET /api/v1/research/diaries/by-document-id/:documentId.
+// Same access as HandleGet; used by the agent doc window (openspec send-page-and-page-actions).
+func HandleGetByDocumentID(c echo.Context) error {
+	return getByDocumentIDWithDB(c, nil)
+}
+
+func getByDocumentIDWithDB(c echo.Context, dbOverride *sql.DB) error {
+	rc := EchoFactory.NewFromEcho(c, "20261216-238")
+	defer rc.Close()
+	logger := rc.GetLogger()
+
+	documentID := strings.TrimSpace(c.Param("documentId"))
+	if !IsDocumentID(documentID) {
+		logger.Warn("invalid agent doc document id", "loc", "MID-20261216-22", "document_id", documentID)
+		return c.JSON(http.StatusBadRequest, errorResponse{Error: "Invalid document ID; expected YYYYMMDD-NN-<type> (MID-20261216-22)"})
+	}
+
+	db := resolveDB(dbOverride)
+	if db == nil {
+		logger.Error("project database handle is nil", "loc", "MID-20261216-28")
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Database unavailable (MID-20261216-28)"})
+	}
+
+	diary, err := GetByDocumentID(c.Request().Context(), db, documentID)
+	if errors.Is(err, ErrNotFound) {
+		logger.Info("agent doc not found by document id", "loc", "MID-20261216-34", "document_id", documentID)
+		return c.JSON(http.StatusNotFound, errorResponse{Error: "No agent doc " + documentID + " (MID-20261216-34)"})
+	}
+	if err != nil {
+		logger.Error("failed to get agent doc by document id", "loc", "MID-20261216-38", "document_id", documentID, "err", err)
+		return c.JSON(http.StatusInternalServerError, errorResponse{Error: "Failed to load agent doc (MID-20261216-38)"})
+	}
+	logger.Info("agent doc loaded by document id", "loc", "MID-20261216-40", "document_id", documentID, "id", diary.ID)
+	return respondWithDiary(c, rc, db, diary)
 }
 
 // HandleCreate handles POST /api/v1/research/diaries.

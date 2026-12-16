@@ -65,6 +65,11 @@
 		onSkillQueryChange: (query: string) => void;
 		onSkillKeydown: (event: KeyboardEvent) => void;
 		onInsertSkill: (skill: string) => void;
+		/** The page /send-page attached to the next message (openspec send-page-and-page-actions). */
+		attachedPage?: { label: string } | null;
+		onRemoveAttachedPage?: () => void;
+		/** An offer shown above the input, such as continuing the last conversation in a new tab. */
+		offer?: { text: string; accept: string; onAccept: () => void; onDismiss: () => void } | null;
 	}
 
 	let {
@@ -102,7 +107,10 @@
 		onUpdateSkillPicker,
 		onSkillQueryChange,
 		onSkillKeydown,
-		onInsertSkill
+		onInsertSkill,
+		attachedPage = null,
+		onRemoveAttachedPage,
+		offer = null
 	}: Props = $props();
 
 	const SIZE_STORAGE_KEY = 'semos_desktop_composer_size';
@@ -258,12 +266,15 @@
 			textareaEl?.setSelectionRange(pos, pos);
 		});
 	}
+
+	// The offer and the attached page add rows above the message box, so they do not shrink it.
+	const extraRows = $derived((offer ? 34 : 0) + (attachedPage ? 28 : 0));
 </script>
 
 <div
 	role="region"
 	aria-label={m.semos_desktop_chat_composer_aria()}
-	style="width: {width}px; height: {height}px;"
+	style="width: {width}px; height: {height + extraRows}px;"
 	class="fixed left-1/2 z-30 flex -translate-x-1/2 flex-col rounded-2xl border border-white/60 bg-white/94 px-3.5 py-2.5 text-slate-900 shadow-[0_18px_48px_rgba(15,23,42,0.34)] backdrop-blur-2xl transition-[bottom] duration-200 {alwaysShowDock
 		? 'bottom-22'
 		: 'bottom-5'}"
@@ -289,6 +300,51 @@
 			>
 				<XIcon class="h-3 w-3" />
 			</button>
+		</div>
+	{/if}
+
+	{#if offer}
+		<div
+			class="mb-1.5 flex shrink-0 items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1 text-xs text-indigo-900"
+			role="status"
+			data-chat-offer
+		>
+			<span class="min-w-0 flex-1 truncate">{offer.text}</span>
+			<button
+				type="button"
+				class="cursor-pointer rounded bg-indigo-600 px-2 py-0.5 font-semibold text-white hover:bg-indigo-700"
+				onclick={offer.onAccept}
+			>
+				{offer.accept}
+			</button>
+			<button
+				type="button"
+				class="cursor-pointer rounded p-0.5 text-indigo-700 hover:bg-indigo-100"
+				title={m.chatter_01_close()}
+				aria-label={m.chatter_01_close()}
+				onclick={offer.onDismiss}
+			>
+				<XIcon class="h-3 w-3" />
+			</button>
+		</div>
+	{/if}
+
+	{#if attachedPage}
+		<div class="mb-1.5 flex shrink-0" data-attached-page>
+			<span
+				class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs text-indigo-900"
+			>
+				<span class="min-w-0 truncate">{attachedPage.label}</span>
+				<button
+					type="button"
+					class="cursor-pointer rounded-full p-0.5 text-indigo-700 hover:bg-indigo-100"
+					title={m.page_chat_remove_page()}
+					aria-label={m.page_chat_remove_page()}
+					onclick={onRemoveAttachedPage}
+				>
+					<XIcon class="h-3 w-3" />
+				</button>
+			</span>
 		</div>
 	{/if}
 

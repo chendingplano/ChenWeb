@@ -3,6 +3,7 @@ package harnessfrontend
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,7 +26,7 @@ var (
 	modelPattern     = regexp.MustCompile(`^[A-Za-z0-9._:\[\]-]{1,128}$`)
 	permissionModes  = []string{"default", "acceptEdits", "plan", "auto"}
 	// eventTypes are the protocol-v1 turn events relayed to the browser.
-	eventTypes = []string{"session", "text", "tool_use", "tool_result", "permission_request", "status", "result", "error"}
+	eventTypes = []string{"session", "text", "tool_use", "tool_result", "permission_request", "page_action", "status", "result", "error"}
 )
 
 // maxEventBytes bounds one event line; a tool_use can carry a whole file.
@@ -182,6 +183,7 @@ func RegisterRoutes(group *echo.Group, h *Handler) {
 	group.GET("/:harness/sessions/:sessionId/events", h.Events)
 	group.POST("/:harness/sessions/:sessionId/interrupt", h.Interrupt)
 	group.POST("/:harness/sessions/:sessionId/permissions/:requestId", h.Decide)
+	group.POST("/:harness/sessions/:sessionId/page-actions/:requestId", h.AnswerPageAction)
 }
 
 // AdminOnly authorizes an administrator for routes that sit beside the harness
@@ -487,6 +489,39 @@ func (h *Handler) Decide(c echo.Context) error {
 	return h.passThrough(c, rc, host, "decide", response, err)
 }
 
+// AnswerPageAction passes the browser's answer to a page action back to the
+// gateway, where the agent's tool call is waiting (openspec send-page-and-page-actions).
+func (h *Handler) AnswerPageAction(c echo.Context) error {
+	rc, host, ok := h.host(c, "20261216-617")
+	if !ok {
+		return nil
+	}
+	defer rc.Close()
+	logger := rc.GetLogger()
+	sessionID, requestID := c.Param("sessionId"), c.Param("requestId")
+	if !sessionIDPattern.MatchString(sessionID) || !requestIDPattern.MatchString(requestID) {
+		logger.Warn("page action answer has a bad session or request id", "loc", "MID-20261216-04", "session_id", sessionID, "request_id", requestID)
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid page action request (MID-20261216-04)"})
+	}
+	var body struct {
+		OK      *bool  `json:"ok"`
+		Message string `json:"message"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 16*1024))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&body); err != nil || body.OK == nil || len(body.Message) > 2000 {
+		logger.Warn("page action answer is not { ok, message }", "loc", "MID-20261216-14", "session_id", sessionID, "request_id", requestID, "error", err)
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "invalid page action answer: expected { ok, message } (MID-20261216-14)"})
+	}
+	logger.Info("page action answered", "loc", "MID-20261216-16", "harness", host.Name(), "session_id", sessionID, "request_id", requestID, "ok", *body.OK)
+	cwd, ctx, ok := h.queryWorkspace(c, rc, host)
+	if !ok {
+		return nil
+	}
+	response, err := host.AnswerPageAction(ctx, cwd, sessionID, requestID, PageActionAnswer{OK: *body.OK, Message: body.Message})
+	return h.passThrough(c, rc, host, "page action", response, err)
+}
+
 // Turn sends one message and relays the harness's events as SSE. When the
 // browser disconnects, the gateway request is cancelled and the harness
 // interrupts the turn.
@@ -503,8 +538,13 @@ func (h *Handler) Turn(c echo.Context) error {
 		PermissionMode string `json:"permission_mode"`
 		Model          string `json:"model"`
 		WorkspaceID    int64  `json:"workspace_id"`
+		Image          *struct {
+			MediaType string `json:"media_type"`
+			Data      string `json:"data"`
+		} `json:"image"`
 	}
-	decoder := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, 512*1024))
+	// Room for one picture (MaxTurnImageBase64) plus the message.
+	decoder := json.NewDecoder(http.MaxBytesReader(c.Response(), c.Request().Body, MaxTurnImageBase64+512*1024))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&body); err != nil {
 		return rejectTurn(c, logger, "MID-20261128-10", "request body is not valid JSON or has an unknown field", "error", err)
@@ -520,6 +560,20 @@ func (h *Handler) Turn(c echo.Context) error {
 	}
 	if body.Model != "" && !modelPattern.MatchString(body.Model) {
 		return rejectTurn(c, logger, "MID-20261128-22", "model contains characters that are not allowed", "model", body.Model)
+	}
+	var image *TurnImage
+	if body.Image != nil {
+		if body.Image.MediaType != "image/jpeg" && body.Image.MediaType != "image/png" {
+			return rejectTurn(c, logger, "MID-20261216-67", "image media_type is not image/jpeg or image/png", "media_type", body.Image.MediaType)
+		}
+		if body.Image.Data == "" || len(body.Image.Data) > MaxTurnImageBase64 {
+			return rejectTurn(c, logger, "MID-20261216-70", "image data is empty or larger than 3 MB", "data_length", len(body.Image.Data))
+		}
+		if _, err := base64.StdEncoding.DecodeString(body.Image.Data); err != nil {
+			return rejectTurn(c, logger, "MID-20261216-73", "image data is not base64", "error", err)
+		}
+		image = &TurnImage{MediaType: body.Image.MediaType, Data: body.Image.Data}
+		logger.Info("harness turn carries a picture", "loc", "MID-20261216-76", "harness", host.Name(), "media_type", image.MediaType, "data_length", len(image.Data))
 	}
 	session, ok := h.workspaceFolder(c, rc, host, body.WorkspaceID)
 	if !ok {
@@ -542,7 +596,7 @@ func (h *Handler) Turn(c echo.Context) error {
 		return nil
 	}
 	stream, refused, err := host.Turn(ctx, TurnRequest{SessionID: body.SessionID, Message: body.Message, PermissionMode: body.PermissionMode,
-		Model: body.Model, Cwd: session.Cwd, Instructions: session.Instructions, Account: account})
+		Model: body.Model, Cwd: session.Cwd, Instructions: session.Instructions, Account: account, Image: image})
 	if err != nil {
 		logger.Error("harness turn start failed", "harness", host.Name(), "session_id", body.SessionID, "error", err)
 		return c.JSON(http.StatusBadGateway, map[string]string{"error": "harness unavailable"})

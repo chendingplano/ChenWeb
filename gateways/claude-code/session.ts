@@ -1,6 +1,7 @@
 import type { CanUseTool, PermissionResult, Query, SDKMessage, SDKUserMessage, SpawnOptions, SpawnedProcess, query } from "@anthropic-ai/claude-agent-sdk";
 import { limitMessage } from "../common/accounts.ts";
-import { toBlocks, type Decision, type FrontendPermissionMode, type HarnessEvent } from "./protocol.ts";
+import { toBlocks, type Decision, type FrontendPermissionMode, type HarnessEvent, type TurnImage } from "./protocol.ts";
+import { PAGE_ACTION_SERVER, PAGE_ACTION_TIMEOUT_MS, PAGE_ACTION_TOOL_NAMES, pageActionServer, type PageActionAnswer } from "./page-actions.ts";
 
 export type QueryFn = typeof query;
 export type Emit = (event: HarnessEvent) => void;
@@ -31,6 +32,8 @@ export interface SessionEnvironment {
   detachMs?: number;
   /** Starts Claude Code somewhere else: in a walled session, inside the workspace's container (openspec walled-off-sessions). */
   spawn?: (options: SpawnOptions) => SpawnedProcess;
+  /** How long a page action waits for the browser's answer. Default PAGE_ACTION_TIMEOUT_MS. */
+  pageActionTimeoutMs?: number;
 }
 
 const DEFAULT_DETACH_MS = 10 * 60_000;
@@ -56,7 +59,14 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
   #items: SDKUserMessage[] = [];
   #wake?: () => void;
   #closed = false;
-  push(text: string) { this.#items.push({ type: "user", message: { role: "user", content: text }, parent_tool_use_id: null }); this.#wake?.(); }
+  push(text: string, image?: TurnImage) {
+    // A picture goes first, then the text, as one user message.
+    const content = image
+      ? [{ type: "image" as const, source: { type: "base64" as const, media_type: image.mediaType, data: image.data } }, { type: "text" as const, text }]
+      : text;
+    this.#items.push({ type: "user", message: { role: "user", content }, parent_tool_use_id: null });
+    this.#wake?.();
+  }
   close() { this.#closed = true; this.#wake?.(); }
   async *[Symbol.asyncIterator](): AsyncGenerator<SDKUserMessage> {
     while (true) {
@@ -89,6 +99,7 @@ export class LiveSession {
   #subs = new Map<Emit, () => void>();
   #detached?: ReturnType<typeof setTimeout>;
   #pending = new Map<string, { input: Record<string, unknown>; resolve: (result: PermissionResult) => void }>();
+  #pageActions = new Map<string, (answer: PageActionAnswer) => void>();
   #mode: FrontendPermissionMode;
   #model?: string;
   #idle?: ReturnType<typeof setTimeout>;
@@ -119,6 +130,9 @@ export class LiveSession {
       // settings file, which outranks the user's own settings files.
       ...(options.provider ? { settings: options.provider.settingsFile } : options.model ? { model: options.model } : {}),
       canUseTool: this.#canUseTool,
+      // ChenWeb's page actions, next to Claude Code's own tools and MCP servers; none changes data.
+      mcpServers: { [PAGE_ACTION_SERVER]: pageActionServer((action, args) => this.requestPageAction(action, args)) },
+      allowedTools: PAGE_ACTION_TOOL_NAMES,
       includePartialMessages: true,
       ...(options.resume ? { resume: options.resume } : {}),
     } });
@@ -129,7 +143,7 @@ export class LiveSession {
   get closed(): boolean { return this.#closed; }
 
   /** Sends one message; resolves when Claude Code reports the turn's result. */
-  async runTurn(message: string, permissionMode: FrontendPermissionMode | undefined, model: string | undefined, emit: Emit): Promise<void> {
+  async runTurn(message: string, permissionMode: FrontendPermissionMode | undefined, model: string | undefined, emit: Emit, image?: TurnImage): Promise<void> {
     if (this.#closed) throw new SessionClosedError("session is closed");
     if (this.#turn) throw new SessionBusyError("a turn is already running");
     clearTimeout(this.#idle);
@@ -147,7 +161,7 @@ export class LiveSession {
       this.#model = model;
       await this.#query.setModel(model);
     }
-    this.#input.push(message);
+    this.#input.push(message, image);
     return done;
   }
 
@@ -217,12 +231,44 @@ export class LiveSession {
     return true;
   }
 
+  /**
+   * Asks the browser tab that sent the running turn to perform a page action, and
+   * waits for its answer. Without a running turn there is no page to ask.
+   */
+  requestPageAction(action: string, args: Record<string, unknown>): Promise<PageActionAnswer> {
+    const turn = this.#turn;
+    if (!turn) return Promise.resolve({ ok: false, message: "No ChenWeb page is attached: page actions work only while answering a message sent from ChenWeb's page chat." });
+    const requestId = crypto.randomUUID();
+    const timeoutMs = this.#env.pageActionTimeoutMs ?? PAGE_ACTION_TIMEOUT_MS;
+    return new Promise<PageActionAnswer>((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.#pageActions.delete(requestId)) resolve({ ok: false, message: `The page did not answer within ${Math.round(timeoutMs / 1000)} seconds; it may have been closed.` });
+      }, timeoutMs);
+      this.#pageActions.set(requestId, (answer) => { clearTimeout(timer); resolve(answer); });
+      turn.emit({ type: "page_action", requestId, action, args });
+    });
+  }
+
+  /** The browser's answer to a page action; false when no such request is waiting. */
+  answerPageAction(requestId: string, answer: PageActionAnswer): boolean {
+    const pending = this.#pageActions.get(requestId);
+    if (!pending) return false;
+    this.#pageActions.delete(requestId);
+    pending(answer);
+    return true;
+  }
+
+  #failPageActions(message: string) {
+    for (const [id, pending] of this.#pageActions) { this.#pageActions.delete(id); pending({ ok: false, message }); }
+  }
+
   close(): void {
     if (this.#closed) return;
     this.#closed = true;
     clearTimeout(this.#idle);
     clearTimeout(this.#detached);
     this.#denyPending("The session was closed.");
+    this.#failPageActions("The session was closed.");
     this.#input.close();
     this.#abort.abort();
     this.#onClose();

@@ -7,7 +7,8 @@ import type { HarnessEvent, HarnessHistoryMessage } from '$lib/services/harnessF
 export type NoticeCode = 'retrying' | 'interrupted' | 'max_turns' | 'error';
 
 export type HarnessItem =
-	| { kind: 'user'; id: string; text: string }
+	// picture: a data URL shown as a thumbnail; pictureNote: why a picture was not sent (openspec send-page-and-page-actions).
+	| { kind: 'user'; id: string; text: string; picture?: string; pictureNote?: string }
 	| { kind: 'assistant'; id: string; text: string }
 	| { kind: 'tool'; id: string; name: string; input: unknown; result?: { text: string; isError: boolean } }
 	| {
@@ -24,6 +25,18 @@ export type HarnessItem =
 			state: 'pending' | 'allowed' | 'denied';
 	  }
 	| { kind: 'notice'; id: string; code: NoticeCode; detail?: string }
+	// An action the agent took in the page (openspec send-page-and-page-actions).
+	| {
+			kind: 'page_action';
+			id: string;
+			requestId: string;
+			action: string;
+			args: Record<string, unknown>;
+			state: 'pending' | 'done' | 'failed';
+			message?: string;
+	  }
+	// Offered after a turn that edited files: the page may need a reload to show the change.
+	| { kind: 'reload_offer'; id: string }
 	// Heads one turn's reply: which model, when it started, what it cost in time and tokens.
 	| {
 			kind: 'turn';
@@ -96,6 +109,12 @@ export function applyEvent(items: HarnessItem[], event: HarnessEvent): HarnessIt
 			];
 		case 'status':
 			return [...items, { kind: 'notice', id: nextId('notice'), code: 'retrying', detail: String(event.attempt) }];
+		case 'page_action':
+			if (items.some((item) => item.kind === 'page_action' && item.requestId === event.requestId)) return items;
+			return [
+				...items,
+				{ kind: 'page_action', id: `page-action-${event.requestId}`, requestId: event.requestId, action: event.action, args: event.args ?? {}, state: 'pending' }
+			];
 		case 'result': {
 			const turn = items.findLastIndex((item) => item.kind === 'turn' && item.durationMs === undefined);
 			if (turn >= 0) {
@@ -120,6 +139,13 @@ export function applyEvent(items: HarnessItem[], event: HarnessEvent): HarnessIt
 		default:
 			return items;
 	}
+}
+
+/** Records how a page action went. */
+export function withPageActionResult(items: HarnessItem[], requestId: string, ok: boolean, message: string): HarnessItem[] {
+	return items.map((item) =>
+		item.kind === 'page_action' && item.requestId === requestId ? { ...item, state: ok ? 'done' : 'failed', message } : item
+	);
 }
 
 /** Marks a permission request answered. */
