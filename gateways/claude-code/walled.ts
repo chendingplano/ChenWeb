@@ -3,14 +3,14 @@
 // in the gateway: the session gets the key proxy's address and its container's token instead.
 // A sign-in made from Settings is the user's own; its folder is added to that user's container.
 import type { SessionStore, SessionStoreEntry, SpawnOptions, SpawnedProcess } from "@anthropic-ai/claude-agent-sdk";
-import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AccountError, type Account } from "../common/accounts.ts";
 import type { WalledFolder } from "../common/folders.ts";
 import type { Upstream } from "../common/keyproxy.ts";
 import type { Resolved } from "../common/providers.ts";
 import type { Mount } from "../common/walled.ts";
-import { signInHome } from "./accounts.ts";
+import { linkSignInProjects, signInHome } from "./accounts.ts";
 import { providerSettingsEnv } from "./providers.ts";
 import type { SessionEnvironment } from "./session.ts";
 
@@ -53,20 +53,6 @@ export function homeSessionStore(configDir: string): SessionStore {
 /** The config folder of the user's sessions in their home. */
 export const homeConfig = (home: string) => join(home, ".claude");
 
-/**
- * A sign-in folder keeps its credentials, but its sessions live in the user's home, so they are
- * listed with the user's other sessions: its `projects` is a link into the home. Both folders are
- * mounted at their own paths, so the link works inside the container too.
- */
-export function linkSignInProjects(signIn: string, configDir: string): void {
-  const target = join(configDir, "projects");
-  mkdirSync(target, { recursive: true, mode: 0o700 });
-  const link = join(signIn, "projects");
-  let present = false;
-  try { lstatSync(link); present = true; } catch { /* absent */ }
-  if (!present) symlinkSync(target, link);
-}
-
 export interface WalledPlan { environment: SessionEnvironment; settingsFile?: string }
 
 /**
@@ -93,6 +79,8 @@ export async function walledSession(options: { base: SessionEnvironment; walled:
     const signIn = options.accountsDir ? signInHome(options.accountsDir, account) : undefined;
     if (signIn) {
       mkdirSync(signIn, { recursive: true, mode: 0o700 });
+      // A sign-in folder keeps its credentials, but its sessions live in the user's home. Both
+      // folders are mounted at their own paths, so the link works inside the container too.
       linkSignInProjects(signIn, configDir);
       extras.push({ path: signIn, rw: true });
       configFolder = signIn;

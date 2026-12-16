@@ -13,9 +13,9 @@ import { KeyProxy } from "../common/keyproxy.ts";
 import { WallError, Walls, startChecks, walledSettings } from "../common/walled.ts";
 import { homeConfig, homeSessionStore, walledSession } from "./walled.ts";
 import { AccountError, UsageCache, accountId, validateAccount, type Account, type Usage } from "../common/accounts.ts";
-import { accountEnv, readUsage, signInHome } from "./accounts.ts";
+import { accountEnv, isSignInKey, linkSignInProjects, readUsage, signInHome } from "./accounts.ts";
 import { ClaudeLoginManager, claudeExecutable } from "./login.ts";
-import { rmSync } from "node:fs";
+import { existsSync, readdirSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -252,7 +252,7 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
         if (options.walled) {
           ({ environment: sessionEnv, settingsFile } = await walledSession({ base: env, walled: options.walled, account: turn.account, systemApiKey: options.systemApiKey, accountsDir: options.accountsDir, resolved: resolved && support ? resolved : undefined }));
         } else {
-          sessionEnv = { ...env, env: accountEnv(env.env, options.systemApiKey, turn.account, options.accountsDir) };
+          sessionEnv = { ...env, env: accountEnv(env.env, options.systemApiKey, turn.account, options.accountsDir, env.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude")) };
           if (resolved && support) settingsFile = writeSessionSettings(support.settingsDir, providerSettingsEnv(resolved));
         }
       } catch (error) {
@@ -336,6 +336,10 @@ if (import.meta.main) {
     await startChecks(walled, ["claude", "--version"]);
     walledRouting = { walls, stateDir };
     console.log(`Claude Code sessions in workspaces are walled off in containers (image ${walled.image}, key proxy ${walled.proxyAddr})`);
+  } else if (existsSync(accountsDir)) {
+    // Sessions that sign-ins wrote in their own folders become readable and resumable again.
+    const configDir = process.env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
+    for (const key of readdirSync(accountsDir).filter(isSignInKey)) linkSignInProjects(join(accountsDir, key), configDir);
   }
   const handler = createFolderGateway({ secret, providers, accountsDir, login, systemApiKey: process.env.CLAUDE_CODE_SYSTEM_API_KEY || undefined, environment: {
     query, cwd, env: claudeCodeEnv(process.env, process.env.CLAUDE_CODE_GATEWAY_USE_API_KEY === "1"),

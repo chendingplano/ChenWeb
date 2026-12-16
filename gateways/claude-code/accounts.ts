@@ -1,5 +1,5 @@
 import type { Query } from "@anthropic-ai/claude-agent-sdk";
-import { mkdirSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { AccountError, type Account, type Usage } from "../common/accounts.ts";
 
@@ -11,7 +11,7 @@ const ACCOUNT_VARIABLES = ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_
  * account takes the user's subscription token or API key. Without an account (an old ChenWeb) the
  * environment stays as it was.
  */
-export function accountEnv(base: Record<string, string | undefined>, systemApiKey: string | undefined, account: Account | undefined, accountsDir?: string): Record<string, string | undefined> {
+export function accountEnv(base: Record<string, string | undefined>, systemApiKey: string | undefined, account: Account | undefined, accountsDir?: string, sessionsConfigDir?: string): Record<string, string | undefined> {
   if (!account) return base;
   const env = { ...base };
   for (const name of ACCOUNT_VARIABLES) delete env[name];
@@ -21,10 +21,55 @@ export function accountEnv(base: Record<string, string | undefined>, systemApiKe
   } else if (account.kind === "subscription") {
     // A sign-in made from Settings lives in a config folder of its own; an older pasted token is passed as it is.
     const home = accountsDir ? signInHome(accountsDir, account) : undefined;
-    if (home) { mkdirSync(home, { recursive: true, mode: 0o700 }); env.CLAUDE_CONFIG_DIR = home; } else env.CLAUDE_CODE_OAUTH_TOKEN = account.secret;
+    if (home) {
+      mkdirSync(home, { recursive: true, mode: 0o700 });
+      // Its sessions are kept where the gateway lists and resumes sessions, so they outlive a gateway restart.
+      if (sessionsConfigDir) linkSignInProjects(home, sessionsConfigDir);
+      env.CLAUDE_CONFIG_DIR = home;
+    } else env.CLAUDE_CODE_OAUTH_TOKEN = account.secret;
   }
   else env.ANTHROPIC_API_KEY = account.secret;
   return env;
+}
+
+/**
+ * Makes a sign-in folder's `projects` a link to configDir's `projects`, so its sessions are listed
+ * with the other sessions there. Sessions a sign-in folder wrote before it had the link are moved
+ * over; anything that would overwrite an existing file is set aside in `projects.unmerged-<time>`.
+ */
+export function linkSignInProjects(signIn: string, configDir: string): void {
+  const target = join(configDir, "projects");
+  mkdirSync(target, { recursive: true, mode: 0o700 });
+  const link = join(signIn, "projects");
+  let found;
+  try { found = lstatSync(link); } catch { /* absent */ }
+  if (found?.isSymbolicLink()) return;
+  if (found?.isDirectory()) {
+    let leftover = false;
+    for (const project of readdirSync(link)) {
+      const from = join(link, project), to = join(target, project);
+      if (!existsSync(to)) { moveSync(from, to); continue; }
+      if (!lstatSync(from).isDirectory() || !lstatSync(to).isDirectory()) { leftover = true; continue; }
+      for (const entry of readdirSync(from)) {
+        if (existsSync(join(to, entry))) leftover = true; else moveSync(join(from, entry), join(to, entry));
+      }
+    }
+    if (leftover) {
+      const aside = `${link}.unmerged-${Date.now()}`;
+      renameSync(link, aside);
+      console.warn(`sign-in sessions folder had entries that already exist in ${target}; kept them in ${aside} MID-20261216-60`);
+    } else rmSync(link, { recursive: true });
+  } else if (found) return; // something else is there; leave it
+  symlinkSync(target, link);
+}
+
+/** rename, or copy and remove when the two folders are on different disks. */
+function moveSync(from: string, to: string): void {
+  try { renameSync(from, to); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+    cpSync(from, to, { recursive: true, preserveTimestamps: true });
+    rmSync(from, { recursive: true });
+  }
 }
 
 /** A sign-in's "credential" is the random name ChenWeb made for its config folder; a pasted token is not. */

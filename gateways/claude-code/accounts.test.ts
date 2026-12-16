@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { mkdtempSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createGatewayHandler, type SessionStoreApi } from "./server.ts";
@@ -52,6 +52,21 @@ describe("accountEnv", () => {
   test("the system account uses only the system API key, never a subscription", () => {
     expect(accountEnv(base, "sys", { mode: "system", kind: "api_key" })).toEqual({ PATH: "/bin", ANTHROPIC_API_KEY: "sys" });
     expect(() => accountEnv(base, undefined, { mode: "system", kind: "api_key" })).toThrow(/no pay-as-you-go API key/);
+  });
+  test("a signed-in subscription keeps its sessions where the gateway reads them, including ones written before", () => {
+    const dir = mkdtempSync(join(tmpdir(), "accounts-"));
+    const key = "0123456789abcdef0123456789abcdef";
+    const config = join(dir, "gateway-config");
+    const old = join(dir, key, "projects", "-ws");
+    mkdirSync(old, { recursive: true });
+    writeFileSync(join(old, `${SESSION}.jsonl`), "{}\n");
+    const e = accountEnv(base, "sys", { mode: "own", kind: "subscription", secret: key }, dir, config);
+    expect(e.CLAUDE_CONFIG_DIR).toBe(join(dir, key));
+    expect(lstatSync(join(dir, key, "projects")).isSymbolicLink()).toBe(true);
+    expect(readFileSync(join(config, "projects", "-ws", `${SESSION}.jsonl`), "utf8")).toBe("{}\n");
+    // Starting again leaves the link as it is.
+    accountEnv(base, "sys", { mode: "own", kind: "subscription", secret: key }, dir, config);
+    expect(existsSync(join(dir, key, "projects", "-ws", `${SESSION}.jsonl`))).toBe(true);
   });
 });
 
