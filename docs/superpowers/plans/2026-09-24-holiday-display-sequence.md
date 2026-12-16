@@ -65,7 +65,7 @@
 
 **Files:**
 - Modify: `openspec/specs/holiday-calendar-admin/spec.md`
-- Modify: `../KnowledgeStore/doc-repo/devdocs/202609/2026092401-devdoc-holiday-calendar-admin.md`
+- Modify: `20260924-01-devdoc`
 
 - [ ] Document that holiday definitions have unique positive per-country display sequence numbers.
 - [ ] Document append-on-create, transactional repositioning, and ordered listing.

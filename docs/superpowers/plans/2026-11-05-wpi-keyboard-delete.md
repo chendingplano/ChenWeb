@@ -14,7 +14,7 @@
 
 **Files:**
 - Modify: `web/src/lib/components/shared-ui/wpi-editor.svelte` — add both keys to the existing `<SvelteFlow>` props.
-- Modify: `../KnowledgeStore/doc-repo/devdocs/202610/2026102701-devdoc-wpi-editor.md` — update the existing keyboard shortcut and undo-history descriptions.
+- Modify: `20261027-01-devdoc` — update the existing keyboard shortcut and undo-history descriptions.
 
 - [x] Set `deleteKey={['Backspace', 'Delete']}` on the editor's `<SvelteFlow>` component.
 - [x] Update the WPI Editor devdoc to say that Backspace and Delete remove the selection, including selected nodes and edges, and to list both keys in the undo-history summary; retain its existing description that attached edges are removed.

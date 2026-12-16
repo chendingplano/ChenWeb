@@ -1,5 +1,5 @@
 // Package categorytree implements category trees and the filing of artifacts under them
-// (devdoc 2026102003-devdoc-categories, openspec change category-trees).
+// (devdoc 20261020-03-devdoc, openspec change category-trees).
 //
 // A tree is prepared in advance, one per artifact type, and changed only by logged change
 // sets (changeset.go). Classification (classify.go) never changes the tree: a decision

@@ -24,7 +24,7 @@
 - `web/messages/en.json`, `web/messages/zh-cn.json` — all visible strings in both locales.
 - `server/api/agentservicehandler/profile_store_test.go`, `profile_admin_test.go`, `profiles_test.go` — persistence, validation, versioning and authorization coverage.
 - `web/src/lib/services/piHarnessAdminService.test.ts` and/or component tests, following current web test conventions — client payload and error-state coverage.
-- `docs/pi-agentic-services-operations.md`, `KnowledgeStore/doc-repo/devdocs/202610/2026101802-devdoc-harness-neutral-agentic-services.md` — describe the shipped admin configuration and version lifecycle.
+- `docs/pi-agentic-services-operations.md`, `20261018-02-devdoc` — describe the shipped admin configuration and version lifecycle.
 
 ## Chunk 1: Persist immutable profiles and resolve them for conversations
 
@@ -136,7 +136,7 @@
 
 **Files:**
 - Modify: `docs/pi-agentic-services-operations.md`
-- Modify: `../KnowledgeStore/doc-repo/devdocs/202610/2026101802-devdoc-harness-neutral-agentic-services.md`
+- Modify: `20261018-02-devdoc`
 
 - [ ] Document that the Pi page manages service-profile versions while gateway URL/secret and provider credentials remain deployment-managed.
 - [ ] Explain initialization from existing environment configuration, profile pinning, prompt snapshots, and gateway health result semantics.

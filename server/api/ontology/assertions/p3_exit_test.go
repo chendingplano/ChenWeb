@@ -2,7 +2,7 @@ package assertions
 
 // P3 exit-criteria tests. spec 2026072702 §16.2 and §16.3 items map onto the
 // chunks 0-F build as follows (P3 implementation log
-// 2026080103-devdoc-semos-p3-implementation-log.md has the full record; this
+// 20260801-03-devdoc has the full record; this
 // file is the permanent, code-reviewable mapping, mirroring the P2 exit-test
 // convention in ../candidates/p2_exit_test.go):
 //

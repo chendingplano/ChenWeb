@@ -4858,7 +4858,7 @@ $ Start Claude Code gateway (needed for Chat): cd ChenWeb; mise dev-claude-code-
 
 # Operations
 
-**Scope:** `192.168.29.96` (ssh port `8822`, user `cding`) — the Linux box, eventually a production host. Full install details/gotchas: `KnowledgeStore/doc-repo/devdocs/202607/2026072401-devdoc-deploy-production.md`.
+**Scope:** `192.168.29.96` (ssh port `8822`, user `cding`) — the Linux box, eventually a production host. Full install details/gotchas: `20260724-01-devdoc`.
 
 Unlike the MacMini's tmux list above, **every service on `.96` runs under systemd and is `enable`d** — after a reboot, everything comes back up on its own in the right order (each unit's `After=`/`Wants=` chains it to the ones it depends on). You should not normally need to start anything by hand. This section is for checking status and for the rare manual restart.
 

@@ -34,4 +34,4 @@ Run the focused `doc-processing`, `kbhandler`, and shared `llm` packages, then t
 
 ## Knowledge changes
 
-The broad object type vocabulary is now a reviewed database registry; unknown names no longer invalidate provision extraction. Updated the object-centric ADR, added `KnowledgeStore/table-schemas/table-kb-object-types.md` and devdoc `2026110804-devdoc-object-type-registry.md`. Historical plans and old prompts remain historical records; the old fixed code map remains only as a compact-wire compatibility adapter. Synonym merge/rejection/retirement workflows and production fallback quota remediation are outside this change.
+The broad object type vocabulary is now a reviewed database registry; unknown names no longer invalidate provision extraction. Updated the object-centric ADR, added `KnowledgeStore/table-schemas/table-kb-object-types.md` and devdoc `20261108-04-devdoc`. Historical plans and old prompts remain historical records; the old fixed code map remains only as a compact-wire compatibility adapter. Synonym merge/rejection/retirement workflows and production fallback quota remediation are outside this change.

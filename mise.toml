@@ -419,7 +419,7 @@ done
 # [doc-processing] required_processors out of config.toml into
 # config.local.toml-only, so the box's stale copy kept winning over every
 # config.local.toml edit no matter how many times doc-processor was restarted
-# (see devdoc 2026092301-devdoc-doc-processor-config-drift.md). Always ship the
+# (see devdoc 20260923-01-devdoc). Always ship the
 # base config regardless of BINS: this is app config, not per-binary.
 # Deliberately do not ship config.local.toml. It is gitignored and machine-specific;
 # the China box must keep its own local values, including [llm].workspace_timezone.
