@@ -35,11 +35,24 @@
 	}
 	let { darkMode = false }: Props = $props();
 
+	const PAGE_SIZES = [20, 50, 100, 200, 500, 1000] as const;
+
 	let features = $state<OntologyFeature[]>([]);
 	let total = $state(0);
 	let loading = $state(false);
 	let errorMsg = $state('');
 	let statusBanner = $state('');
+
+	let totalPages = $derived(Math.max(1, Math.ceil(total / ontologyFeaturesState.pageSize)));
+	let pageStart = $derived(
+		total === 0 ? 0 : (ontologyFeaturesState.page - 1) * ontologyFeaturesState.pageSize + 1
+	);
+	let pageEnd = $derived(
+		Math.min(
+			total,
+			(ontologyFeaturesState.page - 1) * ontologyFeaturesState.pageSize + features.length
+		)
+	);
 
 	let statuses = $state<FeatureStatusOption[]>([]);
 	let types = $state<FeatureTypeOption[]>([]);
@@ -164,19 +177,41 @@
 		}
 	}
 
+	function formatFeatureTime(value?: string): string {
+		if (!value) return '—';
+		const d = new Date(value);
+		return Number.isNaN(d.getTime()) ? value : d.toLocaleString();
+	}
+
 	async function loadFeatures() {
 		loading = true;
 		errorMsg = '';
 		try {
+			const pageSize = ontologyFeaturesState.pageSize;
 			const res = await listFeatures({
 				search: ontologyFeaturesState.search,
 				status: ontologyFeaturesState.statusFilter,
 				feature_type: ontologyFeaturesState.typeFilter,
 				include_abandoned: ontologyFeaturesState.includeAbandoned,
-				limit: 200
+				limit: pageSize,
+				offset: (ontologyFeaturesState.page - 1) * pageSize
 			});
 			features = res.items ?? [];
 			total = res.total ?? features.length;
+			const maxPage = Math.max(1, Math.ceil(total / pageSize));
+			if (ontologyFeaturesState.page > maxPage) {
+				ontologyFeaturesState.page = maxPage;
+				const retryRes = await listFeatures({
+					search: ontologyFeaturesState.search,
+					status: ontologyFeaturesState.statusFilter,
+					feature_type: ontologyFeaturesState.typeFilter,
+					include_abandoned: ontologyFeaturesState.includeAbandoned,
+					limit: pageSize,
+					offset: (ontologyFeaturesState.page - 1) * pageSize
+				});
+				features = retryRes.items ?? [];
+				total = retryRes.total ?? features.length;
+			}
 			if (ontologyFeaturesState.selectedFeatureId) {
 				await loadDetail(ontologyFeaturesState.selectedFeatureId);
 			}
@@ -185,6 +220,26 @@
 		} finally {
 			loading = false;
 		}
+	}
+
+	function applyFiltersAndLoad() {
+		ontologyFeaturesState.page = 1;
+		loadFeatures();
+	}
+
+	function goToPage(nextPage: number) {
+		const clamped = Math.max(1, Math.min(totalPages, nextPage));
+		if (clamped === ontologyFeaturesState.page) return;
+		ontologyFeaturesState.page = clamped;
+		loadFeatures();
+	}
+
+	function handlePageSizeChange(event: Event) {
+		const val = Number((event.currentTarget as HTMLSelectElement).value);
+		if (!Number.isFinite(val) || val <= 0) return;
+		ontologyFeaturesState.pageSize = val;
+		ontologyFeaturesState.page = 1;
+		loadFeatures();
 	}
 
 	async function loadDetail(featureId: string) {
@@ -605,12 +660,12 @@
 			class="{inputCls} w-64"
 			placeholder={m.oft_search_placeholder()}
 			bind:value={ontologyFeaturesState.search}
-			onkeydown={(e) => e.key === 'Enter' && loadFeatures()}
+			onkeydown={(e) => e.key === 'Enter' && applyFiltersAndLoad()}
 		/>
 		<select
 			class={inputCls}
 			bind:value={ontologyFeaturesState.statusFilter}
-			onchange={() => loadFeatures()}
+			onchange={() => applyFiltersAndLoad()}
 		>
 			<option value="">{m.oft_all_statuses()}</option>
 			{#each statuses as st}
@@ -620,7 +675,7 @@
 		<select
 			class={inputCls}
 			bind:value={ontologyFeaturesState.typeFilter}
-			onchange={() => loadFeatures()}
+			onchange={() => applyFiltersAndLoad()}
 		>
 			<option value="">{m.oft_all_types()}</option>
 			{#each types as ty}
@@ -631,7 +686,7 @@
 			<input
 				type="checkbox"
 				bind:checked={ontologyFeaturesState.includeAbandoned}
-				onchange={() => loadFeatures()}
+				onchange={() => applyFiltersAndLoad()}
 			/>
 			<span>{m.oft_include_abandoned()}</span>
 		</label>
@@ -671,8 +726,9 @@
 
 	<!-- Main Split Content -->
 	<div bind:this={splitContainerEl} class="flex min-h-0 flex-1 overflow-hidden">
-		<!-- Left: Catalog (Table or Board) -->
-		<div class="min-w-50 flex-1 overflow-auto p-3">
+		<!-- Left: Catalog (Table or Board) + Paging -->
+		<div class="flex min-w-50 flex-1 flex-col overflow-hidden">
+			<div class="min-h-0 flex-1 overflow-auto p-3">
 			{#if loading}
 				<p class="text-sm {mutedCls} p-4">{m.oft_loading()}</p>
 			{:else if features.length === 0}
@@ -690,6 +746,7 @@
 							<th class="px-2 py-2">{m.oft_col_type()}</th>
 							<th class="px-2 py-2">{m.oft_col_status()}</th>
 							<th class="px-2 py-2">{m.oft_col_links()}</th>
+							<th class="px-2 py-2 whitespace-nowrap">{m.oft_col_updated()}</th>
 						</tr>
 					</thead>
 					<tbody>
@@ -723,6 +780,9 @@
 								</td>
 								<td class="px-2 py-2 text-xs {mutedCls} whitespace-nowrap">
 									{feat.document_count ?? 0} / {feat.module_count ?? 0}
+								</td>
+								<td class="px-2 py-2 text-xs {mutedCls} whitespace-nowrap">
+									{formatFeatureTime(feat.updated_at)}
 								</td>
 							</tr>
 						{/each}
@@ -768,6 +828,83 @@
 					{/each}
 				</div>
 			{/if}
+			</div>
+
+			<!-- Paging Control -->
+			<div
+				class="flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 text-xs {surfaceCls}"
+			>
+				<div class="flex items-center gap-2">
+					<label class="inline-flex items-center gap-1.5 {mutedCls}">
+						<span>{m.oft_page_size()}</span>
+						<select
+							value={ontologyFeaturesState.pageSize}
+							aria-label={m.oft_page_size()}
+							class="{inputCls} px-1.5 py-0.5 text-xs"
+							onchange={handlePageSizeChange}
+						>
+							{#each PAGE_SIZES as sz}
+								<option value={sz}>{sz}</option>
+							{/each}
+						</select>
+					</label>
+					<span class={mutedCls}>
+						{m.oft_page_summary({
+							start: String(pageStart),
+							end: String(pageEnd),
+							total: String(total)
+						})}
+					</span>
+				</div>
+				<div class="flex items-center gap-1">
+					<button
+						type="button"
+						class="rounded border px-2 py-0.5 text-xs disabled:opacity-40 {darkMode
+							? 'border-slate-700 hover:bg-slate-800'
+							: 'border-slate-300 hover:bg-slate-100'}"
+						disabled={loading || ontologyFeaturesState.page <= 1}
+						onclick={() => goToPage(1)}
+					>
+						{m.oft_page_first()}
+					</button>
+					<button
+						type="button"
+						class="rounded border px-2 py-0.5 text-xs disabled:opacity-40 {darkMode
+							? 'border-slate-700 hover:bg-slate-800'
+							: 'border-slate-300 hover:bg-slate-100'}"
+						disabled={loading || ontologyFeaturesState.page <= 1}
+						onclick={() => goToPage(ontologyFeaturesState.page - 1)}
+					>
+						{m.oft_page_prev()}
+					</button>
+					<span class="px-1.5 text-[11px] {mutedCls}">
+						{m.oft_page_of({
+							page: String(ontologyFeaturesState.page),
+							totalPages: String(totalPages)
+						})}
+					</span>
+					<button
+						type="button"
+						class="rounded border px-2 py-0.5 text-xs disabled:opacity-40 {darkMode
+							? 'border-slate-700 hover:bg-slate-800'
+							: 'border-slate-300 hover:bg-slate-100'}"
+						disabled={loading || ontologyFeaturesState.page >= totalPages}
+						onclick={() => goToPage(ontologyFeaturesState.page + 1)}
+					>
+						{m.oft_page_next()}
+					</button>
+					<button
+						type="button"
+						class="rounded border px-2 py-0.5 text-xs disabled:opacity-40 {darkMode
+							? 'border-slate-700 hover:bg-slate-800'
+							: 'border-slate-300 hover:bg-slate-100'}"
+						disabled={loading || ontologyFeaturesState.page >= totalPages}
+						onclick={() => goToPage(totalPages)}
+					>
+						{m.oft_page_last()}
+					</button>
+				</div>
+			</div>
 		</div>
 
 		<!-- Resize Slider -->

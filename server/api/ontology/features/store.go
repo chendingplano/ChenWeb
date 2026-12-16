@@ -112,7 +112,7 @@ func (s *Store) ListFeatures(ctx context.Context, f ListFeaturesFilter) ([]Featu
 	}
 
 	limit := f.Limit
-	if limit <= 0 || limit > 500 {
+	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
 	offset := f.Offset
