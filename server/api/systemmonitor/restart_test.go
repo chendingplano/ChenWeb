@@ -2,6 +2,7 @@ package systemmonitor
 
 import (
 	"context"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,10 +26,82 @@ func TestGatewayRestartTargets(t *testing.T) {
 			if !localProcessMatches(id, "/usr/local/bin/bun run server.ts") || localProcessMatches(id, "bun run gateway") || localProcessMatches(id, "bun run other.ts") {
 				t.Fatal("gateway process matching is incorrect")
 			}
+			if !localProcessMatches(id, "bun ./server.ts") || !localProcessMatches(id, "bun run ./server.ts") {
+				t.Fatal("direct gateway process matching is incorrect")
+			}
 			if _, ok := selectSources(id); !ok {
 				t.Fatal("gateway log source is missing")
 			}
 		})
+	}
+}
+
+func TestCodexGatewayRestartStopsExistingListener(t *testing.T) {
+	for _, tool := range []string{"bun", "ps", "lsof"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("%s unavailable", tool)
+		}
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	listener.Close()
+	root := t.TempDir()
+	dir := filepath.Join(root, "gateways", "codex")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "server.ts"), []byte(`Bun.serve({hostname: "127.0.0.1", port: Number(process.env.CODEX_GATEWAY_PORT), fetch: () => new Response("ok")});`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "mise"), []byte("#!/bin/sh\nshift 2\nexec \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CODEX_GATEWAY_PORT", port)
+	t.Setenv("CODEX_GATEWAY_LOG_FILE", filepath.Join(root, "gateway.log"))
+	oldStart, oldSettle, oldPoll := startWait, startupSettle, pollInterval
+	startWait, startupSettle, pollInterval = 10*time.Second, 100*time.Millisecond, 50*time.Millisecond
+	t.Cleanup(func() { startWait, startupSettle, pollInterval = oldStart, oldSettle, oldPoll })
+	old := exec.Command("bun", "./server.ts")
+	old.Dir = dir
+	if err := old.Start(); err != nil {
+		t.Fatal(err)
+	}
+	go old.Wait()
+	t.Cleanup(func() {
+		_ = old.Process.Kill()
+		actualDir, _ := filepath.EvalSymlinks(dir)
+		pids, _ := localServicePIDs(context.Background(), "codex-gateway", actualDir)
+		for _, pid := range pids {
+			_ = signalTerm(pid)
+		}
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", port), 100*time.Millisecond)
+		if err == nil {
+			conn.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("old gateway did not start")
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if out, err := restartLocalService(context.Background(), root, "codex-gateway"); err != nil {
+		t.Fatalf("restart: %v %s", err, out)
+	}
+	if pidAlive(old.Process.Pid) {
+		t.Fatal("old gateway is still running")
+	}
+	actualDir, _ := filepath.EvalSymlinks(dir)
+	pids, err := localServicePIDs(context.Background(), "codex-gateway", actualDir)
+	if err != nil || len(pids) != 1 || pids[0] == old.Process.Pid {
+		t.Fatalf("replacement: %v %v", pids, err)
 	}
 }
 

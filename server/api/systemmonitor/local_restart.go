@@ -30,7 +30,13 @@ func localProcessMatches(id, command string) bool {
 	}
 	switch id {
 	case "claude-code-gateway", "codex-gateway", "pi-harness-gateway", "deepseek-harness-gateway":
-		return len(f) == 3 && filepath.Base(f[0]) == "bun" && f[1] == "run" && f[2] == "server.ts"
+		if filepath.Base(f[0]) != "bun" {
+			return false
+		}
+		if len(f) == 3 && f[1] == "run" {
+			f = append(f[:1], f[2])
+		}
+		return len(f) == 2 && (f[1] == "server.ts" || f[1] == "./server.ts" || (filepath.IsAbs(f[1]) && filepath.Base(f[1]) == "server.ts"))
 	case "nats":
 		return filepath.Base(f[0]) == "nets-server"
 	case "caddy":
@@ -71,7 +77,15 @@ func localServicePIDs(ctx context.Context, id, dir string) ([]int, error) {
 		for _, row := range strings.Split(string(cwd), "\n") {
 			if strings.HasPrefix(row, "n") {
 				actual, err := filepath.EvalSymlinks(row[1:])
-				if err == nil && actual == dir {
+				matches := err == nil && actual == dir
+				if strings.HasSuffix(id, "-gateway") {
+					script := fields[len(fields)-1]
+					if filepath.IsAbs(script) {
+						resolved, err := filepath.EvalSymlinks(script)
+						matches = err == nil && resolved == filepath.Join(dir, "server.ts")
+					}
+				}
+				if matches {
 					pids = append(pids, pid)
 				}
 			}
@@ -191,6 +205,22 @@ func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
 			if c, err := net.DialTimeout("tcp", port, 300*time.Millisecond); err == nil {
 				c.Close()
 				ready = true
+				if strings.HasSuffix(id, "-gateway") {
+					_, portNumber, _ := net.SplitHostPort(port)
+					out, err := exec.CommandContext(ctx, "lsof", "-nP", "-t", "-iTCP:"+portNumber, "-sTCP:LISTEN").Output()
+					ready = false
+					if err == nil {
+						for _, field := range strings.Fields(string(out)) {
+							pid, err := strconv.Atoi(field)
+							if err == nil {
+								pgid, err := syscall.Getpgid(pid)
+								if err == nil && pgid == cmd.Process.Pid {
+									ready = true
+								}
+							}
+						}
+					}
+				}
 			}
 		} else {
 			p, err := localServicePIDs(ctx, id, dir)
