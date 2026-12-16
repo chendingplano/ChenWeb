@@ -25,6 +25,8 @@
 
 	interface Props {
 		open: boolean;
+		initialRect?: WindowRect;
+		onRectChange?: (rect: WindowRect) => void;
 		sessionTitle: string;
 		agentLabel: string;
 		isHarness: boolean;
@@ -46,6 +48,8 @@
 
 	let {
 		open,
+		initialRect,
+		onRectChange,
 		sessionTitle,
 		agentLabel,
 		isHarness,
@@ -71,6 +75,21 @@
 
 	let rect = $state<WindowRect>({ x: 860, y: 44, w: 380, h: 520 });
 	let ready = $state(false);
+	let userModifiedRect = false;
+
+	$effect(() => {
+		if (
+			!userModifiedRect &&
+			initialRect &&
+			typeof initialRect.x === 'number' &&
+			typeof initialRect.y === 'number' &&
+			typeof initialRect.w === 'number' &&
+			typeof initialRect.h === 'number'
+		) {
+			rect = clampRect(initialRect);
+			ready = true;
+		}
+	});
 
 	const harnessColors = {
 		cardBg: '#FFFFFF',
@@ -104,6 +123,8 @@
 	}
 
 	function saveRect(r: WindowRect) {
+		userModifiedRect = true;
+		onRectChange?.(r);
 		try {
 			localStorage.setItem(RECT_STORAGE_KEY, JSON.stringify(r));
 		} catch {
@@ -112,23 +133,35 @@
 	}
 
 	onMount(() => {
-		let initial = defaultRect();
-		try {
-			const saved = JSON.parse(localStorage.getItem(RECT_STORAGE_KEY) ?? 'null');
+		if (!userModifiedRect) {
+			let initial = defaultRect();
 			if (
-				saved &&
-				typeof saved.x === 'number' &&
-				typeof saved.y === 'number' &&
-				typeof saved.w === 'number' &&
-				typeof saved.h === 'number'
+				initialRect &&
+				typeof initialRect.x === 'number' &&
+				typeof initialRect.y === 'number' &&
+				typeof initialRect.w === 'number' &&
+				typeof initialRect.h === 'number'
 			) {
-				initial = clampRect(saved);
+				initial = clampRect(initialRect);
+			} else {
+				try {
+					const saved = JSON.parse(localStorage.getItem(RECT_STORAGE_KEY) ?? 'null');
+					if (
+						saved &&
+						typeof saved.x === 'number' &&
+						typeof saved.y === 'number' &&
+						typeof saved.w === 'number' &&
+						typeof saved.h === 'number'
+					) {
+						initial = clampRect(saved);
+					}
+				} catch {
+					// Ignore invalid storage.
+				}
 			}
-		} catch {
-			// Ignore invalid storage.
+			rect = initial;
+			ready = true;
 		}
-		rect = initial;
-		ready = true;
 
 		const onResize = () => {
 			rect = clampRect(rect);

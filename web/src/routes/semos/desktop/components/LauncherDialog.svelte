@@ -1,25 +1,34 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
+	import { movableDialog, type DialogRect } from '$lib/components/shared-ui/movable-dialog';
 	import type { WorkspaceApp } from '$lib/services/siteConfigService';
 	import { Search, ArrowUpRight, X } from '@lucide/svelte';
 
 	interface Props {
 		open: boolean;
 		anchor?: DOMRect;
+		initialRect?: DialogRect;
+		onRectChange?: (rect: DialogRect) => void;
+		query?: string;
 		apps: WorkspaceApp[];
 		onClose: () => void;
 	}
 
-	let { open, anchor, apps, onClose }: Props = $props();
+	let {
+		open,
+		anchor,
+		initialRect,
+		onRectChange,
+		query = $bindable(''),
+		apps,
+		onClose
+	}: Props = $props();
 
 	const titleId = $props.id();
 	let dialogEl = $state<HTMLDialogElement>();
-	let query = $state('');
 
 	$effect(() => {
 		if (open) {
-			query = '';
 			if (dialogEl && !dialogEl.open) dialogEl.show();
 		} else if (dialogEl?.open) {
 			dialogEl.close();
@@ -46,7 +55,7 @@
 		class="fixed z-50 m-0 min-h-55 max-w-[92vw] min-w-85 resize overflow-auto rounded-2xl border border-white/25 bg-[#1b2432]/92 p-0 text-white shadow-2xl backdrop-blur-2xl"
 	>
 		<header
-			use:movableDialog={anchor}
+			use:movableDialog={{ anchor, initialRect, onRectChange }}
 			class="flex cursor-move touch-none items-center justify-between border-b border-white/15 px-4 py-2.5 select-none"
 		>
 			<div class="flex items-center gap-2">

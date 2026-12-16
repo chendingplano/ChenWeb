@@ -31,6 +31,8 @@
 
 	interface Props {
 		alwaysShowDock: boolean;
+		initialSize?: { width: number; height: number };
+		onSizeChange?: (size: { width: number; height: number }) => void;
 		draft: string;
 		agents: string[];
 		selectedAgent: string;
@@ -74,6 +76,8 @@
 
 	let {
 		alwaysShowDock,
+		initialSize,
+		onSizeChange,
 		draft = $bindable(''),
 		agents,
 		selectedAgent,
@@ -119,6 +123,20 @@
 
 	let width = $state(780);
 	let height = $state(136);
+	let userModifiedSize = false;
+
+	$effect(() => {
+		if (
+			!userModifiedSize &&
+			initialSize &&
+			typeof initialSize.width === 'number' &&
+			typeof initialSize.height === 'number'
+		) {
+			const clamped = clampSize(initialSize.width, initialSize.height);
+			width = clamped.width;
+			height = clamped.height;
+		}
+	});
 	let textareaEl = $state<HTMLTextAreaElement>();
 
 	const uid = $props.id();
@@ -176,6 +194,8 @@
 	}
 
 	function saveSize(w: number, h: number) {
+		userModifiedSize = true;
+		onSizeChange?.({ width: w, height: h });
 		try {
 			localStorage.setItem(SIZE_STORAGE_KEY, JSON.stringify({ width: w, height: h }));
 		} catch {
@@ -184,17 +204,27 @@
 	}
 
 	onMount(() => {
-		let next = clampSize(Math.min(820, window.innerWidth - 48), 136);
-		try {
-			const saved = JSON.parse(localStorage.getItem(SIZE_STORAGE_KEY) ?? 'null');
-			if (saved && typeof saved.width === 'number' && typeof saved.height === 'number') {
-				next = clampSize(saved.width, saved.height);
+		if (!userModifiedSize) {
+			let next = clampSize(Math.min(820, window.innerWidth - 48), 136);
+			if (
+				initialSize &&
+				typeof initialSize.width === 'number' &&
+				typeof initialSize.height === 'number'
+			) {
+				next = clampSize(initialSize.width, initialSize.height);
+			} else {
+				try {
+					const saved = JSON.parse(localStorage.getItem(SIZE_STORAGE_KEY) ?? 'null');
+					if (saved && typeof saved.width === 'number' && typeof saved.height === 'number') {
+						next = clampSize(saved.width, saved.height);
+					}
+				} catch {
+					// Ignore invalid storage.
+				}
 			}
-		} catch {
-			// Ignore invalid storage.
+			width = next.width;
+			height = next.height;
 		}
-		width = next.width;
-		height = next.height;
 
 		const onResize = () => {
 			const clamped = clampSize(width, height);

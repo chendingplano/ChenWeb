@@ -60,14 +60,24 @@
 		type PromptItem
 	} from './DesktopChatComposer.svelte';
 	import DesktopChatHistoryWindow from './DesktopChatHistoryWindow.svelte';
+	import type { DesktopChatState } from '$lib/services/desktopService';
 
 	interface Props {
 		alwaysShowDock: boolean;
 		/** Hide the composer and history window but keep the conversation (the page chat button). */
 		hidden?: boolean;
+		initialChatState?: DesktopChatState;
+		stateLoaded?: boolean;
+		onPatchChatState?: (patch: Partial<DesktopChatState>) => void;
 	}
 
-	let { alwaysShowDock, hidden = false }: Props = $props();
+	let {
+		alwaysShowDock,
+		hidden = false,
+		initialChatState,
+		stateLoaded = false,
+		onPatchChatState
+	}: Props = $props();
 
 	type ChatSession = {
 		id: string;
@@ -188,16 +198,82 @@
 		visibleSessions.find((session) => session.id === activeSessionId) ?? visibleSessions[0]
 	);
 
+	let appliedRemoteChatState = false;
+	let mountDone = false;
+	let draftSyncTimer: ReturnType<typeof setTimeout> | undefined;
+	let lastReportedSessionKey = '';
+
+	function applyRemoteChatState() {
+		if (appliedRemoteChatState || !stateLoaded || !mountDone) return;
+		appliedRemoteChatState = true;
+		const st = initialChatState;
+		if (!st) return;
+
+		if (typeof st.history_open === 'boolean') {
+			historyOpen = st.history_open;
+		}
+		if (typeof st.draft === 'string' && !draft) {
+			draft = st.draft;
+		}
+		if (st.saved_models && typeof st.saved_models === 'object') {
+			savedModels = { ...savedModels, ...st.saved_models };
+		}
+		if (typeof st.selected_agent === 'string' && settings.agents.includes(st.selected_agent)) {
+			savedAgent = st.selected_agent;
+			if (selectedAgent !== st.selected_agent) {
+				selectedAgent = st.selected_agent;
+				ensureActiveTab();
+				void loadModels();
+			}
+		}
+		if (typeof st.selected_mode === 'string') {
+			chosenMode = st.selected_mode as HarnessPermissionMode;
+		}
+		if (typeof st.selected_result === 'string' && st.selected_result) {
+			selectedResult = st.selected_result;
+		}
+		if (
+			typeof st.active_harness_session_id === 'string' &&
+			st.active_harness_session_id &&
+			selectedHarness
+		) {
+			const existing = sessions.find(
+				(s) => s.harness === selectedHarness && s.harnessSessionId === st.active_harness_session_id
+			);
+			if (existing) {
+				activeSessionId = existing.id;
+			} else {
+				void openHarnessSession({
+					sessionId: st.active_harness_session_id,
+					title: st.active_harness_title || ''
+				} as HarnessSession);
+			}
+		}
+	}
+
 	$effect(() => {
+		void stateLoaded;
+		void initialChatState;
+		applyRemoteChatState();
+	});
+
+	$effect(() => {
+		const currentDraft = draft;
 		try {
-			sessionStorage.setItem(DRAFT_KEY, draft);
+			sessionStorage.setItem(DRAFT_KEY, currentDraft);
 		} catch {
 			// Ignore unavailable storage.
 		}
+		if (!appliedRemoteChatState || !onPatchChatState) return;
+		clearTimeout(draftSyncTimer);
+		draftSyncTimer = setTimeout(() => {
+			onPatchChatState({ draft: currentDraft });
+		}, 400);
 	});
 
 	function setHistoryOpen(next: boolean) {
 		historyOpen = next;
+		onPatchChatState?.({ history_open: next });
 		try {
 			sessionStorage.setItem(HISTORY_OPEN_KEY, next ? '1' : '0');
 		} catch {
@@ -206,6 +282,12 @@
 	}
 
 	function saveSelection() {
+		if (appliedRemoteChatState) {
+			onPatchChatState?.({
+				selected_agent: selectedAgent,
+				saved_models: { ...savedModels }
+			});
+		}
 		if (!selectionStorageKey) return;
 		try {
 			localStorage.setItem(
@@ -245,6 +327,20 @@
 		void sessions;
 		void activeSessionId;
 		persist();
+		if (appliedRemoteChatState && onPatchChatState) {
+			const active = sessions.find((session) => session.id === activeSessionId);
+			if (active?.harness) {
+				const key = `${active.harness}:${active.harnessSessionId ?? ''}:${active.title ?? ''}`;
+				if (key !== lastReportedSessionKey) {
+					lastReportedSessionKey = key;
+					onPatchChatState({
+						active_harness: active.harness,
+						active_harness_session_id: active.harnessSessionId ?? '',
+						active_harness_title: active.title ?? ''
+					});
+				}
+			}
+		}
 	});
 
 	function addNotice(id: string, detail: string) {
@@ -946,6 +1042,8 @@
 		void loadWorkspaces();
 		await restoreChat();
 		await Promise.all([loadSettings(), loadPrompts(), loadSlashCommands(), loadSessions()]);
+		mountDone = true;
+		applyRemoteChatState();
 	});
 
 	function leavePage() {
@@ -956,6 +1054,7 @@
 	onDestroy(() => {
 		// onDestroy also runs after server rendering, where there is no window and nothing to save.
 		if (typeof window === 'undefined') return;
+		clearTimeout(draftSyncTimer);
 		window.removeEventListener('pagehide', leavePage);
 		// Moving to a page with its own chat (the desktop, or away from it): that chat follows the turn.
 		persist();
@@ -970,6 +1069,8 @@
 <!-- Chat History Mini-Window (opened on the right of desktop, moveable, resizeable, closeable) -->
 <DesktopChatHistoryWindow
 	open={historyOpen}
+	initialRect={initialChatState?.history_rect}
+	onRectChange={(r) => onPatchChatState?.({ history_rect: r })}
 	sessionTitle={activeSession?.title ?? m.semos_desktop_chat_history_title()}
 	agentLabel={selectedAgent}
 	isHarness={Boolean(activeSession?.harness)}
@@ -992,6 +1093,8 @@
 <DesktopChatComposer
 	bind:this={composerRef}
 	{alwaysShowDock}
+	initialSize={initialChatState?.composer_size}
+	onSizeChange={(s) => onPatchChatState?.({ composer_size: s })}
 	bind:draft
 	agents={settings.agents}
 	{selectedAgent}
@@ -1014,8 +1117,14 @@
 	{commandNotice}
 	onSelectAgent={selectAgent}
 	onSelectModel={selectModel}
-	onSelectMode={(mode) => (chosenMode = mode)}
-	onSelectResult={(result) => (selectedResult = result)}
+	onSelectMode={(mode) => {
+		chosenMode = mode;
+		if (appliedRemoteChatState) onPatchChatState?.({ selected_mode: mode });
+	}}
+	onSelectResult={(result) => {
+		selectedResult = result;
+		if (appliedRemoteChatState) onPatchChatState?.({ selected_result: result });
+	}}
 	onNewSession={newSession}
 	onSend={sendMessage}
 	onStop={stopHarnessTurn}

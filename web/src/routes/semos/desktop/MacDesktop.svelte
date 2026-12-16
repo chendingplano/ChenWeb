@@ -6,15 +6,20 @@
 	import {
 		fetchDesktopItems,
 		fetchDesktopApps,
+		fetchDesktopState,
+		patchDesktopState,
 		createDesktopItem,
 		seedDefaultDesktopItems,
 		updateDesktopItem,
 		deleteDesktopItem,
 		type DesktopApp,
 		type DesktopAppCategory,
+		type DesktopChatState,
 		type DesktopItem,
 		type DesktopItemConfig,
-		type DesktopItemType
+		type DesktopItemType,
+		type DesktopStateData,
+		type DesktopWindowRect
 	} from '$lib/services/desktopService';
 	import MacMenuBar, { type WallpaperOption } from './components/MacMenuBar.svelte';
 	import MacDock from './components/MacDock.svelte';
@@ -61,12 +66,69 @@
 
 	let appsDialogOpen = $state(false);
 	let appsDialogAnchor = $state<DOMRect | undefined>(undefined);
+	let appsDialogRect = $state<DesktopWindowRect | undefined>(undefined);
+	let appsDialogCategory = $state<string>('all');
+	let appsDialogQuery = $state<string>('');
 	let desktopApps = $state<DesktopApp[]>([]);
 	let desktopAppCategories = $state<DesktopAppCategory[]>([]);
 	let appsLoading = $state(false);
 
 	let agentDocsOpen = $state(false);
 	let agentDocsAnchor = $state<DOMRect | undefined>(undefined);
+	let agentDocsRect = $state<DesktopWindowRect | undefined>(undefined);
+	let agentDocsMaximized = $state(false);
+
+	let launcherRect = $state<DesktopWindowRect | undefined>(undefined);
+	let launcherQuery = $state('');
+
+	let desktopStateLoaded = $state(false);
+	let chatState = $state<DesktopChatState>({});
+	let filterSyncTimer: ReturnType<typeof setTimeout> | undefined;
+
+	function persistStatePatch(patch: Partial<DesktopStateData>) {
+		void patchDesktopState(patch, 'mac').catch((err) => {
+			errorMessage = err instanceof Error ? err.message : String(err);
+		});
+	}
+
+	function handlePatchChatState(patch: Partial<DesktopChatState>) {
+		chatState = { ...chatState, ...patch };
+		persistStatePatch({ chat: chatState });
+	}
+
+	function persistAppsDialogState(overrides?: Partial<NonNullable<DesktopStateData['apps_dialog']>>) {
+		persistStatePatch({
+			apps_dialog: {
+				open: appsDialogOpen,
+				rect: appsDialogRect,
+				category: appsDialogCategory,
+				query: appsDialogQuery,
+				...overrides
+			}
+		});
+	}
+
+	function persistAgentDocsState(overrides?: Partial<NonNullable<DesktopStateData['agent_docs']>>) {
+		persistStatePatch({
+			agent_docs: {
+				open: agentDocsOpen,
+				maximized: agentDocsMaximized,
+				rect: agentDocsRect,
+				...overrides
+			}
+		});
+	}
+
+	function persistLauncherState(overrides?: Partial<NonNullable<DesktopStateData['launcher']>>) {
+		persistStatePatch({
+			launcher: {
+				open: launcherOpen,
+				rect: launcherRect,
+				query: launcherQuery,
+				...overrides
+			}
+		});
+	}
 
 	// Context menu on empty desktop
 	let contextMenu = $state<{ x: number; y: number } | null>(null);
@@ -91,18 +153,20 @@
 		return maxZ + 1;
 	}
 
-	async function loadItems() {
+	async function loadItems(alreadySeeded = false) {
 		loading = true;
 		errorMessage = null;
 		try {
 			const loaded = await fetchDesktopItems('mac');
-			if (loaded.length === 0 && !localStorage.getItem(SEEDED_STORAGE_KEY)) {
+			if (loaded.length === 0 && !alreadySeeded && !localStorage.getItem(SEEDED_STORAGE_KEY)) {
 				const seeded = await seedDefaultDesktopItems('mac');
 				localStorage.setItem(SEEDED_STORAGE_KEY, '1');
+				persistStatePatch({ seeded: true });
 				items = seeded;
 			} else {
-				if (loaded.length > 0) {
+				if (loaded.length > 0 && !alreadySeeded) {
 					localStorage.setItem(SEEDED_STORAGE_KEY, '1');
+					persistStatePatch({ seeded: true });
 				}
 				items = loaded;
 			}
@@ -129,10 +193,12 @@
 	function toggleAppsDialog(anchor: DOMRect) {
 		if (appsDialogOpen) {
 			appsDialogOpen = false;
+			persistAppsDialogState({ open: false });
 			return;
 		}
 		appsDialogAnchor = anchor;
 		appsDialogOpen = true;
+		persistAppsDialogState({ open: true });
 		if (desktopApps.length === 0 && !appsLoading) {
 			void loadDesktopApps();
 		}
@@ -142,6 +208,7 @@
 		if (app.app_key === 'agent_docs') {
 			agentDocsAnchor = anchor;
 			agentDocsOpen = true;
+			persistAgentDocsState({ open: true });
 			return;
 		}
 		if (app.href) {
@@ -149,19 +216,75 @@
 		}
 	}
 
-	onMount(() => {
+	onMount(async () => {
 		const savedWp = localStorage.getItem(WALLPAPER_STORAGE_KEY);
 		if (savedWp === 'tahoe' || savedWp === 'sierra' || savedWp === 'midnight') {
 			activeWallpaperId = savedWp;
 		}
 		alwaysShowDock = localStorage.getItem(DOCK_PIN_STORAGE_KEY) === '1';
-		void loadItems();
+
+		let remoteState: DesktopStateData = {};
+		try {
+			remoteState = await fetchDesktopState('mac');
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : String(err);
+		}
+
+		if (
+			remoteState.wallpaper_id === 'tahoe' ||
+			remoteState.wallpaper_id === 'sierra' ||
+			remoteState.wallpaper_id === 'midnight'
+		) {
+			activeWallpaperId = remoteState.wallpaper_id;
+		}
+		if (typeof remoteState.always_show_dock === 'boolean') {
+			alwaysShowDock = remoteState.always_show_dock;
+		}
+		if (remoteState.apps_dialog) {
+			if (remoteState.apps_dialog.rect) appsDialogRect = remoteState.apps_dialog.rect;
+			if (typeof remoteState.apps_dialog.category === 'string') {
+				appsDialogCategory = remoteState.apps_dialog.category;
+			}
+			if (typeof remoteState.apps_dialog.query === 'string') {
+				appsDialogQuery = remoteState.apps_dialog.query;
+			}
+			if (typeof remoteState.apps_dialog.open === 'boolean') {
+				appsDialogOpen = remoteState.apps_dialog.open;
+			}
+		}
+		if (remoteState.agent_docs) {
+			if (remoteState.agent_docs.rect) agentDocsRect = remoteState.agent_docs.rect;
+			if (typeof remoteState.agent_docs.maximized === 'boolean') {
+				agentDocsMaximized = remoteState.agent_docs.maximized;
+			}
+			if (typeof remoteState.agent_docs.open === 'boolean') {
+				agentDocsOpen = remoteState.agent_docs.open;
+			}
+		}
+		if (remoteState.launcher) {
+			if (remoteState.launcher.rect) launcherRect = remoteState.launcher.rect;
+			if (typeof remoteState.launcher.query === 'string') {
+				launcherQuery = remoteState.launcher.query;
+			}
+			if (typeof remoteState.launcher.open === 'boolean') {
+				launcherOpen = remoteState.launcher.open;
+			}
+		}
+		if (remoteState.chat) {
+			chatState = remoteState.chat;
+		}
+		desktopStateLoaded = true;
+
+		void loadItems(Boolean(remoteState.seeded));
 		void loadDesktopApps();
 	});
 
 	function selectWallpaper(id: string) {
 		activeWallpaperId = id;
 		localStorage.setItem(WALLPAPER_STORAGE_KEY, id);
+		if (id === 'tahoe' || id === 'sierra' || id === 'midnight') {
+			persistStatePatch({ wallpaper_id: id });
+		}
 	}
 
 	function cycleWallpaper() {
@@ -173,7 +296,33 @@
 	function toggleAlwaysShowDock() {
 		alwaysShowDock = !alwaysShowDock;
 		localStorage.setItem(DOCK_PIN_STORAGE_KEY, alwaysShowDock ? '1' : '0');
+		persistStatePatch({ always_show_dock: alwaysShowDock });
 	}
+
+	$effect(() => {
+		const cat = appsDialogCategory;
+		const q = appsDialogQuery;
+		if (!desktopStateLoaded) return;
+		clearTimeout(filterSyncTimer);
+		filterSyncTimer = setTimeout(() => {
+			persistAppsDialogState({ category: cat, query: q });
+		}, 300);
+	});
+
+	$effect(() => {
+		const max = agentDocsMaximized;
+		if (!desktopStateLoaded) return;
+		persistAgentDocsState({ maximized: max });
+	});
+
+	$effect(() => {
+		const q = launcherQuery;
+		if (!desktopStateLoaded) return;
+		clearTimeout(filterSyncTimer);
+		filterSyncTimer = setTimeout(() => {
+			persistLauncherState({ query: q });
+		}, 300);
+	});
 
 	function openAddDialog(anchor: DOMRect, preset: DesktopItemType = 'weather') {
 		editingItem = null;
@@ -416,6 +565,7 @@
 		onOpenLauncher={(anchor) => {
 			launcherAnchor = anchor;
 			launcherOpen = true;
+			persistLauncherState({ open: true });
 		}}
 		onRestoreDefaults={handleRestoreDefaults}
 		onArrangeItems={handleArrangeItems}
@@ -537,7 +687,12 @@
 	</div>
 
 	<!-- Chat Message Composer & Movable Chat History Mini-Window -->
-	<DesktopChat {alwaysShowDock} />
+	<DesktopChat
+		{alwaysShowDock}
+		initialChatState={chatState}
+		stateLoaded={desktopStateLoaded}
+		onPatchChatState={handlePatchChatState}
+	/>
 
 	<!-- Auto-show Bottom Task Bar / Dock -->
 	<MacDock
@@ -553,10 +708,20 @@
 	<AppsDialog
 		open={appsDialogOpen}
 		anchor={appsDialogAnchor}
+		initialRect={appsDialogRect}
+		onRectChange={(r) => {
+			appsDialogRect = r;
+			persistAppsDialogState({ rect: r });
+		}}
+		bind:selectedCategorySlug={appsDialogCategory}
+		bind:query={appsDialogQuery}
 		categories={desktopAppCategories}
 		apps={desktopApps}
 		loading={appsLoading}
-		onClose={() => (appsDialogOpen = false)}
+		onClose={() => {
+			appsDialogOpen = false;
+			persistAppsDialogState({ open: false });
+		}}
 		onRefresh={() => void loadDesktopApps()}
 		onLaunchWidget={(widgetType, anchor) => openAddDialog(anchor, widgetType)}
 		onLaunchDesktopApp={handleLaunchDesktopApp}
@@ -566,7 +731,16 @@
 	<AgentDocsAppWindow
 		open={agentDocsOpen}
 		anchor={agentDocsAnchor}
-		onClose={() => (agentDocsOpen = false)}
+		initialRect={agentDocsRect}
+		onRectChange={(r) => {
+			agentDocsRect = r;
+			persistAgentDocsState({ rect: r });
+		}}
+		bind:maximized={agentDocsMaximized}
+		onClose={() => {
+			agentDocsOpen = false;
+			persistAgentDocsState({ open: false });
+		}}
 	/>
 
 	<!-- Add / Edit Desktop Item Movable Dialog -->
@@ -585,7 +759,16 @@
 	<LauncherDialog
 		open={launcherOpen}
 		anchor={launcherAnchor}
+		initialRect={launcherRect}
+		onRectChange={(r) => {
+			launcherRect = r;
+			persistLauncherState({ rect: r });
+		}}
+		bind:query={launcherQuery}
 		{apps}
-		onClose={() => (launcherOpen = false)}
+		onClose={() => {
+			launcherOpen = false;
+			persistLauncherState({ open: false });
+		}}
 	/>
 </div>

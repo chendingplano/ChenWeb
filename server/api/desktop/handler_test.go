@@ -176,6 +176,59 @@ func TestGetWeatherHandler(t *testing.T) {
 	}
 }
 
+func TestStateHandlerValidation(t *testing.T) {
+	e := echo.New()
+
+	t.Run("unauthenticated get state returns 401 with MID", func(t *testing.T) {
+		h := &Handler{resolveOwner: func(c echo.Context) string { return "" }}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/desktop/state?style=mac", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		if err := h.GetState(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "MID-20261216-") {
+			t.Fatalf("expected MID in error response, got %s", rec.Body.String())
+		}
+	})
+
+	t.Run("unsupported style on get state returns 400", func(t *testing.T) {
+		h := &Handler{resolveOwner: func(c echo.Context) string { return "user-1" }}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/desktop/state?style=unknown", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		if err := h.GetState(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("patch state rejects non-object JSON with 400", func(t *testing.T) {
+		h := &Handler{resolveOwner: func(c echo.Context) string { return "user-1" }}
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/desktop/state?style=mac", strings.NewReader(`[1,2,3]`))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		if err := h.PatchState(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "MID-20261216-") {
+			t.Fatalf("expected MID in error response, got %s", rec.Body.String())
+		}
+	})
+}
+
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {

@@ -183,3 +183,68 @@ export async function fetchDesktopApps(): Promise<DesktopAppsResponse> {
 		apps: data.apps ?? []
 	};
 }
+
+export interface DesktopWindowRect {
+	x: number;
+	y: number;
+	w?: number;
+	h?: number;
+}
+
+export interface DesktopChatState {
+	history_open?: boolean;
+	history_rect?: { x: number; y: number; w: number; h: number };
+	composer_size?: { width: number; height: number };
+	draft?: string;
+	selected_agent?: string;
+	saved_models?: Record<string, string>;
+	selected_mode?: string;
+	selected_result?: string;
+	active_harness?: string;
+	active_harness_session_id?: string;
+	active_harness_title?: string;
+}
+
+export interface DesktopStateData {
+	wallpaper_id?: 'tahoe' | 'sierra' | 'midnight';
+	always_show_dock?: boolean;
+	seeded?: boolean;
+	apps_dialog?: {
+		open?: boolean;
+		rect?: DesktopWindowRect;
+		category?: string;
+		query?: string;
+	};
+	agent_docs?: {
+		open?: boolean;
+		maximized?: boolean;
+		rect?: DesktopWindowRect;
+	};
+	launcher?: {
+		open?: boolean;
+		rect?: DesktopWindowRect;
+		query?: string;
+	};
+	chat?: DesktopChatState;
+}
+
+export async function fetchDesktopState(style: DesktopStyle = 'mac'): Promise<DesktopStateData> {
+	const data = await requestJSON<{ state: DesktopStateData }>(
+		`/api/v1/desktop/state?style=${encodeURIComponent(style)}`
+	);
+	return data.state ?? {};
+}
+
+export async function patchDesktopState(
+	patch: Partial<DesktopStateData>,
+	style: DesktopStyle = 'mac'
+): Promise<DesktopStateData> {
+	const data = await requestJSON<{ state: DesktopStateData }>(
+		`/api/v1/desktop/state?style=${encodeURIComponent(style)}`,
+		{
+			method: 'PATCH',
+			body: JSON.stringify(patch)
+		}
+	);
+	return data.state ?? {};
+}

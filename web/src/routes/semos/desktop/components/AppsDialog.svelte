@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
 	import { getLocale } from '$lib/paraglide/runtime';
-	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
+	import { movableDialog, type DialogRect } from '$lib/components/shared-ui/movable-dialog';
 	import type {
 		DesktopApp,
 		DesktopAppCategory,
@@ -29,6 +29,10 @@
 	interface Props {
 		open: boolean;
 		anchor?: DOMRect;
+		initialRect?: DialogRect;
+		onRectChange?: (rect: DialogRect) => void;
+		selectedCategorySlug?: string;
+		query?: string;
 		categories: DesktopAppCategory[];
 		apps: DesktopApp[];
 		loading?: boolean;
@@ -41,6 +45,10 @@
 	let {
 		open,
 		anchor,
+		initialRect,
+		onRectChange,
+		selectedCategorySlug = $bindable('all'),
+		query = $bindable(''),
 		categories,
 		apps,
 		loading = false,
@@ -52,8 +60,6 @@
 
 	const titleId = $props.id();
 	let dialogEl = $state<HTMLDialogElement>();
-	let query = $state('');
-	let selectedCategorySlug = $state<string>('all');
 	let menuOpen = $state(false);
 
 	const isZh = $derived(getLocale() === 'zh-cn');
@@ -66,8 +72,6 @@
 
 	$effect(() => {
 		if (open) {
-			query = '';
-			selectedCategorySlug = 'all';
 			menuOpen = false;
 			if (dialogEl && !dialogEl.open) dialogEl.show();
 		} else if (dialogEl?.open) {
@@ -222,11 +226,11 @@
 		bind:this={dialogEl}
 		aria-labelledby={titleId}
 		onclose={onClose}
-		class="select-text fixed z-50 m-0 flex max-h-[82vh] min-h-[340px] w-[min(680px,92vw)] max-w-[94vw] min-w-[360px] resize flex-col overflow-hidden rounded-[22px] border border-white/65 bg-white/86 p-0 text-slate-900 shadow-[0_24px_70px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
+		class="select-text fixed z-50 m-0 flex max-h-[82vh] min-h-85 w-[min(680px,92vw)] max-w-[94vw] min-w-90 resize flex-col overflow-hidden rounded-[22px] border border-white/65 bg-white/86 p-0 text-slate-900 shadow-[0_24px_70px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
 	>
 		<!-- Top Header (macOS Applications style, draggable) -->
 		<header
-			use:movableDialog={anchor}
+			use:movableDialog={{ anchor, initialRect, onRectChange }}
 			class="flex cursor-move touch-none items-center justify-between gap-3 px-4 pt-3.5 pb-2.5 select-none"
 		>
 			<div class="flex items-center gap-2">

@@ -615,6 +615,8 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.POST("/desktop/items/defaults", desktopHandler.SeedDefaults)
 	apiGroup.PATCH("/desktop/items/:id", desktopHandler.UpdateItem)
 	apiGroup.DELETE("/desktop/items/:id", desktopHandler.DeleteItem)
+	apiGroup.GET("/desktop/state", desktopHandler.GetState)
+	apiGroup.PATCH("/desktop/state", desktopHandler.PatchState)
 	apiGroup.GET("/desktop/apps", desktopHandler.ListApps)
 	apiGroup.POST("/desktop/apps", desktopHandler.CreateApp)
 	apiGroup.PATCH("/desktop/apps/:id", desktopHandler.UpdateApp)

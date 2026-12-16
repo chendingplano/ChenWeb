@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
+	import { movableDialog, type DialogRect } from '$lib/components/shared-ui/movable-dialog';
 	import { theme } from '$lib/stores/theme.svelte';
 	import ResearchDiaryView from '$lib/components/home3/research-diary-view.svelte';
 	import { Maximize2, Minimize2, NotebookText, X } from '@lucide/svelte';
@@ -8,20 +8,28 @@
 	interface Props {
 		open: boolean;
 		anchor?: DOMRect;
+		initialRect?: DialogRect;
+		onRectChange?: (rect: DialogRect) => void;
+		maximized?: boolean;
 		onClose: () => void;
 	}
 
-	let { open, anchor, onClose }: Props = $props();
+	let {
+		open,
+		anchor,
+		initialRect,
+		onRectChange,
+		maximized = $bindable(false),
+		onClose
+	}: Props = $props();
 
 	const titleId = $props.id();
 	let dialogEl = $state<HTMLDialogElement>();
-	let maximized = $state(false);
 
 	const dark = $derived(theme.isDark);
 
 	$effect(() => {
 		if (open) {
-			maximized = false;
 			if (dialogEl && !dialogEl.open) dialogEl.show();
 		} else if (dialogEl?.open) {
 			dialogEl.close();
@@ -36,13 +44,13 @@
 		onclose={onClose}
 		style:width={maximized ? 'min(95vw, 1520px)' : 'min(1080px, 88vw)'}
 		style:height={maximized ? '88vh' : 'min(760px, 82vh)'}
-		class="fixed z-45 m-0 flex max-h-[92vh] min-h-[360px] max-w-[96vw] min-w-[460px] resize flex-col overflow-hidden rounded-[18px] border p-0 shadow-[0_28px_80px_rgba(0,0,0,0.48)] {dark
+		class="fixed z-45 m-0 flex max-h-[92vh] min-h-90 max-w-[96vw] min-w-115 resize flex-col overflow-hidden rounded-[18px] border p-0 shadow-[0_28px_80px_rgba(0,0,0,0.48)] {dark
 			? 'border-white/15 bg-[#171B26] text-slate-100'
 			: 'border-black/15 bg-[#F2F4F7] text-slate-900'}"
 	>
 		<!-- macOS-style Desktop App Window Title Bar -->
 		<header
-			use:movableDialog={anchor}
+			use:movableDialog={{ anchor, initialRect, onRectChange }}
 			ondblclick={() => (maximized = !maximized)}
 			class="flex h-10 shrink-0 cursor-move touch-none items-center justify-between border-b px-3.5 select-none {dark
 				? 'border-white/10 bg-[#1F2333]/95 text-slate-100'
@@ -69,9 +77,7 @@
 				<button
 					type="button"
 					onclick={() => (maximized = !maximized)}
-					title={maximized
-						? m.semos_desktop_window_restore()
-						: m.semos_desktop_window_maximize()}
+					title={maximized ? m.semos_desktop_window_restore() : m.semos_desktop_window_maximize()}
 					aria-label={maximized
 						? m.semos_desktop_window_restore()
 						: m.semos_desktop_window_maximize()}
@@ -102,9 +108,7 @@
 				<button
 					type="button"
 					onclick={() => (maximized = !maximized)}
-					title={maximized
-						? m.semos_desktop_window_restore()
-						: m.semos_desktop_window_maximize()}
+					title={maximized ? m.semos_desktop_window_restore() : m.semos_desktop_window_maximize()}
 					aria-label={maximized
 						? m.semos_desktop_window_restore()
 						: m.semos_desktop_window_maximize()}
