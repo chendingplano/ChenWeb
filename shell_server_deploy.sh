@@ -2,6 +2,9 @@
 
 set -euo pipefail
 
+# Set PROJECT_WORKSPACE_DIR in the environment (ChenWeb/.env on the box) to the existing
+# target workspace. Packaged Document Builder files are copied there without deleting other files.
+#
 #   shell_server_deploy.sh              deploy the newest *-deploy-*.tar.gz on the relay
 #   shell_server_deploy.sh <archive>    deploy a local archive
 #   shell_server_deploy.sh --newest     print "<name> <size> <mtime>" of the newest relay archive
@@ -72,6 +75,10 @@ if [ "${1:-}" = --release-file ]; then
 fi
 
 step check
+# The target workspace must exist before replacing the current deployment.
+: "${PROJECT_WORKSPACE_DIR:?PROJECT_WORKSPACE_DIR must name an existing workspace directory}"
+[ -d "$PROJECT_WORKSPACE_DIR" ] || die "PROJECT_WORKSPACE_DIR is not a directory: $PROJECT_WORKSPACE_DIR"
+export PROJECT_WORKSPACE_DIR
 if [ "$IS_ROOT" != 1 ]; then
   for unit in chenweb pdf-parser; do
     sudo -n -l /bin/systemctl restart "$unit" >/dev/null 2>&1 ||
@@ -79,7 +86,7 @@ if [ "$IS_ROOT" != 1 ]; then
   done
   echo "  sudoers rule allows systemctl for chenweb and pdf-parser"
 fi
-echo "  running as $(id -un)"
+echo "  running as $(id -un); workspace $PROJECT_WORKSPACE_DIR"
 
 step fetch
 if [ "$#" -gt 0 ]; then
@@ -118,6 +125,17 @@ if [ -f "$DEPLOY_DIR/shell_server_deploy.sh" ]; then
   chmod 0755 "$CHENWEB_DIR/shell_server_deploy.sh.new"
   mv -f "$CHENWEB_DIR/shell_server_deploy.sh.new" "$CHENWEB_DIR/shell_server_deploy.sh"
   echo "  installed shell_server_deploy.sh from the archive"
+fi
+
+step documents
+# Older packaged installers do not install Document Builder files themselves.
+if [ -d "$DEPLOY_DIR/document-workspace" ]; then
+  echo "== Document Builder files: $PROJECT_WORKSPACE_DIR =="
+  if [ "$IS_ROOT" = 1 ]; then
+    rsync -a --chown=gui:gui "$DEPLOY_DIR/document-workspace/" "$PROJECT_WORKSPACE_DIR/"
+  else
+    rsync -a --no-owner --no-group "$DEPLOY_DIR/document-workspace/" "$PROJECT_WORKSPACE_DIR/"
+  fi
 fi
 
 # release/ (release.json and the notes) goes in before the server restarts, so the new

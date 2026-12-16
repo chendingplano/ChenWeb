@@ -166,7 +166,7 @@ New tables and fields, and renames of existing ones, follow one rule (openspec
 * A field whose plain name is a SQL keyword gets the singular table name in front (`store_type`).
 * The database, the API JSON and query parameters, Go, TypeScript and the screens use the
   same name for the same thing.
-* A list of role keys is `access_role` (JSONB array), as in `kb.page_config`.
+* A list of role keys is `access_role` (JSONB array), as in `kb.page_config` and `kb.doc_groups`.
 
 # Development servers
 
