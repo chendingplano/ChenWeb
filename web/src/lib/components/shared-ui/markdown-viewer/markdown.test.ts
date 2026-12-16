@@ -17,6 +17,16 @@ describe('renderMarkdown', () => {
 		expect(html).toContain('<table><tr><td rowspan="2" colspan="2">工况</td>');
 		expect(html).toContain('<td>55</td></tr></table>');
 	});
+
+	test('renders data-colwidth on HTML table cells when allowHtmlTables is enabled', () => {
+		const html = renderMarkdown(
+			'<table><tbody><tr><th data-colwidth="180">Col A</th><th data-colwidth="90">Col B</th></tr></tbody></table>',
+			{ allowHtmlTables: true }
+		);
+		expect(html).toContain('<table style="table-layout:fixed;width:100%">');
+		expect(html).toContain('<th style="width:180px;min-width:180px">Col A</th>');
+		expect(html).toContain('<th style="width:90px;min-width:90px">Col B</th>');
+	});
 	test('table mode escapes other HTML and discards unsafe table attributes', () => {
 		const html = renderMarkdown(
 			'<table onclick="alert(1)"><tr><td style="color:red" onmouseover="alert(1)"><img src=x onerror=alert(1)><script>alert(1)</script></td></tr></table>',

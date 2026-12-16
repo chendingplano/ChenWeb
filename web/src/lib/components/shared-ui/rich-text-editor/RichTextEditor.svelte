@@ -37,6 +37,7 @@
 	import Minimize2Icon from '@lucide/svelte/icons/minimize-2';
 	import XIcon from '@lucide/svelte/icons/x';
 	import {
+		convertMarkdownTableSelection,
 		convertSelectionToTable,
 		createRichTextExtensions,
 		extractSelectionTableCells,
@@ -297,6 +298,14 @@
 		if (!editor) return;
 		linkPromptOpen = false;
 		imagePromptOpen = false;
+		if (!editor.state.selection.empty && !isInTable(editor.state)) {
+			const { from, to } = editor.state.selection;
+			if (convertMarkdownTableSelection(editor.view.state, editor.view.dispatch, from, to)) {
+				tablePromptOpen = false;
+				editor.view.focus();
+				return;
+			}
+		}
 		tablePromptOpen = !tablePromptOpen;
 	}
 
@@ -885,7 +894,7 @@
 				</button>
 			</div>
 		{/if}
-		{#if outputFormat === 'html' && inTable()}
+		{#if inTable()}
 			<div
 				class="flex flex-wrap items-center gap-1 border-b px-3 py-1 text-xs"
 				style="background:{toolbarBg}; border-color:{borderColor};"

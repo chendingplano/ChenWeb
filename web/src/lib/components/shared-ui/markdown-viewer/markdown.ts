@@ -48,22 +48,38 @@ function engine(opts: MarkdownOptions): Marked {
 				html({ text }) {
 					const escaped = escapeHtml(text);
 					if (!tables) return escaped;
+					const hasColWidths = /data-colwidth\s*=/i.test(text);
 					const safeTable = escaped.replace(
 						/&lt;(\/?)(table|caption|thead|tbody|tfoot|tr|th|td)\b([\s\S]*?)&gt;/gi,
 						(_, closing: string, name: string, attributes: string) => {
 							const tag = name.toLowerCase();
 							if (closing) return `</${tag}>`;
 							let spans = '';
-							if (
+							if (tag === 'table' && hasColWidths) {
+								spans = ' style="table-layout:fixed;width:100%"';
+							} else if (
 								(tag === 'td' || tag === 'th') &&
-								/^(?:\s+(?:rowspan|colspan)\s*=\s*(?:&quot;\d{1,4}&quot;|&#39;\d{1,4}&#39;|\d{1,4}))*\s*$/i.test(
+								/^(?:\s+(?:rowspan|colspan|data-colwidth)\s*=\s*(?:&quot;[\d,]{1,64}&quot;|&#39;[\d,]{1,64}&#39;|[\d,]{1,64}))*\s*$/i.test(
 									attributes
 								)
 							) {
 								for (const match of attributes.matchAll(
-									/(rowspan|colspan)\s*=\s*(?:&quot;|&#39;)?(\d{1,4})/gi
+									/(rowspan|colspan|data-colwidth)\s*=\s*(?:&quot;|&#39;)?([\d,]{1,64})/gi
 								)) {
-									spans += ` ${match[1].toLowerCase()}="${Number(match[2])}"`;
+									const attrName = match[1].toLowerCase();
+									const rawVal = match[2];
+									if (attrName === 'data-colwidth') {
+										const totalWidth = rawVal
+											.split(',')
+											.map((w) => Number(w))
+											.filter((w) => Number.isFinite(w) && w > 0)
+											.reduce((sum, w) => sum + Math.round(w), 0);
+										if (totalWidth > 0) {
+											spans += ` style="width:${totalWidth}px;min-width:${totalWidth}px"`;
+										}
+									} else {
+										spans += ` ${attrName}="${Number(rawVal)}"`;
+									}
 								}
 							}
 							return `<${tag}${spans}>`;

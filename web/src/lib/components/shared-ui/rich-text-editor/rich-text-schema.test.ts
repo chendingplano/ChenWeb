@@ -43,9 +43,11 @@ import { TextSelection } from '@tiptap/pm/state';
 import { parseHTML } from 'linkedom';
 import {
 	buildMarkdownTable,
+	convertMarkdownTableSelection,
 	convertSelectionToTable,
 	indentRichTextSelection,
 	insertRichTextTable,
+	parseMarkdownTable,
 	plainTextToEditorHtml,
 	serializeDocToPlainText,
 	tabInTable,
@@ -249,7 +251,7 @@ test('inserts an HTML table, round-trips HTML, and supports row/column/table edi
 	expect(isInTable(state)).toBe(false);
 });
 
-test('inserts a GFM Markdown table in text outputFormat', () => {
+test('inserts an interactive table in text outputFormat and serializes to GFM Markdown', () => {
 	expect(buildMarkdownTable(3, 2)).toBe(
 		['| Header 1 | Header 2 |', '| --- | --- |', '|  |  |', '|  |  |'].join('\n')
 	);
@@ -266,10 +268,26 @@ test('inserts a GFM Markdown table in text outputFormat', () => {
 	};
 
 	expect(insertRichTextTable(state, dispatch, { rows: 2, cols: 3, outputFormat: 'text' })).toBe(true);
+	expect(isInTable(state)).toBe(true);
+	// Tab through all 6 cells and once more to append a 3rd row
+	for (let i = 0; i < 6; i += 1) {
+		expect(tabInTable(state, dispatch)).toBe(true);
+	}
+	dispatch(state.tr.insertText('row3'));
 	const plain = serializeDocToPlainText(state.doc);
-	expect(plain).toContain('| Header 1 | Header 2 | Header 3 |');
-	expect(plain).toContain('| --- | --- | --- |');
-	expect(plain).toContain('|  |  |  |');
+	expect(plain).toContain('# Notes');
+	expect(plain).toContain('<table><tbody><tr><th></th><th></th><th></th></tr>');
+	expect(plain).toContain('<tr><td>row3</td><td></td><td></td></tr>');
+
+	// Reopening the saved text restores the interactive ProseMirror table
+	const reopenedHtml = plainTextToEditorHtml(plain);
+	const { document: doc2 } = parseHTML(`<html><body>${reopenedHtml}</body></html>`);
+	const reopenedDoc = ProseDOMParser.fromSchema(schema).parse(doc2.body as unknown as HTMLElement, {
+		preserveWhitespace: 'full'
+	});
+	expect(reopenedDoc.child(1).type.name).toBe('table');
+	expect(reopenedDoc.child(1).childCount).toBe(3);
+	expect(reopenedDoc.child(1).child(2).child(0).textContent).toBe('row3');
 });
 
 test('Tab advances across table cells and appends a new row from the last cell', () => {
@@ -389,11 +407,61 @@ test('converts highlighted non-empty lines into an HTML or Markdown table when d
 	);
 	expect(textRes).toEqual({ ok: true, rowCount: 3, cellCount: 18 });
 	expect(serializeDocToPlainText(textState.doc)).toBe(
-		[
-			'| Feature | Markdown | HTML | PDF | Typst | PMD |',
-			'| --- | --- | --- | --- | --- | --- |',
-			'| Plain-text source | Yes | Yes | No | Yes | Yes |',
-			'| Human-readable source | Excellent | Moderate | Poor | Good | Excellent* |'
-		].join('\n')
+		'<table><tbody><tr><th>Feature</th><th>Markdown</th><th>HTML</th><th>PDF</th><th>Typst</th><th>PMD</th></tr><tr><td>Plain-text source</td><td>Yes</td><td>Yes</td><td>No</td><td>Yes</td><td>Yes</td></tr><tr><td>Human-readable source</td><td>Excellent</td><td>Moderate</td><td>Poor</td><td>Good</td><td>Excellent*</td></tr></tbody></table>'
 	);
+});
+
+test('converts a highlighted GFM Markdown table into an interactive ProseMirror table and preserves column widths across save/reopen', () => {
+	const schema = getSchema(RICH_TEXT_EXTENSIONS);
+	const mdTable = [
+		'| Change | Done | What it is |',
+		'|---|---|---|',
+		'| knowledge-page-banner | 30 of 30 | Adds the top banner |',
+		'| escaped\\|pipe | 1 of 2 | Handles \\| inside cell |'
+	].join('\n');
+
+	expect(parseMarkdownTable('not a table\n---')).toBeNull();
+	expect(parseMarkdownTable(mdTable)).toEqual([
+		['Change', 'Done', 'What it is'],
+		['knowledge-page-banner', '30 of 30', 'Adds the top banner'],
+		['escaped|pipe', '1 of 2', 'Handles | inside cell']
+	]);
+
+	const html = plainTextToEditorHtml(`Intro\n\n${mdTable}`);
+	const { document } = parseHTML(`<html><body>${html}</body></html>`);
+	const doc = ProseDOMParser.fromSchema(schema).parse(document.body as unknown as HTMLElement, {
+		preserveWhitespace: 'full'
+	});
+	// Select the second paragraph (the Markdown table)
+	const tableParaStart = doc.child(0).nodeSize + 1;
+	const tableParaEnd = tableParaStart + doc.child(1).content.size;
+	let state = EditorState.create({ schema, doc });
+	const dispatch = (tr: any) => {
+		state = state.apply(tr);
+	};
+
+	expect(convertMarkdownTableSelection(state, dispatch, tableParaStart, tableParaEnd)).toBe(true);
+	expect(isInTable(state)).toBe(true);
+	const tableNode = state.doc.child(1);
+	expect(tableNode.type.name).toBe('table');
+	expect(tableNode.childCount).toBe(3);
+	expect(tableNode.child(0).child(0).type.name).toBe('tableHeader');
+	expect(tableNode.child(0).child(0).textContent).toBe('Change');
+	expect(tableNode.child(2).child(0).textContent).toBe('escaped|pipe');
+
+	// Simulate resizing column 0 to 210px and column 1 to 75px
+	const header0Pos = doc.child(0).nodeSize + 2; // table(1) + row(1)
+	state = state.apply(state.tr.setNodeMarkup(header0Pos, undefined, { colspan: 1, rowspan: 1, colwidth: [210] }));
+	const saved = serializeDocToPlainText(state.doc);
+	expect(saved).toContain('<th data-colwidth="210">Change</th>');
+
+	// Reopen the saved document and verify it loads directly as an interactive table with colwidth preserved
+	const reopenedHtml = plainTextToEditorHtml(saved);
+	const { document: doc2 } = parseHTML(`<html><body>${reopenedHtml}</body></html>`);
+	const reopenedDoc = ProseDOMParser.fromSchema(schema).parse(doc2.body as unknown as HTMLElement, {
+		preserveWhitespace: 'full'
+	});
+	expect(reopenedDoc.child(1).type.name).toBe('table');
+	expect(reopenedDoc.child(1).child(0).child(0).attrs.colwidth).toEqual([210]);
+	expect(reopenedDoc.child(1).child(2).child(0).textContent).toBe('escaped|pipe');
 });

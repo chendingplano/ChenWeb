@@ -894,8 +894,130 @@ export type ConvertToTableResult =
 	| { ok: true; rowCount: number; cellCount: number }
 	| { ok: false; reason: 'empty' | 'invalid_cols' | 'not_divisible'; cellCount: number; cols: number };
 
+function insertTableNode(
+	state: EditorState,
+	dispatch: ((tr: Transaction) => void) | undefined,
+	rows: string[][],
+	range?: { from: number; to: number }
+): boolean {
+	const { schema } = state;
+	const { table, tableRow, tableHeader, tableCell, paragraph } = schema.nodes;
+	if (!table || !tableRow || !tableHeader || !tableCell || !paragraph || rows.length === 0) {
+		return false;
+	}
+
+	const rowNodes: PMNode[] = rows.map((cells, r) => {
+		const cellType = r === 0 ? tableHeader : tableCell;
+		const cellNodes = cells.map((text) =>
+			cellType.create(null, paragraph.create(null, text ? schema.text(text) : null))
+		);
+		return tableRow.create(null, cellNodes);
+	});
+	const tableNode = table.create(null, rowNodes);
+	const insertFrom = range ? range.from : state.selection.from;
+	let tr = range
+		? state.tr.setSelection(TextSelection.create(state.doc, range.from, range.to))
+		: state.tr;
+	tr = tr.replaceSelectionWith(tableNode, false);
+	let tablePos = -1;
+	tr.doc.nodesBetween(
+		Math.max(0, insertFrom - 1),
+		Math.min(tr.doc.content.size, tr.selection.to + 1),
+		(node, pos) => {
+			if (node === tableNode) {
+				tablePos = pos;
+				return false;
+			}
+			return tablePos < 0;
+		}
+	);
+	if (tablePos >= 0) {
+		tr = tr.setSelection(TextSelection.near(tr.doc.resolve(tablePos + 4)));
+	}
+	dispatch?.(tr.scrollIntoView());
+	return true;
+}
+
+function splitMarkdownTableRow(line: string): string[] | null {
+	const trimmed = line.trim();
+	if (!trimmed.includes('|')) return null;
+	let inner = trimmed;
+	if (inner.startsWith('|')) inner = inner.slice(1);
+	if (inner.endsWith('|') && !inner.endsWith('\\|')) inner = inner.slice(0, -1);
+	const cells: string[] = [];
+	let current = '';
+	for (let i = 0; i < inner.length; i += 1) {
+		const ch = inner[i];
+		if (ch === '\\' && i + 1 < inner.length && inner[i + 1] === '|') {
+			current += '|';
+			i += 1;
+		} else if (ch === '|') {
+			cells.push(current.trim());
+			current = '';
+		} else {
+			current += ch;
+		}
+	}
+	cells.push(current.trim());
+	return cells;
+}
+
 /**
- * Converts the non-empty lines in [from, to] into a table with `cols` columns.
+ * Parses a GFM Markdown table string into a 2D array of cell strings (row 0 is the header).
+ * Returns null if the text is not a valid Markdown table.
+ */
+export function parseMarkdownTable(text: string): string[][] | null {
+	const lines = (text ?? '')
+		.split(/\r?\n/)
+		.map((l) => l.trim())
+		.filter((l) => l.length > 0);
+	if (lines.length < 2) return null;
+
+	const header = splitMarkdownTableRow(lines[0]);
+	const separator = splitMarkdownTableRow(lines[1]);
+	if (!header || !separator || separator.length === 0) return null;
+	if (!separator.every((cell) => /^:?-{1,}:?$/.test(cell))) return null;
+
+	const bodyRows: string[][] = [];
+	for (let i = 2; i < lines.length; i += 1) {
+		const row = splitMarkdownTableRow(lines[i]);
+		if (!row) return null;
+		bodyRows.push(row);
+	}
+
+	const colCount = Math.max(header.length, separator.length, ...bodyRows.map((r) => r.length));
+	if (colCount < 1 || colCount > MAX_TABLE_COLS) return null;
+	const totalRows = 1 + bodyRows.length;
+	if (totalRows > MAX_TABLE_ROWS) return null;
+
+	const pad = (r: string[]) => Array.from({ length: colCount }, (_, i) => r[i] ?? '');
+	return [pad(header), ...bodyRows.map(pad)];
+}
+
+/**
+ * Converts a highlighted GFM Markdown table in [from, to] into an interactive ProseMirror table.
+ * Returns false if the selection does not contain a valid Markdown table.
+ */
+export function convertMarkdownTableSelection(
+	state: EditorState,
+	dispatch: ((tr: Transaction) => void) | undefined,
+	from: number,
+	to: number
+): boolean {
+	const safeFrom = Math.max(0, Math.min(from, state.doc.content.size));
+	const safeTo = Math.max(safeFrom, Math.min(to, state.doc.content.size));
+	if (safeFrom >= safeTo) return false;
+	const raw = state.doc.textBetween(safeFrom, safeTo, '\n', (leaf) =>
+		leaf.type.name === 'hardBreak' ? '\n' : ''
+	);
+	const rows = parseMarkdownTable(raw);
+	if (!rows) return false;
+	return insertTableNode(state, dispatch, rows, { from: safeFrom, to: safeTo });
+}
+
+/**
+ * Converts the non-empty lines in [from, to] into an interactive ProseMirror table
+ * with `cols` columns (serialized to GFM Markdown when `outputFormat === 'text'`).
  * The first `cols` lines become the header row and the remaining lines form body rows.
  */
 export function convertSelectionToTable(
@@ -917,120 +1039,29 @@ export function convertSelectionToTable(
 	}
 
 	const rowCount = cells.length / cols;
-	const outputFormat = options.outputFormat ?? 'html';
-	const { schema } = state;
 	const safeFrom = Math.max(0, Math.min(options.from, state.doc.content.size));
 	const safeTo = Math.max(safeFrom, Math.min(options.to, state.doc.content.size));
 
-	if (outputFormat === 'text') {
-		const md = buildMarkdownTableFromCells(cells, cols);
-		const lines = md.split('\n');
-		const inlineNodes: PMNode[] = [];
-		lines.forEach((line, idx) => {
-			if (idx > 0 && schema.nodes.hardBreak) {
-				inlineNodes.push(schema.nodes.hardBreak.create());
-			}
-			if (line) {
-				inlineNodes.push(schema.text(line));
-			}
-		});
-		const para = schema.nodes.paragraph.create(null, inlineNodes);
-		let tr = state.tr.setSelection(TextSelection.create(state.doc, safeFrom, safeTo));
-		tr = tr.replaceSelectionWith(para, false);
-		dispatch?.(tr.scrollIntoView());
-		return { ok: true, rowCount, cellCount: cells.length };
+	const rows: string[][] = [];
+	for (let r = 0; r < rowCount; r += 1) {
+		rows.push(cells.slice(r * cols, (r + 1) * cols));
 	}
-
-	const { table, tableRow, tableHeader, tableCell, paragraph } = schema.nodes;
-	if (!table || !tableRow || !tableHeader || !tableCell || !paragraph) {
+	if (!insertTableNode(state, dispatch, rows, { from: safeFrom, to: safeTo })) {
 		return { ok: false, reason: 'empty', cellCount: cells.length, cols };
 	}
-
-	const rowNodes: PMNode[] = [];
-	for (let r = 0; r < rowCount; r += 1) {
-		const cellType = r === 0 ? tableHeader : tableCell;
-		const cellNodes: PMNode[] = [];
-		for (let c = 0; c < cols; c += 1) {
-			const text = cells[r * cols + c];
-			cellNodes.push(cellType.create(null, paragraph.create(null, text ? schema.text(text) : null)));
-		}
-		rowNodes.push(tableRow.create(null, cellNodes));
-	}
-	const tableNode = table.create(null, rowNodes);
-	let tr = state.tr.setSelection(TextSelection.create(state.doc, safeFrom, safeTo));
-	tr = tr.replaceSelectionWith(tableNode, false);
-	let tablePos = -1;
-	tr.doc.nodesBetween(Math.max(0, safeFrom - 1), Math.min(tr.doc.content.size, tr.selection.to + 1), (node, pos) => {
-		if (node === tableNode) {
-			tablePos = pos;
-			return false;
-		}
-		return tablePos < 0;
-	});
-	if (tablePos >= 0) {
-		tr = tr.setSelection(TextSelection.near(tr.doc.resolve(tablePos + 4)));
-	}
-	dispatch?.(tr.scrollIntoView());
 	return { ok: true, rowCount, cellCount: cells.length };
 }
 
-/** Inserts a table at the current selection (HTML table node in html mode, GFM Markdown table in text mode). */
+/** Inserts an interactive ProseMirror table node at the current selection (serialized to GFM Markdown in text mode). */
 export function insertRichTextTable(
 	state: EditorState,
 	dispatch: ((tr: Transaction) => void) | undefined,
 	options: { rows?: number; cols?: number; outputFormat?: 'html' | 'text' } = {}
 ): boolean {
-	const rows = clampTableDim(options.rows ?? 3, MIN_TABLE_ROWS, MAX_TABLE_ROWS, 3);
-	const cols = clampTableDim(options.cols ?? 3, MIN_TABLE_COLS, MAX_TABLE_COLS, 3);
-	const outputFormat = options.outputFormat ?? 'html';
-	const { schema } = state;
-
-	if (outputFormat === 'text') {
-		const md = buildMarkdownTable(rows, cols);
-		const lines = md.split('\n');
-		const inlineNodes: PMNode[] = [];
-		lines.forEach((line, idx) => {
-			if (idx > 0 && schema.nodes.hardBreak) {
-				inlineNodes.push(schema.nodes.hardBreak.create());
-			}
-			if (line) {
-				inlineNodes.push(schema.text(line));
-			}
-		});
-		const para = schema.nodes.paragraph.create(null, inlineNodes);
-		const tr = state.tr.replaceSelectionWith(para, false);
-		dispatch?.(tr.scrollIntoView());
-		return true;
-	}
-
-	const { table, tableRow, tableHeader, tableCell, paragraph } = schema.nodes;
-	if (!table || !tableRow || !tableHeader || !tableCell || !paragraph) return false;
-
-	const rowNodes: PMNode[] = [];
-	for (let r = 0; r < rows; r += 1) {
-		const cellType = r === 0 ? tableHeader : tableCell;
-		const cells: PMNode[] = [];
-		for (let c = 0; c < cols; c += 1) {
-			cells.push(cellType.create(null, paragraph.create()));
-		}
-		rowNodes.push(tableRow.create(null, cells));
-	}
-	const tableNode = table.create(null, rowNodes);
-	const insertPos = state.selection.from;
-	let tr = state.tr.replaceSelectionWith(tableNode, false);
-	let tablePos = -1;
-	tr.doc.nodesBetween(Math.max(0, insertPos - 1), Math.min(tr.doc.content.size, tr.selection.to + 1), (node, pos) => {
-		if (node === tableNode) {
-			tablePos = pos;
-			return false;
-		}
-		return tablePos < 0;
-	});
-	if (tablePos >= 0) {
-		tr = tr.setSelection(TextSelection.near(tr.doc.resolve(tablePos + 4)));
-	}
-	dispatch?.(tr.scrollIntoView());
-	return true;
+	const rowCount = clampTableDim(options.rows ?? 3, MIN_TABLE_ROWS, MAX_TABLE_ROWS, 3);
+	const colCount = clampTableDim(options.cols ?? 3, MIN_TABLE_COLS, MAX_TABLE_COLS, 3);
+	const rows = Array.from({ length: rowCount }, () => Array.from({ length: colCount }, () => ''));
+	return insertTableNode(state, dispatch, rows);
 }
 
 export function createRichTextExtensions(options?: { onUploadImage?: ImageUploadHandler }): Extensions {
@@ -1063,21 +1094,106 @@ export function createRichTextExtensions(options?: { onUploadImage?: ImageUpload
 
 export const RICH_TEXT_EXTENSIONS: Extensions = createRichTextExtensions();
 
+function sanitizeHtmlTableBlock(rawBlock: string): string {
+	const escaped = rawBlock
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/>/g, '&gt;');
+	const restored = escaped.replace(
+		/&lt;(\/?)(table|caption|thead|tbody|tfoot|tr|th|td)\b([\s\S]*?)&gt;/gi,
+		(_, closing: string, name: string, attributes: string) => {
+			const tag = name.toLowerCase();
+			if (closing) return `</${tag}>`;
+			let safeAttrs = '';
+			if (
+				(tag === 'td' || tag === 'th') &&
+				/^(?:\s+(?:rowspan|colspan|data-colwidth)\s*=\s*(?:"[\d,]+"|'[\d,]+'|[\d,]+))*\s*$/i.test(
+					attributes
+				)
+			) {
+				for (const match of attributes.matchAll(
+					/(rowspan|colspan|data-colwidth)\s*=\s*(?:"([\d,]+)"|'([\d,]+)'|([\d,]+))/gi
+				)) {
+					const attrName = match[1].toLowerCase();
+					const val = match[2] ?? match[3] ?? match[4] ?? '';
+					if (attrName === 'data-colwidth') {
+						const widths = val
+							.split(',')
+							.map((w) => Number(w))
+							.filter((w) => Number.isFinite(w) && w > 0)
+							.map((w) => Math.round(w));
+						if (widths.length > 0) safeAttrs += ` data-colwidth="${widths.join(',')}"`;
+					} else {
+						const n = Number(val);
+						if (Number.isFinite(n) && n >= 1 && n <= 9999) {
+							safeAttrs += ` ${attrName}="${n}"`;
+						}
+					}
+				}
+			}
+			return `<${tag}${safeAttrs}>`;
+		}
+	);
+	return restored.replace(/>\s+</g, '><');
+}
+
 /**
  * Converts plain text (such as raw Markdown source) into escaped paragraph HTML
  * suitable for loading into ProseMirror with preserveWhitespace: 'full'.
+ * Structural `<table>...</table>` blocks are preserved so interactive tables and
+ * column widths survive save/reopen cycles.
  */
 export function plainTextToEditorHtml(raw: string): string {
 	const normalized = (raw ?? '').replace(/\r\n?/g, '\n');
 	if (!normalized) return '<p></p>';
-	const escaped = normalized
-		.replace(/&/g, '&amp;')
-		.replace(/</g, '&lt;')
-		.replace(/>/g, '&gt;');
-	return escaped
+	return normalized
 		.split('\n\n')
-		.map((para) => `<p>${para.replace(/\n/g, '<br>')}</p>`)
+		.map((para) => {
+			const trimmed = para.trim();
+			if (/^<table\b[\s\S]*<\/table>$/i.test(trimmed)) {
+				return sanitizeHtmlTableBlock(trimmed);
+			}
+			const escaped = para
+				.replace(/&/g, '&amp;')
+				.replace(/</g, '&lt;')
+				.replace(/>/g, '&gt;');
+			return `<p>${escaped.replace(/\n/g, '<br>')}</p>`;
+		})
 		.join('');
+}
+
+function serializeTableToHtml(tableNode: PMNode): string {
+	const rowsHtml: string[] = [];
+	tableNode.forEach((row) => {
+		const cellsHtml: string[] = [];
+		row.forEach((cell) => {
+			const tag = cell.type.name === 'tableHeader' ? 'th' : 'td';
+			const attrs: string[] = [];
+			const colspan = Number(cell.attrs?.colspan ?? 1);
+			const rowspan = Number(cell.attrs?.rowspan ?? 1);
+			if (colspan > 1) attrs.push(`colspan="${colspan}"`);
+			if (rowspan > 1) attrs.push(`rowspan="${rowspan}"`);
+			const colwidth = Array.isArray(cell.attrs?.colwidth)
+				? (cell.attrs.colwidth as unknown[])
+						.map((w) => Number(w))
+						.filter((w) => Number.isFinite(w) && w > 0)
+						.map((w) => Math.round(w))
+				: [];
+			if (colwidth.length > 0) {
+				attrs.push(`data-colwidth="${colwidth.join(',')}"`);
+			}
+			const text = serializeNodeText(cell)
+				.replace(/\n+/g, ' ')
+				.trim()
+				.replace(/&/g, '&amp;')
+				.replace(/</g, '&lt;')
+				.replace(/>/g, '&gt;');
+			const attrStr = attrs.length > 0 ? ` ${attrs.join(' ')}` : '';
+			cellsHtml.push(`<${tag}${attrStr}>${text}</${tag}>`);
+		});
+		rowsHtml.push(`<tr>${cellsHtml.join('')}</tr>`);
+	});
+	return `<table><tbody>${rowsHtml.join('')}</tbody></table>`;
 }
 
 function serializeNodeText(node: PMNode): string {
@@ -1085,20 +1201,7 @@ function serializeNodeText(node: PMNode): string {
 	if (node.type.name === 'hardBreak') return '\n';
 	if (node.type.name === 'horizontalRule') return '---';
 	if (node.type.name === 'table') {
-		const rows: string[][] = [];
-		node.forEach((row) => {
-			const cells: string[] = [];
-			row.forEach((cell) => {
-				cells.push(serializeNodeText(cell).replace(/\n+/g, ' ').trim());
-			});
-			rows.push(cells);
-		});
-		if (!rows.length) return '';
-		const colCount = Math.max(...rows.map((r) => r.length), 1);
-		const padRow = (r: string[]) =>
-			`| ${Array.from({ length: colCount }, (_, i) => r[i] ?? '').join(' | ')} |`;
-		const separator = `| ${Array.from({ length: colCount }, () => '---').join(' | ')} |`;
-		return [padRow(rows[0]), separator, ...rows.slice(1).map(padRow)].join('\n');
+		return serializeTableToHtml(node);
 	}
 	if (node.isTextblock) {
 		let out = '';
