@@ -1,4 +1,6 @@
 import { ProviderUnavailableError, activePlan, providerPrefix, resolveModel, type Resolved } from "../common/providers.ts";
+import { PAGE_ACTION_SERVER, PageActionBroker, type PageActionAnswer } from "../common/page-actions.ts";
+import { startPageActionMcpServer, type PageActionMcpEndpoint } from "../common/page-actions-mcp.ts";
 import { scrub, type ProviderSupport } from "./providers.ts";
 import type { Connect, RequestId, RpcConnection } from "./appserver.ts";
 import { historyMessages, toolCall, toolResult, type CodexItem } from "./items.ts";
@@ -39,7 +41,20 @@ interface Turn {
 
 interface ProviderConnection extends RpcConnection { instance: string; provider: string; resolved?: Resolved }
 
-interface Thread { connection: ProviderConnection; provider: string; secret?: string; value?: string; id: string; model?: string; mode: FrontendPermissionMode; defaultPolicy?: unknown; turn?: Turn; idle?: ReturnType<typeof setTimeout> }
+interface Thread {
+  connection: ProviderConnection;
+  provider: string;
+  secret?: string;
+  value?: string;
+  id: string;
+  model?: string;
+  mode: FrontendPermissionMode;
+  defaultPolicy?: unknown;
+  turn?: Turn;
+  idle?: ReturnType<typeof setTimeout>;
+  pageActions: PageActionBroker;
+  mcp: PageActionMcpEndpoint;
+}
 
 // Codex's sandbox for each front-end mode. "default" leaves Codex's own
 // configuration (config.toml, project trust) in charge.
@@ -185,21 +200,45 @@ export class CodexHarness {
         const sandbox = SANDBOX_MODE[mode];
         const chosen = route.model ?? (id ? undefined : (await this.models())[0]?.value);
         if (!id && !chosen) throw new Error("Codex did not offer a default model");
-        const params = { modelProvider: route.provider, ...(chosen ? { model: chosen } : {}), ...(sandbox ? { sandbox } : {}),
-          ...(request.instructions ? { developerInstructions: request.instructions } : {}) };
-        const started = id
-          ? await conn.request("thread/resume", { threadId: id, ...params })
-          : await conn.request("thread/start", { cwd: this.#env.cwd, ...params });
+        const pageActions = new PageActionBroker();
+        let activeThread: Thread | undefined;
+        const mcp = startPageActionMcpServer((action, args) =>
+          pageActions.request(activeThread?.turn?.emit, action, args),
+        );
+        const params = {
+          modelProvider: route.provider,
+          ...(chosen ? { model: chosen } : {}),
+          ...(sandbox ? { sandbox } : {}),
+          ...(request.instructions ? { developerInstructions: request.instructions } : {}),
+          config: {
+            mcp_servers: {
+              [PAGE_ACTION_SERVER]: { url: mcp.url, http_headers: mcp.headers },
+            },
+          },
+        };
+        let started;
+        try {
+          started = id
+            ? await conn.request("thread/resume", { threadId: id, ...params })
+            : await conn.request("thread/start", { cwd: this.#env.cwd, ...params });
+        } catch (error) {
+          mcp.close();
+          throw error;
+        }
         id = started.thread.id as string;
         this.#busy.add(id);
         let value = request.model;
         if (route.resolved) {
           const selected = route.resolved.provider.models.find((m) => m.modelId === started.model);
-          if (!selected) throw new ProviderUnavailableError(route.provider, `The saved model is no longer configured for ${route.provider}. Choose a model to resume.`);
+          if (!selected) {
+            mcp.close();
+            throw new ProviderUnavailableError(route.provider, `The saved model is no longer configured for ${route.provider}. Choose a model to resume.`);
+          }
           value = `${route.provider}:${selected.alias}`;
           resolveModel(this.#env.providers?.store.table, this.#env.providers?.keys, value);
         }
-        thread = { id, connection: conn, provider: route.provider, secret: conn.resolved?.key, value, model: started.model, mode, defaultPolicy: mode === "default" ? started.sandbox : undefined };
+        thread = { id, connection: conn, provider: route.provider, secret: conn.resolved?.key, value, model: started.model, mode, defaultPolicy: mode === "default" ? started.sandbox : undefined, pageActions, mcp };
+        activeThread = thread;
         this.#threads.set(id, thread);
       } else {
         // Like changing the model or sandbox in Codex's own UI: this turn and later ones use it.
@@ -278,7 +317,17 @@ export class CodexHarness {
     return true;
   }
 
+  answerPageAction(id: string, requestId: string, answer: PageActionAnswer): boolean {
+    return this.#threads.get(id)?.pageActions.answer(requestId, answer) ?? false;
+  }
+
   close(): void {
+    for (const thread of this.#threads.values()) {
+      clearTimeout(thread.idle);
+      thread.pageActions.failAll("The session was closed. (MID-20261217-12)");
+      thread.mcp.close();
+    }
+    this.#threads.clear();
     for (const connection of this.#allConnections) void connection.then((conn) => conn.close(), () => undefined);
   }
 

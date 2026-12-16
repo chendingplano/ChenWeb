@@ -131,7 +131,10 @@ describe("deepseek harness gateway", () => {
     expect(lines).toContainEqual({ type: "tool_result", toolUseId: "call_1", isError: false, text: "package main" });
     expect(JSON.stringify(lines)).not.toContain("secret thought");
     expect(lines.at(-1)).toMatchObject({ type: "result", status: "completed", text: "Done.", costUsd: 0 });
-    expect(dsh.of("session/new")[0]!.params).toEqual({ cwd: "/work", mcpServers: [] });
+    expect(dsh.of("session/new")[0]!.params).toMatchObject({
+      cwd: "/work",
+      mcpServers: [expect.objectContaining({ type: "http", name: "chenweb-page" })],
+    });
     expect(dsh.of("session/prompt")[0]!.params.prompt).toEqual([{ type: "text", text: "hi" }]);
   });
 
@@ -139,7 +142,11 @@ describe("deepseek harness gateway", () => {
     const { call, events, dsh } = gateway(answer);
     const lines = await events(await call("POST", "/v1/turns", { sessionId: OLD, message: "and now?" }));
     expect(lines.at(-1)).toMatchObject({ type: "result", status: "completed", sessionId: OLD });
-    expect(dsh.of("session/resume")[0]!.params).toEqual({ sessionId: OLD, cwd: "/work", mcpServers: [] });
+    expect(dsh.of("session/resume")[0]!.params).toMatchObject({
+      sessionId: OLD,
+      cwd: "/work",
+      mcpServers: [expect.objectContaining({ type: "http", name: "chenweb-page" })],
+    });
     expect(dsh.of("session/new")).toHaveLength(0);
     // Live now: the next turn needs no resume.
     await events(await call("POST", "/v1/turns", { sessionId: OLD, message: "again" }));

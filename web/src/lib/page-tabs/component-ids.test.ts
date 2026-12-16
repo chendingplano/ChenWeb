@@ -216,6 +216,29 @@ describe('buildPageContext for /send-page', () => {
 		expect(block).not.toContain('Title:');
 		expect(block).not.toContain('outline');
 	});
+
+	test('includes SemOS Desktop active app, state, and registered controls', () => {
+		const block = buildPageContext({
+			address: '/semos/desktop',
+			view: null,
+			child: null,
+			text: 'What agent docs created today?',
+			occurrences: [],
+			desktop: {
+				surface: 'SemOS Desktop',
+				activeApp: { kind: 'desktop_app', key: 'agent_docs', title: 'Agent Docs' },
+				openItems: ['Agent Docs (window, active)', 'Calendar (widget)', 'Weather (widget, Chicago)'],
+				activeAppState: { listCollapsed: true, time: 'all' },
+				controls: ['agent_docs.set_filters({ time?: "all"|"today" }) — Filter Agent Docs']
+			}
+		});
+		expect(block).toContain('Surface: SemOS Desktop');
+		expect(block).toContain('Active app: Agent Docs (key=agent_docs, kind=desktop_app)');
+		expect(block).toContain('Open apps & widgets: Agent Docs (window, active), Calendar (widget), Weather (widget, Chicago)');
+		expect(block).toContain('Active app state: {"listCollapsed":true,"time":"all"}');
+		expect(block).toContain('Available app controls (prefer calling run_app_action to operate the live app instead of shell/file commands):');
+		expect(block).toContain('- agent_docs.set_filters({ time?: "all"|"today" }) — Filter Agent Docs');
+	});
 });
 
 describe('cutOutline', () => {

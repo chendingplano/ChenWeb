@@ -16,10 +16,11 @@ export type PageActionDeps = {
 	goTo: (path: string) => void;
 	reload: () => void;
 	highlight: (componentId: string) => { ok: boolean; message: string };
+	runAppAction?: (app: string, action: string, args: Record<string, unknown>) => Promise<{ ok: boolean; message: string }>;
 	origin: string;
 };
 
-export const PAGE_ACTIONS = ['open_agent_doc', 'open_page', 'highlight', 'reload_page'] as const;
+export const PAGE_ACTIONS = ['open_agent_doc', 'open_page', 'highlight', 'reload_page', 'run_app_action'] as const;
 
 /** A same-site path starting with a single "/", or null. */
 export function samePath(path: string, origin: string): string | null {
@@ -46,6 +47,18 @@ export async function runPageAction(action: string, args: Record<string, unknown
 			return deps.highlight(String(args.component_id ?? ''));
 		case 'reload_page':
 			return { ok: true, message: 'Reloading the page; the chat comes back with the same conversation (MID-20261216-48)', after: deps.reload };
+		case 'run_app_action': {
+			if (!deps.runAppAction) {
+				return { ok: false, message: 'App actions are not available on this page (MID-20261217-52)' };
+			}
+			const app = String(args.app ?? '');
+			const actionName = String(args.action ?? '');
+			const actionArgs =
+				args.args && typeof args.args === 'object' && !Array.isArray(args.args)
+					? (args.args as Record<string, unknown>)
+					: {};
+			return deps.runAppAction(app, actionName, actionArgs);
+		}
 		default:
 			return { ok: false, message: `Unknown page action "${action}"; the page knows ${PAGE_ACTIONS.join(', ')} (MID-20261216-50)` };
 	}

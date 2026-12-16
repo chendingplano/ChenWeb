@@ -1,5 +1,11 @@
 import type { Connect, RequestId, RpcConnection } from "./acp.ts";
 import { RpcError } from "./acp.ts";
+import {
+  PAGE_ACTION_SERVER,
+  PageActionBroker,
+  type PageActionAnswer,
+} from "../common/page-actions.ts";
+import { startPageActionMcpServer, type PageActionMcpEndpoint } from "../common/page-actions-mcp.ts";
 import { capped, type Decision, type HarnessEvent, type HistoryMessage, type ModelOption, type TurnRequest, type Usage } from "./protocol.ts";
 import { conversed, historyMessages, inWorkspace, readLog, summary, UnsupportedLogError, type LogHeader } from "./sessionlog.ts";
 
@@ -37,7 +43,15 @@ interface Turn {
   pending: Map<string, (decision: Decision | undefined) => void>;
 }
 
-interface Session { id: string; models: ModelChoice[]; model?: string; turn?: Turn; idle?: ReturnType<typeof setTimeout> }
+interface Session {
+  id: string;
+  models: ModelChoice[];
+  model?: string;
+  turn?: Turn;
+  idle?: ReturnType<typeof setTimeout>;
+  pageActions: PageActionBroker;
+  mcp: PageActionMcpEndpoint;
+}
 
 const emptyUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 const NO_MCP: unknown[] = [];
@@ -144,13 +158,33 @@ export class DeepSeekHarness {
       const conn = await this.#connect();
       let session = id ? this.#sessions.get(id) : undefined;
       if (!session) {
-        const opened = id
-          ? await conn.request("session/resume", { sessionId: id, cwd: this.#env.cwd, mcpServers: NO_MCP })
-          : await conn.request("session/new", { cwd: this.#env.cwd, mcpServers: NO_MCP });
+        const pageActions = new PageActionBroker();
+        let activeSession: Session | undefined;
+        const mcp = startPageActionMcpServer((action, args) =>
+          pageActions.request(activeSession?.turn?.emit, action, args),
+        );
+        const mcpServers = [
+          {
+            type: "http",
+            name: PAGE_ACTION_SERVER,
+            url: mcp.url,
+            headers: [{ name: "Authorization", value: `Bearer ${mcp.token}` }],
+          },
+        ];
+        let opened;
+        try {
+          opened = id
+            ? await conn.request("session/resume", { sessionId: id, cwd: this.#env.cwd, mcpServers })
+            : await conn.request("session/new", { cwd: this.#env.cwd, mcpServers });
+        } catch (error) {
+          mcp.close();
+          throw error;
+        }
         id ??= opened.sessionId as string;
         this.#busy.add(id);
         const { choices, current } = modelChoices(opened.configOptions);
-        session = { id, models: choices, model: current };
+        session = { id, models: choices, model: current, pageActions, mcp };
+        activeSession = session;
         this.#sessions.set(id, session);
       }
       clearTimeout(session.idle);
@@ -223,7 +257,17 @@ export class DeepSeekHarness {
     return true;
   }
 
+  answerPageAction(id: string, requestId: string, answer: PageActionAnswer): boolean {
+    return this.#sessions.get(id)?.pageActions.answer(requestId, answer) ?? false;
+  }
+
   close(): void {
+    for (const session of this.#sessions.values()) {
+      clearTimeout(session.idle);
+      session.pageActions.failAll("The session was closed. (MID-20261217-24)");
+      session.mcp.close();
+    }
+    this.#sessions.clear();
     void this.#connection?.then((conn) => conn.close(), () => undefined);
   }
 
@@ -242,6 +286,8 @@ export class DeepSeekHarness {
     this.#models = undefined;
     for (const session of this.#sessions.values()) {
       clearTimeout(session.idle);
+      session.pageActions.failAll("DeepSeek Harness stopped unexpectedly. (MID-20261217-60)");
+      session.mcp.close();
       if (session.turn) {
         session.turn.emit({ type: "error", message: "DeepSeek Harness stopped unexpectedly." });
         this.#cancelPending(session.turn);
@@ -336,6 +382,8 @@ export class DeepSeekHarness {
   #unload(session: Session) {
     if (session.turn || this.#sessions.get(session.id) !== session) return;
     this.#sessions.delete(session.id);
+    session.pageActions.failAll("The session was unloaded. (MID-20261217-56)");
+    session.mcp.close();
     void this.#connection?.then((conn) => conn.request("session/close", { sessionId: session.id })).catch(() => undefined);
   }
 }

@@ -130,6 +130,19 @@ export function labelOccurrences<T extends Occurrence>(occurrences: T[]): Labell
 /** The line that starts the page context block in a message. */
 export const PAGE_CONTEXT_MARKER = '[ChenWeb page context — added automatically]';
 
+/** Lightweight SemOS Desktop context attached automatically on Desktop messages (openspec semos-browser-use). */
+export type DesktopContext = {
+	surface: string;
+	activeApp: {
+		kind: 'desktop_app' | 'widget' | 'desktop';
+		key: string;
+		title: string;
+	};
+	openItems: string[];
+	activeAppState?: Record<string, unknown> | null;
+	controls: string[];
+};
+
 export type PageContextInput = {
 	address: string;
 	view: string | null;
@@ -138,6 +151,8 @@ export type PageContextInput = {
 	occurrences: Occurrence[];
 	/** What /send-page adds (openspec send-page-and-page-actions); a page tab leaves these out. */
 	page?: SentPage;
+	/** Lightweight Desktop and active-app state (openspec semos-browser-use). */
+	desktop?: DesktopContext;
 };
 
 /** The page as /send-page describes it. */
@@ -166,6 +181,7 @@ export function buildPageContext(input: PageContextInput): string {
 		`Address: ${input.address}`,
 		'Source root: ChenWeb/web (development build)'
 	];
+	if (input.desktop) lines.push(...desktopContextLines(input.desktop));
 	if (input.page) lines.push(...sentPageLines(input.page, input.occurrences));
 	const typed = findTypedIds(input.text);
 	if (typed.length) {
@@ -175,6 +191,24 @@ export function buildPageContext(input: PageContextInput): string {
 		for (const id of typed) lines.push(`- ${mentionLine(id, input.occurrences)}`);
 	}
 	return lines.join('\n');
+}
+
+function desktopContextLines(desktop: DesktopContext): string[] {
+	const lines = [
+		`Surface: ${desktop.surface}`,
+		`Active app: ${desktop.activeApp.title} (key=${desktop.activeApp.key}, kind=${desktop.activeApp.kind})`
+	];
+	if (desktop.openItems.length) {
+		lines.push(`Open apps & widgets: ${desktop.openItems.join(', ')}`);
+	}
+	if (desktop.activeAppState && Object.keys(desktop.activeAppState).length > 0) {
+		lines.push(`Active app state: ${JSON.stringify(desktop.activeAppState)}`);
+	}
+	if (desktop.controls.length) {
+		lines.push('Available app controls (prefer calling run_app_action to operate the live app instead of shell/file commands):');
+		for (const control of desktop.controls) lines.push(`- ${control}`);
+	}
+	return lines;
 }
 
 function sentPageLines(page: SentPage, occurrences: Occurrence[]): string[] {

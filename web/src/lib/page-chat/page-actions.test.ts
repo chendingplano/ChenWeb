@@ -9,7 +9,11 @@ function deps(log: string[]): PageActionDeps {
 		openAgentDoc: async (id) => (log.push(`open ${id}`), { ok: true, message: `Opened agent doc ${id}` }),
 		goTo: (path) => log.push(`go ${path}`),
 		reload: () => log.push('reload'),
-		highlight: (id) => (log.push(`highlight ${id}`), { ok: true, message: `Highlighted ${id}` })
+		highlight: (id) => (log.push(`highlight ${id}`), { ok: true, message: `Highlighted ${id}` }),
+		runAppAction: async (app, action, args) => {
+			log.push(`app:${app}.${action}:${JSON.stringify(args)}`);
+			return { ok: true, message: `Ran ${app}.${action} (MID-20261217-15)` };
+		}
 	};
 }
 
@@ -54,6 +58,17 @@ describe('runPageAction', () => {
 		expect(result.ok).toBe(true);
 		result.after?.();
 		expect(log).toEqual(['reload']);
+	});
+
+	test('run_app_action forwards app, action, and args to the controller', async () => {
+		const log: string[] = [];
+		const result = await runPageAction(
+			'run_app_action',
+			{ app: 'agent_docs', action: 'set_filters', args: { time: 'today' } },
+			deps(log)
+		);
+		expect(result.ok).toBe(true);
+		expect(log).toEqual(['app:agent_docs.set_filters:{"time":"today"}']);
 	});
 
 	test('unknown actions are refused', async () => {

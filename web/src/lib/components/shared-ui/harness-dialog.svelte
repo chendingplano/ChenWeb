@@ -52,6 +52,8 @@
 				return m.harness_dialog_action_highlight({ id: arg('component_id') });
 			case 'reload_page':
 				return m.harness_dialog_action_reload_page();
+			case 'run_app_action':
+				return m.harness_dialog_action_run_app_action({ app: arg('app'), action: arg('action') });
 			default:
 				return m.harness_dialog_action_other({ action: item.action });
 		}

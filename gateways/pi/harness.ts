@@ -1,3 +1,5 @@
+import { PageActionBroker, type PageActionAnswer } from "../common/page-actions.ts";
+import { startPageActionMcpServer, type PageActionMcpEndpoint } from "../common/page-actions-mcp.ts";
 import { capped, type Decision, type HarnessEvent, type HistoryMessage, type ModelOption, type TurnRequest, type Usage } from "./protocol.ts";
 import type { PiConnection, Spawn } from "./rpc.ts";
 import { conversed, findSession, historyMessages, readSession, sessionFiles, summary, textOf, UnsupportedSessionError } from "./sessionfile.ts";
@@ -37,7 +39,17 @@ interface Turn {
   pending: Map<string, (decision: Decision | undefined) => void>;
 }
 
-interface Session { id: string; conn: PiConnection; model?: string; firstPrompt?: string; lastTurn: number; turn?: Turn; idle?: ReturnType<typeof setTimeout> }
+interface Session {
+  id: string;
+  conn: PiConnection;
+  model?: string;
+  firstPrompt?: string;
+  lastTurn: number;
+  turn?: Turn;
+  idle?: ReturnType<typeof setTimeout>;
+  pageActions: PageActionBroker;
+  mcp: PageActionMcpEndpoint;
+}
 
 const emptyUsage = (): Usage => ({ inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 });
 const MODEL = /^[A-Za-z0-9._:\[\]-]{1,128}$/;
@@ -224,8 +236,22 @@ export class PiHarness {
     return true;
   }
 
+  answerPageAction(id: string, requestId: string, answer: PageActionAnswer): boolean {
+    return this.#sessions.get(id)?.pageActions.answer(requestId, answer) ?? false;
+  }
+
+  /** Returns the session's localhost MCP endpoint (used by tests and Pi extension wiring). */
+  pageActionEndpoint(id: string): PageActionMcpEndpoint | undefined {
+    return this.#sessions.get(id)?.mcp;
+  }
+
   close(): void {
-    for (const session of this.#sessions.values()) { clearTimeout(session.idle); session.conn.close(); }
+    for (const session of this.#sessions.values()) {
+      clearTimeout(session.idle);
+      session.pageActions.failAll("The session was closed. (MID-20261217-41)");
+      session.mcp.close();
+      session.conn.close();
+    }
     this.#sessions.clear();
   }
 
@@ -233,15 +259,24 @@ export class PiHarness {
   async #open(path: string | undefined, instructions?: string): Promise<Session> {
     let session: Session | undefined;
     let conn: PiConnection | undefined;
+    const pageActions = new PageActionBroker();
+    const mcp = startPageActionMcpServer((action, args) =>
+      pageActions.request(session?.turn?.emit, action, args),
+    );
     const args = [...(path ? ["--session", path] : []), ...(instructions ? ["--append-system-prompt", instructions] : [])];
-    conn = await this.#env.spawn(args, {
-      event: (event) => { if (session) this.#event(session, event); },
-      uiRequest: (request) => { if (session) void this.#dialog(session, request); else if (conn) cancelDialog(conn, request); },
-      closed: () => { if (session) this.#lost(session); },
-    });
+    try {
+      conn = await this.#env.spawn(args, {
+        event: (event) => { if (session) this.#event(session, event); },
+        uiRequest: (request) => { if (session) void this.#dialog(session, request); else if (conn) cancelDialog(conn, request); },
+        closed: () => { if (session) this.#lost(session); },
+      });
+    } catch (error) {
+      mcp.close();
+      throw error;
+    }
     let state;
-    try { state = await conn.command({ type: "get_state" }); } catch (error) { conn.close(); throw error; }
-    session = { id: String(state.sessionId), conn, model: state.model ? modelValue(state.model.provider, state.model.id) : undefined, lastTurn: Date.now() };
+    try { state = await conn.command({ type: "get_state" }); } catch (error) { mcp.close(); conn.close(); throw error; }
+    session = { id: String(state.sessionId), conn, model: state.model ? modelValue(state.model.provider, state.model.id) : undefined, lastTurn: Date.now(), pageActions, mcp };
     this.#sessions.set(session.id, session);
     return session;
   }
@@ -251,6 +286,8 @@ export class PiHarness {
     if (this.#sessions.get(session.id) !== session) return;
     this.#sessions.delete(session.id);
     clearTimeout(session.idle);
+    session.pageActions.failAll("Pi stopped unexpectedly. (MID-20261217-82)");
+    session.mcp.close();
     const turn = session.turn;
     if (turn) {
       if (!turn.interrupted) turn.error ??= "Pi stopped unexpectedly.";

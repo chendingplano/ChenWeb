@@ -51,6 +51,8 @@
 	import { afterTurn } from '$lib/page-tabs/edit-tools';
 	import { capturePage, type PagePicture } from '$lib/page-chat/page-capture';
 	import { highlightComponent, runPageAction } from '$lib/page-chat/page-actions';
+	import { executeAppAction } from '$lib/page-chat/frontend-controller';
+	import type { DesktopContext } from '$lib/page-tabs/component-ids';
 	import { agentDocWindows } from '$lib/page-chat/agent-doc-windows.svelte';
 	import AgentDocWindows from '$lib/page-chat/AgentDocWindows.svelte';
 	import { loadChat, loadLast, saveChat, saveLast, type SavedTab } from '$lib/page-chat/page-chat-state';
@@ -69,6 +71,8 @@
 		initialChatState?: DesktopChatState;
 		stateLoaded?: boolean;
 		onPatchChatState?: (patch: Partial<DesktopChatState>) => void;
+		/** Supplies lightweight SemOS Desktop & active-app context on every Desktop message (openspec semos-browser-use). */
+		getDesktopContext?: () => DesktopContext | null;
 	}
 
 	let {
@@ -76,7 +80,8 @@
 		hidden = false,
 		initialChatState,
 		stateLoaded = false,
-		onPatchChatState
+		onPatchChatState,
+		getDesktopContext
 	}: Props = $props();
 
 	type ChatSession = {
@@ -627,12 +632,26 @@
 		}
 		const { id, harness } = tab;
 		const sendPicture = Boolean(page?.picture && HARNESS_TAKES_PICTURES.has(harness));
+		const desktop = getDesktopContext?.() ?? undefined;
+		const formattedInput = toHarnessSkillSyntax(harness, input);
 		const message = page
 			? withPageContext(
-					toHarnessSkillSyntax(harness, input),
-					buildPageContext({ ...page, text: input, page: { ...page.page, picture: sendPicture } })
+					formattedInput,
+					buildPageContext({ ...page, text: input, page: { ...page.page, picture: sendPicture }, desktop })
 				)
-			: toHarnessSkillSyntax(harness, input);
+			: desktop
+				? withPageContext(
+						formattedInput,
+						buildPageContext({
+							address: location.pathname + location.search + location.hash,
+							view: null,
+							child: null,
+							text: input,
+							occurrences: [],
+							desktop
+						})
+					)
+				: formattedInput;
 		const turnStart = tab.items?.length ?? 0;
 		updateSession(id, (session) => ({
 			...session,
@@ -733,7 +752,8 @@
 			openAgentDoc: (documentId) => agentDocWindows.open(documentId),
 			goTo: (path) => void goto(path),
 			reload: () => location.reload(),
-			highlight: (componentId) => highlightComponent(componentId)
+			highlight: (componentId) => highlightComponent(componentId),
+			runAppAction: (app, action, args) => executeAppAction(app, action, args)
 		});
 		updateSession(tabId, (session) => ({
 			...session,

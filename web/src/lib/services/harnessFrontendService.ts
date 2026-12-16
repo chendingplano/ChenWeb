@@ -154,8 +154,8 @@ export type HarnessTurn = {
 /** Harnesses whose gateway accepts a picture with a message. The others refuse a turn that carries one. */
 export const HARNESS_TAKES_PICTURES: ReadonlySet<string> = new Set(['claude-code']);
 
-/** Harnesses whose sessions have ChenWeb's page-action tools (openspec send-page-and-page-actions). */
-export const HARNESS_HAS_PAGE_ACTIONS: ReadonlySet<string> = new Set(['claude-code']);
+/** Harnesses whose sessions have ChenWeb's page-action tools (openspec semos-browser-use). */
+export const HARNESS_HAS_PAGE_ACTIONS: ReadonlySet<string> = new Set(['claude-code', 'codex', 'deepseek-harness', 'pi']);
 
 export type HarnessDecision = {
 	behavior: 'allow' | 'deny';

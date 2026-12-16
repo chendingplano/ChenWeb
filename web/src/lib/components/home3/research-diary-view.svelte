@@ -2,6 +2,7 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
 	import Trash2Icon from '@lucide/svelte/icons/trash-2';
@@ -33,6 +34,7 @@
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import ResearchVersionsDialog from './research-versions-dialog.svelte';
 	import AgentDocDetail from './AgentDocDetail.svelte';
+	import { registerAppControls } from '$lib/page-chat/frontend-controller';
 	import {
 		extractDocNoHighlightTerms,
 		getHighlightSegments,
@@ -1183,6 +1185,11 @@
 		}
 	}
 
+	async function refreshDiaries() {
+		if (loading) return;
+		await Promise.all([loadOptions(), loadDiaries()]);
+	}
+
 	async function submitNewStatus() {
 		const labelEn = newStatusLabelEn.trim();
 		const labelZh = newStatusLabelZh.trim();
@@ -1363,6 +1370,158 @@
 			addingActionBusy = false;
 		}
 	}
+
+	function summarizeFilteredDocs(): string {
+		const matches = filteredDiaries;
+		if (matches.length === 0) {
+			return '0 matching agent docs found';
+		}
+		const preview = matches
+			.slice(0, 10)
+			.map((d) => `${d.document_id || `#${d.id}`} (${d.title || 'Untitled'})`)
+			.join(', ');
+		const extra = matches.length > 10 ? `, and ${matches.length - 10} more` : '';
+		return `${matches.length} matching agent doc${matches.length === 1 ? '' : 's'}: ${preview}${extra}`;
+	}
+
+	$effect(() => {
+		const unregister = registerAppControls(
+			'agent_docs',
+			[
+				{
+					app: 'agent_docs',
+					name: 'set_filters',
+					description:
+						'Expand the Agent Docs list/search pane if collapsed and apply search and filter fields.',
+					inputSchema: {
+						type: 'object',
+						properties: {
+							query: { type: 'string' },
+							type: { type: 'string' },
+							time: { type: 'string', enum: ['all', 'today', '3d', '7d', '14d', 'since', 'before', 'custom'] },
+							date_from: { type: 'string' },
+							date_to: { type: 'string' },
+							title: { type: 'string' },
+							keywords: { type: 'string' },
+							document_id: { type: 'string' }
+						}
+					},
+					safety: 'read_only',
+					execute: async (args) => {
+						if (diaries.length === 0 && !loading) {
+							await loadDiaries();
+						}
+						listCollapsed = false;
+						searchCollapsed = false;
+						if (typeof args.query === 'string') searchQuery = args.query;
+						if (typeof args.type === 'string') filterType = args.type === 'all' ? '' : args.type;
+						if (typeof args.time === 'string') {
+							if (!isDiaryTimePreset(args.time)) {
+								return {
+									ok: false,
+									message: `Invalid time preset "${args.time}"; allowed: all, today, 3d, 7d, 14d, since, before, custom (MID-20261217-20)`
+								};
+							}
+							filterTimePreset = args.time;
+						}
+						if (typeof args.date_from === 'string') filterDateFrom = args.date_from;
+						if (typeof args.date_to === 'string') filterDateTo = args.date_to;
+						if (typeof args.title === 'string') filterTitle = args.title;
+						if (typeof args.keywords === 'string') filterKeywords = args.keywords;
+						if (typeof args.document_id === 'string') filterDocNo = args.document_id;
+						currentPage = 1;
+						return {
+							ok: true,
+							message: `Updated Agent Docs filters; ${summarizeFilteredDocs()} (MID-20261217-33)`
+						};
+					}
+				},
+				{
+					app: 'agent_docs',
+					name: 'reset_filters',
+					description: 'Clear all Agent Docs search and filter fields.',
+					inputSchema: { type: 'object', properties: {} },
+					safety: 'read_only',
+					execute: async () => {
+						if (diaries.length === 0 && !loading) {
+							await loadDiaries();
+						}
+						clearFilters();
+						currentPage = 1;
+						return {
+							ok: true,
+							message: `Cleared all Agent Docs filters; ${summarizeFilteredDocs()} (MID-20261217-49)`
+						};
+					}
+				},
+				{
+					app: 'agent_docs',
+					name: 'expand_list',
+					description: 'Expand the left Agent Docs search and document list pane.',
+					inputSchema: { type: 'object', properties: {} },
+					safety: 'read_only',
+					execute: () => {
+						listCollapsed = false;
+						return { ok: true, message: 'Expanded Agent Docs list pane (MID-20261217-61)' };
+					}
+				},
+				{
+					app: 'agent_docs',
+					name: 'collapse_list',
+					description: 'Collapse the left Agent Docs search and document list pane.',
+					inputSchema: { type: 'object', properties: {} },
+					safety: 'read_only',
+					execute: () => {
+						listCollapsed = true;
+						return { ok: true, message: 'Collapsed Agent Docs list pane (MID-20261217-71)' };
+					}
+				},
+				{
+					app: 'agent_docs',
+					name: 'select_doc',
+					description: 'Select an Agent Doc by its document ID so it displays in the detail view.',
+					inputSchema: {
+						type: 'object',
+						properties: { document_id: { type: 'string' } },
+						required: ['document_id']
+					},
+					safety: 'read_only',
+					execute: async (args) => {
+						const docId = String(args.document_id ?? '').trim();
+						if (!docId) {
+							return { ok: false, message: 'select_doc requires a document_id (MID-20261217-86)' };
+						}
+						if (diaries.length === 0 && !loading) {
+							await loadDiaries();
+						}
+						const match = diaries.find((d) => d.document_id.toLowerCase() === docId.toLowerCase());
+						if (!match) {
+							return { ok: false, message: `Agent Doc "${docId}" was not found (MID-20261217-93)` };
+						}
+						selectDiary(match);
+						return {
+							ok: true,
+							message: `Selected Agent Doc ${match.document_id} (${match.title}) (MID-20261217-98)`
+						};
+					}
+				}
+			],
+			() => ({
+				listCollapsed,
+				filters: {
+					query: searchQuery,
+					type: filterType || 'all',
+					time: filterTimePreset,
+					title: filterTitle,
+					keywords: filterKeywords,
+					document_id: filterDocNo
+				},
+				selectedDocumentId: selectedDiary?.document_id ?? null,
+				matchingCount: filteredDiaries.length
+			})
+		);
+		return unregister;
+	});
 
 	onMount(async () => {
 		if (initialListCollapsed !== undefined) {
@@ -2008,6 +2167,17 @@
 				>
 					<PlusIcon class="h-3.5 w-3.5" />
 				</button>
+				<button
+					type="button"
+					onclick={refreshDiaries}
+					disabled={loading}
+					aria-label={m.research_diary_refresh()}
+					title={m.research_diary_refresh()}
+					class="inline-flex h-7 w-7 items-center justify-center rounded-lg border transition-colors hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+					style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
+				>
+					<RefreshCwIcon class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
+				</button>
 			</aside>
 		{:else}
 			<section
@@ -2041,15 +2211,28 @@
 							</p>
 						</div>
 					</div>
-					<button
-						type="button"
-						onclick={startCreate}
-						class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
-						style="background:{accent};"
-					>
-						<PlusIcon class="h-3.5 w-3.5" />
-						{m.research_diary_new_diary()}
-					</button>
+					<div class="flex shrink-0 items-center gap-1.5">
+						<button
+							type="button"
+							onclick={refreshDiaries}
+							disabled={loading}
+							aria-label={m.research_diary_refresh()}
+							title={m.research_diary_refresh()}
+							class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+							style="background:{surface2}; border-color:{borderColor}; color:{textSecondary};"
+						>
+							<RefreshCwIcon class="h-3.5 w-3.5 {loading ? 'animate-spin' : ''}" />
+						</button>
+						<button
+							type="button"
+							onclick={startCreate}
+							class="inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90"
+							style="background:{accent};"
+						>
+							<PlusIcon class="h-3.5 w-3.5" />
+							{m.research_diary_new_diary()}
+						</button>
+					</div>
 				</div>
 
 				<!-- Search & Filters (foldable) -->

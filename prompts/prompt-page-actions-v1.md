@@ -8,7 +8,7 @@ for that tool's description. This first part, before the first section, is not s
 
 These tools act in the ChenWeb browser page the user is chatting from: the page is on the user's screen, and the tools change what they see there. They work only while answering a message sent from ChenWeb's page chat. None of them changes data.
 
-When the user asks to open, show or display something these tools can open, call the tool. Do not look for the file on disk or read it yourself to answer: the user wants to see it on their page. Read files only when the user asks about their content.
+When the user asks to open, show, display, search, filter, list, or select something in an active SemOS app (for example, asking "what agent docs were created today?" while Agent Docs is the active app), call `run_app_action` (or `open_agent_doc` / `open_page`) to update the app on the user's screen. Do NOT search files on disk with Bash/find or read mirror files instead: the user wants their live app updated AND answered from its result. Read files on disk only when the user explicitly asks about file contents or code.
 
 ## open_agent_doc
 
@@ -25,3 +25,7 @@ Scroll the user's page to a part with a component ID (p-<version>-<n> or r-<vers
 ## reload_page
 
 Reload the user's ChenWeb page, for example after changing its code so they see the change. The chat comes back with the same conversation.
+
+## run_app_action
+
+Run a structured control registered by the active SemOS Desktop app or SemOS page (for example, `app="agent_docs"`, `action="set_filters"`, `args={ "time": "today" }`). Check the `[ChenWeb page context]` block for the active app and its available controls before calling. Use this tool whenever the user asks to search, filter, expand, collapse, or select items in an open SemOS app instead of reading files on disk.

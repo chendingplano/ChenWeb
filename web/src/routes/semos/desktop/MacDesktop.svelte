@@ -31,6 +31,12 @@
 	import AppsDialog from './components/AppsDialog.svelte';
 	import AgentDocsAppWindow from './components/AgentDocsAppWindow.svelte';
 	import DesktopChat from '$lib/components/page-chat/DesktopChat.svelte';
+	import {
+		formatControlSummary,
+		getAppControls,
+		getAppState
+	} from '$lib/page-chat/frontend-controller';
+	import type { DesktopContext } from '$lib/page-tabs/component-ids';
 
 	interface Props {
 		apps: WorkspaceApp[];
@@ -77,6 +83,47 @@
 	let agentDocsAnchor = $state<DOMRect | undefined>(undefined);
 	let agentDocsRect = $state<DesktopWindowRect | undefined>(undefined);
 	let agentDocsMaximized = $state(false);
+
+	let activeApp = $state<DesktopContext['activeApp']>({
+		kind: 'desktop',
+		key: 'desktop',
+		title: 'SemOS Desktop'
+	});
+
+	function setActiveDesktopApp(kind: DesktopContext['activeApp']['kind'], key: string, title: string) {
+		activeApp = { kind, key, title };
+	}
+
+	function widgetTitleFor(item: DesktopItem): string {
+		if (item.title?.trim()) return item.title.trim();
+		if (item.item_type === 'weather') return 'Weather';
+		if (item.item_type === 'calendar') return 'Calendar';
+		return 'Shortcut';
+	}
+
+	function getDesktopContext(): DesktopContext {
+		const openItems: string[] = [];
+		if (agentDocsOpen) {
+			openItems.push(`Agent Docs (window${activeApp.key === 'agent_docs' ? ', active' : ''})`);
+		}
+		for (const item of items) {
+			const title = widgetTitleFor(item);
+			const city = item.item_type === 'weather' && item.config?.city ? `, ${item.config.city}` : '';
+			const isActive = activeApp.kind === 'widget' && activeApp.key === item.item_type;
+			openItems.push(`${title} (${item.item_type}${city}${isActive ? ', active' : ''})`);
+		}
+		const controls = [
+			...getAppControls(activeApp.key),
+			...(activeApp.key !== 'desktop' ? getAppControls('desktop') : [])
+		].map(formatControlSummary);
+		return {
+			surface: 'SemOS Desktop',
+			activeApp,
+			openItems,
+			activeAppState: getAppState(activeApp.key),
+			controls
+		};
+	}
 
 	let launcherRect = $state<DesktopWindowRect | undefined>(undefined);
 	let launcherQuery = $state('');
@@ -208,6 +255,7 @@
 		if (app.app_key === 'agent_docs') {
 			agentDocsAnchor = anchor;
 			agentDocsOpen = true;
+			setActiveDesktopApp('desktop_app', 'agent_docs', 'Agent Docs');
 			persistAgentDocsState({ open: true });
 			return;
 		}
@@ -259,6 +307,9 @@
 			}
 			if (typeof remoteState.agent_docs.open === 'boolean') {
 				agentDocsOpen = remoteState.agent_docs.open;
+				if (agentDocsOpen) {
+					setActiveDesktopApp('desktop_app', 'agent_docs', 'Agent Docs');
+				}
 			}
 		}
 		if (remoteState.launcher) {
@@ -455,6 +506,7 @@
 	function startDrag(item: DesktopItem, e: PointerEvent) {
 		if (e.button !== 0) return;
 		contextMenu = null;
+		setActiveDesktopApp('widget', item.item_type, widgetTitleFor(item));
 		const z = nextZIndex();
 		items = items.map((it) => (it.id === item.id ? { ...it, z_index: z } : it));
 		dragging = {
@@ -577,7 +629,12 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		bind:this={desktopEl}
-		onclick={() => (contextMenu = null)}
+		onclick={(e) => {
+			contextMenu = null;
+			if (e.target === desktopEl) {
+				setActiveDesktopApp('desktop', 'desktop', 'SemOS Desktop');
+			}
+		}}
 		onkeydown={(e) => {
 			if (e.key === 'Escape') contextMenu = null;
 		}}
@@ -692,6 +749,7 @@
 		initialChatState={chatState}
 		stateLoaded={desktopStateLoaded}
 		onPatchChatState={handlePatchChatState}
+		{getDesktopContext}
 	/>
 
 	<!-- Auto-show Bottom Task Bar / Dock -->
@@ -737,8 +795,12 @@
 			persistAgentDocsState({ rect: r });
 		}}
 		bind:maximized={agentDocsMaximized}
+		onFocus={() => setActiveDesktopApp('desktop_app', 'agent_docs', 'Agent Docs')}
 		onClose={() => {
 			agentDocsOpen = false;
+			if (activeApp.key === 'agent_docs') {
+				setActiveDesktopApp('desktop', 'desktop', 'SemOS Desktop');
+			}
 			persistAgentDocsState({ open: false });
 		}}
 	/>

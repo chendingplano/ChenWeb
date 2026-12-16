@@ -12,6 +12,7 @@
 		onRectChange?: (rect: DialogRect) => void;
 		maximized?: boolean;
 		onClose: () => void;
+		onFocus?: () => void;
 	}
 
 	let {
@@ -20,7 +21,8 @@
 		initialRect,
 		onRectChange,
 		maximized = $bindable(false),
-		onClose
+		onClose,
+		onFocus
 	}: Props = $props();
 
 	const titleId = $props.id();
@@ -42,6 +44,7 @@
 		bind:this={dialogEl}
 		aria-labelledby={titleId}
 		onclose={onClose}
+		onpointerdown={() => onFocus?.()}
 		style:width={maximized ? 'min(95vw, 1520px)' : 'min(1080px, 88vw)'}
 		style:height={maximized ? '88vh' : 'min(760px, 82vh)'}
 		class="fixed z-45 m-0 flex max-h-[92vh] min-h-90 max-w-[96vw] min-w-115 resize flex-col overflow-hidden rounded-[18px] border p-0 shadow-[0_28px_80px_rgba(0,0,0,0.48)] {dark

@@ -105,13 +105,23 @@ describe("turns", () => {
       { type: "result", status: "completed", sessionId: THREAD, durationMs: 12, numTurns: 1, costUsd: 0, usage: { inputTokens: 10, outputTokens: 5, cacheReadTokens: 2, cacheWriteTokens: 0 }, text: "All done." },
     ]);
     // Codex's own instructions, sandbox and approval rules: nothing is overridden.
-    expect(codex.of("thread/start")[0]!.params).toEqual({ cwd: "/work", modelProvider: "openai", model: "gpt-5.6-sol" });
+    expect(codex.of("thread/start")[0]!.params).toMatchObject({
+      cwd: "/work",
+      modelProvider: "openai",
+      model: "gpt-5.6-sol",
+      config: { mcp_servers: { "chenweb-page": { url: expect.any(String) } } },
+    });
   });
 
   test("SemOS guidance goes to Codex as developer instructions", async () => {
     const { codex, call, events } = gateway(answer);
     await events(await call("POST", "/v1/turns", { message: "hello", instructions: "SemOS guidance" }));
-    expect(codex.of("thread/start")[0]!.params).toEqual({ cwd: "/work", modelProvider: "openai", model: "gpt-5.6-sol", developerInstructions: "SemOS guidance" });
+    expect(codex.of("thread/start")[0]!.params).toMatchObject({
+      cwd: "/work",
+      modelProvider: "openai",
+      model: "gpt-5.6-sol",
+      developerInstructions: "SemOS guidance",
+    });
   });
 
   test("separate agent messages are kept apart", async () => {
@@ -157,7 +167,11 @@ describe("turns", () => {
     expect((await call("POST", "/v1/turns", { sessionId: OTHER, message: "hi" })).status).toBe(404);
     expect((await call("POST", "/v1/turns", { sessionId: FOREIGN, message: "hi" })).status).toBe(404);
     await events(await call("POST", "/v1/turns", { sessionId: THREAD, message: "hi" }));
-    expect(codex.of("thread/resume")[0]!.params).toEqual({ threadId: THREAD, modelProvider: "openai" });
+    expect(codex.of("thread/resume")[0]!.params).toMatchObject({
+      threadId: THREAD,
+      modelProvider: "openai",
+      config: { mcp_servers: { "chenweb-page": { url: expect.any(String) } } },
+    });
   });
 
   test("refuses a second turn while one is running, and bypassPermissions", async () => {

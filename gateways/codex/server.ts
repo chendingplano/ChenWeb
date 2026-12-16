@@ -1,4 +1,5 @@
 import { TurnRelay } from "../common/turnrelay.ts";
+import { validatePageActionAnswer } from "../common/page-actions.ts";
 import { runProviderCheck } from "../common/provider-check.ts";
 import { homedir } from "node:os";
 import { KeyFile } from "../common/keyfile.ts";
@@ -137,6 +138,16 @@ export function createGatewayHandler(options: GatewayOptions): (request: Request
     if (request.method === "POST" && permission) {
       let decision; try { decision = validateDecision(await readJSON(request, 64 * 1024)); } catch { return json(400, { error: "invalid decision" }); }
       const resolved = holder(decodeURIComponent(permission[1]!)).decide(decodeURIComponent(permission[1]!), decodeURIComponent(permission[2]!), decision);
+      return json(resolved ? 200 : 404, { status: resolved ? "resolved" : "not_found" });
+    }
+
+    const pageAction = path.match(/^\/v1\/sessions\/([^/]+)\/page-actions\/([^/]+)$/);
+    if (request.method === "POST" && pageAction) {
+      let answer;
+      try { answer = validatePageActionAnswer(await readJSON(request, 16 * 1024)); } catch {
+        return json(400, { error: "invalid page action answer: expected { ok: boolean, message: string } (MID-20261217-48)" });
+      }
+      const resolved = holder(decodeURIComponent(pageAction[1]!)).answerPageAction(decodeURIComponent(pageAction[1]!), decodeURIComponent(pageAction[2]!), answer);
       return json(resolved ? 200 : 404, { status: resolved ? "resolved" : "not_found" });
     }
 

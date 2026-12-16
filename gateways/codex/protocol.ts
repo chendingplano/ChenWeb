@@ -19,6 +19,7 @@ export type HarnessEvent =
   | { type: "tool_use"; id: string; name: string; input: unknown; parentToolUseId: string | null }
   | { type: "tool_result"; toolUseId: string; isError: boolean; text: string }
   | { type: "permission_request"; requestId: string; toolName: string; input: unknown; title?: string; description?: string; reason?: string }
+  | { type: "page_action"; requestId: string; action: string; args: Record<string, unknown> }
   | { type: "status"; status: "retrying"; attempt: number }
   | { type: "result"; status: "completed" | "interrupted" | "max_turns" | "error"; sessionId: string; durationMs: number; numTurns: number; costUsd: number; usage: Usage; text?: string }
   | { type: "error"; message: string; provider?: string };
