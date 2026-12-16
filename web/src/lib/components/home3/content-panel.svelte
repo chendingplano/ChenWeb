@@ -87,8 +87,6 @@
 	import HybridSearchBenchmarkAnalyzeView from '$lib/components/home3/hybrid-search-benchmark-analyze-view.svelte';
 	import PiHarnessAdminView from '$lib/components/home3/pi-harness-admin-view.svelte';
 	import PageConfigAdminView from '$lib/components/home3/page-config-admin-view.svelte';
-	import DocGroupsAdminView from '$lib/components/home3/doc-groups-admin-view.svelte';
-	import DocGroupsCardsView from '$lib/components/home3/doc-groups-cards-view.svelte';
 	import KanbanBoardView from '$lib/components/home3/kanban-board-view.svelte';
 	import AgentsView from '$lib/components/home3/agents-view.svelte';
 	import ProjectsView from '$lib/components/home3/projects-view.svelte';
@@ -691,10 +689,6 @@
 			<BenchmarkSetupView {darkMode} />
 		{:else if activeMenu?.childId === 'sysadmin-page-config'}
 			<PageConfigAdminView {darkMode} />
-		{:else if activeMenu?.childId === 'sysadmin-doc-groups'}
-			<DocGroupsAdminView {darkMode} />
-		{:else if activeMenu?.childId === 'sysadmin-resources-documents'}
-			<DocGroupsCardsView {darkMode} />
 		{:else if activeMenu?.childId === 'diary'}
 			<DiaryView {darkMode} />
 		{:else if activeMenu?.childId === 'research-diary'}
@@ -749,17 +743,8 @@
 			<MechanicalProductNamesImportView {darkMode} />
 		{:else if activeMenu?.childId === 'videos-training'}
 			<TrainingVideoViewer {darkMode} />
-		{:else if activeMenu?.childId?.startsWith('docgroup-')}
-			{#key activeMenu.childId}
-				{@const ref = activeMenu.childId.slice('docgroup-'.length).split('/')}
-				<DocumentBuilderView
-					group={ref[0]}
-					docId={ref[1] ? Number(ref[1]) : undefined}
-					{darkMode}
-				/>
-			{/key}
 		{:else if activeMenu?.childId === 'docs-users-manual'}
-			<DocumentBuilderView group="user-manuals" {darkMode} />
+			<DocumentBuilderView source="user-manuals" {darkMode} />
 		{:else if sectionId === '__user_info__'}
 			<CurrentUserInfoView {darkMode} />
 		{:else if sectionId === 'chat'}

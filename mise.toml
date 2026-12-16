@@ -19,8 +19,8 @@ go build -buildvcs=false -o ./.cache/process-monitor ./server/cmd/process-monito
 run = "go build -buildvcs=false -o ./.cache/doc-service.exe ./server/cmd/doc-service/."
 
 [tasks.build-docs]
-description = "Document groups: register a group's documents and classify new ones with an LLM (once per document per group). Usage: mise build-docs <group> [--dry-run] [--force] [--model <profile>]"
-run = "go run ./server/cmd/docbuilder-classify -group"
+description = "Document Builder: categorize new Markdown/PDF files of a source with an LLM (once per file). Usage: mise build-docs <source> [--dry-run] [--force] [--model <profile>]"
+run = "go run ./server/cmd/docbuilder-classify -source"
 
 [tasks.build-autotester]
 run = "go build -buildvcs=false -o ./.cache/autotester.exe ./server/cmd/autotester/."

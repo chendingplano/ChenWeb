@@ -11,9 +11,8 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
 	import {
-		docGroupFileUrl,
-		docGroupPdfUrl,
-		docGroupTreeUrl,
+		docbuilderFileUrl,
+		docbuilderTreeUrl,
 		findLeaf,
 		firstLeaf,
 		stripFrontMatter,
@@ -22,14 +21,10 @@
 	} from './document-builder-types';
 
 	let {
-		group,
+		source,
 		darkMode = true,
-		leftWidthDefault = 260,
-		docId = undefined
-	}: { group: string; darkMode?: boolean; leftWidthDefault?: number; docId?: number } = $props();
-
-	// With docId the category tree lives in the host's menu, so only that document is shown.
-	const treeHidden = $derived(docId !== undefined);
+		leftWidthDefault = 260
+	}: { source: string; darkMode?: boolean; leftWidthDefault?: number } = $props();
 
 	const LEFT_MIN = 180;
 	const LEFT_MAX = 480;
@@ -55,15 +50,15 @@
 	let leftWidth = $state(untrack(() => leftWidthDefault));
 	let docWidth = $state(DOC_WIDTH_DEFAULT);
 	let contentEl = $state<HTMLElement | null>(null);
-	let scrollTops: Record<number, number> = {};
+	let scrollTops: Record<string, number> = {};
 
-	// Work is kept per group for the browser session so leaving and returning restores it.
-	const storeKey = () => `docbuilder:${group}`;
+	// Work is kept per source for the browser session so leaving and returning restores it.
+	const storeKey = () => `docbuilder:${source}`;
 	function saveState() {
 		try {
 			sessionStorage.setItem(
 				storeKey(),
-				JSON.stringify({ docId: selected?.doc_id, expanded, leftWidth, scrollTops })
+				JSON.stringify({ path: selected?.path, expanded, leftWidth, scrollTops })
 			);
 		} catch {
 			/* storage unavailable: nothing to restore next time */
@@ -86,27 +81,27 @@
 			/* storage unavailable: width is not remembered */
 		}
 	}
-	function restoreState(): { docId?: number } {
+	function restoreState(): { path?: string } {
 		try {
 			const s = JSON.parse(sessionStorage.getItem(storeKey()) ?? '{}');
 			expanded = s.expanded ?? {};
 			leftWidth = s.leftWidth ?? leftWidthDefault;
 			scrollTops = s.scrollTops ?? {};
-			return { docId: s.docId };
+			return { path: s.path };
 		} catch {
 			return {};
 		}
 	}
 
 	async function select(node: DocTreeNode) {
-		if (!node.doc_id) return;
-		if (selected?.doc_id && contentEl) scrollTops[selected.doc_id] = contentEl.scrollTop;
+		if (!node.path) return;
+		if (selected?.path && contentEl) scrollTops[selected.path] = contentEl.scrollTop;
 		selected = node;
 		error = null;
 		markdown = '';
 		if (node.kind === 'markdown') {
 			try {
-				const r = await fetch(docGroupFileUrl(group, node.doc_id), { credentials: 'same-origin' });
+				const r = await fetch(docbuilderFileUrl(source, node.path), { credentials: 'same-origin' });
 				if (!r.ok) throw new Error(String(r.status));
 				markdown = stripFrontMatter(await r.text());
 			} catch {
@@ -115,7 +110,7 @@
 		}
 		saveState();
 		requestAnimationFrame(() => {
-			if (contentEl) contentEl.scrollTop = scrollTops[node.doc_id!] ?? 0;
+			if (contentEl) contentEl.scrollTop = scrollTops[node.path!] ?? 0;
 		});
 	}
 
@@ -123,16 +118,16 @@
 		loadDocWidth();
 		const saved = restoreState();
 		try {
-			const r = await fetch(docGroupTreeUrl(group), { credentials: 'same-origin' });
+			const r = await fetch(docbuilderTreeUrl(source), { credentials: 'same-origin' });
 			if (!r.ok) throw new Error(String(r.status));
 			const data = (await r.json()) as DocTreeResponse;
 			tree = data.tree;
 			pending = data.uncategorized;
-			const restored = docId ? findLeaf(tree, docId) : saved.docId ? findLeaf(tree, saved.docId) : undefined;
+			const restored = saved.path ? findLeaf(tree, saved.path) : undefined;
 			const start = restored ?? firstLeaf(tree);
 			if (start) {
 				for (const c of tree)
-					if (c.children?.some((l) => l.doc_id === start.doc_id)) expanded[c.id] = true;
+					if (c.children?.some((l) => l.path === start.path)) expanded[c.id] = true;
 				await select(start);
 			}
 		} catch {
@@ -177,7 +172,6 @@
 </script>
 
 <div class="flex h-full overflow-hidden select-text" style="color:{textPrimary};">
-	{#if !treeHidden}
 	<nav
 		class="flex-shrink-0 overflow-y-auto py-2"
 		style="width:{leftWidth}px; background:{panelBg}; border-right:1px solid {borderColor};"
@@ -212,9 +206,9 @@
 						{#each cat.children ?? [] as leaf (leaf.id)}
 							<button
 								class="flex w-full cursor-pointer items-center gap-2 px-3 py-1.5 text-left"
-								style="font-size:13px; color:{selected?.doc_id === leaf.doc_id
+								style="font-size:13px; color:{selected?.path === leaf.path
 									? accent
-									: textMuted}; background:{selected?.doc_id === leaf.doc_id
+									: textMuted}; background:{selected?.path === leaf.path
 									? accentTint
 									: 'transparent'};"
 								onclick={() => select(leaf)}
@@ -245,38 +239,23 @@
 		onmousedown={startDrag}
 		title={m.docbuilder_drag_to_resize()}
 	></div>
-	{/if}
 
 	<div class="min-w-0 flex-1 overflow-y-auto" bind:this={contentEl} onscroll={saveState}>
 		{#if loading}
 			<p class="p-6" style="color:{textMuted};">{m.docbuilder_loading()}</p>
 		{:else if error}
 			<p class="p-6" style="color:#EF4444;">{error}</p>
-		{:else if tree.length === 0}
-			<p class="p-6" style="color:{textMuted};">{m.docbuilder_empty()}</p>
 		{:else if !selected}
 			<p class="p-6" style="color:{textMuted};">{m.docbuilder_select_document()}</p>
-		{:else if selected.kind === 'pdf' && selected.doc_id}
+		{:else if selected.kind === 'pdf' && selected.path}
 			<iframe
 				class="h-full w-full border-0"
 				title={selected.label}
-				src={docGroupFileUrl(group, selected.doc_id)}
+				src={docbuilderFileUrl(source, selected.path)}
 			></iframe>
 		{:else}
 			<div class="flex min-h-full justify-center">
-				<div
-					class="min-w-0 p-6"
-					style="width:{docWidth}px; max-width:100%; background:{docBg};"
-				>
-					<div class="mb-3 flex justify-end">
-						<a
-							class="rounded-md px-3 py-1"
-							style="font-size:12px; color:{accent}; border:1px solid {borderColor};"
-							href={docGroupPdfUrl(group, selected.doc_id!)}
-							target="_blank"
-							rel="noopener">{m.docbuilder_export_pdf()}</a
-						>
-					</div>
+				<div class="min-w-0 p-6" style="width:{docWidth}px; max-width:100%; background:{docBg};">
 					<MarkdownViewer source={markdown} breaks={false} />
 				</div>
 				<!-- svelte-ignore a11y_no_static_element_interactions -->

@@ -470,14 +470,6 @@
 					id: 'sysadmin-resources',
 					label: m.nav_sysadmin_resources(),
 					children: [
-						...(pageKey === 'development'
-							? [
-									{
-										id: 'sysadmin-resources-documents',
-										label: m.nav_sysadmin_resources_documents()
-									}
-								]
-							: []),
 						{ id: 'sysadmin-resources-videos', label: m.nav_sysadmin_resources_videos() },
 						{
 							id: 'sysadmin-resources-product-drawings',
@@ -595,8 +587,7 @@
 						{ id: 'sysadmin-system-releases', label: m.nav_sysadmin_system_releases() },
 						{ id: 'sysadmin-system-prices', label: m.nav_sysadmin_system_prices() },
 						{ id: 'sysadmin-schedules', label: m.nav_sysadmin_schedules() },
-						{ id: 'sysadmin-page-config', label: m.nav_sysadmin_page_config() },
-						{ id: 'sysadmin-doc-groups', label: m.nav_sysadmin_doc_groups() }
+						{ id: 'sysadmin-page-config', label: m.nav_sysadmin_page_config() }
 					]
 				}
 			]
@@ -620,77 +611,16 @@
 	// the workspace tree — keeps these items off /home3 (which passes no pageKey,
 	// so the page-config overlay is fail-open there). Labels/visibility are still
 	// overlaid from the seeded `resources` page-config.
-	// Document groups (openspec document-groups) are the children of their parent menu, ordered by the
-	// server (position number, then key) and already limited to what this user may see.
-	type DocGroupMenuItem = { group_key: string; label: string; parent_menu_id: string };
-	let docGroups = $state<DocGroupMenuItem[]>([]);
-	// Each group's category tree is shown under the group: group > category > document. A document's
-	// menu id is docgroup-<key>/<docId>; a group with no categorised documents stays a plain leaf.
-	type DocTreeNode = { id: string; label: string; doc_id?: number; children?: DocTreeNode[] };
-	let docGroupTrees = $state<Record<string, DocTreeNode[]>>({});
-	const docGroupChildren = (parent: string): NavChild[] =>
-		docGroups
-			.filter((g) => g.parent_menu_id === parent)
-			.map((g) => {
-				const id = `docgroup-${g.group_key}`;
-				const cats = (docGroupTrees[g.group_key] ?? []).filter((c) => c.children?.length);
-				return {
-					id,
-					label: g.label,
-					...(cats.length
-						? {
-								children: cats.map((c) => ({
-									id: `${id}/${c.id}`,
-									label: c.label,
-									children: (c.children ?? []).map((d) => ({
-										id: `${id}/${d.doc_id}`,
-										label: d.label
-									}))
-								}))
-							}
-						: {})
-				};
-			});
-
-	$effect(() => {
-		if (pageKey !== 'resources') return;
-		let current = true;
-		const lang = getLocale();
-		fetch(`/api/v1/doc-groups/menu?lang=${encodeURIComponent(lang)}`, {
-			credentials: 'same-origin'
-		})
-			.then((r) => (r.ok ? r.json() : []))
-			.then(async (items: DocGroupMenuItem[]) => {
-				if (!current) return;
-				docGroups = items;
-				for (const g of items) {
-					fetch(`/api/v1/doc-groups/${encodeURIComponent(g.group_key)}/tree`, {
-						credentials: 'same-origin'
-					})
-						.then((r) => (r.ok ? r.json() : null))
-						.then((t: { tree?: DocTreeNode[] } | null) => {
-							if (current && t?.tree) docGroupTrees[g.group_key] = t.tree;
-						})
-						.catch(() => {
-							// The group stays a plain leaf; its own view still shows the tree.
-						});
-				}
-			})
-			.catch(() => {
-				// No groups on failure: the Documents menu stays empty.
-			});
-		return () => {
-			current = false;
-		};
-	});
-
 	const resourcesNav: NavItem[] = $derived([
 		{
 			id: 'documents',
 			label: m.nav_documents(),
 			icon: FolderIcon,
 			group: 'Resources',
-			children: docGroupChildren('documents')
+			children: [
+				{ id: 'docs-users-manual', label: m.nav_docs_users_manual() },
+				{ id: 'docs-development', label: m.nav_docs_development() }
+			]
 		},
 		{
 			id: 'videos',

@@ -1,35 +1,33 @@
-// Shape of GET /api/v1/doc-groups/:group/tree (server/api/docbuilder).
+// Shape of GET /api/v1/docbuilder/:source/tree (server/api/docbuilder).
 export type DocTreeNode = {
 	id: string;
 	label: string;
 	kind?: 'markdown' | 'pdf';
-	doc_id?: number; // leaf only
+	path?: string; // leaf only
 	children?: DocTreeNode[];
 };
 
 export type DocTreeResponse = { title: string; tree: DocTreeNode[]; uncategorized: number };
 
-export const docGroupTreeUrl = (group: string) =>
-	`/api/v1/doc-groups/${encodeURIComponent(group)}/tree`;
-export const docGroupFileUrl = (group: string, docId: number) =>
-	`/api/v1/doc-groups/${encodeURIComponent(group)}/documents/${docId}/file`;
-export const docGroupPdfUrl = (group: string, docId: number) =>
-	`/api/v1/doc-groups/${encodeURIComponent(group)}/documents/${docId}/pdf`;
+export const docbuilderTreeUrl = (source: string) =>
+	`/api/v1/docbuilder/${encodeURIComponent(source)}/tree`;
+export const docbuilderFileUrl = (source: string, path: string) =>
+	`/api/v1/docbuilder/${encodeURIComponent(source)}/file?path=${encodeURIComponent(path)}`;
 
 // First leaf in tree order, used to open something when nothing was selected before.
 export function firstLeaf(nodes: DocTreeNode[]): DocTreeNode | undefined {
 	for (const n of nodes) {
-		if (n.doc_id) return n;
+		if (n.path) return n;
 		const f = n.children && firstLeaf(n.children);
 		if (f) return f;
 	}
 	return undefined;
 }
 
-export function findLeaf(nodes: DocTreeNode[], docId: number): DocTreeNode | undefined {
+export function findLeaf(nodes: DocTreeNode[], path: string): DocTreeNode | undefined {
 	for (const n of nodes) {
-		if (n.doc_id === docId) return n;
-		const f = n.children && findLeaf(n.children, docId);
+		if (n.path === path) return n;
+		const f = n.children && findLeaf(n.children, path);
 		if (f) return f;
 	}
 	return undefined;
