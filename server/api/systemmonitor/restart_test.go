@@ -16,6 +16,22 @@ import (
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
 
+func TestGatewayRestartTargets(t *testing.T) {
+	for _, id := range []string{"claude-code-gateway", "codex-gateway", "pi-harness-gateway", "deepseek-harness-gateway"} {
+		t.Run(id, func(t *testing.T) {
+			if !restartAvailable(id, false) || restartAvailable(id, true) {
+				t.Fatal("gateway restart must be available locally only")
+			}
+			if !localProcessMatches(id, "/usr/local/bin/bun run server.ts") || localProcessMatches(id, "bun run gateway") || localProcessMatches(id, "bun run other.ts") {
+				t.Fatal("gateway process matching is incorrect")
+			}
+			if _, ok := selectSources(id); !ok {
+				t.Fatal("gateway log source is missing")
+			}
+		})
+	}
+}
+
 // fakeMachine stands in for a development machine: its processes, the instances that
 // answer build-info requests over NATS, and the mise tasks.
 type fakeMachine struct {
@@ -511,7 +527,7 @@ func TestRestartWritesBeginAndFinishedMarkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "new instance started\n===== Restart Doc Processor finished - Servier is ready! =====\n\n"
+	want := "\n===== Restart Doc Processor begin =====\n\nnew instance started\n===== Restart Doc Processor finished - Servier is ready! =====\n\n"
 	if string(got) != want {
 		t.Fatalf("active log content:\ngot:  %q\nwant: %q", string(got), want)
 	}
@@ -523,7 +539,7 @@ func TestRestartWritesBeginAndFinishedMarkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantArchived := "prior log line\n\n===== Restart Doc Processor begin =====\n"
+	wantArchived := "prior log line\n\n===== Restart Doc Processor begin =====\n\n"
 	if string(archived) != wantArchived {
 		t.Fatalf("archived log content:\ngot:  %q\nwant: %q", string(archived), wantArchived)
 	}
@@ -534,8 +550,8 @@ func TestRestartMarkersFormattingAndTargets(t *testing.T) {
 	t.Setenv("SYSTEM_MONITOR_LOG_ROOT", logRoot)
 	t.Setenv("NATS_LOG_FILE", filepath.Join(logRoot, "nats.log"))
 
-	// Unlisted process (nats) does not get markers.
-	if err := writeRestartMarker("nats", true); err != nil {
+	// An unlisted process does not get markers.
+	if err := writeRestartMarker("unlisted", true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(logRoot, "nats.log")); !os.IsNotExist(err) {
@@ -558,7 +574,7 @@ func TestRestartMarkersFormattingAndTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "no-trailing-nl\n\n===== Restart Caddy begin =====\n===== Restart Caddy finished - Servier is ready! =====\n\n"
+	want := "no-trailing-nl\n\n===== Restart Caddy begin =====\n\n===== Restart Caddy finished - Servier is ready! =====\n\n"
 	if string(got) != want {
 		t.Fatalf("caddy log:\ngot:  %q\nwant: %q", string(got), want)
 	}
@@ -601,7 +617,7 @@ func TestChenWebFinishPendingRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "\n===== Restart ChenWeb begin =====\n===== Restart ChenWeb finished - Servier is ready! =====\n\n"
+	want := "\n===== Restart ChenWeb begin =====\n\n===== Restart ChenWeb finished - Servier is ready! =====\n\n"
 	if string(got) != want {
 		t.Fatalf("chenweb log:\ngot:  %q\nwant: %q", string(got), want)
 	}

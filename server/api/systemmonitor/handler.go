@@ -33,6 +33,10 @@ var sources = []source{
 	{"caddy", "CADDY_LOG_FILE", "caddy.log", false},
 	{"parser-result-converter", "PARSER_RESULT_CONVERTER_LOG_DIR", "parser-result-converter", true},
 	{"deepseek-watcher", "DEEPSEEK_WATCH_LOG", "deepseek-traffic.log", false},
+	{"claude-code-gateway", "CLAUDE_CODE_GATEWAY_LOG_FILE", "claude-code-gateway.log", false},
+	{"codex-gateway", "CODEX_GATEWAY_LOG_FILE", "codex-gateway.log", false},
+	{"pi-harness-gateway", "PI_HARNESS_GATEWAY_LOG_FILE", "pi-harness-gateway.log", false},
+	{"deepseek-harness-gateway", "DEEPSEEK_HARNESS_GATEWAY_LOG_FILE", "deepseek-harness-gateway.log", false},
 	{"mirage", "", "", false}, // read over HTTP from Mirage itself; see mirage.go
 }
 

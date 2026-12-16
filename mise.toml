@@ -72,19 +72,39 @@ run = 'cd "${PI_GATEWAY_DIR:?set PI_GATEWAY_DIR to ThirdParty/pi}" && bun run ga
 
 [tasks.dev-claude-code-gateway]
 description = "Run the private gateway that lets ChenWeb front Claude Code (uses this machine's Claude Code login)."
-run = 'cd gateways/claude-code && bun install --frozen-lockfile && bun run gateway'
+run = '''
+set -o pipefail
+. ./scripts/system-monitor-env.sh
+mkdir -p "$(dirname "$CLAUDE_CODE_GATEWAY_LOG_FILE")"
+cd gateways/claude-code && bun install --frozen-lockfile && bun run gateway 2>&1 | tee -a "$CLAUDE_CODE_GATEWAY_LOG_FILE"
+'''
 
 [tasks.dev-codex-gateway]
 description = "Run the private gateway that lets ChenWeb front Codex (uses this machine's Codex login)."
-run = 'cd gateways/codex && bun install --frozen-lockfile && bun run gateway'
+run = '''
+set -o pipefail
+. ./scripts/system-monitor-env.sh
+mkdir -p "$(dirname "$CODEX_GATEWAY_LOG_FILE")"
+cd gateways/codex && bun install --frozen-lockfile && bun run gateway 2>&1 | tee -a "$CODEX_GATEWAY_LOG_FILE"
+'''
 
 [tasks.dev-deepseek-harness-gateway]
 description = "Run the private gateway that lets ChenWeb front DeepSeek Harness (uses dsh's own login in ~/.dsh)."
-run = 'cd gateways/deepseek-harness && bun install --frozen-lockfile && bun run gateway'
+run = '''
+set -o pipefail
+. ./scripts/system-monitor-env.sh
+mkdir -p "$(dirname "$DEEPSEEK_HARNESS_GATEWAY_LOG_FILE")"
+cd gateways/deepseek-harness && bun install --frozen-lockfile && bun run gateway 2>&1 | tee -a "$DEEPSEEK_HARNESS_GATEWAY_LOG_FILE"
+'''
 
 [tasks.dev-pi-harness-gateway]
 description = "Run the private gateway that lets ChenWeb front Pi (uses Pi's own login in ~/.pi/agent)."
-run = 'cd gateways/pi && bun install --frozen-lockfile && bun run gateway'
+run = '''
+set -o pipefail
+. ./scripts/system-monitor-env.sh
+mkdir -p "$(dirname "$PI_HARNESS_GATEWAY_LOG_FILE")"
+cd gateways/pi && bun install --frozen-lockfile && bun run gateway 2>&1 | tee -a "$PI_HARNESS_GATEWAY_LOG_FILE"
+'''
 
 [tasks.build-semos-session-image]
 description = "Build the session image for walled-off Chat sessions (Linux servers; openspec walled-off-sessions) and print its tag for SEMOS_WALLED_IMAGE."

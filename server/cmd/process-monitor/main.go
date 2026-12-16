@@ -81,6 +81,9 @@ func main() {
 	if cfg.Enabled() {
 		observations = append(observations, observeClickHouse(ctx, cfg))
 	}
+	for _, gateway := range gatewayConfigs() {
+		observations = append(observations, observeGateway(ctx, gateway))
+	}
 	disabledAlarms := disableClickHouse(&state, cfg.Enabled(), time.Now().UTC())
 	alarms, restarts := processhealth.Evaluate(&state, observations, time.Now().UTC(), policy)
 	alarms = append(disabledAlarms, alarms...)

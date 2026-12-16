@@ -19,8 +19,8 @@ import (
 	"text/template"
 	"time"
 
-	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/deepdoc/server/processhealth"
+	"github.com/chendingplano/shared/go/api/ApiTypes"
 )
 
 // Label is the launchd label of the monitor agent.
@@ -206,7 +206,7 @@ func Start(ctx context.Context, logger ApiTypes.JimoLogger) {
 // Only these settings are forwarded; the agent never inherits the application's whole environment.
 func clickHouseEnvironment() map[string]string {
 	result := map[string]string{}
-	for _, key := range []string{"CLICKHOUSE_HOST", "CLICKHOUSE_PORT", "CLICKHOUSE_USERNAME", "CLICKHOUSE_PASSWORD", "CLICKHOUSE_HTTP_URL", "CLICKHOUSE_USER"} {
+	for _, key := range []string{"CLICKHOUSE_HOST", "CLICKHOUSE_PORT", "CLICKHOUSE_USERNAME", "CLICKHOUSE_PASSWORD", "CLICKHOUSE_HTTP_URL", "CLICKHOUSE_USER", "CLAUDE_CODE_GATEWAY_URL", "CLAUDE_CODE_GATEWAY_SECRET", "CODEX_GATEWAY_URL", "CODEX_GATEWAY_SECRET", "PI_HARNESS_GATEWAY_URL", "PI_HARNESS_GATEWAY_SECRET", "DEEPSEEK_HARNESS_GATEWAY_URL", "DEEPSEEK_HARNESS_GATEWAY_SECRET"} {
 		if value, ok := os.LookupEnv(key); ok {
 			result[key] = value
 		}

@@ -20,7 +20,7 @@ func restartAvailable(id string, deploy bool) bool {
 	if id == "mirage" {
 		return mirageToken() != ""
 	}
-	return ok && !(deploy && (id == "caddy" || id == "deepseek-watcher"))
+	return ok && !(deploy && (id == "caddy" || id == "deepseek-watcher" || strings.HasSuffix(id, "-gateway")))
 }
 
 func localProcessMatches(id, command string) bool {
@@ -29,6 +29,8 @@ func localProcessMatches(id, command string) bool {
 		return false
 	}
 	switch id {
+	case "claude-code-gateway", "codex-gateway", "pi-harness-gateway", "deepseek-harness-gateway":
+		return len(f) == 3 && filepath.Base(f[0]) == "bun" && f[1] == "run" && f[2] == "server.ts"
 	case "nats":
 		return filepath.Base(f[0]) == "nets-server"
 	case "caddy":
@@ -85,6 +87,21 @@ func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
 	port := "127.0.0.1:2019"
 	s := source{id: "caddy", env: "CADDY_LOG_FILE", fallback: "caddy.log"}
 	switch id {
+	case "claude-code-gateway", "codex-gateway", "pi-harness-gateway", "deepseek-harness-gateway":
+		gateway := map[string]struct{ dir, portEnv, defaultPort, logEnv string }{
+			"claude-code-gateway":      {"claude-code", "CLAUDE_CODE_GATEWAY_PORT", "4318", "CLAUDE_CODE_GATEWAY_LOG_FILE"},
+			"codex-gateway":            {"codex", "CODEX_GATEWAY_PORT", "4319", "CODEX_GATEWAY_LOG_FILE"},
+			"pi-harness-gateway":       {"pi", "PI_HARNESS_GATEWAY_PORT", "4321", "PI_HARNESS_GATEWAY_LOG_FILE"},
+			"deepseek-harness-gateway": {"deepseek-harness", "DEEPSEEK_HARNESS_GATEWAY_PORT", "4320", "DEEPSEEK_HARNESS_GATEWAY_LOG_FILE"},
+		}[id]
+		dir = filepath.Join(root, "gateways", gateway.dir)
+		args = []string{"exec", "--", "bun", "run", "server.ts"}
+		p := os.Getenv(gateway.portEnv)
+		if p == "" {
+			p = gateway.defaultPort
+		}
+		port = net.JoinHostPort("127.0.0.1", p)
+		s = source{id: id, env: gateway.logEnv, fallback: id + ".log"}
 	case "nats":
 		dir = filepath.Join(filepath.Dir(root), "shared", "go", "cmd", "nets-server")
 		args = []string{"run", "nets-server-run-userpass"}
@@ -129,6 +146,7 @@ func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
 		}
 	}
 	_ = archiveSourceLog(id, time.Now())
+	_ = writeRestartMarker(id, true)
 	logPath := sourcePath(s)
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
 		return nil, err

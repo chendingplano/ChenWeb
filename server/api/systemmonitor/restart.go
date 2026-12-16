@@ -37,28 +37,37 @@ type restartTarget struct {
 
 // restartTargets is the allowlist of services with supported restart paths.
 var restartTargets = map[string]restartTarget{
-	"chenweb":                 {"", "chenweb"},
-	"kratos":                  {"", "kratos"},
-	"nats":                    {"", "nats-server"},
-	"pdf-parser":              {"", "pdf-parser"},
-	"caddy":                   {"", "caddy"},
-	"doc-processor":           {"server/cmd/doc-processor", "doc-processor"},
-	"doc-service":             {"server/cmd/doc-service", "doc-service"},
-	"parser-result-converter": {"server/cmd/parser-result-converter", "parser-result-converter"},
-	"deepseek-watcher":        {"", "deepseek-watcher"},
-	"mirage":                  {"", "mirage"}, // restarted over HTTP; see mirage.go
+	"chenweb":                  {"", "chenweb"},
+	"kratos":                   {"", "kratos"},
+	"nats":                     {"", "nats-server"},
+	"pdf-parser":               {"", "pdf-parser"},
+	"caddy":                    {"", "caddy"},
+	"doc-processor":            {"server/cmd/doc-processor", "doc-processor"},
+	"doc-service":              {"server/cmd/doc-service", "doc-service"},
+	"parser-result-converter":  {"server/cmd/parser-result-converter", "parser-result-converter"},
+	"deepseek-watcher":         {"", "deepseek-watcher"},
+	"claude-code-gateway":      {"", "claude-code-gateway"},
+	"codex-gateway":            {"", "codex-gateway"},
+	"pi-harness-gateway":       {"", "pi-harness-gateway"},
+	"deepseek-harness-gateway": {"", "deepseek-harness-gateway"},
+	"mirage":                   {"", "mirage"}, // restarted over HTTP; see mirage.go
 }
 
 // restartLogNames maps restartable source IDs to the process names shown in restart log markers.
 var restartLogNames = map[string]string{
-	"chenweb":                 "ChenWeb",
-	"doc-processor":           "Doc Processor",
-	"kratos":                  "Kratos",
-	"doc-service":             "Doc Service",
-	"pdf-parser":              "pdf-parser",
-	"caddy":                   "Caddy",
-	"parser-result-converter": "parser-result-converter",
-	"deepseek-watcher":        "deepseek-watcher",
+	"chenweb":                  "ChenWeb",
+	"doc-processor":            "Doc Processor",
+	"kratos":                   "Kratos",
+	"nats":                     "NATS",
+	"doc-service":              "Doc Service",
+	"pdf-parser":               "pdf-parser",
+	"caddy":                    "Caddy",
+	"parser-result-converter":  "parser-result-converter",
+	"deepseek-watcher":         "deepseek-watcher",
+	"claude-code-gateway":      "Claude Code",
+	"codex-gateway":            "Codex",
+	"pi-harness-gateway":       "Pi",
+	"deepseek-harness-gateway": "DeepSeek Harness",
 }
 
 // restartLocks serialises restarts per source; a second request while one runs gets 409.
@@ -91,8 +100,8 @@ var (
 	listInstances = func(ctx context.Context, executable string) ([]buildinfo.Process, error) {
 		return buildinfo.ListInstances(ctx, executable, 750*time.Millisecond)
 	}
-	hostOS         = runtime.GOOS
-	processName    = func(pid int) string {
+	hostOS      = runtime.GOOS
+	processName = func(pid int) string {
 		out, err := exec.Command("ps", "-o", "comm=", "-p", strconv.Itoa(pid)).Output()
 		if err != nil {
 			return ""
@@ -308,9 +317,9 @@ func writeRestartMarker(id string, begin bool) error {
 	var line string
 	if begin {
 		if endsWithNewline {
-			line = fmt.Sprintf("\n===== Restart %s begin =====\n", displayName)
+			line = fmt.Sprintf("\n===== Restart %s begin =====\n\n", displayName)
 		} else {
-			line = fmt.Sprintf("\n\n===== Restart %s begin =====\n", displayName)
+			line = fmt.Sprintf("\n\n===== Restart %s begin =====\n\n", displayName)
 		}
 	} else {
 		if endsWithNewline {
@@ -326,10 +335,10 @@ func writeRestartMarker(id string, begin bool) error {
 // restartService stops the service, waits for its old process to exit and starts it
 // again, reporting success only once the new instance is running.
 func restartService(ctx context.Context, root string, t restartTarget) ([]byte, error) {
-	_ = writeRestartMarker(t.name, true)
+	_ = writeRestartMarker(restartSourceID(t), true)
 	out, err := runRestartService(ctx, root, t)
 	if err == nil {
-		_ = writeRestartMarker(t.name, false)
+		_ = writeRestartMarker(restartSourceID(t), false)
 	}
 	return out, err
 }
@@ -348,9 +357,10 @@ func runRestartService(ctx context.Context, root string, t restartTarget) ([]byt
 	}
 	if isDeploy() || usesSystemd(t.name) || (t.name == "nats-server" && usesSystemd("nats")) {
 		_ = archiveSourceLog(restartSourceID(t), time.Now())
+		_ = writeRestartMarker(restartSourceID(t), true)
 		return deployment.RestartUnit(ctx, t.name)
 	}
-	if t.name == "caddy" || t.name == "nats-server" || t.name == "pdf-parser" || t.name == "deepseek-watcher" {
+	if t.name == "caddy" || t.name == "nats-server" || t.name == "pdf-parser" || t.name == "deepseek-watcher" || strings.HasSuffix(t.name, "-gateway") {
 		return restartLocalService(ctx, root, restartSourceID(t))
 	}
 	if t.name == "kratos" {
@@ -369,6 +379,7 @@ func runRestartService(ctx context.Context, root string, t restartTarget) ([]byt
 		return out.Bytes(), err
 	}
 	_ = archiveSourceLog(restartSourceID(t), time.Now())
+	_ = writeRestartMarker(restartSourceID(t), true)
 	taskOut, err = runMise(ctx, dir, t.name+"-start")
 	out.Write(taskOut)
 	if err != nil {
@@ -441,6 +452,7 @@ func restartKratos(ctx context.Context, root string) ([]byte, error) {
 		return nil, fmt.Errorf("Kratos port 4433 is already in use by another process (MID-20261205-22)")
 	}
 	_ = archiveSourceLog("kratos", time.Now())
+	_ = writeRestartMarker("kratos", true)
 	logPath := sourcePath(source{id: "kratos", env: "KRATOS_LOG_FILE", fallback: "kratos.log"})
 	if err := os.MkdirAll(filepath.Dir(logPath), 0755); err != nil {
 		return nil, err
@@ -602,6 +614,7 @@ func Restart(c echo.Context) error {
 		logger.Info("system monitor: ChenWeb restart scheduled (MID-20261205-42)", "loc", "MID-20261205-42")
 		_ = writeRestartMarker("chenweb", true)
 		_ = archiveSourceLog("chenweb", time.Now())
+		_ = writeRestartMarker("chenweb", true)
 		_ = markChenWebRestartPending(chenwebRoot())
 		go func() {
 			logger := loggerutil.CreateDefaultLogger("20261205-394")
