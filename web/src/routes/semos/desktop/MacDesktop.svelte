@@ -1,0 +1,518 @@
+<script lang="ts">
+	import { onMount } from 'svelte';
+	import { goto } from '$app/navigation';
+	import { m } from '$lib/paraglide/messages.js';
+	import type { WorkspaceApp } from '$lib/services/siteConfigService';
+	import {
+		fetchDesktopItems,
+		createDesktopItem,
+		seedDefaultDesktopItems,
+		updateDesktopItem,
+		deleteDesktopItem,
+		type DesktopItem,
+		type DesktopItemConfig,
+		type DesktopItemType
+	} from '$lib/services/desktopService';
+	import MacMenuBar, { type WallpaperOption } from './components/MacMenuBar.svelte';
+	import MacDock from './components/MacDock.svelte';
+	import CalendarWidget from './components/CalendarWidget.svelte';
+	import WeatherWidget from './components/WeatherWidget.svelte';
+	import ShortcutItem from './components/ShortcutItem.svelte';
+	import AddItemDialog from './components/AddItemDialog.svelte';
+	import LauncherDialog from './components/LauncherDialog.svelte';
+	import DesktopChat from './components/DesktopChat.svelte';
+
+	interface Props {
+		apps: WorkspaceApp[];
+	}
+
+	let { apps }: Props = $props();
+
+	const WALLPAPER_STORAGE_KEY = 'semos_desktop_mac_wallpaper';
+	const SEEDED_STORAGE_KEY = 'semos_desktop_mac_seeded';
+	const DOCK_PIN_STORAGE_KEY = 'semos_desktop_mac_dock_pinned';
+
+	const wallpapers = $derived<WallpaperOption[]>([
+		{ id: 'tahoe', label: m.semos_desktop_wallpaper_tahoe() },
+		{ id: 'sierra', label: m.semos_desktop_wallpaper_sierra() },
+		{ id: 'midnight', label: m.semos_desktop_wallpaper_midnight() }
+	]);
+
+	let activeWallpaperId = $state('tahoe');
+	let alwaysShowDock = $state(false);
+	let items = $state<DesktopItem[]>([]);
+	let loading = $state(true);
+	let saving = $state(false);
+	let errorMessage = $state<string | null>(null);
+
+	// Dialog states
+	let addDialogOpen = $state(false);
+	let addDialogAnchor = $state<DOMRect | undefined>(undefined);
+	let addDialogPreset = $state<DesktopItemType>('weather');
+	let editingItem = $state<DesktopItem | null>(null);
+
+	let launcherOpen = $state(false);
+	let launcherAnchor = $state<DOMRect | undefined>(undefined);
+
+	// Context menu on empty desktop
+	let contextMenu = $state<{ x: number; y: number } | null>(null);
+
+	// Drag state
+	let dragging = $state<{
+		id: number;
+		startPointerX: number;
+		startPointerY: number;
+		originX: number;
+		originY: number;
+		moved: boolean;
+	} | null>(null);
+
+	let desktopEl = $state<HTMLElement>();
+
+	function nextZIndex(): number {
+		let maxZ = 1;
+		for (const it of items) {
+			if (it.z_index > maxZ) maxZ = it.z_index;
+		}
+		return maxZ + 1;
+	}
+
+	async function loadItems() {
+		loading = true;
+		errorMessage = null;
+		try {
+			const loaded = await fetchDesktopItems('mac');
+			if (loaded.length === 0 && !localStorage.getItem(SEEDED_STORAGE_KEY)) {
+				const seeded = await seedDefaultDesktopItems('mac');
+				localStorage.setItem(SEEDED_STORAGE_KEY, '1');
+				items = seeded;
+			} else {
+				if (loaded.length > 0) {
+					localStorage.setItem(SEEDED_STORAGE_KEY, '1');
+				}
+				items = loaded;
+			}
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : String(err);
+		} finally {
+			loading = false;
+		}
+	}
+
+	onMount(() => {
+		const savedWp = localStorage.getItem(WALLPAPER_STORAGE_KEY);
+		if (savedWp === 'tahoe' || savedWp === 'sierra' || savedWp === 'midnight') {
+			activeWallpaperId = savedWp;
+		}
+		alwaysShowDock = localStorage.getItem(DOCK_PIN_STORAGE_KEY) === '1';
+		void loadItems();
+	});
+
+	function selectWallpaper(id: string) {
+		activeWallpaperId = id;
+		localStorage.setItem(WALLPAPER_STORAGE_KEY, id);
+	}
+
+	function cycleWallpaper() {
+		const ids = ['tahoe', 'sierra', 'midnight'];
+		const idx = ids.indexOf(activeWallpaperId);
+		selectWallpaper(ids[(idx + 1) % ids.length]);
+	}
+
+	function toggleAlwaysShowDock() {
+		alwaysShowDock = !alwaysShowDock;
+		localStorage.setItem(DOCK_PIN_STORAGE_KEY, alwaysShowDock ? '1' : '0');
+	}
+
+	function openAddDialog(anchor: DOMRect, preset: DesktopItemType = 'weather') {
+		editingItem = null;
+		addDialogPreset = preset;
+		addDialogAnchor = anchor;
+		addDialogOpen = true;
+		contextMenu = null;
+	}
+
+	function openEditDialog(item: DesktopItem, anchor: DOMRect) {
+		editingItem = item;
+		addDialogPreset = item.item_type;
+		addDialogAnchor = anchor;
+		addDialogOpen = true;
+	}
+
+	function closeAddDialog() {
+		addDialogOpen = false;
+		editingItem = null;
+	}
+
+	function nextPositionFor(itemType: DesktopItemType): { x: number; y: number } {
+		if (itemType === 'shortcut') {
+			const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+			const existingShortcuts = items.filter((i) => i.item_type === 'shortcut').length;
+			return {
+				x: Math.max(24, vw - 128),
+				y: 52 + existingShortcuts * 116
+			};
+		}
+		const widgets = items.filter((i) => i.item_type !== 'shortcut').length;
+		const col = widgets % 2;
+		const row = Math.floor(widgets / 2);
+		return {
+			x: 24 + col * 212,
+			y: 52 + row * 212
+		};
+	}
+
+	async function handleDialogSubmit(payload: {
+		item_type: DesktopItemType;
+		title: string;
+		config: DesktopItemConfig;
+	}) {
+		saving = true;
+		errorMessage = null;
+		try {
+			if (editingItem) {
+				const updated = await updateDesktopItem(editingItem.id, {
+					title: payload.title,
+					config: payload.config
+				});
+				items = items.map((it) => (it.id === updated.id ? updated : it));
+			} else {
+				const pos = nextPositionFor(payload.item_type);
+				const created = await createDesktopItem({
+					desktop_style: 'mac',
+					item_type: payload.item_type,
+					title: payload.title,
+					pos_x: pos.x,
+					pos_y: pos.y,
+					z_index: nextZIndex(),
+					config: payload.config
+				});
+				items = [...items, created];
+			}
+			closeAddDialog();
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : String(err);
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function handleDeleteItem(id: number) {
+		const prev = items;
+		items = items.filter((it) => it.id !== id);
+		try {
+			await deleteDesktopItem(id);
+		} catch (err) {
+			items = prev;
+			errorMessage = err instanceof Error ? err.message : String(err);
+		}
+	}
+
+	async function handleRestoreDefaults() {
+		saving = true;
+		errorMessage = null;
+		try {
+			const seeded = await seedDefaultDesktopItems('mac');
+			items = [...items, ...seeded];
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : String(err);
+		} finally {
+			saving = false;
+		}
+	}
+
+	async function handleArrangeItems() {
+		const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+		let widgetIdx = 0;
+		let shortcutIdx = 0;
+
+		const updates: Promise<DesktopItem>[] = [];
+		items = items.map((it) => {
+			let nextX = it.pos_x;
+			let nextY = it.pos_y;
+			if (it.item_type === 'shortcut') {
+				nextX = Math.max(24, vw - 128);
+				nextY = 52 + shortcutIdx * 116;
+				shortcutIdx += 1;
+			} else {
+				const col = widgetIdx % 2;
+				const row = Math.floor(widgetIdx / 2);
+				nextX = 24 + col * 212;
+				nextY = 52 + row * 212;
+				widgetIdx += 1;
+			}
+			updates.push(updateDesktopItem(it.id, { pos_x: nextX, pos_y: nextY }));
+			return { ...it, pos_x: nextX, pos_y: nextY };
+		});
+
+		try {
+			await Promise.all(updates);
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : String(err);
+		}
+	}
+
+	function startDrag(item: DesktopItem, e: PointerEvent) {
+		if (e.button !== 0) return;
+		contextMenu = null;
+		const z = nextZIndex();
+		items = items.map((it) => (it.id === item.id ? { ...it, z_index: z } : it));
+		dragging = {
+			id: item.id,
+			startPointerX: e.clientX,
+			startPointerY: e.clientY,
+			originX: item.pos_x,
+			originY: item.pos_y,
+			moved: false
+		};
+		(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+	}
+
+	function onDragMove(e: PointerEvent) {
+		if (!dragging) return;
+		const dx = e.clientX - dragging.startPointerX;
+		const dy = e.clientY - dragging.startPointerY;
+		if (!dragging.moved && Math.abs(dx) < 3 && Math.abs(dy) < 3) return;
+		dragging.moved = true;
+
+		const item = items.find((it) => it.id === dragging?.id);
+		if (!item) return;
+
+		const maxX = Math.max(16, window.innerWidth - item.width - 12);
+		const maxY = Math.max(40, window.innerHeight - item.height - 20);
+		const nextX = Math.min(maxX, Math.max(12, Math.round(dragging.originX + dx)));
+		const nextY = Math.min(maxY, Math.max(38, Math.round(dragging.originY + dy)));
+
+		items = items.map((it) => (it.id === item.id ? { ...it, pos_x: nextX, pos_y: nextY } : it));
+	}
+
+	async function onDragEnd(e: PointerEvent) {
+		if (!dragging) return;
+		const finished = dragging;
+		dragging = null;
+		try {
+			(e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+		} catch {
+			// pointer capture already released
+		}
+		if (!finished.moved) return;
+
+		const item = items.find((it) => it.id === finished.id);
+		if (!item) return;
+		try {
+			await updateDesktopItem(item.id, {
+				pos_x: item.pos_x,
+				pos_y: item.pos_y,
+				z_index: item.z_index
+			});
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : String(err);
+		}
+	}
+
+	function handleDesktopContextMenu(e: MouseEvent) {
+		if (e.target !== desktopEl) return;
+		e.preventDefault();
+		contextMenu = {
+			x: Math.min(e.clientX, window.innerWidth - 210),
+			y: Math.min(e.clientY, window.innerHeight - 170)
+		};
+	}
+
+	function toggleFullscreen() {
+		if (!document.fullscreenElement) {
+			void document.documentElement.requestFullscreen?.();
+		} else {
+			void document.exitFullscreen?.();
+		}
+	}
+
+	function backToWorkspace() {
+		void goto('/semos/workspace');
+	}
+</script>
+
+<div class="select-text relative h-screen w-screen overflow-hidden bg-[#1e4c7a]">
+	<!-- Wallpaper layer -->
+	{#if activeWallpaperId === 'tahoe'}
+		<img
+			src="/images/desktop-wallpaper-tahoe.jpg"
+			alt=""
+			class="pointer-events-none absolute inset-0 h-full w-full object-cover"
+		/>
+		<div
+			class="pointer-events-none absolute inset-0 bg-linear-to-b from-black/10 via-transparent to-black/15"
+		></div>
+	{:else if activeWallpaperId === 'sierra'}
+		<div
+			class="pointer-events-none absolute inset-0 bg-linear-to-br from-[#2d4a8a] via-[#6e5d96] to-[#d98a6c]"
+		></div>
+	{:else}
+		<div
+			class="pointer-events-none absolute inset-0 bg-linear-to-br from-[#0c1a2e] via-[#123354] to-[#1e5c78]"
+		></div>
+	{/if}
+
+	<!-- Top macOS-style Menu Bar -->
+	<MacMenuBar
+		{wallpapers}
+		{activeWallpaperId}
+		{alwaysShowDock}
+		onSelectWallpaper={selectWallpaper}
+		onCycleWallpaper={cycleWallpaper}
+		onToggleAlwaysShowDock={toggleAlwaysShowDock}
+		onOpenAddDialog={openAddDialog}
+		onOpenLauncher={(anchor) => {
+			launcherAnchor = anchor;
+			launcherOpen = true;
+		}}
+		onRestoreDefaults={handleRestoreDefaults}
+		onArrangeItems={handleArrangeItems}
+		onToggleFullscreen={toggleFullscreen}
+		onBackToWorkspace={backToWorkspace}
+	/>
+
+	<!-- Main Desktop Canvas -->
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		bind:this={desktopEl}
+		onclick={() => (contextMenu = null)}
+		onkeydown={(e) => {
+			if (e.key === 'Escape') contextMenu = null;
+		}}
+		oncontextmenu={handleDesktopContextMenu}
+		class="relative h-[calc(100vh-1.75rem)] w-full overflow-hidden"
+	>
+		{#if errorMessage}
+			<div
+				class="absolute top-3 right-4 z-40 flex items-center gap-2 rounded-xl border border-red-300/40 bg-red-950/75 px-3.5 py-2 text-xs text-red-100 shadow-lg backdrop-blur-xl"
+			>
+				<span>{errorMessage}</span>
+				<button
+					type="button"
+					onclick={() => (errorMessage = null)}
+					class="rounded px-1.5 py-0.5 text-red-200 hover:bg-white/15"
+				>
+					{m.semos_desktop_dialog_close()}
+				</button>
+			</div>
+		{/if}
+
+		{#if loading && items.length === 0}
+			<div
+				class="absolute top-8 left-8 rounded-2xl border border-white/25 bg-white/15 px-4 py-2.5 text-xs text-white/90 backdrop-blur-xl"
+			>
+				{m.semos_desktop_loading()}
+			</div>
+		{/if}
+
+		<!-- Persisted Desktop Items -->
+		{#each items as item (item.id)}
+			<div
+				onpointerdown={(e) => startDrag(item, e)}
+				onpointermove={onDragMove}
+				onpointerup={onDragEnd}
+				style="left: {item.pos_x}px; top: {item.pos_y}px; width: {item.width}px; height: {item.height}px; z-index: {item.z_index};"
+				class="absolute cursor-grab touch-none active:cursor-grabbing"
+			>
+				{#if item.item_type === 'calendar'}
+					<CalendarWidget onDelete={() => handleDeleteItem(item.id)} />
+				{:else if item.item_type === 'weather'}
+					<WeatherWidget
+						{item}
+						onEdit={(anchor) => openEditDialog(item, anchor)}
+						onDelete={() => handleDeleteItem(item.id)}
+					/>
+				{:else}
+					<ShortcutItem {item} onDelete={() => handleDeleteItem(item.id)} />
+				{/if}
+			</div>
+		{/each}
+
+		<!-- Right-click desktop context menu -->
+		{#if contextMenu}
+			<div
+				style="left: {contextMenu.x}px; top: {contextMenu.y}px;"
+				onclick={(e) => e.stopPropagation()}
+					onkeydown={(e) => {
+						if (e.key === 'Escape') contextMenu = null;
+					}}
+				class="fixed z-50 min-w-48 rounded-xl border border-white/25 bg-[#1b2432]/90 p-1.5 text-xs text-white shadow-2xl backdrop-blur-2xl"
+			>
+				<button
+					type="button"
+					onclick={(e) => openAddDialog(e.currentTarget.getBoundingClientRect(), 'weather')}
+					class="flex w-full rounded-md px-2.5 py-1.5 text-left hover:bg-sky-500/75"
+				>
+					{m.semos_desktop_add_weather()}
+				</button>
+				<button
+					type="button"
+					onclick={(e) => openAddDialog(e.currentTarget.getBoundingClientRect(), 'calendar')}
+					class="flex w-full rounded-md px-2.5 py-1.5 text-left hover:bg-sky-500/75"
+				>
+					{m.semos_desktop_add_calendar()}
+				</button>
+				<button
+					type="button"
+					onclick={(e) => openAddDialog(e.currentTarget.getBoundingClientRect(), 'shortcut')}
+					class="flex w-full rounded-md px-2.5 py-1.5 text-left hover:bg-sky-500/75"
+				>
+					{m.semos_desktop_add_shortcut()}
+				</button>
+				<div class="my-1 border-t border-white/15"></div>
+				<button
+					type="button"
+					onclick={() => {
+						contextMenu = null;
+						void handleArrangeItems();
+					}}
+					class="flex w-full rounded-md px-2.5 py-1.5 text-left hover:bg-sky-500/75"
+				>
+					{m.semos_desktop_arrange_items()}
+				</button>
+				<button
+					type="button"
+					onclick={() => {
+						contextMenu = null;
+						cycleWallpaper();
+					}}
+					class="flex w-full rounded-md px-2.5 py-1.5 text-left hover:bg-sky-500/75"
+				>
+					{m.semos_desktop_tool_wallpaper()}
+				</button>
+			</div>
+		{/if}
+	</div>
+
+	<!-- Chat Message Composer & Movable Chat History Mini-Window -->
+	<DesktopChat {alwaysShowDock} />
+
+	<!-- Auto-show Bottom Task Bar / Dock -->
+	<MacDock
+		{apps}
+		alwaysVisible={alwaysShowDock}
+		onOpenAddDialog={openAddDialog}
+		onBackToWorkspace={backToWorkspace}
+	/>
+
+	<!-- Add / Edit Desktop Item Movable Dialog -->
+	<AddItemDialog
+		open={addDialogOpen}
+		anchor={addDialogAnchor}
+		initialType={addDialogPreset}
+		{editingItem}
+		{apps}
+		busy={saving}
+		onClose={closeAddDialog}
+		onSubmit={handleDialogSubmit}
+	/>
+
+	<!-- Spotlight / App Launcher Movable Dialog -->
+	<LauncherDialog
+		open={launcherOpen}
+		anchor={launcherAnchor}
+		{apps}
+		onClose={() => (launcherOpen = false)}
+	/>
+</div>

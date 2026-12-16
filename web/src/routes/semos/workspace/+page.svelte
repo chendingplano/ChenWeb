@@ -14,7 +14,7 @@
 		type Alarm
 	} from '$lib/services/workspaceListsService';
 	import Ornament from '../components/Ornament.svelte';
-	import { ArrowUpRight, AlertTriangle } from '@lucide/svelte';
+	import { ArrowUpRight, AlertTriangle, Monitor } from '@lucide/svelte';
 
 	let { data } = $props();
 
@@ -397,10 +397,46 @@
 </div>
 
 <!-- ═════════════════════════════════════════════════
+     DESKTOP — direct entry row in front of APPS that
+     opens the browser-based SemOS Desktop.
+     ═════════════════════════════════════════════════ -->
+<section class="relative bg-[#f7f6f2] dark:bg-[#0b0d10]">
+	<div class="mx-auto max-w-7xl px-6 pt-16 md:pt-24">
+		<div use:reveal class="reveal">
+			<a
+				href="/semos/desktop"
+				class="group flex items-center justify-between gap-6 rounded-sm border border-[#17181c]/10 bg-white/75 px-5 py-5 transition duration-200 hover:-translate-y-0.5 hover:border-[#b08d57]/55 hover:bg-white dark:border-white/10 dark:bg-white/2.5 dark:hover:bg-white/5.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#b08d57]/60 sm:px-7"
+			>
+				<div class="flex items-center gap-4">
+					<span class="inline-block h-1.5 w-1.5 shrink-0 rotate-45 bg-[#b08d57]"></span>
+					<Monitor class="h-5 w-5 shrink-0 text-[#b08d57]" />
+					<div>
+						<div class="flex items-baseline gap-3">
+							<h2 class="text-xs font-bold tracking-[0.22em] uppercase text-[#b08d57]">
+								{m.semos_workspace_desktop()}
+							</h2>
+							<span class="text-base font-bold tracking-tight text-[#17181c] dark:text-[#f5f3ef]">
+								{m.semos_workspace_desktop_title()}
+							</span>
+						</div>
+						<p class="mt-0.5 text-sm text-[#6f6c66] dark:text-[#a5a29b]">
+							{m.semos_workspace_desktop_desc()}
+						</p>
+					</div>
+				</div>
+				<ArrowUpRight
+					class="h-5 w-5 shrink-0 text-[#b08d57] transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+				/>
+			</a>
+		</div>
+	</div>
+</section>
+
+<!-- ═════════════════════════════════════════════════
      APPS — a two-column collection of direct app cards.
      ═════════════════════════════════════════════════ -->
 <section class="relative bg-[#f7f6f2] dark:bg-[#0b0d10]">
-	<div class="mx-auto max-w-7xl px-6 py-16 md:py-24">
+	<div class="mx-auto max-w-7xl px-6 py-12 md:py-16">
 		<div use:reveal class="reveal flex items-baseline justify-between gap-6">
 			<div class="flex items-center gap-3">
 				<span class="inline-block h-1.5 w-1.5 rotate-45 bg-[#b08d57]"></span>
