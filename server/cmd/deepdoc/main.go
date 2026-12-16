@@ -28,6 +28,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/processhealthalarms"
 	"github.com/chendingplano/deepdoc/server/api/promptoptimizerhandler"
 	"github.com/chendingplano/deepdoc/server/api/releaseshandler"
+	"github.com/chendingplano/deepdoc/server/api/rootaccount"
 	"github.com/chendingplano/deepdoc/server/api/scheduler"
 	"github.com/chendingplano/deepdoc/server/api/sysevents"
 	"github.com/chendingplano/deepdoc/server/api/systemmonitor"
@@ -297,6 +298,10 @@ func main() {
 			args = append(args, "dependency_module_id", warning.DependencyModuleID)
 		}
 		logger.Warn("curated ontology bootstrap warning", args...)
+	}
+	if err := rootaccount.EnsureRootAccount(bootstrapCtx, logger); err != nil {
+		logger.Error("root account bootstrap failed; continuing startup (MID-20261215-03)",
+			"error", err, "loc", "MID-20261215-03")
 	}
 
 	natsURL := os.Getenv("NATS_URL")

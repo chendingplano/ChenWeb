@@ -2,6 +2,12 @@
 // when deploying ChenWeb (AUTH_USE_KRATOS=true). Safe to re-run: if an
 // identity with the given email already exists, it is simply promoted to
 // admin instead of being recreated.
+//
+// The web server also creates a root account automatically at startup when
+// CHENWEB_ROOT_ACCOUNT_PASSWORD is set in .env or mise.local.toml (see
+// server/api/rootaccount).
+// Use this command for additional admins, or as a manual fallback when that
+// startup bootstrap is not configured or failed.
 package main
 
 import (

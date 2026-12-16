@@ -186,6 +186,24 @@ Why: a detached air keeps the environment it was launched with, so later `.env` 
 :8080, so the developer's next `mise dev` fails with "port in use". A Codex session did this
 on 2026-12-11 and the leftover server ran for three days.
 
+# Root account bootstrap
+
+When `AUTH_USE_KRATOS=true`, the web server (`server/cmd/deepdoc`) makes sure a root account
+exists in Kratos at every start, after migrations (`server/api/rootaccount`, openspec
+`root-account-bootstrap`). It only creates a missing account; an existing one is never
+changed, so a new password has no effect after the first start.
+
+* Settings, in `mise.local.toml` `[env]` or `.env` (both untracked):
+  `CHENWEB_ROOT_ACCOUNT_USERNAME` (default `root`),
+  `CHENWEB_ROOT_ACCOUNT_PASSWORD` (required; empty means skip, with a warning) and
+  `CHENWEB_ROOT_ACCOUNT_EMAIL` (default `root@chenweb.local`). See `.env.example`.
+* The account has both identifiers, `admin`, `is_owner` (cannot be deleted or demoted in
+  user management) and roles `root` + `admin`.
+* The login form accepts only emails, so log in with `root@chenweb.local` until username
+  login is added.
+* A Kratos error is logged and the server keeps starting. `server/cmd/create-admin` is the
+  manual fallback.
+
 # Frontend production builds
 
 From `web/`, install with `bun install --frozen-lockfile` and build with `bun run build`.
