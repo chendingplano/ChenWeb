@@ -490,7 +490,7 @@ func (s *Store) SearchCandidates(ctx context.Context, tenantID, rawText, preferr
 				if err := semRows.Scan(&termID, &label, &role, &lang, &status, &def, &scopeNote, &cosSim); err != nil {
 					return nil, err
 				}
-				if cosSim < 0.35 {
+				if cosSim < semanticMinCosine() {
 					continue
 				}
 				c, ok := byTerm[termID]
@@ -581,6 +581,21 @@ func (s *Store) SearchCandidates(ctx context.Context, tenantID, rawText, preferr
 		candidates = candidates[:topK]
 	}
 	return candidates, nil
+}
+
+// defaultSemanticMinCosine is the lowest cosine similarity at which a label
+// counts as a semantic candidate. bge-m3 scores unrelated phrases around
+// 0.4-0.5, so the old 0.35 cutoff (tuned for OpenAI embeddings) admitted
+// unrelated topics. Override with TOPIC_SEMANTIC_MIN_COSINE.
+const defaultSemanticMinCosine = 0.55
+
+func semanticMinCosine() float64 {
+	if raw := strings.TrimSpace(os.Getenv("TOPIC_SEMANTIC_MIN_COSINE")); raw != "" {
+		if v, err := strconv.ParseFloat(raw, 64); err == nil && v > 0 && v < 1 {
+			return v
+		}
+	}
+	return defaultSemanticMinCosine
 }
 
 func computeLexicalScore(queryNorm string, queryTokens []string, labelNorm string, trgmSim float64) float64 {
