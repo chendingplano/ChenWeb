@@ -5,10 +5,13 @@
 	import type { WorkspaceApp } from '$lib/services/siteConfigService';
 	import {
 		fetchDesktopItems,
+		fetchDesktopApps,
 		createDesktopItem,
 		seedDefaultDesktopItems,
 		updateDesktopItem,
 		deleteDesktopItem,
+		type DesktopApp,
+		type DesktopAppCategory,
 		type DesktopItem,
 		type DesktopItemConfig,
 		type DesktopItemType
@@ -20,7 +23,9 @@
 	import ShortcutItem from './components/ShortcutItem.svelte';
 	import AddItemDialog from './components/AddItemDialog.svelte';
 	import LauncherDialog from './components/LauncherDialog.svelte';
-	import DesktopChat from './components/DesktopChat.svelte';
+	import AppsDialog from './components/AppsDialog.svelte';
+	import AgentDocsAppWindow from './components/AgentDocsAppWindow.svelte';
+	import DesktopChat from '$lib/components/page-chat/DesktopChat.svelte';
 
 	interface Props {
 		apps: WorkspaceApp[];
@@ -53,6 +58,15 @@
 
 	let launcherOpen = $state(false);
 	let launcherAnchor = $state<DOMRect | undefined>(undefined);
+
+	let appsDialogOpen = $state(false);
+	let appsDialogAnchor = $state<DOMRect | undefined>(undefined);
+	let desktopApps = $state<DesktopApp[]>([]);
+	let desktopAppCategories = $state<DesktopAppCategory[]>([]);
+	let appsLoading = $state(false);
+
+	let agentDocsOpen = $state(false);
+	let agentDocsAnchor = $state<DOMRect | undefined>(undefined);
 
 	// Context menu on empty desktop
 	let contextMenu = $state<{ x: number; y: number } | null>(null);
@@ -99,6 +113,42 @@
 		}
 	}
 
+	async function loadDesktopApps() {
+		appsLoading = true;
+		try {
+			const res = await fetchDesktopApps();
+			desktopAppCategories = res.categories;
+			desktopApps = res.apps;
+		} catch (err) {
+			errorMessage = err instanceof Error ? err.message : String(err);
+		} finally {
+			appsLoading = false;
+		}
+	}
+
+	function toggleAppsDialog(anchor: DOMRect) {
+		if (appsDialogOpen) {
+			appsDialogOpen = false;
+			return;
+		}
+		appsDialogAnchor = anchor;
+		appsDialogOpen = true;
+		if (desktopApps.length === 0 && !appsLoading) {
+			void loadDesktopApps();
+		}
+	}
+
+	function handleLaunchDesktopApp(app: DesktopApp, anchor: DOMRect) {
+		if (app.app_key === 'agent_docs') {
+			agentDocsAnchor = anchor;
+			agentDocsOpen = true;
+			return;
+		}
+		if (app.href) {
+			window.open(app.href, '_blank', 'noopener,noreferrer');
+		}
+	}
+
 	onMount(() => {
 		const savedWp = localStorage.getItem(WALLPAPER_STORAGE_KEY);
 		if (savedWp === 'tahoe' || savedWp === 'sierra' || savedWp === 'midnight') {
@@ -106,6 +156,7 @@
 		}
 		alwaysShowDock = localStorage.getItem(DOCK_PIN_STORAGE_KEY) === '1';
 		void loadItems();
+		void loadDesktopApps();
 	});
 
 	function selectWallpaper(id: string) {
@@ -492,8 +543,30 @@
 	<MacDock
 		{apps}
 		alwaysVisible={alwaysShowDock}
+		{appsDialogOpen}
+		onToggleAppsDialog={toggleAppsDialog}
 		onOpenAddDialog={openAddDialog}
 		onBackToWorkspace={backToWorkspace}
+	/>
+
+	<!-- Applications Grid Movable Dialog (DB-backed kb.desktop_apps) -->
+	<AppsDialog
+		open={appsDialogOpen}
+		anchor={appsDialogAnchor}
+		categories={desktopAppCategories}
+		apps={desktopApps}
+		loading={appsLoading}
+		onClose={() => (appsDialogOpen = false)}
+		onRefresh={() => void loadDesktopApps()}
+		onLaunchWidget={(widgetType, anchor) => openAddDialog(anchor, widgetType)}
+		onLaunchDesktopApp={handleLaunchDesktopApp}
+	/>
+
+	<!-- Agent Docs Desktop App Window -->
+	<AgentDocsAppWindow
+		open={agentDocsOpen}
+		anchor={agentDocsAnchor}
+		onClose={() => (agentDocsOpen = false)}
 	/>
 
 	<!-- Add / Edit Desktop Item Movable Dialog -->

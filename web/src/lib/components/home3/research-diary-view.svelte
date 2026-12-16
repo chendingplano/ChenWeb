@@ -32,6 +32,7 @@
 	import { getLocale } from '$lib/paraglide/runtime';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import ResearchVersionsDialog from './research-versions-dialog.svelte';
+	import AgentDocDetail from './AgentDocDetail.svelte';
 	import {
 		extractDocNoHighlightTerms,
 		getHighlightSegments,
@@ -59,7 +60,13 @@
 		type AgentDocTab
 	} from './research-diary-tabs';
 
-	let { darkMode = true }: { darkMode: boolean } = $props();
+	let {
+		darkMode = true,
+		initialListCollapsed
+	}: {
+		darkMode: boolean;
+		initialListCollapsed?: boolean;
+	} = $props();
 
 	interface ResearchDiary {
 		id: number;
@@ -1026,7 +1033,9 @@
 					}
 				}
 			}
-			if (typeof saved.listCollapsed === 'boolean') listCollapsed = saved.listCollapsed;
+			if (initialListCollapsed === undefined && typeof saved.listCollapsed === 'boolean') {
+				listCollapsed = saved.listCollapsed;
+			}
 			if (typeof saved.searchCollapsed === 'boolean') searchCollapsed = saved.searchCollapsed;
 			if (
 				typeof saved.pageSize === 'number' &&
@@ -1356,6 +1365,9 @@
 	}
 
 	onMount(async () => {
+		if (initialListCollapsed !== undefined) {
+			listCollapsed = initialListCollapsed;
+		}
 		if (typeof localStorage !== 'undefined') {
 			try {
 				const rawW = localStorage.getItem(WIDTH_KEY);
@@ -1431,6 +1443,18 @@
 		await tick();
 		if (listEl && scroll.listScrollTop) listEl.scrollTop = scroll.listScrollTop;
 		if (viewerEl && scroll.viewerScrollTop) viewerEl.scrollTop = scroll.viewerScrollTop;
+		// ?doc=<document ID> opens that doc, as the agent doc window's Edit asks
+		// (openspec send-page-and-page-actions). Unsaved editing is left alone.
+		const wanted = new URL(window.location.href).searchParams.get('doc');
+		if (wanted && mode === 'view') {
+			const target = await findDiaryByDocumentId(wanted);
+			if (target) {
+				if (!diaries.some((d) => d.id === target.id)) diaries = [target, ...diaries];
+				selectDiary(target);
+			} else {
+				refError = m.research_diary_ref_not_found({ docId: wanted });
+			}
+		}
 	});
 
 	function selectDiary(diary: ResearchDiary) {
@@ -3463,228 +3487,80 @@
 							</button>
 						</div>
 					{/if}
-					<article class="flex flex-col gap-5">
-						<header
-							class="flex flex-wrap items-start justify-between gap-4 border-b pb-4"
-							style="border-color:{borderColor};"
-						>
-							<div class="min-w-0 flex-1">
-								<h2 class="text-xl font-bold" style="color:{textPrimary};">
-									{activeDiary.title}
-								</h2>
-								<div
-									class="mt-2 flex flex-col items-start gap-1 text-xs"
-									style="color:{textMuted};"
-								>
-									{#if activeDiary.document_id}
-										<span class="inline-flex items-center gap-1.5">
-											<FileTextIcon class="h-3.5 w-3.5" />
-											{m.research_diary_field_document_id()}:
-											<strong class="font-mono" style="color:{textPrimary};">
-												{activeDiary.document_id}
-											</strong>
-										</span>
-									{/if}
-									<div class="flex flex-wrap items-center gap-2">
-										<span
-											class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
-											style="background:{accentTint}; color:{accent};"
-										>
-											{m.research_diary_field_type()}: {getTypeLabel(activeDiary.diary_type)}
-										</span>
-										<span
-											class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
-											style="background:{surface2}; color:{textSecondary};"
-										>
-											<FlagIcon class="h-3 w-3" />
-											{m.research_diary_field_action()}: {getActionLabel(activeDiary.action)}
-										</span>
-										{#if activeDiary.status}
-											<span
-												class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium"
-												style="background:{accentTint}; color:{accent};"
-											>
-												{m.research_diary_field_status()}: {getStatusLabel(activeDiary.status)}
-											</span>
-										{/if}
-									</div>
-									<span class="inline-flex items-center gap-1.5">
-										<HashIcon class="h-3.5 w-3.5" />
-										{m.research_diary_id()}: {activeDiary.id}
-									</span>
-									<span class="inline-flex items-center gap-1.5">
-										<UserIcon class="h-3.5 w-3.5" />
-										{m.research_diary_author()}:
-										<strong style="color:{textSecondary};">{activeDiary.user_name || '—'}</strong>
-									</span>
-									<span class="inline-flex items-center gap-1.5">
-										<CalendarIcon class="h-3.5 w-3.5" />
-										{m.research_diary_created()}: {formatDate(activeDiary.created_at)}
-									</span>
-									{#if formatDate(activeDiary.updated_at) !== formatDate(activeDiary.created_at)}
-										<span class="inline-flex items-center gap-1.5">
-											<CalendarIcon class="h-3.5 w-3.5" />
-											{m.research_diary_updated()}: {formatDate(activeDiary.updated_at)}
-										</span>
-									{/if}
-								</div>
-							</div>
-							<div class="flex shrink-0 flex-wrap items-center gap-2">
-								<div
-									class="inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px]"
-									style="background:{cardBg}; border-color:{borderColor}; color:{textSecondary};"
-									title={m.research_diary_page_width()}
-								>
-									<span class="px-1" style="color:{textMuted};"
-										>{m.research_diary_page_width()}:</span
-									>
-									{#each [{ label: '768', val: 768 }, { label: '960', val: 960 }, { label: '1280', val: 1280 }, { label: m.research_diary_width_full(), val: null }] as preset}
-										<button
-											type="button"
-											onclick={() => saveWidthPref(preset.val)}
-											class="rounded px-1.5 py-0.5 transition-colors"
-											style="background:{pageWidthPx === preset.val
-												? accentTint
-												: 'transparent'}; color:{pageWidthPx === preset.val
-												? accent
-												: textSecondary}; font-weight:{pageWidthPx === preset.val ? '600' : '400'};"
-										>
-											{preset.label}
-										</button>
-									{/each}
-								</div>
-								<button
-									type="button"
-									onclick={(e) => {
-										if (activeDiary) {
-											versionsOpen = {
-												diaryId: activeDiary.id,
-												title: activeDiary.title,
-												anchor: (e.currentTarget as HTMLElement).getBoundingClientRect()
-											};
-										}
-									}}
-									class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
-									style="border-color:{borderColor}; background:{cardBg}; color:{textSecondary};"
-								>
-									<HistoryIcon class="h-3.5 w-3.5" />
-									{m.fexp_versions()}
-								</button>
-								<button
-									type="button"
-									onclick={() => startEdit(activeDiary!)}
-									class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
-									style="background:{cardBg}; border-color:{borderColor}; color:{textPrimary};"
-								>
-									<PencilIcon class="h-3.5 w-3.5" />
-									{m.research_diary_edit()}
-								</button>
-								<button
-									type="button"
-									onclick={(e) => requestDelete(activeDiary!, e)}
-									class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
-									style="background:{dangerTint}; border-color:{danger}; color:{danger};"
-								>
-									<Trash2Icon class="h-3.5 w-3.5" />
-									{m.research_diary_delete()}
-								</button>
-							</div>
-						</header>
-
-						{#if activeDiary.summary}
-							<div
-								class="rounded-lg border p-3.5"
-								style="background:{cardBg}; border-color:{borderColor};"
-							>
-								<div
-									class="mb-1 text-[11px] font-semibold tracking-wider uppercase"
-									style="color:{textMuted};"
-								>
-									{m.research_diary_field_summary()}
-								</div>
-								<p class="text-sm leading-relaxed" style="color:{textSecondary};">
-									{activeDiary.summary}
-								</p>
-							</div>
-						{/if}
-
-						{#if activeDiary.topics?.length}
-							<div class="flex flex-wrap items-center gap-1.5">
-								<span class="mr-1 text-xs font-semibold" style="color:{textMuted};"
-									>{m.research_diary_field_topics()}:</span
-								>
-								{#each activeDiary.topics as topic (topic.term_id || topic.label)}
-									<span
-										class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
-										style="background:{accentTint}; color:{accent};"
-										title={topic.term_id || topic.label}
-									>
-										<HashIcon class="h-3 w-3" />
-										{topic.label}
-										{#if topic.status === 'proposed'}
-											<span class="text-[10px] opacity-75"
-												>({m.research_diary_topic_status_proposed()})</span
-											>
-										{/if}
-									</span>
-								{/each}
-							</div>
-						{/if}
-
-						{#if activeDiary.keywords?.length}
-							<div class="flex flex-wrap items-center gap-1.5">
-								<span class="mr-1 text-xs font-semibold" style="color:{textMuted};"
-									>{m.research_diary_field_keywords()}:</span
-								>
-								{#each activeDiary.keywords as kw}
-									<span
-										class="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs"
-										style="background:{accentTint}; color:{accent};"
-									>
-										<TagIcon class="h-3 w-3" />
-										{kw}
-									</span>
-								{/each}
-							</div>
-						{/if}
-
+					<AgentDocDetail
+						doc={activeDiary}
+						colors={{ cardBg, surface2, borderColor, accent, accentTint, textPrimary, textSecondary, textMuted }}
+						typeLabel={getTypeLabel(activeDiary.diary_type)}
+						actionLabel={getActionLabel(activeDiary.action)}
+						statusLabel={getStatusLabel(activeDiary.status ?? '')}
+						{formatDate}
+						isMarkdown={activeIsMarkdown}
+						markdownSource={activeLinkedMarkdown}
+						{darkMode}
+						bind:contentEl={viewContentEl}
+						onContentClick={handleViewerContentClick}
+					>
+						{#snippet actions()}
 						<div
-							class="rounded-xl border p-5"
-							style="background:{cardBg}; border-color:{borderColor};"
+							class="inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px]"
+							style="background:{cardBg}; border-color:{borderColor}; color:{textSecondary};"
+							title={m.research_diary_page_width()}
 						>
-							<div
-								class="mb-3 text-[11px] font-semibold tracking-wider uppercase"
-								style="color:{textMuted};"
+							<span class="px-1" style="color:{textMuted};"
+								>{m.research_diary_page_width()}:</span
 							>
-								{m.research_diary_field_content()}
-							</div>
-							{#if activeDiary.content?.trim()}
-								<!-- svelte-ignore a11y_click_events_have_key_events -->
-								<!-- svelte-ignore a11y_no_static_element_interactions -->
-								<div
-									bind:this={viewContentEl}
-									onclick={handleViewerContentClick}
-									class="agent-doc-viewer-content"
+							{#each [{ label: '768', val: 768 }, { label: '960', val: 960 }, { label: '1280', val: 1280 }, { label: m.research_diary_width_full(), val: null }] as preset}
+								<button
+									type="button"
+									onclick={() => saveWidthPref(preset.val)}
+									class="rounded px-1.5 py-0.5 transition-colors"
+									style="background:{pageWidthPx === preset.val
+										? accentTint
+										: 'transparent'}; color:{pageWidthPx === preset.val
+										? accent
+										: textSecondary}; font-weight:{pageWidthPx === preset.val ? '600' : '400'};"
 								>
-									{#if activeIsMarkdown}
-										<MarkdownViewer
-											source={activeLinkedMarkdown}
-											gfm
-											math
-											allowImages
-											allowHtmlTables
-										/>
-									{:else}
-										<RichTextEditor value={activeDiary.content} editable={false} {darkMode} />
-									{/if}
-								</div>
-							{:else}
-								<p class="text-xs italic" style="color:{textMuted};">
-									{m.research_diary_no_content()}
-								</p>
-							{/if}
+									{preset.label}
+								</button>
+							{/each}
 						</div>
-					</article>
+						<button
+							type="button"
+							onclick={(e) => {
+								if (activeDiary) {
+									versionsOpen = {
+										diaryId: activeDiary.id,
+										title: activeDiary.title,
+										anchor: (e.currentTarget as HTMLElement).getBoundingClientRect()
+									};
+								}
+							}}
+							class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
+							style="border-color:{borderColor}; background:{cardBg}; color:{textSecondary};"
+						>
+							<HistoryIcon class="h-3.5 w-3.5" />
+							{m.fexp_versions()}
+						</button>
+						<button
+							type="button"
+							onclick={() => startEdit(activeDiary!)}
+							class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
+							style="background:{cardBg}; border-color:{borderColor}; color:{textPrimary};"
+						>
+							<PencilIcon class="h-3.5 w-3.5" />
+							{m.research_diary_edit()}
+						</button>
+						<button
+							type="button"
+							onclick={(e) => requestDelete(activeDiary!, e)}
+							class="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium"
+							style="background:{dangerTint}; border-color:{danger}; color:{danger};"
+						>
+							<Trash2Icon class="h-3.5 w-3.5" />
+							{m.research_diary_delete()}
+						</button>
+						{/snippet}
+					</AgentDocDetail>
 					<div
 						role="separator"
 						aria-orientation="vertical"
@@ -3806,19 +3682,3 @@
 	/>
 {/if}
 
-<style>
-	.agent-doc-viewer-content :global(a[href^='#agent-doc:']) {
-		color: #6366f1;
-		text-decoration: underline;
-		text-decoration-style: dotted;
-		text-underline-offset: 3px;
-		cursor: pointer;
-		border-radius: 0.25rem;
-		padding: 0 0.15rem;
-		transition: background-color 120ms ease;
-	}
-	.agent-doc-viewer-content :global(a[href^='#agent-doc:']:hover) {
-		background-color: rgba(99, 102, 241, 0.12);
-		text-decoration-style: solid;
-	}
-</style>

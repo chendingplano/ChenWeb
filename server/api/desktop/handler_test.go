@@ -77,6 +77,55 @@ func TestHandlerValidation(t *testing.T) {
 			t.Fatalf("expected 400, got %d", rec.Code)
 		}
 	})
+
+	t.Run("unauthenticated list apps returns 401 with MID", func(t *testing.T) {
+		h := &Handler{resolveOwner: func(c echo.Context) string { return "" }}
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/desktop/apps", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		if err := h.ListApps(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401, got %d", rec.Code)
+		}
+		if !strings.Contains(rec.Body.String(), "MID-20261216-") {
+			t.Fatalf("expected MID in error response, got %s", rec.Body.String())
+		}
+	})
+
+	t.Run("create app missing app_key or name returns 400", func(t *testing.T) {
+		h := &Handler{resolveOwner: func(c echo.Context) string { return "user-1" }}
+		body := `{"app_key":"","name":""}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/desktop/apps", strings.NewReader(body))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		if err := h.CreateApp(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
+
+	t.Run("create app unsupported app_type returns 400", func(t *testing.T) {
+		h := &Handler{resolveOwner: func(c echo.Context) string { return "user-1" }}
+		body := `{"app_key":"demo","name":"Demo","app_type":"invalid"}`
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/desktop/apps", strings.NewReader(body))
+		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+
+		if err := h.CreateApp(c); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400, got %d", rec.Code)
+		}
+	})
 }
 
 func TestFetchWeatherFallback(t *testing.T) {

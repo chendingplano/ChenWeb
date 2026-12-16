@@ -48,6 +48,7 @@ import (
 	"github.com/chendingplano/deepdoc/server/api/datasync"
 	"github.com/chendingplano/deepdoc/server/api/dbmainthandler"
 	"github.com/chendingplano/deepdoc/server/api/deployment"
+	"github.com/chendingplano/deepdoc/server/api/desktop"
 	"github.com/chendingplano/deepdoc/server/api/devplan"
 	"github.com/chendingplano/deepdoc/server/api/diaryhandler"
 	docreviews "github.com/chendingplano/deepdoc/server/api/doc-reviews"
@@ -453,15 +454,20 @@ func RegisterRoutes(e *echo.Echo) error {
 		},
 		ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) },
 	})
-	docBuilderConfig := os.Getenv("DOCBUILDER_CONFIG")
-	if docBuilderConfig == "" {
-		docBuilderConfig = "docbuilder.local.toml"
+	docLogger := loggerutil.CreateDefaultLogger("20261110-801")
+	if docStore, err := docbuilder.NewStoreFromEnv(context.Background(), ApiTypes.ProjectDBHandle, ApiTypes.SharedDBHandle,
+		"chenweb-docgroups", func(f string, a ...any) { docLogger.Error(fmt.Sprintf(f, a...)) }); err != nil {
+		// Document groups are optional: without a document root the menu stays empty.
+		docLogger.Error("document groups disabled (ChenWeb#14)", "error", err)
+	} else {
+		(&docbuilder.API{
+			Store:      docStore,
+			ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) },
+			NewClassifier: func() (docbuilder.Classifier, string, error) {
+				return docbuilder.NewClassifierFromEnv("", docLogger)
+			},
+		}).Register(apiGroup)
 	}
-	docBuilderSources, err := docbuilder.LoadSources(docBuilderConfig)
-	if err != nil {
-		return fmt.Errorf("load document builder sources: %w", err)
-	}
-	docbuilder.Register(apiGroup, docBuilderSources)
 	monitorLoc, err := time.LoadLocation(appconfig.GetLLMConfig().WorkspaceTimezone)
 	if err != nil {
 		return fmt.Errorf("load code monitor timezone: %w", err)
@@ -601,6 +607,19 @@ func RegisterRoutes(e *echo.Echo) error {
 
 	apiGroup.GET("/workspace/alarms", workspacelists.ListAlarms)
 	apiGroup.PATCH("/workspace/alarms/:id", workspacelists.UpdateAlarm)
+
+	// SemOS Desktop items persisted in kb.desktop_items, apps in kb.desktop_apps, + weather snapshot.
+	desktopHandler := desktop.NewHandler(ApiTypes.ProjectDBHandle)
+	apiGroup.GET("/desktop/items", desktopHandler.ListItems)
+	apiGroup.POST("/desktop/items", desktopHandler.CreateItem)
+	apiGroup.POST("/desktop/items/defaults", desktopHandler.SeedDefaults)
+	apiGroup.PATCH("/desktop/items/:id", desktopHandler.UpdateItem)
+	apiGroup.DELETE("/desktop/items/:id", desktopHandler.DeleteItem)
+	apiGroup.GET("/desktop/apps", desktopHandler.ListApps)
+	apiGroup.POST("/desktop/apps", desktopHandler.CreateApp)
+	apiGroup.PATCH("/desktop/apps/:id", desktopHandler.UpdateApp)
+	apiGroup.DELETE("/desktop/apps/:id", desktopHandler.DeleteApp)
+	apiGroup.GET("/desktop/weather", desktopHandler.GetWeather)
 
 	// DB-backed, language-aware page content configuration
 	// (kb.page_def / kb.page_config; KnowledgeStore spec 2026072001 §9).
@@ -1490,6 +1509,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	apiGroup.GET("/research/diaries/images/:filename", researchdiary.HandleServeImage)
 	apiGroup.GET("/research/diaries", researchdiary.HandleList)
 	apiGroup.POST("/research/diaries", researchdiary.HandleCreate)
+	apiGroup.GET("/research/diaries/by-document-id/:documentId", researchdiary.HandleGetByDocumentID)
 	apiGroup.GET("/research/diaries/:id", researchdiary.HandleGet)
 	apiGroup.PUT("/research/diaries/:id", researchdiary.HandleUpdate)
 	apiGroup.DELETE("/research/diaries/:id", researchdiary.HandleDelete)

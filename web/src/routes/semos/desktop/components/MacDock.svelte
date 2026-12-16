@@ -17,11 +17,20 @@
 	interface Props {
 		apps: WorkspaceApp[];
 		alwaysVisible: boolean;
+		appsDialogOpen: boolean;
+		onToggleAppsDialog: (anchor: DOMRect) => void;
 		onOpenAddDialog: (anchor: DOMRect, presetType?: 'weather' | 'calendar' | 'shortcut') => void;
 		onBackToWorkspace: () => void;
 	}
 
-	let { apps, alwaysVisible, onOpenAddDialog, onBackToWorkspace }: Props = $props();
+	let {
+		apps,
+		alwaysVisible,
+		appsDialogOpen,
+		onToggleAppsDialog,
+		onOpenAddDialog,
+		onBackToWorkspace
+	}: Props = $props();
 
 	let hovered = $state(false);
 	let hideTimer: ReturnType<typeof setTimeout> | null = null;
@@ -107,6 +116,40 @@
 				<LayoutGrid class="h-6 w-6" />
 			</div>
 			<span class="mt-1 h-1 w-1 rounded-full bg-white/80"></span>
+		</button>
+
+		<!-- Apps Launcher (macOS Dock Apps icon) -->
+		<button
+			type="button"
+			onclick={(e) => onToggleAppsDialog(e.currentTarget.getBoundingClientRect())}
+			title={m.semos_desktop_apps_title()}
+			aria-label={m.semos_desktop_apps_title()}
+			aria-expanded={appsDialogOpen}
+			class="group select-none relative flex flex-col items-center transition-transform duration-200 ease-out hover:-translate-y-2 hover:scale-120"
+		>
+			<span
+				class="pointer-events-none absolute -top-9 rounded-md border border-white/25 bg-black/75 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white opacity-0 shadow-md backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100"
+			>
+				{m.semos_desktop_apps_title()}
+			</span>
+			<div
+				class="flex h-11 w-11 flex-col items-center justify-center gap-1 rounded-[13px] border border-white/75 bg-linear-to-b from-white to-slate-100 p-1.5 shadow-md"
+			>
+				<!-- Mini search pill -->
+				<div class="h-1.5 w-7 rounded-full bg-slate-300/90"></div>
+				<!-- Mini 3x2 colorful app grid -->
+				<div class="grid grid-cols-3 gap-0.75">
+					<span class="h-2 w-2 rounded-[3px] bg-amber-400"></span>
+					<span class="h-2 w-2 rounded-[3px] bg-rose-400"></span>
+					<span class="h-2 w-2 rounded-[3px] bg-cyan-400"></span>
+					<span class="h-2 w-2 rounded-[3px] bg-violet-400"></span>
+					<span class="h-2 w-2 rounded-[3px] bg-sky-500"></span>
+					<span class="h-2 w-2 rounded-[3px] bg-slate-400"></span>
+				</div>
+			</div>
+			<span
+				class="mt-1 h-1 w-1 rounded-full {appsDialogOpen ? 'bg-white' : 'bg-transparent'}"
+			></span>
 		</button>
 
 		<!-- SemOS Workspace Apps -->

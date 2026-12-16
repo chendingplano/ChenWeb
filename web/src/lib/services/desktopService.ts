@@ -65,6 +65,47 @@ export interface WeatherSnapshot {
 	source: string;
 }
 
+export interface DesktopAppCategory {
+	id: number;
+	slug: string;
+	name: string;
+	name_zh: string;
+	sort_order: number;
+	created_at: string;
+	updated_at: string;
+}
+
+export type DesktopAppType = 'link' | 'widget' | 'desktop_app';
+
+export interface DesktopApp {
+	id: number;
+	app_key: string;
+	name: string;
+	name_zh: string;
+	description: string;
+	description_zh: string;
+	desktop_app_category_id: number | null;
+	category_slug: string;
+	category_name: string;
+	category_name_zh: string;
+	app_type: DesktopAppType;
+	href: string;
+	widget_type: '' | DesktopItemType;
+	icon: string;
+	color_gradient: string;
+	is_featured: boolean;
+	sort_order: number;
+	enabled: boolean;
+	config: Record<string, unknown>;
+	created_at: string;
+	updated_at: string;
+}
+
+export interface DesktopAppsResponse {
+	categories: DesktopAppCategory[];
+	apps: DesktopApp[];
+}
+
 async function requestJSON<T>(url: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(url, {
 		credentials: 'same-origin',
@@ -133,4 +174,12 @@ export async function fetchDesktopWeather(
 ): Promise<WeatherSnapshot> {
 	const params = new URLSearchParams({ city, unit });
 	return requestJSON<WeatherSnapshot>(`/api/v1/desktop/weather?${params.toString()}`);
+}
+
+export async function fetchDesktopApps(): Promise<DesktopAppsResponse> {
+	const data = await requestJSON<DesktopAppsResponse>('/api/v1/desktop/apps');
+	return {
+		categories: data.categories ?? [],
+		apps: data.apps ?? []
+	};
 }
