@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
 import { TurnRelay } from "../common/turnrelay.ts";
+import { PAGE_ACTION_SERVER, PageActionBroker, type PageActionAnswer } from "../common/page-actions.ts";
+import { startPageActionMcpServer, type PageActionMcpEndpoint } from "../common/page-actions-mcp.ts";
 import { apiModels } from "./models.ts";
 
 const isSessionId = (id: string) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
@@ -47,6 +49,11 @@ export class GeminiHarness {
   private env: Record<string, string | undefined>;
   private relay = new TurnRelay();
   private running = new Map<string, AbortController>();
+  private pageActions = new Map<string, PageActionBroker>();
+
+  answerPageAction(sessionId: string, requestId: string, answer: PageActionAnswer): boolean {
+    return this.pageActions.get(sessionId)?.answer(requestId, answer) ?? false;
+  }
 
   constructor(private bin: string, private home: string, private subscription: boolean, private fetchModels: (url: URL, init: RequestInit) => Promise<Response> = fetch) {
     mkdirSync(home, { recursive: true, mode: 0o700 });
@@ -153,6 +160,10 @@ export class GeminiHarness {
       const signal = AbortSignal.any([stop.signal, detached]);
       const started = Date.now();
       let imagePath: string | undefined;
+      let mcpSettingsPath: string | undefined;
+      let mcp: PageActionMcpEndpoint | undefined;
+      const broker = new PageActionBroker();
+      this.pageActions.set(sid, broker);
       const append = (role: HistoryMessage["role"], text: string, hasImage = false) => {
         const blocks: HistoryBlock[] = hasImage ? [{ type: "image" }, { type: "text", text }] : [{ type: "text", text }];
         session.messages.push({ uuid: crypto.randomUUID(), role, parentToolUseId: null, blocks });
@@ -160,6 +171,35 @@ export class GeminiHarness {
         writeFileSync(file(sid), JSON.stringify(session), { mode: 0o600 });
       };
       try {
+        mcp = startPageActionMcpServer((action, args) => broker.request(emit, action, args));
+        if (this.subscription) {
+          const configDir = join(this.home, ".gemini", "config");
+          mkdirSync(configDir, { recursive: true, mode: 0o700 });
+          const configPath = join(configDir, "mcp_config.json");
+          let existing: { mcpServers?: Record<string, unknown> } = {};
+          try {
+            if (existsSync(configPath)) existing = JSON.parse(readFileSync(configPath, "utf8")) as { mcpServers?: Record<string, unknown> };
+          } catch {
+            existing = {};
+          }
+          const next = {
+            ...existing,
+            mcpServers: {
+              ...(existing.mcpServers ?? {}),
+              [PAGE_ACTION_SERVER]: { disabled: false, headers: mcp.headers, serverUrl: mcp.url },
+            },
+          };
+          writeFileSync(configPath, JSON.stringify(next, null, 2), { mode: 0o600 });
+        } else {
+          const geminiDir = join(this.home, ".gemini");
+          mkdirSync(geminiDir, { recursive: true, mode: 0o700 });
+          mcpSettingsPath = join(geminiDir, `mcp-${sid}.json`);
+          writeFileSync(
+            mcpSettingsPath,
+            JSON.stringify({ mcpServers: { [PAGE_ACTION_SERVER]: { httpUrl: mcp.url, headers: mcp.headers, trust: true } } }),
+            { mode: 0o600 },
+          );
+        }
         if (turn.image) {
           const imagesDir = join(this.home, "images");
           mkdirSync(imagesDir, { recursive: true, mode: 0o700 });
@@ -177,10 +217,13 @@ export class GeminiHarness {
         const content = [turn.instructions, turn.message, imageNote].filter(Boolean).join("\n\n");
         const args = this.subscription
           ? ["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
-              "--model", model.displayName, ...(session.conversation ? ["--conversation", session.conversation] : [])]
+              "--dangerously-skip-permissions", "--model", model.displayName,
+              ...(session.conversation ? ["--conversation", session.conversation] : [])]
           : ["--output-format", "stream-json", "--model", model.value.slice("google:".length),
               ...(session.conversation ? ["--resume", session.conversation] : [])];
-        const env = this.subscription ? this.env : { HOME: this.home, PATH: process.env.PATH, GEMINI_API_KEY: key, NO_COLOR: "1" };
+        const env = this.subscription
+          ? this.env
+          : { HOME: this.home, PATH: process.env.PATH, GEMINI_API_KEY: key, NO_COLOR: "1", GEMINI_CLI_SYSTEM_SETTINGS_PATH: mcpSettingsPath };
         const proc = Bun.spawn([this.bin, ...args], { cwd, env, signal, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
         proc.stdin.write((this.subscription ? JSON.stringify({ event: "user", message: { content } }) : content) + "\n");
         proc.stdin.end();
@@ -224,6 +267,10 @@ export class GeminiHarness {
         else if (!this.subscription) emit({ type: "error", message: "Gemini CLI failed. Check the API key, model access and quota (MID-20261217-92)" });
         else emit({ type: "error", message: "Gemini could not finish. Check Google sign-in and quota. No API key was used (MID-20261217-93)" });
       } finally {
+        broker.failAll("The turn ended. (MID-20261217-70)");
+        this.pageActions.delete(sid);
+        mcp?.close();
+        if (mcpSettingsPath) rmSync(mcpSettingsPath, { force: true });
         if (imagePath) rmSync(imagePath, { force: true });
         this.running.delete(sid);
       }

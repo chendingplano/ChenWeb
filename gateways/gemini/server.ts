@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { accountId, validateAccount } from "../common/accounts.ts";
 import { checkFolder } from "../common/folders.ts";
+import { validatePageActionAnswer } from "../common/page-actions.ts";
 import { BadRequestError, GeminiHarness } from "./harness.ts";
 
 export interface Options {
@@ -50,6 +51,20 @@ export function geminiGateway(options: Options) {
         homes.set(home, cli);
       }
       if (login) return await cli.login(path!, body?.code);
+      const pageAction = path!.match(/^\/v1\/sessions\/([^/]+)\/page-actions\/([^/]+)$/);
+      if (request.method === "POST" && pageAction) {
+        let answer;
+        try {
+          answer = validatePageActionAnswer(await request.json());
+        } catch {
+          return Response.json(
+            { error: "invalid page action answer: expected { ok: boolean, message: string } (MID-20261217-61)" },
+            { status: 400 },
+          );
+        }
+        const resolved = cli.answerPageAction(decodeURIComponent(pageAction[1]!), decodeURIComponent(pageAction[2]!), answer);
+        return Response.json({ status: resolved ? "resolved" : "not_found" }, { status: resolved ? 200 : 404 });
+      }
       const cwd = realpathSync(checkFolder(body?.cwd || url.searchParams.get("cwd") || options.cwd));
       return await cli.route(cwd, url, body, key);
     } catch (err) {

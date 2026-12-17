@@ -140,3 +140,89 @@ fi
     expect((await bad.json() as any).error).toContain("invalid image");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("Gemini gateway exposes chenweb-page MCP server and resolves page-action round-trips", async () => {
+  const root = mkdtempSync(join(tmpdir(), "gemini-page-action-test-"));
+  try {
+    const bin = join(root, "agy");
+    writeFileSync(bin, `#!/bin/sh
+set -eu
+if [ "$1" = login ]; then
+  if [ "$2" = --status ]; then echo signed; exit; fi
+  exit 1
+elif [ "$1" = models ]; then
+  echo '  gemini-test'
+else
+  read -r _line
+  bun -e '
+    const fs = require("node:fs");
+    const cfg = JSON.parse(fs.readFileSync(process.env.HOME + "/.gemini/config/mcp_config.json", "utf8"));
+    const srv = cfg.mcpServers["chenweb-page"];
+    if (!srv || !srv.serverUrl || !srv.headers?.Authorization) process.exit(2);
+    const res = await fetch(srv.serverUrl, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...srv.headers },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "run_app_action", arguments: { app: "doc_viewer", action: "open_record", args: { record_id: 416 } } }
+      })
+    });
+    const body = await res.json();
+    if (!body.result?.content?.[0]?.text?.includes("Opened record #416")) process.exit(3);
+  '
+  echo '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"done"}}'
+  echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"conv-pa","response":"done"}}'
+fi
+`, { mode: 0o700 });
+    const handle = geminiGateway({ secret: "test", cwd: root, root, agy: bin });
+    const account: Account = { mode: "own", kind: "subscription", secret: "test" };
+    const scope = accountId(account);
+    const base = "http://local/" + "a".repeat(64) + "/" + scope + "/v1/";
+    const headers = { authorization: "Bearer test" };
+    const models = (await (await handle(new Request(base + "models", { method: "POST", headers, body: JSON.stringify({ account }) }))).json() as any).models;
+
+    const turnRes = await handle(new Request(base + "turns", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ account, message: "open record 416", model: models[0].value }),
+    }));
+    const reader = turnRes.body!.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    const events: any[] = [];
+    let sessionId = "";
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        const ev = JSON.parse(line);
+        events.push(ev);
+        if (ev.type === "session") sessionId = ev.sessionId;
+        if (ev.type === "page_action") {
+          expect(ev.action).toBe("run_app_action");
+          expect(ev.args).toEqual({ app: "doc_viewer", action: "open_record", args: { record_id: 416 } });
+          const badAnswer = await handle(new Request(base + `sessions/${sessionId}/page-actions/${ev.requestId}`, {
+            method: "POST", headers, body: JSON.stringify({ ok: "yes" }),
+          }));
+          expect(badAnswer.status).toBe(400);
+          const okAnswer = await handle(new Request(base + `sessions/${sessionId}/page-actions/${ev.requestId}`, {
+            method: "POST", headers, body: JSON.stringify({ ok: true, message: "Opened record #416" }),
+          }));
+          expect(okAnswer.status).toBe(200);
+        }
+      }
+    }
+    expect(events.some(e => e.type === "page_action")).toBe(true);
+    expect(events.some(e => e.type === "result" && e.status === "completed")).toBe(true);
+    const missing = await handle(new Request(base + `sessions/${sessionId}/page-actions/missing`, {
+      method: "POST", headers, body: JSON.stringify({ ok: true, message: "x" }),
+    }));
+    expect(missing.status).toBe(404);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
