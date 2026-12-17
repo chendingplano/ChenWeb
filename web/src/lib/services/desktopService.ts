@@ -221,6 +221,11 @@ export interface DesktopStateData {
 		maximized?: boolean;
 		rect?: DesktopWindowRect;
 	};
+	doc_viewer?: {
+		open?: boolean;
+		maximized?: boolean;
+		rect?: DesktopWindowRect;
+	};
 	launcher?: {
 		open?: boolean;
 		rect?: DesktopWindowRect;

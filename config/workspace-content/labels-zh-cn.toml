@@ -16,6 +16,7 @@ reference_graph = "引用关系图"
 workflows = "工作流"
 agents = "智能体与运行平台"
 cdm_editor = "智能编辑器"
+doc_viewer = "文档查看器"
 
 [descriptions]
 knowledge_base = "浏览和管理文档与知识工件。"
@@ -26,3 +27,4 @@ reference_graph = "以知识图谱探索文档引用关系。"
 workflows = "自动化多步骤文档处理流程。"
 agents = "基于知识构建并运行智能体。"
 cdm_editor = "以语义方式撰写文档，由 Typst 模板负责排版。"
+doc_viewer = "查看文档及其知识对象。"

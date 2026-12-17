@@ -11,6 +11,8 @@
 		onRectChange?: (rect: DialogRect) => void;
 		query?: string;
 		apps: WorkspaceApp[];
+		desktopAppKeys?: Set<string>;
+		onLaunchApp?: (app: WorkspaceApp, anchor: DOMRect) => void;
 		onClose: () => void;
 	}
 
@@ -21,6 +23,8 @@
 		onRectChange,
 		query = $bindable(''),
 		apps,
+		desktopAppKeys,
+		onLaunchApp,
 		onClose
 	}: Props = $props();
 
@@ -90,19 +94,37 @@
 				{:else}
 					{#each filtered as app (app.key)}
 						<li>
-							<a
-								href={app.href}
-								target="_blank"
-								rel="noopener noreferrer"
-								onclick={onClose}
-								class="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 transition-colors hover:bg-white/15"
-							>
-								<div class="min-w-0">
-									<div class="truncate text-xs font-semibold text-white">{app.name}</div>
-									<div class="truncate text-[11px] text-white/65">{app.description}</div>
-								</div>
-								<ArrowUpRight class="h-4 w-4 shrink-0 text-sky-300" />
-							</a>
+							{#if desktopAppKeys?.has(app.key)}
+								<button
+									type="button"
+									onclick={(e) => {
+										const rect = e.currentTarget.getBoundingClientRect();
+										onClose();
+										onLaunchApp?.(app, rect);
+									}}
+									class="flex w-full items-center justify-between gap-3 rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-white/15"
+								>
+									<div class="min-w-0">
+										<div class="truncate text-xs font-semibold text-white">{app.name}</div>
+										<div class="truncate text-[11px] text-white/65">{app.description}</div>
+									</div>
+									<ArrowUpRight class="h-4 w-4 shrink-0 text-sky-300" />
+								</button>
+							{:else}
+								<a
+									href={app.href}
+									target="_blank"
+									rel="noopener noreferrer"
+									onclick={onClose}
+									class="flex items-center justify-between gap-3 rounded-lg px-2.5 py-2 transition-colors hover:bg-white/15"
+								>
+									<div class="min-w-0">
+										<div class="truncate text-xs font-semibold text-white">{app.name}</div>
+										<div class="truncate text-[11px] text-white/65">{app.description}</div>
+									</div>
+									<ArrowUpRight class="h-4 w-4 shrink-0 text-sky-300" />
+								</a>
+							{/if}
 						</li>
 					{/each}
 				{/if}

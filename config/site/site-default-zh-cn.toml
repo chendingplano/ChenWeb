@@ -166,8 +166,8 @@ icon = "pen-line"
 
 [[workspace.apps]]
 key = "doc_viewer"
-name = "文档查看器"
-description = "查看文档及其知识对象。"
+name = "Document Viewer"
+description = "Explore a document and its artifacts."
 href = "/semos/doc-viewer"
 icon = "file-search"
 

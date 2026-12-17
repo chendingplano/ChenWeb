@@ -200,7 +200,7 @@
 			{@render appIconTile(app)}
 			<span class="w-full truncate text-[11px] font-medium text-slate-800">{label}</span>
 		</button>
-	{:else if app.app_type === 'desktop_app'}
+	{:else if app.app_type === 'desktop_app' || app.app_key === 'doc_viewer'}
 		<button
 			type="button"
 			onclick={(e) => handleDesktopAppClick(app, e)}

@@ -18,7 +18,10 @@
 		apps: WorkspaceApp[];
 		alwaysVisible: boolean;
 		appsDialogOpen: boolean;
+		desktopAppKeys?: Set<string>;
+		openAppKeys?: Set<string>;
 		onToggleAppsDialog: (anchor: DOMRect) => void;
+		onLaunchApp?: (app: WorkspaceApp, anchor: DOMRect) => void;
 		onOpenAddDialog: (anchor: DOMRect, presetType?: 'weather' | 'calendar' | 'shortcut') => void;
 		onBackToWorkspace: () => void;
 	}
@@ -27,7 +30,10 @@
 		apps,
 		alwaysVisible,
 		appsDialogOpen,
+		desktopAppKeys,
+		openAppKeys,
 		onToggleAppsDialog,
+		onLaunchApp,
 		onOpenAddDialog,
 		onBackToWorkspace
 	}: Props = $props();
@@ -155,38 +161,77 @@
 		<!-- SemOS Workspace Apps -->
 		{#each apps as app, idx (app.key)}
 			{@const kind = iconKind(app.key)}
-			<a
-				href={app.href}
-				target="_blank"
-				rel="noopener noreferrer"
-				title={app.name}
-				aria-label={app.name}
-				class="group select-none relative flex flex-col items-center transition-transform duration-200 ease-out hover:-translate-y-2 hover:scale-120"
-			>
-				<span
-					class="pointer-events-none absolute -top-9 rounded-md border border-white/25 bg-black/75 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white opacity-0 shadow-md backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100"
+			{#if desktopAppKeys?.has(app.key)}
+				<button
+					type="button"
+					onclick={(e) => onLaunchApp?.(app, e.currentTarget.getBoundingClientRect())}
+					title={app.name}
+					aria-label={app.name}
+					aria-expanded={openAppKeys?.has(app.key) ?? false}
+					class="group select-none relative flex flex-col items-center transition-transform duration-200 ease-out hover:-translate-y-2 hover:scale-120"
 				>
-					{app.name}
-				</span>
-				<div
-					class="flex h-11 w-11 items-center justify-center rounded-[13px] border border-white/30 bg-linear-to-br {gradientFor(
-						idx
-					)} text-white shadow-md"
+					<span
+						class="pointer-events-none absolute -top-9 rounded-md border border-white/25 bg-black/75 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white opacity-0 shadow-md backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100"
+					>
+						{app.name}
+					</span>
+					<div
+						class="flex h-11 w-11 items-center justify-center rounded-[13px] border border-white/30 bg-linear-to-br {gradientFor(
+							idx
+						)} text-white shadow-md"
+					>
+						{#if kind === 'book'}
+							<BookOpen class="h-6 w-6" />
+						{:else if kind === 'code'}
+							<Code2 class="h-6 w-6" />
+						{:else if kind === 'search'}
+							<Search class="h-6 w-6" />
+						{:else if kind === 'review'}
+							<FileCheck2 class="h-6 w-6" />
+						{:else}
+							<Layers class="h-6 w-6" />
+						{/if}
+					</div>
+					<span
+						class="mt-1 h-1 w-1 rounded-full {openAppKeys?.has(app.key)
+							? 'bg-white'
+							: 'bg-white/75'}"
+					></span>
+				</button>
+			{:else}
+				<a
+					href={app.href}
+					target="_blank"
+					rel="noopener noreferrer"
+					title={app.name}
+					aria-label={app.name}
+					class="group select-none relative flex flex-col items-center transition-transform duration-200 ease-out hover:-translate-y-2 hover:scale-120"
 				>
-					{#if kind === 'book'}
-						<BookOpen class="h-6 w-6" />
-					{:else if kind === 'code'}
-						<Code2 class="h-6 w-6" />
-					{:else if kind === 'search'}
-						<Search class="h-6 w-6" />
-					{:else if kind === 'review'}
-						<FileCheck2 class="h-6 w-6" />
-					{:else}
-						<Layers class="h-6 w-6" />
-					{/if}
-				</div>
-				<span class="mt-1 h-1 w-1 rounded-full bg-white/75"></span>
-			</a>
+					<span
+						class="pointer-events-none absolute -top-9 rounded-md border border-white/25 bg-black/75 px-2 py-0.5 text-[11px] font-medium whitespace-nowrap text-white opacity-0 shadow-md backdrop-blur-md transition-opacity duration-150 group-hover:opacity-100"
+					>
+						{app.name}
+					</span>
+					<div
+						class="flex h-11 w-11 items-center justify-center rounded-[13px] border border-white/30 bg-linear-to-br {gradientFor(
+							idx
+						)} text-white shadow-md"
+					>
+						{#if kind === 'book'}
+							<BookOpen class="h-6 w-6" />
+						{:else if kind === 'code'}
+							<Code2 class="h-6 w-6" />
+						{:else if kind === 'search'}
+							<Search class="h-6 w-6" />
+						{:else if kind === 'review'}
+							<FileCheck2 class="h-6 w-6" />
+						{:else}
+							<Layers class="h-6 w-6" />
+						{/if}
+					</div>
+					<span class="mt-1 h-1 w-1 rounded-full bg-white/75"></span>
+				</a>
+			{/if}
 		{/each}
 
 		<!-- Divider -->

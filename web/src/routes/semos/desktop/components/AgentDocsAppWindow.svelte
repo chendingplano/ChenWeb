@@ -7,6 +7,7 @@
 
 	interface Props {
 		open: boolean;
+		active?: boolean;
 		anchor?: DOMRect;
 		initialRect?: DialogRect;
 		onRectChange?: (rect: DialogRect) => void;
@@ -17,6 +18,7 @@
 
 	let {
 		open,
+		active = false,
 		anchor,
 		initialRect,
 		onRectChange,
@@ -47,7 +49,9 @@
 		onpointerdown={() => onFocus?.()}
 		style:width={maximized ? 'min(95vw, 1520px)' : 'min(1080px, 88vw)'}
 		style:height={maximized ? '88vh' : 'min(760px, 82vh)'}
-		class="fixed z-45 m-0 flex max-h-[92vh] min-h-90 max-w-[96vw] min-w-115 resize flex-col overflow-hidden rounded-[18px] border p-0 shadow-[0_28px_80px_rgba(0,0,0,0.48)] {dark
+		class="fixed {active
+			? 'z-46'
+			: 'z-45'} m-0 flex max-h-[92vh] min-h-90 max-w-[96vw] min-w-115 resize flex-col overflow-hidden rounded-[18px] border p-0 shadow-[0_28px_80px_rgba(0,0,0,0.48)] {dark
 			? 'border-white/15 bg-[#171B26] text-slate-100'
 			: 'border-black/15 bg-[#F2F4F7] text-slate-900'}"
 	>

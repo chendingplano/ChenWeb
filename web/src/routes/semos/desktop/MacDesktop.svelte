@@ -2,6 +2,7 @@
 	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { m } from '$lib/paraglide/messages.js';
+	import { getLocale } from '$lib/paraglide/runtime';
 	import type { WorkspaceApp } from '$lib/services/siteConfigService';
 	import {
 		fetchDesktopItems,
@@ -30,6 +31,7 @@
 	import LauncherDialog from './components/LauncherDialog.svelte';
 	import AppsDialog from './components/AppsDialog.svelte';
 	import AgentDocsAppWindow from './components/AgentDocsAppWindow.svelte';
+	import DocViewerAppWindow from './components/DocViewerAppWindow.svelte';
 	import DesktopChat from '$lib/components/page-chat/DesktopChat.svelte';
 	import {
 		formatControlSummary,
@@ -85,6 +87,38 @@
 	let agentDocsRect = $state<DesktopWindowRect | undefined>(undefined);
 	let agentDocsMaximized = $state(false);
 
+	let docViewerOpen = $state(false);
+	let docViewerAnchor = $state<DOMRect | undefined>(undefined);
+	let docViewerRect = $state<DesktopWindowRect | undefined>(undefined);
+	let docViewerMaximized = $state(false);
+
+	const DESKTOP_WINDOW_APP_KEYS = new Set(['doc_viewer']);
+
+	const localizedApps = $derived.by(() => {
+		const isZh = getLocale() === 'zh-cn';
+		const byKey = new Map(desktopApps.map((a) => [a.app_key, a]));
+		return apps.map((app) => {
+			const match = byKey.get(app.key);
+			if (match) {
+				return {
+					...app,
+					name: (isZh && match.name_zh ? match.name_zh : match.name) || app.name,
+					description:
+						(isZh && match.description_zh ? match.description_zh : match.description) ||
+						app.description
+				};
+			}
+			if (app.key === 'doc_viewer') {
+				return { ...app, name: m.doc_viewer_title() };
+			}
+			return app;
+		});
+	});
+
+	const openDockAppKeys = $derived(
+		new Set<string>(docViewerOpen ? ['doc_viewer'] : [])
+	);
+
 	let activeApp = $state<DesktopContext['activeApp']>({
 		kind: 'desktop',
 		key: 'desktop',
@@ -106,6 +140,9 @@
 		const openItems: string[] = [];
 		if (agentDocsOpen) {
 			openItems.push(`Agent Docs (window${activeApp.key === 'agent_docs' ? ', active' : ''})`);
+		}
+		if (docViewerOpen) {
+			openItems.push(`Document Viewer (window${activeApp.key === 'doc_viewer' ? ', active' : ''})`);
 		}
 		for (const item of items) {
 			const title = widgetTitleFor(item);
@@ -163,6 +200,17 @@
 				open: agentDocsOpen,
 				maximized: agentDocsMaximized,
 				rect: agentDocsRect,
+				...overrides
+			}
+		});
+	}
+
+	function persistDocViewerState(overrides?: Partial<NonNullable<DesktopStateData['doc_viewer']>>) {
+		persistStatePatch({
+			doc_viewer: {
+				open: docViewerOpen,
+				maximized: docViewerMaximized,
+				rect: docViewerRect,
 				...overrides
 			}
 		});
@@ -258,12 +306,33 @@
 		persistAppsDialogState({ pinned: appsDialogPinned });
 	}
 
+	function openDocViewer(anchor: DOMRect) {
+		docViewerAnchor = anchor;
+		docViewerOpen = true;
+		setActiveDesktopApp('desktop_app', 'doc_viewer', 'Document Viewer');
+		persistDocViewerState({ open: true });
+	}
+
 	function handleLaunchDesktopApp(app: DesktopApp, anchor: DOMRect) {
 		if (app.app_key === 'agent_docs') {
 			agentDocsAnchor = anchor;
 			agentDocsOpen = true;
 			setActiveDesktopApp('desktop_app', 'agent_docs', 'Agent Docs');
 			persistAgentDocsState({ open: true });
+			return;
+		}
+		if (app.app_key === 'doc_viewer') {
+			openDocViewer(anchor);
+			return;
+		}
+		if (app.href) {
+			window.open(app.href, '_blank', 'noopener,noreferrer');
+		}
+	}
+
+	function handleLaunchWorkspaceApp(app: WorkspaceApp, anchor: DOMRect) {
+		if (app.key === 'doc_viewer') {
+			openDocViewer(anchor);
 			return;
 		}
 		if (app.href) {
@@ -322,6 +391,18 @@
 				}
 			}
 		}
+		if (remoteState.doc_viewer) {
+			if (remoteState.doc_viewer.rect) docViewerRect = remoteState.doc_viewer.rect;
+			if (typeof remoteState.doc_viewer.maximized === 'boolean') {
+				docViewerMaximized = remoteState.doc_viewer.maximized;
+			}
+			if (typeof remoteState.doc_viewer.open === 'boolean') {
+				docViewerOpen = remoteState.doc_viewer.open;
+				if (docViewerOpen) {
+					setActiveDesktopApp('desktop_app', 'doc_viewer', 'Document Viewer');
+				}
+			}
+		}
 		if (remoteState.launcher) {
 			if (remoteState.launcher.rect) launcherRect = remoteState.launcher.rect;
 			if (typeof remoteState.launcher.query === 'string') {
@@ -374,6 +455,12 @@
 		const max = agentDocsMaximized;
 		if (!desktopStateLoaded) return;
 		persistAgentDocsState({ maximized: max });
+	});
+
+	$effect(() => {
+		const max = docViewerMaximized;
+		if (!desktopStateLoaded) return;
+		persistDocViewerState({ maximized: max });
 	});
 
 	$effect(() => {
@@ -764,10 +851,13 @@
 
 	<!-- Auto-show Bottom Task Bar / Dock -->
 	<MacDock
-		{apps}
+		apps={localizedApps}
 		alwaysVisible={alwaysShowDock}
 		{appsDialogOpen}
+		desktopAppKeys={DESKTOP_WINDOW_APP_KEYS}
+		openAppKeys={openDockAppKeys}
 		onToggleAppsDialog={toggleAppsDialog}
+		onLaunchApp={handleLaunchWorkspaceApp}
 		onOpenAddDialog={openAddDialog}
 		onBackToWorkspace={backToWorkspace}
 	/>
@@ -800,6 +890,7 @@
 	<!-- Agent Docs Desktop App Window -->
 	<AgentDocsAppWindow
 		open={agentDocsOpen}
+		active={activeApp.key === 'agent_docs'}
 		anchor={agentDocsAnchor}
 		initialRect={agentDocsRect}
 		onRectChange={(r) => {
@@ -811,9 +902,38 @@
 		onClose={() => {
 			agentDocsOpen = false;
 			if (activeApp.key === 'agent_docs') {
-				setActiveDesktopApp('desktop', 'desktop', 'SemOS Desktop');
+				setActiveDesktopApp(
+					docViewerOpen ? 'desktop_app' : 'desktop',
+					docViewerOpen ? 'doc_viewer' : 'desktop',
+					docViewerOpen ? 'Document Viewer' : 'SemOS Desktop'
+				);
 			}
 			persistAgentDocsState({ open: false });
+		}}
+	/>
+
+	<!-- Document Viewer Desktop App Window -->
+	<DocViewerAppWindow
+		open={docViewerOpen}
+		active={activeApp.key === 'doc_viewer'}
+		anchor={docViewerAnchor}
+		initialRect={docViewerRect}
+		onRectChange={(r) => {
+			docViewerRect = r;
+			persistDocViewerState({ rect: r });
+		}}
+		bind:maximized={docViewerMaximized}
+		onFocus={() => setActiveDesktopApp('desktop_app', 'doc_viewer', 'Document Viewer')}
+		onClose={() => {
+			docViewerOpen = false;
+			if (activeApp.key === 'doc_viewer') {
+				setActiveDesktopApp(
+					agentDocsOpen ? 'desktop_app' : 'desktop',
+					agentDocsOpen ? 'agent_docs' : 'desktop',
+					agentDocsOpen ? 'Agent Docs' : 'SemOS Desktop'
+				);
+			}
+			persistDocViewerState({ open: false });
 		}}
 	/>
 
@@ -823,7 +943,7 @@
 		anchor={addDialogAnchor}
 		initialType={addDialogPreset}
 		{editingItem}
-		{apps}
+		apps={localizedApps}
 		busy={saving}
 		onClose={closeAddDialog}
 		onSubmit={handleDialogSubmit}
@@ -839,7 +959,9 @@
 			persistLauncherState({ rect: r });
 		}}
 		bind:query={launcherQuery}
-		{apps}
+		apps={localizedApps}
+		desktopAppKeys={DESKTOP_WINDOW_APP_KEYS}
+		onLaunchApp={handleLaunchWorkspaceApp}
 		onClose={() => {
 			launcherOpen = false;
 			persistLauncherState({ open: false });
