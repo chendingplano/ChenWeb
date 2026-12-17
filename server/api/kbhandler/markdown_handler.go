@@ -108,6 +108,9 @@ func GetInputMarkdown(c echo.Context) error {
 	}
 	id, markdown, stem, code, errMsg := resolveInputMarkdownPath(c, logger)
 	if code != 0 {
+		if code == http.StatusNotFound && c.QueryParam("optional") == "1" && c.Param("*") == "" {
+			return c.NoContent(http.StatusNoContent)
+		}
 		return fail(code, errMsg)
 	}
 	root, err := os.OpenRoot(filepath.Dir(markdown))

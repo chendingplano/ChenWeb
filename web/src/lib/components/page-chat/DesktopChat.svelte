@@ -50,6 +50,7 @@
 	} from '$lib/page-tabs/component-ids';
 	import {
 		collectOccurrences,
+		frameAddress,
 		mainContentSource,
 		pageOutline,
 		pageSelection,
@@ -65,6 +66,20 @@
 		evaluateCodeModifyAccess,
 		type VibeCodingPolicy
 	} from '$lib/page-chat/vibe-coding-policy';
+	import {
+		COMMIT_COMMAND,
+		buildCommitPrompt,
+		parseCommitCommand,
+		sessionMayHaveCodeChanges
+	} from '$lib/page-chat/commit-command';
+	import {
+		OPEN_PAGE_COMMAND,
+		parseOpenPageCommand,
+		resolveOpenPageUrl,
+		type ResolvedOpenPage
+	} from '$lib/page-chat/open-page-command';
+	import { openedPageWindows } from '$lib/page-chat/opened-page-windows.svelte';
+	import OpenedPageWindow from '$lib/page-chat/OpenedPageWindow.svelte';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import type { DesktopContext } from '$lib/page-tabs/component-ids';
 	import { agentDocWindows } from '$lib/page-chat/agent-doc-windows.svelte';
@@ -91,8 +106,14 @@
 		initialChatState?: DesktopChatState;
 		stateLoaded?: boolean;
 		onPatchChatState?: (patch: Partial<DesktopChatState>) => void;
+		historyZIndex?: number;
+		onFocusHistory?: () => void;
 		/** Supplies lightweight SemOS Desktop & active-app context on every Desktop message (openspec semos-browser-use). */
 		getDesktopContext?: () => DesktopContext | null;
+		/** Opens a page URL as a floating window on the desktop (/open-page). */
+		onOpenPage?: (resolved: ResolvedOpenPage) => void;
+		/** Returns the active opened-page iframe when one is focused on the desktop. */
+		getActivePageFrame?: () => HTMLIFrameElement | null;
 	}
 
 	let {
@@ -101,7 +122,11 @@
 		initialChatState,
 		stateLoaded = false,
 		onPatchChatState,
-		getDesktopContext
+		historyZIndex,
+		onFocusHistory,
+		getDesktopContext,
+		onOpenPage,
+		getActivePageFrame
 	}: Props = $props();
 
 	type ChatSession = {
@@ -260,7 +285,12 @@
 	const SEND_PAGE = '/send-page';
 	const slashCommands = $derived([
 		SEND_PAGE,
-		...settings.slashCommands.filter((command) => command !== SEND_PAGE)
+		OPEN_PAGE_COMMAND,
+		COMMIT_COMMAND,
+		...settings.slashCommands.filter(
+			(command) =>
+				command !== SEND_PAGE && command !== OPEN_PAGE_COMMAND && command !== COMMIT_COMMAND
+		)
 	]);
 	const slashMatches = $derived(
 		draft.startsWith('/')
@@ -351,6 +381,7 @@
 
 	function setHistoryOpen(next: boolean) {
 		historyOpen = next;
+		if (next) onFocusHistory?.();
 		onPatchChatState?.({ history_open: next });
 		try {
 			sessionStorage.setItem(HISTORY_OPEN_KEY, next ? '1' : '0');
@@ -932,9 +963,25 @@
 		} catch (error) {
 			console.warn('page picture failed (MID-20261216-66)', error);
 		}
-		const address = location.pathname + location.search + location.hash;
+		const activeFrame = getActivePageFrame
+			? getActivePageFrame()
+			: openedPageWindows.topIframe();
+		let targetDoc: Document = document;
+		let address = location.pathname + location.search + location.hash;
+		if (activeFrame) {
+			try {
+				const frameDoc = activeFrame.contentDocument;
+				const addr = frameAddress(activeFrame);
+				if (frameDoc?.body && addr) {
+					targetDoc = frameDoc;
+					address = addr;
+				}
+			} catch {
+				// Cross-origin frame: fall back to parent document metadata.
+			}
+		}
 		const { view, child } = viewChildOf(address);
-		const occurrences = collectOccurrences(document)
+		const occurrences = collectOccurrences(targetDoc)
 			.filter((occurrence) => !occurrence.element.closest(NOT_PAGE))
 			.map(({ cid, tag, text, source }) => ({ cid, tag, text, source }));
 		return {
@@ -943,11 +990,11 @@
 			child,
 			occurrences,
 			page: {
-				title: document.title,
-				mainSource: mainContentSource(document),
-				selection: pageSelection(document),
-				outline: pageOutline(document),
-				undrawn: undrawnRegions(document)
+				title: targetDoc.title,
+				mainSource: mainContentSource(targetDoc),
+				selection: pageSelection(targetDoc),
+				outline: pageOutline(targetDoc),
+				undrawn: undrawnRegions(targetDoc)
 			},
 			picture
 		};
@@ -1120,6 +1167,29 @@
 		if (!input || geminiUnavailable) return;
 		commandNotice = null;
 
+		// /open-page [open] <url>: opens a page in a floating dialog on the desktop.
+		const openPageCmd = parseOpenPageCommand(input);
+		if (openPageCmd) {
+			const resolved = resolveOpenPageUrl(openPageCmd.rawTarget, location.origin);
+			if (!resolved.ok) {
+				commandNotice =
+					resolved.reason === 'missing_url'
+						? m.page_chat_open_page_missing_url({ loc: 'MID-20261217-77' })
+						: m.page_chat_open_page_invalid_url({
+								target: openPageCmd.rawTarget,
+								loc: 'MID-20261217-80'
+							});
+				return;
+			}
+			draft = '';
+			if (onOpenPage) {
+				onOpenPage(resolved);
+			} else {
+				openedPageWindows.open(resolved);
+			}
+			return;
+		}
+
 		// /send-page [text]: handled here, never sent to the agent.
 		const sendPage = /^\/send-page(?:\s+([\s\S]*))?$/.exec(input);
 		if (sendPage) {
@@ -1138,6 +1208,34 @@
 			setHistoryOpen(true);
 			ensureActiveTab();
 			await sendHarnessMessage(text, activeSession?.id, page);
+			return;
+		}
+
+		// /commit [text]: commit the changes this session made, without sending a screenshot.
+		// If no code was changed in the session, do nothing.
+		const commitCmd = parseCommitCommand(input);
+		if (commitCmd) {
+			if (!CHAT_HARNESSES[selectedAgent]) {
+				commandNotice = m.page_chat_commit_needs_agent();
+				return;
+			}
+			if (getDesktopContext) {
+				if (vibePolicy.isProduction) {
+					showVibeBlockedPopup('production');
+					return;
+				}
+				if (!vibePolicy.canVibeCode) {
+					showVibeBlockedPopup('unauthorized');
+					return;
+				}
+			}
+			draft = '';
+			if (!sessionMayHaveCodeChanges(activeSession)) {
+				return;
+			}
+			setHistoryOpen(true);
+			ensureActiveTab();
+			await sendHarnessMessage(buildCommitPrompt(commitCmd.extraText), activeSession?.id, null);
 			return;
 		}
 
@@ -1313,6 +1411,16 @@
 <!-- Agent doc windows the agent opened on this page (part of the page, so they are in its picture). -->
 <AgentDocWindows />
 
+{#if !onOpenPage}
+	{#each openedPageWindows.list as pageWin (pageWin.id)}
+		<OpenedPageWindow
+			entry={pageWin}
+			onFocus={() => openedPageWindows.front(pageWin.id)}
+			onClose={() => openedPageWindows.close(pageWin.id)}
+		/>
+	{/each}
+{/if}
+
 {#if vibePolicyPopup}
 	<dialog
 		bind:this={vibePopupEl}
@@ -1357,6 +1465,8 @@
 	<!-- Chat History Mini-Window (opened on the right of desktop, moveable, resizeable, closeable) -->
 	<DesktopChatHistoryWindow
 		open={historyOpen}
+		zIndex={historyZIndex}
+		onFocus={onFocusHistory}
 		initialRect={initialChatState?.history_rect}
 		onRectChange={(r) => onPatchChatState?.({ history_rect: r })}
 		sessionTitle={activeSession?.title ?? m.semos_desktop_chat_history_title()}

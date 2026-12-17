@@ -203,25 +203,39 @@ func GetDocStructure(c echo.Context) error {
 		})
 	}
 
+	emptyResp := func() docStructureResponse {
+		resp := docStructureResponse{
+			Status:  true,
+			InputID: inputID,
+			Lines:   []docStructureLine{},
+			Pages:   0,
+			Total:   0,
+		}
+		if fileName.Valid {
+			resp.FileName = fileName.String
+		}
+		return resp
+	}
+
 	staging := strings.TrimSpace(stagingFilename.String)
 	if staging == "" {
-		return c.JSON(http.StatusNotFound, errorResponse{
-			Status: false, ErrorMsg: "staging filename is empty (CWB_KB_DS_022)",
-		})
+		logger.Info("no doc structure available: staging filename is empty (MID-20261217-22)",
+			"loc", "MID-20261217-22", "input_id", inputID)
+		return c.JSON(http.StatusOK, emptyResp())
 	}
 	parser := strings.TrimSpace(parserName.String)
 	if parser == "" {
-		return c.JSON(http.StatusNotFound, errorResponse{
-			Status: false, ErrorMsg: "parser name is empty (CWB_KB_DS_023)",
-		})
+		logger.Info("no doc structure available: parser name is empty (MID-20261217-28)",
+			"loc", "MID-20261217-28", "input_id", inputID)
+		return c.JSON(http.StatusOK, emptyResp())
 	}
 
 	stagingBase := filepath.Base(staging)
 	stagingRoot := strings.TrimSuffix(stagingBase, filepath.Ext(stagingBase))
 	if strings.TrimSpace(stagingRoot) == "" {
-		return c.JSON(http.StatusNotFound, errorResponse{
-			Status: false, ErrorMsg: "invalid staging filename (CWB_KB_DS_024)",
-		})
+		logger.Info("no doc structure available: invalid staging filename (MID-20261217-36)",
+			"loc", "MID-20261217-36", "input_id", inputID)
+		return c.JSON(http.StatusOK, emptyResp())
 	}
 
 	artifactBase := filepath.Join(
@@ -246,9 +260,12 @@ func GetDocStructure(c echo.Context) error {
 		resolvedPath = txtPath
 		lines, pages, err = readCorrectedLinesFile(txtPath)
 		if err != nil {
-			if !os.IsNotExist(err) {
-				logger.Error("read txt structure file failed", "path", txtPath, "err", err)
+			if os.IsNotExist(err) {
+				logger.Info("doc structure file not found for input (MID-20261217-64)",
+					"loc", "MID-20261217-64", "input_id", inputID, "path", txtPath)
+				return c.JSON(http.StatusOK, emptyResp())
 			}
+			logger.Error("read txt structure file failed", "path", txtPath, "err", err)
 			return c.JSON(http.StatusNotFound, errorResponse{
 				Status:   false,
 				ErrorMsg: fmt.Sprintf("structure file not found: %s (CWB_KB_DS_026)", filepath.Base(txtPath)),

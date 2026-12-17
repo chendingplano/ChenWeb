@@ -97,8 +97,8 @@ export type SavedChatState = {
 	workspaceId?: number;
 	/** The Explorer tab's place and preview size (openspec chat-file-explorer). */
 	explorer?: {
-		view: 'top' | 'folder' | 'trash';
-		loc?: { space: 'cloud' | 'shared' | 'workspace'; root: number; path: string };
+		view: 'top' | 'folder' | 'trash' | 'devices';
+		loc?: { space: 'cloud' | 'shared' | 'workspace' | 'research'; root: number; path: string };
 		entry?: { root: number; path: string; name: string } | null;
 		previewHeight?: number;
 	};
@@ -116,7 +116,7 @@ export function saveChatState(userId: string, state: SavedChatState, storage = s
 }
 
 function validExplorerState(e: SavedChatState['explorer']): boolean {
-	if (!e || typeof e !== 'object' || !['top', 'folder', 'trash'].includes(e.view)) return false;
+	if (!e || typeof e !== 'object' || !['top', 'folder', 'trash', 'devices'].includes(e.view)) return false;
 	const loc = e.loc;
 	if (loc !== undefined && (!loc || !['cloud', 'shared', 'workspace'].includes(loc.space) || !Number.isInteger(loc.root) || typeof loc.path !== 'string')) return false;
 	const entry = e.entry;

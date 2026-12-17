@@ -11625,6 +11625,7 @@
 	"page_chat_page_attached_text_only": "已附加页面：{title} · 仅文字描述",
 	"page_chat_picture_not_sent": "截图未发送：{agent} 不接受图片。已发送页面描述。",
 	"page_chat_send_page_needs_agent": "/send-page 仅适用于编程智能体（Claude Code、Codex、DeepSeek Harness、pi）。请在智能体菜单中选择一个。",
+	"page_chat_commit_needs_agent": "/commit 仅适用于编程智能体（Claude Code、Codex、DeepSeek Harness、Gemini、pi）。请在智能体菜单中选择一个。",
 	"page_chat_continue_offer": "是否继续上一次对话：{title}？",
 	"page_chat_continue": "继续",
 	"page_chat_open": "打开聊天",
@@ -11632,5 +11633,9 @@
 	"page_chat_vibe_blocked_title": "不允许修改代码",
 	"page_chat_vibe_production_rejected": "当前为生产系统，所有修改代码的尝试都会被自动拒绝（{loc}）。",
 	"page_chat_vibe_unauthorized": "您没有修改代码的权限，请联系管理员（{loc}）。",
-	"page_chat_vibe_ok": "知道了"
+	"page_chat_vibe_ok": "知道了",
+	"page_chat_open_page_missing_url": "用法：/open-page [open] <url>（例如 /open-page open ChenWeb/development）（{loc}）",
+	"page_chat_open_page_invalid_url": "/open-page 的 URL 无效：{target}（{loc}）",
+	"page_chat_open_page_reload": "重新加载页面",
+	"page_chat_open_page_open_tab": "在新标签页中打开"
 }

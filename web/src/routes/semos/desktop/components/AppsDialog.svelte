@@ -234,7 +234,7 @@
 		bind:this={dialogEl}
 		aria-labelledby={titleId}
 		onclose={onClose}
-		class="select-text fixed z-50 m-0 flex max-h-[82vh] min-h-85 w-[min(680px,92vw)] max-w-[94vw] min-w-90 resize flex-col overflow-hidden rounded-[22px] border border-white/65 bg-white/86 p-0 text-slate-900 shadow-[0_24px_70px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
+		class="select-text fixed z-20 m-0 flex max-h-[82vh] min-h-85 w-[min(680px,92vw)] max-w-[94vw] min-w-90 resize flex-col overflow-hidden rounded-[22px] border border-white/65 bg-white/86 p-0 text-slate-900 shadow-[0_24px_70px_rgba(0,0,0,0.42)] backdrop-blur-2xl"
 	>
 		<!-- Top Header (macOS Applications style, draggable) -->
 		<header

@@ -100,15 +100,33 @@ func ListChunks(c echo.Context) error {
 		})
 	}
 
+	emptyResp := func() listTopicChunksResponse {
+		resp := listTopicChunksResponse{
+			Status:  true,
+			InputID: inputID,
+			Results: []topicChunkRecord{},
+			Total:   0,
+		}
+		if fileName.Valid {
+			resp.FileName = fileName.String
+		}
+		return resp
+	}
+
 	if !resultFile.Valid || strings.TrimSpace(resultFile.String) == "" {
-		return c.JSON(http.StatusNotFound, errorResponse{
-			Status: false, ErrorMsg: "result_filename is empty (CWB_KB_C_022)",
-		})
+		logger.Info("no chunks available: result_filename is empty (MID-20261217-17)",
+			"loc", "MID-20261217-17", "input_id", inputID)
+		return c.JSON(http.StatusOK, emptyResp())
 	}
 
 	rawPath := rawLinePathFor(resultFile.String)
 	rawLines, err := readRawLinesFile(rawPath)
 	if err != nil {
+		if os.IsNotExist(err) {
+			logger.Info("raw_line file not found for input with no chunks (MID-20261217-26)",
+				"loc", "MID-20261217-26", "input_id", inputID, "path", rawPath)
+			return c.JSON(http.StatusOK, emptyResp())
+		}
 		logger.Error("read raw_line file failed", "path", rawPath, "err", err)
 		return c.JSON(http.StatusNotFound, errorResponse{
 			Status:   false,
@@ -122,9 +140,9 @@ func ListChunks(c echo.Context) error {
 		if os.IsNotExist(err) {
 			logger.Info("chunk file not found for input with no chunks (MID-20261203-23)",
 				"loc", "MID-20261203-23", "path", chunkRootPath, "err", err)
-		} else {
-			logger.Error("read chunk file failed", "path", chunkRootPath, "err", err)
+			return c.JSON(http.StatusOK, emptyResp())
 		}
+		logger.Error("read chunk file failed", "path", chunkRootPath, "err", err)
 		return c.JSON(http.StatusNotFound, errorResponse{
 			Status:   false,
 			ErrorMsg: fmt.Sprintf("chunks file not found for input %d (CWB_KB_C_024)", inputID),

@@ -11625,6 +11625,7 @@
 	"page_chat_page_attached_text_only": "Page attached: {title} · description only",
 	"page_chat_picture_not_sent": "The picture was not sent: {agent} does not accept pictures. The page description was sent.",
 	"page_chat_send_page_needs_agent": "/send-page works with coding agents (Claude Code, Codex, DeepSeek Harness, pi). Choose one in the agent menu.",
+	"page_chat_commit_needs_agent": "/commit works with coding agents (Claude Code, Codex, DeepSeek Harness, Gemini, pi). Choose one in the agent menu.",
 	"page_chat_continue_offer": "Continue your last conversation: {title}?",
 	"page_chat_continue": "Continue",
 	"page_chat_open": "Open the chat",
@@ -11632,5 +11633,9 @@
 	"page_chat_vibe_blocked_title": "Code Modification Not Allowed",
 	"page_chat_vibe_production_rejected": "This is a production system. Any attempt to modify code is automatically rejected ({loc}).",
 	"page_chat_vibe_unauthorized": "You are not authorized to modify code. Please contact an administrator ({loc}).",
-	"page_chat_vibe_ok": "OK"
+	"page_chat_vibe_ok": "OK",
+	"page_chat_open_page_missing_url": "Usage: /open-page [open] <url> (e.g. /open-page open ChenWeb/development) ({loc})",
+	"page_chat_open_page_invalid_url": "Invalid URL for /open-page: {target} ({loc})",
+	"page_chat_open_page_reload": "Reload page",
+	"page_chat_open_page_open_tab": "Open in new tab"
 }

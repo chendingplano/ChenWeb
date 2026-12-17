@@ -25,6 +25,8 @@
 
 	interface Props {
 		open: boolean;
+		zIndex?: number;
+		onFocus?: () => void;
 		initialRect?: WindowRect;
 		onRectChange?: (rect: WindowRect) => void;
 		sessionTitle: string;
@@ -48,6 +50,8 @@
 
 	let {
 		open,
+		zIndex,
+		onFocus,
 		initialRect,
 		onRectChange,
 		sessionTitle,
@@ -197,6 +201,7 @@
 
 	function startResize(e: PointerEvent, edge: string) {
 		if (e.button !== 0) return;
+		onFocus?.();
 		const start = { ...rect };
 		const sx = e.clientX;
 		const sy = e.clientY;
@@ -268,8 +273,9 @@
 {#if open && ready}
 	<section
 		aria-label={m.semos_desktop_chat_history_title()}
-		style="left: {rect.x}px; top: {rect.y}px; width: {rect.w}px; height: {rect.h}px;"
-		class="fixed z-35 flex flex-col overflow-hidden rounded-2xl border border-white/55 bg-white/92 text-slate-900 shadow-[0_20px_50px_rgba(15,23,42,0.32)] backdrop-blur-2xl"
+		onpointerdown={() => onFocus?.()}
+		style="left: {rect.x}px; top: {rect.y}px; width: {rect.w}px; height: {rect.h}px; z-index: {zIndex ?? 35};"
+		class="fixed flex flex-col overflow-hidden rounded-2xl border border-white/55 bg-white/92 text-slate-900 shadow-[0_20px_50px_rgba(15,23,42,0.32)] backdrop-blur-2xl"
 	>
 		<!-- Title bar (drag handle) -->
 		<!-- svelte-ignore a11y_no_static_element_interactions -->

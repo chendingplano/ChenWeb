@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import type { KbSearchHistorySnapshot } from '$lib/services/kbArtifactSearch';
 
 // See https://svelte.dev/docs/kit/types#app.d.ts

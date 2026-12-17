@@ -15,16 +15,32 @@
 	import DesktopChat from './DesktopChat.svelte';
 
 	const OPEN_KEY = 'chenweb.page-chat.open.v1';
-	const NOT_HERE = ['/login', '/oauth', '/reset-password', '/verification', '/verify-2fa', '/semos/desktop'];
+	const NOT_HERE = [
+		'/login',
+		'/oauth',
+		'/reset-password',
+		'/verification',
+		'/verify-2fa',
+		'/semos/desktop'
+	];
 
 	let admin = $state(false);
 	let open = $state(false);
+	let embedded = $state(false);
 
 	const here = $derived(
-		!NOT_HERE.some((path) => page.url.pathname === path || page.url.pathname.startsWith(`${path}/`))
+		!embedded &&
+			!NOT_HERE.some(
+				(path) => page.url.pathname === path || page.url.pathname.startsWith(`${path}/`)
+			)
 	);
 
 	onMount(() => {
+		try {
+			embedded = window.self !== window.top;
+		} catch {
+			embedded = true;
+		}
 		try {
 			open = sessionStorage.getItem(OPEN_KEY) === '1';
 		} catch {
@@ -47,7 +63,7 @@
 
 {#if admin && here}
 	<!-- One layer above page headers (z-50) and below menus opened from the composer (z-60). -->
-	<div class="relative z-[55]">
+	<div class="relative z-55">
 		<DesktopChat alwaysShowDock={false} hidden={!open} />
 	</div>
 	<button
@@ -56,7 +72,7 @@
 		onclick={toggle}
 		aria-label={open ? m.page_chat_close() : m.page_chat_open()}
 		title={open ? m.page_chat_close() : m.page_chat_open()}
-		class="fixed right-5 bottom-5 z-[56] flex h-11 w-11 items-center justify-center rounded-full border border-white/60 bg-slate-900/90 text-white shadow-[0_10px_30px_rgba(15,23,42,0.35)] backdrop-blur transition hover:bg-slate-800"
+		class="fixed right-5 bottom-5 z-56 flex h-11 w-11 items-center justify-center rounded-full border border-white/60 bg-slate-900/90 text-white shadow-[0_10px_30px_rgba(15,23,42,0.35)] backdrop-blur transition hover:bg-slate-800"
 	>
 		{#if open}
 			<XIcon class="h-5 w-5" />

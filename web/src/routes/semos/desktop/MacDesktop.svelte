@@ -33,6 +33,9 @@
 	import AgentDocsAppWindow from './components/AgentDocsAppWindow.svelte';
 	import DocViewerAppWindow from './components/DocViewerAppWindow.svelte';
 	import DesktopChat from '$lib/components/page-chat/DesktopChat.svelte';
+	import type { ResolvedOpenPage } from '$lib/page-chat/open-page-command';
+	import { openedPageWindows } from '$lib/page-chat/opened-page-windows.svelte';
+	import OpenedPageWindow from '$lib/page-chat/OpenedPageWindow.svelte';
 	import {
 		formatControlSummary,
 		getAppControls,
@@ -119,6 +122,32 @@
 		new Set<string>(docViewerOpen ? ['doc_viewer'] : [])
 	);
 
+	type FloatingWindowKey = string;
+	let windowOrder = $state<FloatingWindowKey[]>(['chat_history', 'agent_docs', 'doc_viewer']);
+
+	function bringWindowToFront(key: FloatingWindowKey) {
+		if (windowOrder[windowOrder.length - 1] === key) return;
+		windowOrder = [...windowOrder.filter((k) => k !== key), key];
+	}
+
+	function windowZIndex(key: FloatingWindowKey): number {
+		const idx = windowOrder.indexOf(key);
+		return 45 + (idx >= 0 ? idx : 0);
+	}
+
+	function handleOpenPage(resolved: ResolvedOpenPage) {
+		const entry = openedPageWindows.open(resolved);
+		const winKey = `open_page:${entry.id}`;
+		setActiveDesktopApp('desktop_app', winKey, entry.title);
+		bringWindowToFront(winKey);
+	}
+
+	function getActivePageFrame(): HTMLIFrameElement | null {
+		if (!activeApp.key.startsWith('open_page:')) return null;
+		const id = activeApp.key.slice('open_page:'.length);
+		return openedPageWindows.getIframe(id);
+	}
+
 	let activeApp = $state<DesktopContext['activeApp']>({
 		kind: 'desktop',
 		key: 'desktop',
@@ -144,6 +173,21 @@
 		if (docViewerOpen) {
 			openItems.push(`Document Viewer (window${activeApp.key === 'doc_viewer' ? ', active' : ''})`);
 		}
+		let resolvedActiveApp = activeApp;
+		for (const pageWin of openedPageWindows.list) {
+			const winKey = `open_page:${pageWin.id}`;
+			const isActive = activeApp.key === winKey;
+			openItems.push(
+				`${pageWin.title} (${pageWin.currentUrl}, window${isActive ? ', active' : ''})`
+			);
+			if (isActive) {
+				resolvedActiveApp = {
+					kind: 'desktop_app',
+					key: winKey,
+					title: `${pageWin.title} (${pageWin.currentUrl})`
+				};
+			}
+		}
 		for (const item of items) {
 			const title = widgetTitleFor(item);
 			const city = item.item_type === 'weather' && item.config?.city ? `, ${item.config.city}` : '';
@@ -156,7 +200,7 @@
 		].map(formatControlSummary);
 		return {
 			surface: 'SemOS Desktop',
-			activeApp,
+			activeApp: resolvedActiveApp,
 			openItems,
 			activeAppState: getAppState(activeApp.key),
 			controls
@@ -310,6 +354,7 @@
 		docViewerAnchor = anchor;
 		docViewerOpen = true;
 		setActiveDesktopApp('desktop_app', 'doc_viewer', 'Document Viewer');
+		bringWindowToFront('doc_viewer');
 		persistDocViewerState({ open: true });
 	}
 
@@ -318,6 +363,7 @@
 			agentDocsAnchor = anchor;
 			agentDocsOpen = true;
 			setActiveDesktopApp('desktop_app', 'agent_docs', 'Agent Docs');
+			bringWindowToFront('agent_docs');
 			persistAgentDocsState({ open: true });
 			return;
 		}
@@ -762,27 +808,29 @@
 		{/if}
 
 		<!-- Persisted Desktop Items -->
-		{#each items as item (item.id)}
-			<div
-				onpointerdown={(e) => startDrag(item, e)}
-				onpointermove={onDragMove}
-				onpointerup={onDragEnd}
-				style="left: {item.pos_x}px; top: {item.pos_y}px; width: {item.width}px; height: {item.height}px; z-index: {item.z_index};"
-				class="absolute cursor-grab touch-none active:cursor-grabbing"
-			>
-				{#if item.item_type === 'calendar'}
-					<CalendarWidget onDelete={() => handleDeleteItem(item.id)} />
-				{:else if item.item_type === 'weather'}
-					<WeatherWidget
-						{item}
-						onEdit={(anchor) => openEditDialog(item, anchor)}
-						onDelete={() => handleDeleteItem(item.id)}
-					/>
-				{:else}
-					<ShortcutItem {item} onDelete={() => handleDeleteItem(item.id)} />
-				{/if}
-			</div>
-		{/each}
+		<div class="relative z-0 h-full w-full">
+			{#each items as item (item.id)}
+				<div
+					onpointerdown={(e) => startDrag(item, e)}
+					onpointermove={onDragMove}
+					onpointerup={onDragEnd}
+					style="left: {item.pos_x}px; top: {item.pos_y}px; width: {item.width}px; height: {item.height}px; z-index: {item.z_index};"
+					class="absolute cursor-grab touch-none active:cursor-grabbing"
+				>
+					{#if item.item_type === 'calendar'}
+						<CalendarWidget onDelete={() => handleDeleteItem(item.id)} />
+					{:else if item.item_type === 'weather'}
+						<WeatherWidget
+							{item}
+							onEdit={(anchor) => openEditDialog(item, anchor)}
+							onDelete={() => handleDeleteItem(item.id)}
+						/>
+					{:else}
+						<ShortcutItem {item} onDelete={() => handleDeleteItem(item.id)} />
+					{/if}
+				</div>
+			{/each}
+		</div>
 
 		<!-- Right-click desktop context menu -->
 		{#if contextMenu}
@@ -846,7 +894,11 @@
 		initialChatState={chatState}
 		stateLoaded={desktopStateLoaded}
 		onPatchChatState={handlePatchChatState}
+		historyZIndex={windowZIndex('chat_history')}
+		onFocusHistory={() => bringWindowToFront('chat_history')}
 		{getDesktopContext}
+		onOpenPage={handleOpenPage}
+		{getActivePageFrame}
 	/>
 
 	<!-- Auto-show Bottom Task Bar / Dock -->
@@ -891,6 +943,7 @@
 	<AgentDocsAppWindow
 		open={agentDocsOpen}
 		active={activeApp.key === 'agent_docs'}
+		zIndex={windowZIndex('agent_docs')}
 		anchor={agentDocsAnchor}
 		initialRect={agentDocsRect}
 		onRectChange={(r) => {
@@ -898,7 +951,10 @@
 			persistAgentDocsState({ rect: r });
 		}}
 		bind:maximized={agentDocsMaximized}
-		onFocus={() => setActiveDesktopApp('desktop_app', 'agent_docs', 'Agent Docs')}
+		onFocus={() => {
+			setActiveDesktopApp('desktop_app', 'agent_docs', 'Agent Docs');
+			bringWindowToFront('agent_docs');
+		}}
 		onClose={() => {
 			agentDocsOpen = false;
 			if (activeApp.key === 'agent_docs') {
@@ -916,6 +972,7 @@
 	<DocViewerAppWindow
 		open={docViewerOpen}
 		active={activeApp.key === 'doc_viewer'}
+		zIndex={windowZIndex('doc_viewer')}
 		anchor={docViewerAnchor}
 		initialRect={docViewerRect}
 		onRectChange={(r) => {
@@ -923,7 +980,10 @@
 			persistDocViewerState({ rect: r });
 		}}
 		bind:maximized={docViewerMaximized}
-		onFocus={() => setActiveDesktopApp('desktop_app', 'doc_viewer', 'Document Viewer')}
+		onFocus={() => {
+			setActiveDesktopApp('desktop_app', 'doc_viewer', 'Document Viewer');
+			bringWindowToFront('doc_viewer');
+		}}
 		onClose={() => {
 			docViewerOpen = false;
 			if (activeApp.key === 'doc_viewer') {
@@ -936,6 +996,37 @@
 			persistDocViewerState({ open: false });
 		}}
 	/>
+
+	<!-- Opened Page Desktop Windows (/open-page) -->
+	{#each openedPageWindows.list as pageWin (pageWin.id)}
+		{@const winKey = `open_page:${pageWin.id}`}
+		<OpenedPageWindow
+			entry={pageWin}
+			active={activeApp.key === winKey}
+			zIndex={windowZIndex(winKey)}
+			onFocus={() => {
+				openedPageWindows.front(pageWin.id);
+				setActiveDesktopApp('desktop_app', winKey, pageWin.title);
+				bringWindowToFront(winKey);
+			}}
+			onClose={() => {
+				openedPageWindows.close(pageWin.id);
+				windowOrder = windowOrder.filter((k) => k !== winKey);
+				if (activeApp.key === winKey) {
+					const topRemaining = openedPageWindows.topWindow();
+					if (topRemaining) {
+						setActiveDesktopApp('desktop_app', `open_page:${topRemaining.id}`, topRemaining.title);
+					} else if (docViewerOpen) {
+						setActiveDesktopApp('desktop_app', 'doc_viewer', 'Document Viewer');
+					} else if (agentDocsOpen) {
+						setActiveDesktopApp('desktop_app', 'agent_docs', 'Agent Docs');
+					} else {
+						setActiveDesktopApp('desktop', 'desktop', 'SemOS Desktop');
+					}
+				}
+			}}
+		/>
+	{/each}
 
 	<!-- Add / Edit Desktop Item Movable Dialog -->
 	<AddItemDialog

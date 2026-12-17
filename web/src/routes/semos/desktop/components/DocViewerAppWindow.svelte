@@ -8,6 +8,7 @@
 	interface Props {
 		open: boolean;
 		active?: boolean;
+		zIndex?: number;
 		anchor?: DOMRect;
 		initialRect?: DialogRect;
 		onRectChange?: (rect: DialogRect) => void;
@@ -19,6 +20,7 @@
 	let {
 		open,
 		active = false,
+		zIndex,
 		anchor,
 		initialRect,
 		onRectChange,
@@ -49,15 +51,15 @@
 		onpointerdown={() => onFocus?.()}
 		style:width={maximized ? 'min(95vw, 1520px)' : 'min(1180px, 90vw)'}
 		style:height={maximized ? '88vh' : 'min(780px, 84vh)'}
-		class="fixed {active
-			? 'z-46'
-			: 'z-45'} m-0 flex max-h-[92vh] min-h-90 max-w-[96vw] min-w-115 resize flex-col overflow-hidden rounded-[18px] border p-0 shadow-[0_28px_80px_rgba(0,0,0,0.48)] {dark
+		style:z-index={zIndex ?? (active ? 46 : 45)}
+		class="fixed m-0 flex max-h-[92vh] min-h-90 max-w-[96vw] min-w-115 resize flex-col overflow-hidden rounded-[18px] border p-0 shadow-[0_28px_80px_rgba(0,0,0,0.48)] {dark
 			? 'border-white/15 bg-[#171B26] text-slate-100'
 			: 'border-black/15 bg-[#F2F4F7] text-slate-900'}"
 	>
 		<!-- macOS-style Desktop App Window Title Bar -->
 		<header
 			use:movableDialog={{ anchor, initialRect, onRectChange }}
+			role="presentation"
 			ondblclick={() => (maximized = !maximized)}
 			class="flex h-10 shrink-0 cursor-move touch-none items-center justify-between border-b px-3.5 select-none {dark
 				? 'border-white/10 bg-[#1F2333]/95 text-slate-100'

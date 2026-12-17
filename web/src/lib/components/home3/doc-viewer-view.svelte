@@ -155,8 +155,8 @@
    if (node.id === 'markdown') {
     try {
     const originalMarkdown = (record.type || '').toLowerCase() === 'markdown' || /\.md$/i.test(record.file_name || '');
-    const response = await fetch(originalMarkdown ? `/api/v1/kb/inputs/${record.id}/file` : `/api/v1/kb/inputs/${record.id}/markdown`);
-    if (response.status === 404) return [node.id, [], false] as const;
+    const response = await fetch(originalMarkdown ? `/api/v1/kb/inputs/${record.id}/file` : `/api/v1/kb/inputs/${record.id}/markdown?optional=1`);
+    if (response.status === 204 || response.status === 404) return [node.id, [], false] as const;
     if (!response.ok) return [node.id, [], true] as const;
     const text = await response.text();
     if (version === requestVersion) markdown = text;

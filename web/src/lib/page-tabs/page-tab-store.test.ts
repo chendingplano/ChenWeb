@@ -104,6 +104,9 @@ describe('chat view state', () => {
 		};
 		saveChatState('user-a', withExplorer, storage);
 		expect(loadChatState('user-a', storage)).toEqual(withExplorer);
+		const withDevices: SavedChatState = { ...withExplorer, explorer: { view: 'devices' } };
+		saveChatState('user-a', withDevices, storage);
+		expect(loadChatState('user-a', storage)).toEqual(withDevices);
 		saveChatState('user-a', { ...withExplorer, explorer: { view: 'nowhere' } } as unknown as SavedChatState, storage);
 		const loaded = loadChatState('user-a', storage);
 		expect(loaded?.infoTab).toBe('explorer');

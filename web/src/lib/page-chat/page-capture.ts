@@ -64,6 +64,80 @@ export function fitWithin(width: number, height: number, max = MAX_PICTURE_SIDE)
 
 export type PagePicture = { mediaType: 'image/jpeg'; data: string; width: number; height: number; bytes: number };
 
+function resolvedBackground(doc: Document, win: Window): string {
+	const bg = win.getComputedStyle(doc.body).backgroundColor;
+	if (bg && bg !== 'transparent' && bg !== 'rgba(0, 0, 0, 0)') return bg;
+	const htmlBg = win.getComputedStyle(doc.documentElement).backgroundColor;
+	if (htmlBg && htmlBg !== 'transparent' && htmlBg !== 'rgba(0, 0, 0, 0)') return htmlBg;
+	return '#ffffff';
+}
+
+function effectiveZIndex(element: Element, win: Window): number {
+	for (let cur: Element | null = element; cur && cur !== element.ownerDocument.body; cur = cur.parentElement) {
+		const z = Number.parseInt(win.getComputedStyle(cur).zIndex, 10);
+		if (!Number.isNaN(z)) return z;
+	}
+	return 0;
+}
+
+/**
+ * html-to-image uses SVG foreignObject, which leaves <iframe> elements blank.
+ * For visible same-origin iframes (such as /open-page dialogs), capture each
+ * iframe's document and composite it onto the page canvas in z-index order.
+ */
+async function compositeSameOriginIframes(doc: Document, target: HTMLCanvasElement): Promise<void> {
+	const win = doc.defaultView;
+	const ctx = target.getContext('2d');
+	if (!win || !ctx) return;
+
+	const frames: { iframe: HTMLIFrameElement; rect: DOMRect; z: number }[] = [];
+	for (const iframe of doc.querySelectorAll('iframe')) {
+		if (iframe.closest(NOT_PAGE)) continue;
+		const style = win.getComputedStyle(iframe);
+		if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') continue;
+		const rect = iframe.getBoundingClientRect();
+		if (rect.width <= 0 || rect.height <= 0) continue;
+		if (rect.bottom <= 0 || rect.right <= 0 || rect.top >= win.innerHeight || rect.left >= win.innerWidth) {
+			continue;
+		}
+		frames.push({ iframe, rect, z: effectiveZIndex(iframe, win) });
+	}
+	frames.sort((a, b) => a.z - b.z);
+
+	for (const { iframe, rect } of frames) {
+		let iframeDoc: Document | null = null;
+		let iframeWin: Window | null = null;
+		try {
+			iframeDoc = iframe.contentDocument;
+			iframeWin = iframe.contentWindow;
+			if (!iframeDoc?.body || !iframeWin) continue;
+		} catch {
+			// Cross-origin iframe: cannot access contentDocument.
+			continue;
+		}
+		const releaseFrame = holdScrollPositions(iframeDoc);
+		try {
+			const width = Math.max(1, Math.round(rect.width));
+			const height = Math.max(1, Math.round(rect.height));
+			const frameCanvas = await captureNode(iframeDoc.body, {
+				filter: keepPageNode,
+				backgroundColor: resolvedBackground(iframeDoc, iframeWin),
+				width,
+				height,
+				style: {
+					transform: `translate(${-iframeWin.scrollX}px, ${-iframeWin.scrollY}px)`,
+					margin: '0'
+				}
+			});
+			ctx.drawImage(frameCanvas, Math.round(rect.left), Math.round(rect.top), width, height);
+		} catch {
+			// Leave frame region as-is if capture fails.
+		} finally {
+			releaseFrame();
+		}
+	}
+}
+
 /**
  * A JPEG of the visible part of the page, without the chat. A picture over
  * MAX_PICTURE_BYTES is made smaller (lower quality, then fewer pixels).
@@ -75,7 +149,7 @@ export async function capturePage(doc: Document = document): Promise<PagePicture
 	try {
 		canvas = await captureNode(doc.body, {
 			filter: keepPageNode,
-			backgroundColor: win.getComputedStyle(doc.body).backgroundColor || '#ffffff',
+			backgroundColor: resolvedBackground(doc, win),
 			width: win.innerWidth,
 			height: win.innerHeight,
 			// The visible part only: the window's own scroll is moved into the picture.
@@ -84,6 +158,7 @@ export async function capturePage(doc: Document = document): Promise<PagePicture
 	} finally {
 		release();
 	}
+	await compositeSameOriginIframes(doc, canvas);
 	let size = fitWithin(canvas.width, canvas.height);
 	for (const quality of [0.85, 0.7, 0.55, 0.55, 0.55]) {
 		const scaled = doc.createElement('canvas');
