@@ -57,6 +57,7 @@
 		isMarkdown,
 		markdownSource,
 		darkMode,
+		contentZoom = 100,
 		actions,
 		contentEl = $bindable(null),
 		onContentClick
@@ -72,6 +73,7 @@
 		/** The Markdown to show, with agent doc references made into links. */
 		markdownSource: string;
 		darkMode: boolean;
+		contentZoom?: number;
 		actions?: Snippet;
 		contentEl?: HTMLElement | null;
 		onContentClick?: (event: MouseEvent) => void;
@@ -225,6 +227,7 @@
 					bind:this={contentEl}
 					onclick={onContentClick}
 					class="agent-doc-viewer-content"
+					style:zoom={contentZoom / 100}
 				>
 					{#if isMarkdown}
 						<MarkdownViewer

@@ -2,6 +2,7 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import { onDestroy, onMount, tick } from 'svelte';
 	import PlusIcon from '@lucide/svelte/icons/plus';
+	import MinusIcon from '@lucide/svelte/icons/minus';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import SearchIcon from '@lucide/svelte/icons/search';
 	import PencilIcon from '@lucide/svelte/icons/pencil';
@@ -544,6 +545,7 @@
 
 	// Adjustable page/content width (null = full 100%)
 	let pageWidthPx = $state<number | null>(960);
+	let contentZoom = $state(100);
 	let resizingWidth = $state(false);
 	let mdEditorPanelEl = $state<HTMLDivElement>();
 	let mdPreviewPanelEl = $state<HTMLDivElement>();
@@ -969,6 +971,7 @@
 					listCollapsed,
 					searchCollapsed,
 					pageSize,
+					contentZoom,
 					currentPage: effectivePage,
 					mode,
 					editingId,
@@ -1002,6 +1005,8 @@
 			const raw = sessionStorage.getItem(STATE_KEY);
 			if (!raw) return {};
 			const saved = JSON.parse(raw);
+			if (typeof saved.contentZoom === 'number' && Number.isFinite(saved.contentZoom))
+				contentZoom = Math.max(50, Math.min(200, saved.contentZoom));
 			if (typeof saved.searchQuery === 'string') searchQuery = saved.searchQuery;
 			if (typeof saved.searchWholeWord === 'boolean') searchWholeWord = saved.searchWholeWord;
 			if (typeof saved.searchCaseSensitive === 'boolean')
@@ -2058,6 +2063,21 @@
 	}
 </script>
 
+{#snippet zoomControl()}
+	<div
+		class="inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px]"
+		style="background:{cardBg}; border-color:{borderColor}; color:{textSecondary};"
+	>
+		<button type="button" aria-label={m.shared_pdf_viewer_zoom_out()} title={m.shared_pdf_viewer_zoom_out()} disabled={contentZoom <= 50} onclick={() => { contentZoom = Math.max(50, contentZoom - 10); persistState(); }} class="rounded p-1 disabled:opacity-40">
+			<MinusIcon class="h-3.5 w-3.5" />
+		</button>
+		<span class="min-w-10 text-center">{contentZoom}%</span>
+		<button type="button" aria-label={m.shared_pdf_viewer_zoom_in()} title={m.shared_pdf_viewer_zoom_in()} disabled={contentZoom >= 200} onclick={() => { contentZoom = Math.min(200, contentZoom + 10); persistState(); }} class="rounded p-1 disabled:opacity-40">
+			<PlusIcon class="h-3.5 w-3.5" />
+		</button>
+	</div>
+{/snippet}
+
 {#snippet highlightedText(text: string, terms: HighlightTerm[])}
 	{#each getHighlightSegments(text, terms) as seg}
 		{#if seg.matched}
@@ -2885,29 +2905,7 @@
 									: m.research_diary_edit_heading()}
 							</h2>
 							<div class="flex flex-wrap items-center gap-2">
-								<div
-									class="inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px]"
-									style="background:{cardBg}; border-color:{borderColor}; color:{textSecondary};"
-									title={m.research_diary_page_width()}
-								>
-									<span class="px-1" style="color:{textMuted};"
-										>{m.research_diary_page_width()}:</span
-									>
-									{#each [{ label: '768', val: 768 }, { label: '960', val: 960 }, { label: '1280', val: 1280 }, { label: m.research_diary_width_full(), val: null }] as preset}
-										<button
-											type="button"
-											onclick={() => saveWidthPref(preset.val)}
-											class="rounded px-1.5 py-0.5 transition-colors"
-											style="background:{pageWidthPx === preset.val
-												? accentTint
-												: 'transparent'}; color:{pageWidthPx === preset.val
-												? accent
-												: textSecondary}; font-weight:{pageWidthPx === preset.val ? '600' : '400'};"
-										>
-											{preset.label}
-										</button>
-									{/each}
-								</div>
+								{@render zoomControl()}
 								<button
 									type="button"
 									onclick={cancelForm}
@@ -3431,7 +3429,7 @@
 						{/if}
 
 						<!-- Content (Rich Text Editor) -->
-						<div class="flex flex-col gap-1.5 {editorFullScreen ? 'min-h-0 flex-1' : ''}">
+						<div class="agent-doc-editor flex flex-col gap-1.5 {editorFullScreen ? 'min-h-0 flex-1' : ''}" style:--content-zoom={contentZoom / 100}>
 							<div class="flex items-center justify-between gap-2">
 								<span class="text-xs font-semibold" style="color:{textSecondary};">
 									{m.research_diary_field_content()}
@@ -3455,9 +3453,6 @@
 										</span>
 										<span aria-hidden="true">·</span>
 									{/if}
-									<span>
-										{pageWidthPx === null ? m.research_diary_width_full() : `${pageWidthPx}px`}
-									</span>
 								</div>
 							</div>
 							{#if isEditingMarkdown}
@@ -3521,14 +3516,16 @@
 												? ''
 												: ' max-height:680px;'}"
 										>
-											<MarkdownViewer
-												source={formContent}
-												gfm
-												math
-												allowImages
-												allowHtmlTables
-												emptyText={m.research_diary_no_content()}
-											/>
+											<div style:zoom={contentZoom / 100}>
+												<MarkdownViewer
+													source={formContent}
+													gfm
+													math
+													allowImages
+													allowHtmlTables
+													emptyText={m.research_diary_no_content()}
+												/>
+											</div>
 										</div>
 										<div
 											role="separator"
@@ -3680,33 +3677,12 @@
 						isMarkdown={activeIsMarkdown}
 						markdownSource={activeLinkedMarkdown}
 						{darkMode}
+						{contentZoom}
 						bind:contentEl={viewContentEl}
 						onContentClick={handleViewerContentClick}
 					>
 						{#snippet actions()}
-						<div
-							class="inline-flex items-center gap-1 rounded-lg border px-1.5 py-1 text-[11px]"
-							style="background:{cardBg}; border-color:{borderColor}; color:{textSecondary};"
-							title={m.research_diary_page_width()}
-						>
-							<span class="px-1" style="color:{textMuted};"
-								>{m.research_diary_page_width()}:</span
-							>
-							{#each [{ label: '768', val: 768 }, { label: '960', val: 960 }, { label: '1280', val: 1280 }, { label: m.research_diary_width_full(), val: null }] as preset}
-								<button
-									type="button"
-									onclick={() => saveWidthPref(preset.val)}
-									class="rounded px-1.5 py-0.5 transition-colors"
-									style="background:{pageWidthPx === preset.val
-										? accentTint
-										: 'transparent'}; color:{pageWidthPx === preset.val
-										? accent
-										: textSecondary}; font-weight:{pageWidthPx === preset.val ? '600' : '400'};"
-								>
-									{preset.label}
-								</button>
-							{/each}
-						</div>
+						{@render zoomControl()}
 						<button
 							type="button"
 							onclick={(e) => {
@@ -3865,3 +3841,9 @@
 	/>
 {/if}
 
+
+<style>
+	.agent-doc-editor :global(.ProseMirror) {
+		zoom: var(--content-zoom);
+	}
+</style>
