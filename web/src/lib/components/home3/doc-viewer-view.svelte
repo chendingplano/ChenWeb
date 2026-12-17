@@ -89,7 +89,7 @@
  let selected = $state<KbInputRecord | null>(null);
  let userOptions = $state<{ value: string; label: string }[]>([]);
  let active = $state('metadata');
- let collections = $state<Record<string, Artifact[]>>({});
+ let collections = $state<Record<string, readonly Artifact[]>>({});
  let showNonEmpty = $state(false);
  let visibleNodes = $derived(showNonEmpty ? nodes.filter((node) => (collections[node.id]?.length ?? 0) > 0) : nodes);
  let failed = $state<string[]>([]);
@@ -110,10 +110,10 @@
  let structureLines = $derived(buildDocStructureLineViews(items as unknown as DocStructureLine[]));
  let fileUrl = $derived(selected ? `/api/v1/kb/inputs/${selected.id}/file` : '');
  let fileKind = $derived(selected ? documentFileKind(selected) : 'other');
+ let isOffice = $derived(fileKind === 'office');
  let previewUrl = $derived(isOffice ? fileUrl + '?preview=pdf' : fileUrl);
  let isImage = $derived(fileKind === 'image');
  let isMarkdown = $derived(fileKind === 'markdown');
- let isOffice = $derived(fileKind === 'office');
  let isPdf = $derived(fileKind === 'pdf');
  const fileIcons = { image: ImageIcon, pdf: FileText, office: FileSpreadsheet, markdown: FileCode, other: FileQuestion };
  function fileKindName(kind: ReturnType<typeof documentFileKind>) {
@@ -174,8 +174,9 @@
  }
  onMount(() => { void loadUserOptions(); });
  function selectNode(id: string) { active = id; selectedIndex = 0; }
- function selectLine(item: { line: DocStructureLine }) {
-  selectedIndex = items.indexOf(item.line as unknown as Artifact);
+ function selectLine(item: { line: DocStructureLine; uiKey?: string }) {
+  const index = structureLines.findIndex((view) => view.uiKey === item.uiKey);
+  selectedIndex = index < 0 ? 0 : index;
   if (item.line.page_number > 0) docPage = item.line.page_number;
   highlightVersion++;
  }
