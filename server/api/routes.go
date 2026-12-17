@@ -535,6 +535,9 @@ func RegisterRoutes(e *echo.Echo) error {
 	filesService.StopWalls = func(paths []string) { harnessFrontends.StopWalls(paths, filesLogger) }
 	harnessFrontendHandler := harnessfrontend.NewHandler(harnessFrontends).
 		WithWalled(appconfig.WalledSessionsOn).
+		WithProduction(func() bool {
+			return strings.TrimSpace(appconfig.AppConfig.Deployment.Role) == deployment.RoleDeploy
+		}).
 		WithWorkspaces(cloudfiles.SessionResolver{Service: filesService, ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) }}).
 		WithAccounts(accountService).
 		WithSpending(spendingService)

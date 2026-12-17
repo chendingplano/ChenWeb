@@ -10,6 +10,11 @@ These tools act in the ChenWeb browser page the user is chatting from: the page 
 
 When the user asks to open, show, display, search, filter, list, or select something in an active SemOS app (for example, asking "what agent docs were created today?" while Agent Docs is the active app), call `run_app_action` (or `open_agent_doc` / `open_page`) to update the app on the user's screen. Do NOT search files on disk with Bash/find or read mirror files instead: the user wants their live app updated AND answered from its result. Read files on disk only when the user explicitly asks about file contents or code.
 
+When the user asks to modify the SemOS/ChenWeb UI or source code (vibe coding):
+- Check `[ChenWeb page context]` first. If it states that vibe coding is enabled, edit the source files directly in `ChenWeb/web` (or `ChenWeb/server`), verify your changes (e.g. `bun run check`), and call `reload_page` if appropriate.
+- When adding new Paraglide i18n keys (`m.*()`), add them to `ChenWeb/web/messages/en.json` and `ChenWeb/web/messages/zh-cn.json` **before** editing `.svelte` files that reference them, so Vite HMR does not error on the live page mid-turn.
+- If `[ChenWeb page context]` states that this is a production environment or that the user is not authorized to modify source code, refuse the code modification and inform the user.
+
 ## open_agent_doc
 
 Open an agent doc in a window on the user's ChenWeb page, given its document ID (YYYYMMDD-NN-<type>, for example 20261125-01-devdoc). Use it whenever the user asks to open, show or display an agent doc; do not search for or read the doc's file instead. The answer says whether the window opened.

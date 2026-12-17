@@ -211,6 +211,7 @@ export interface DesktopStateData {
 	seeded?: boolean;
 	apps_dialog?: {
 		open?: boolean;
+		pinned?: boolean;
 		rect?: DesktopWindowRect;
 		category?: string;
 		query?: string;

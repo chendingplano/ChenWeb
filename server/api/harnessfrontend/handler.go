@@ -40,6 +40,18 @@ type Handler struct {
 	accounts   *harnessaccounts.Service
 	spending   SpendGuard
 	walledOn   func() bool
+	prodOn     func() bool
+}
+
+// WithProduction tells the handler whether this server is a production deployment.
+// Production systems automatically reject any vibe-coding / code-modification attempt.
+func (h *Handler) WithProduction(fn func() bool) *Handler {
+	h.prodOn = fn
+	return h
+}
+
+func (h *Handler) productionMode() bool {
+	return h.prodOn != nil && h.prodOn()
 }
 
 // WithAccounts makes every turn run on the account its user chose for the assistant, or refuses
@@ -90,8 +102,19 @@ func (h *Handler) WithWorkspaces(r WorkspaceResolver) *Handler {
 // workspaceFolder resolves a workspace ID; 0 keeps the gateway's default folder. A user who is not
 // an administrator must name one of their server workspaces (openspec walled-off-sessions). On a
 // refusal it has written the response.
-func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, host *Host, id int64) (WorkspaceSession, bool) {
+func (h *Handler) workspaceFolder(c echo.Context, rc ApiTypes.RequestContext, host *Host, id int64, vibeCoding bool) (WorkspaceSession, bool) {
 	admin := isAdmin(rc.IsAuthenticated())
+	if vibeCoding {
+		if h.productionMode() {
+			gateRefusal(c, rc, host, "code modification is disabled on production systems", "production_code_modify_rejected", "MID-20261217-09")
+			return WorkspaceSession{}, false
+		}
+		if !admin {
+			gateRefusal(c, rc, host, "you are not authorized to modify code", "code_modify_unauthorized", "MID-20261217-13")
+			return WorkspaceSession{}, false
+		}
+		return WorkspaceSession{}, true
+	}
 	if id == 0 || h.workspaces == nil {
 		if !admin {
 			gateRefusal(c, rc, host, "choose one of your workspaces under Work in", "workspace_needed", "MID-20261202-96")
@@ -148,7 +171,7 @@ func (h *Handler) queryWorkspaceSession(c echo.Context, rc ApiTypes.RequestConte
 			return WorkspaceSession{}, nil, false
 		}
 	}
-	session, ok := h.workspaceFolder(c, rc, host, id)
+	session, ok := h.workspaceFolder(c, rc, host, id, false)
 	if !ok {
 		return WorkspaceSession{}, nil, false
 	}
@@ -275,8 +298,14 @@ func (h *Handler) ListHarnesses(c echo.Context) error {
 	if user == nil {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "authentication required"})
 	}
+	prod := h.productionMode()
 	if isAdmin(user) {
-		return c.JSON(http.StatusOK, map[string]any{"harnesses": h.registry.Names()})
+		return c.JSON(http.StatusOK, map[string]any{
+			"harnesses":     h.registry.Names(),
+			"is_production": prod,
+			"is_admin":      true,
+			"can_vibe_code": !prod,
+		})
 	}
 	if !h.walledSessions() {
 		return c.JSON(http.StatusForbidden, map[string]string{"error": "admin access required"})
@@ -287,7 +316,12 @@ func (h *Handler) ListHarnesses(c echo.Context) error {
 			names = append(names, name)
 		}
 	}
-	return c.JSON(http.StatusOK, map[string]any{"harnesses": names})
+	return c.JSON(http.StatusOK, map[string]any{
+		"harnesses":     names,
+		"is_production": prod,
+		"is_admin":      false,
+		"can_vibe_code": false,
+	})
 }
 
 func pageParams(c echo.Context, defaultLimit int) (int, int) {
@@ -538,6 +572,7 @@ func (h *Handler) Turn(c echo.Context) error {
 		PermissionMode string `json:"permission_mode"`
 		Model          string `json:"model"`
 		WorkspaceID    int64  `json:"workspace_id"`
+		VibeCoding     bool   `json:"vibe_coding"`
 		Image          *struct {
 			MediaType string `json:"media_type"`
 			Data      string `json:"data"`
@@ -575,7 +610,7 @@ func (h *Handler) Turn(c echo.Context) error {
 		image = &TurnImage{MediaType: body.Image.MediaType, Data: body.Image.Data}
 		logger.Info("harness turn carries a picture", "loc", "MID-20261216-76", "harness", host.Name(), "media_type", image.MediaType, "data_length", len(image.Data))
 	}
-	session, ok := h.workspaceFolder(c, rc, host, body.WorkspaceID)
+	session, ok := h.workspaceFolder(c, rc, host, body.WorkspaceID, body.VibeCoding)
 	if !ok {
 		return nil
 	}

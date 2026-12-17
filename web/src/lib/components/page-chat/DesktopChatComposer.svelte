@@ -4,6 +4,10 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import { modeText } from '$lib/components/shared-ui/harness-mode-text';
+	import {
+		clampSlashIndex,
+		resolveSlashKeydown
+	} from '$lib/components/shared-ui/slash-command-completion';
 	import type { HarnessPermissionMode } from '$lib/services/harnessFrontendService';
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import PlusIcon from '@lucide/svelte/icons/plus';
@@ -137,7 +141,38 @@
 			height = clamped.height;
 		}
 	});
+	let composerEl = $state<HTMLDivElement>();
 	let textareaEl = $state<HTMLTextAreaElement>();
+	let slashIndex = $state(0);
+	let slashDismissed = $state(false);
+	let popupPos = $state({ left: 0, bottom: 0 });
+
+	const visibleSlashMatches = $derived(slashDismissed ? [] : slashMatches);
+	const activeSlashIndex = $derived(clampSlashIndex(slashIndex, visibleSlashMatches.length));
+
+	function portalToBody(node: HTMLElement) {
+		document.body.appendChild(node);
+		return {
+			destroy() {
+				node.remove();
+			}
+		};
+	}
+
+	function updatePopupPos() {
+		if (!composerEl || typeof window === 'undefined') return;
+		const rect = composerEl.getBoundingClientRect();
+		popupPos = {
+			left: Math.round(rect.left + 14),
+			bottom: Math.round(window.innerHeight - rect.top + 8)
+		};
+	}
+
+	$effect(() => {
+		void draft;
+		slashIndex = 0;
+		slashDismissed = false;
+	});
 
 	const uid = $props.id();
 
@@ -284,6 +319,18 @@
 			onSkillKeydown(event);
 			return;
 		}
+		const slashAction = resolveSlashKeydown(event, visibleSlashMatches, activeSlashIndex);
+		if (slashAction) {
+			event.preventDefault();
+			if (slashAction.type === 'complete') {
+				onInsertSlashCommand(slashAction.command);
+			} else if (slashAction.type === 'select') {
+				slashIndex = slashAction.index;
+			} else if (slashAction.type === 'dismiss') {
+				slashDismissed = true;
+			}
+			return;
+		}
 		if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
 			event.preventDefault();
 			if (!running) onSend();
@@ -299,12 +346,26 @@
 
 	// The offer and the attached page add rows above the message box, so they do not shrink it.
 	const extraRows = $derived((offer ? 34 : 0) + (attachedPage ? 28 : 0));
+
+	$effect(() => {
+		const open = visibleSlashMatches.length > 0 || skillQuery !== null;
+		if (!open) return;
+		void width;
+		void height;
+		void extraRows;
+		void alwaysShowDock;
+		updatePopupPos();
+		window.addEventListener('resize', updatePopupPos);
+		return () => window.removeEventListener('resize', updatePopupPos);
+	});
 </script>
 
 <div
+	bind:this={composerEl}
 	role="region"
 	aria-label={m.semos_desktop_chat_composer_aria()}
 	style="width: {width}px; height: {height + extraRows}px;"
+	ontransitionend={updatePopupPos}
 	class="fixed left-1/2 z-30 flex -translate-x-1/2 flex-col rounded-2xl border border-white/60 bg-white/94 px-3.5 py-2.5 text-slate-900 shadow-[0_18px_48px_rgba(15,23,42,0.34)] backdrop-blur-2xl transition-[bottom] duration-200 {alwaysShowDock
 		? 'bottom-22'
 		: 'bottom-5'}"
@@ -378,10 +439,13 @@
 		</div>
 	{/if}
 
-	<!-- Skill picker popup -->
+	<!-- Skill picker popup (portaled to body so it stays above desktop windows/dialogs) -->
 	{#if skillQuery !== null}
 		<div
-			class="absolute bottom-full left-3.5 z-40 mb-2 max-h-64 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
+			use:portalToBody
+			data-no-capture
+			style="left: {popupPos.left}px; bottom: {popupPos.bottom}px;"
+			class="fixed z-9999 max-h-64 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
 		>
 			<input
 				type="search"
@@ -415,15 +479,25 @@
 		</div>
 	{/if}
 
-	<!-- Slash command popup -->
-	{#if slashMatches.length > 0}
+	<!-- Slash command popup (portaled to body so it stays above desktop windows/dialogs) -->
+	{#if visibleSlashMatches.length > 0}
 		<div
-			class="absolute bottom-full left-3.5 z-40 mb-2 w-80 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
+			use:portalToBody
+			data-no-capture
+			role="listbox"
+			style="left: {popupPos.left}px; bottom: {popupPos.bottom}px;"
+			class="fixed z-9999 max-h-64 w-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl"
 		>
-			{#each slashMatches as command (command)}
+			{#each visibleSlashMatches as command, index (command)}
 				<button
 					type="button"
-					class="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left text-xs text-slate-700 hover:bg-slate-100"
+					role="option"
+					aria-selected={index === activeSlashIndex}
+					class="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left text-xs text-slate-800 {index ===
+					activeSlashIndex
+						? 'bg-indigo-500/15 font-medium text-indigo-950'
+						: 'hover:bg-slate-100'}"
+					onmouseenter={() => (slashIndex = index)}
 					onclick={() => onInsertSlashCommand(command)}
 				>
 					{command}

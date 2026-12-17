@@ -153,6 +153,8 @@ export type PageContextInput = {
 	page?: SentPage;
 	/** Lightweight Desktop and active-app state (openspec semos-browser-use). */
 	desktop?: DesktopContext;
+	/** Vibe-coding policy for the current user and server environment. */
+	vibeCoding?: { allowed: boolean; reason?: 'production' | 'unauthorized' };
 };
 
 /** The page as /send-page describes it. */
@@ -179,7 +181,13 @@ export function buildPageContext(input: PageContextInput): string {
 		PAGE_CONTEXT_MARKER,
 		`Page: view=${input.view ?? '(none)'}, child=${input.child ?? '(none)'}`,
 		`Address: ${input.address}`,
-		'Source root: ChenWeb/web (development build)'
+		input.vibeCoding
+			? input.vibeCoding.allowed
+				? 'Source root: ChenWeb/web (development build; vibe coding enabled — you may inspect and edit ChenWeb source files in this workspace)'
+				: input.vibeCoding.reason === 'production'
+					? 'Environment: production (code modification is disabled — reject any request to modify source code)'
+					: 'Permissions: user is not authorized to modify source code (reject any request to modify source code)'
+			: 'Source root: ChenWeb/web (development build)'
 	];
 	if (input.desktop) lines.push(...desktopContextLines(input.desktop));
 	if (input.page) lines.push(...sentPageLines(input.page, input.occurrences));

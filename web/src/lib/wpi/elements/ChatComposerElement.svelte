@@ -16,6 +16,7 @@
 	import { localized } from '../text';
 	import { cssLength } from '../layout';
 	import { modeText } from '$lib/components/shared-ui/harness-mode-text';
+	import { clampSlashIndex, resolveSlashKeydown } from '$lib/components/shared-ui/slash-command-completion';
 	import type { HarnessPermissionMode } from '$lib/services/harnessFrontendService';
 	import type { ElementProps } from './index';
 
@@ -38,9 +39,11 @@
 	});
 
 	const id = $props.id();
+	let textareaEl = $state<HTMLTextAreaElement>();
 	let draft = $state('');
 	// Escape hides the slash command list until the draft is edited again.
 	let slashHidden = $state(false);
+	let slashIndex = $state(0);
 	let promptOpen = $state(false);
 	let promptSearch = $state('');
 	let editorOpen = $state(false);
@@ -55,6 +58,13 @@
 			? chat.slashCommands.filter((command) => command.toLowerCase().includes(draft.toLowerCase()))
 			: []
 	);
+	const activeSlashIndex = $derived(clampSlashIndex(slashIndex, slashMatches.length));
+
+	$effect(() => {
+		void draft;
+		slashIndex = 0;
+		slashHidden = false;
+	});
 	const prompts = $derived(
 		[...chat.prompts]
 			.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
@@ -70,12 +80,30 @@
 		void chat.send(text);
 	}
 
+	function insertSlashCommand(command: string) {
+		draft = `${command} `;
+		requestAnimationFrame(() => {
+			textareaEl?.focus();
+			textareaEl?.setSelectionRange(draft.length, draft.length);
+		});
+	}
+
 	function onKeydown(event: KeyboardEvent) {
+		const slashAction = resolveSlashKeydown(event, slashMatches, activeSlashIndex);
+		if (slashAction) {
+			event.preventDefault();
+			if (slashAction.type === 'complete') {
+				insertSlashCommand(slashAction.command);
+			} else if (slashAction.type === 'select') {
+				slashIndex = slashAction.index;
+			} else if (slashAction.type === 'dismiss') {
+				slashHidden = true;
+			}
+			return;
+		}
 		if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !event.isComposing) {
 			event.preventDefault();
 			send();
-		} else if (event.key === 'Escape' && slashMatches.length) {
-			slashHidden = true;
 		}
 	}
 </script>
@@ -84,6 +112,7 @@
 	<label for={id} class="sr-only">{m.wpi_chat_message()}</label>
 	<textarea
 		{id}
+		bind:this={textareaEl}
 		bind:value={draft}
 		rows={d.rows ?? 3}
 		style:height={cssLength(d.message_box_height)}
@@ -94,13 +123,14 @@
 	></textarea>
 
 	{#if slashMatches.length}
-		<ul class="bg-popover text-popover-foreground w-full max-w-80 rounded-lg border p-1 shadow-md" aria-label={m.wpi_chat_slash_commands()}>
-			{#each slashMatches as command (command)}
-				<li>
+		<ul class="bg-popover text-popover-foreground w-full max-w-80 rounded-lg border p-1 shadow-md" role="listbox" aria-label={m.wpi_chat_slash_commands()}>
+			{#each slashMatches as command, index (command)}
+				<li role="option" aria-selected={index === activeSlashIndex}>
 					<button
 						type="button"
-						class="hover:bg-accent focus-visible:bg-accent w-full rounded px-2 py-1.5 text-left text-xs outline-none"
-						onclick={() => (draft = `${command} `)}
+						class="hover:bg-accent focus-visible:bg-accent w-full rounded px-2 py-1.5 text-left text-xs outline-none {index === activeSlashIndex ? 'bg-accent font-medium' : ''}"
+						onmouseenter={() => (slashIndex = index)}
+						onclick={() => insertSlashCommand(command)}
 					>
 						{command}
 					</button>

@@ -71,6 +71,7 @@
 	let launcherAnchor = $state<DOMRect | undefined>(undefined);
 
 	let appsDialogOpen = $state(false);
+	let appsDialogPinned = $state(false);
 	let appsDialogAnchor = $state<DOMRect | undefined>(undefined);
 	let appsDialogRect = $state<DesktopWindowRect | undefined>(undefined);
 	let appsDialogCategory = $state<string>('all');
@@ -147,6 +148,7 @@
 		persistStatePatch({
 			apps_dialog: {
 				open: appsDialogOpen,
+				pinned: appsDialogPinned,
 				rect: appsDialogRect,
 				category: appsDialogCategory,
 				query: appsDialogQuery,
@@ -251,6 +253,11 @@
 		}
 	}
 
+	function toggleAppsDialogPin() {
+		appsDialogPinned = !appsDialogPinned;
+		persistAppsDialogState({ pinned: appsDialogPinned });
+	}
+
 	function handleLaunchDesktopApp(app: DesktopApp, anchor: DOMRect) {
 		if (app.app_key === 'agent_docs') {
 			agentDocsAnchor = anchor;
@@ -298,6 +305,9 @@
 			}
 			if (typeof remoteState.apps_dialog.open === 'boolean') {
 				appsDialogOpen = remoteState.apps_dialog.open;
+			}
+			if (typeof remoteState.apps_dialog.pinned === 'boolean') {
+				appsDialogPinned = remoteState.apps_dialog.pinned;
 			}
 		}
 		if (remoteState.agent_docs) {
@@ -765,12 +775,14 @@
 	<!-- Applications Grid Movable Dialog (DB-backed kb.desktop_apps) -->
 	<AppsDialog
 		open={appsDialogOpen}
+		pinned={appsDialogPinned}
 		anchor={appsDialogAnchor}
 		initialRect={appsDialogRect}
 		onRectChange={(r) => {
 			appsDialogRect = r;
 			persistAppsDialogState({ rect: r });
 		}}
+		onTogglePin={toggleAppsDialogPin}
 		bind:selectedCategorySlug={appsDialogCategory}
 		bind:query={appsDialogQuery}
 		categories={desktopAppCategories}

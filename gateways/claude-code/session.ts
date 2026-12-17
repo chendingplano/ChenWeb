@@ -52,6 +52,8 @@ export function claudeCodeOptions(env: SessionEnvironment, instructions?: string
 }
 
 export class SessionBusyError extends Error {}
+const PAGE_ACTION_TOOL_SET: ReadonlySet<string> = new Set(PAGE_ACTION_TOOL_NAMES);
+
 export class SessionClosedError extends Error {}
 
 /** Feeds user messages to Claude Code as they arrive, like typing into a terminal. */
@@ -131,8 +133,8 @@ export class LiveSession {
       ...(options.provider ? { settings: options.provider.settingsFile } : options.model ? { model: options.model } : {}),
       canUseTool: this.#canUseTool,
       // ChenWeb's page actions, next to Claude Code's own tools and MCP servers; none changes data.
+      // Auto-approved in #canUseTool (instead of bare allowedTools) to avoid SDK CLAUDE_SDK_CAN_USE_TOOL_SHADOWED warnings.
       mcpServers: { [PAGE_ACTION_SERVER]: pageActionServer((action, args) => this.requestPageAction(action, args)) },
-      allowedTools: PAGE_ACTION_TOOL_NAMES,
       includePartialMessages: true,
       ...(options.resume ? { resume: options.resume } : {}),
     } });
@@ -277,6 +279,9 @@ export class LiveSession {
   // Claude Code's permission rules run first; only calls it would prompt for
   // in a terminal arrive here, and the user answers them in ChenWeb.
   #canUseTool: CanUseTool = (toolName, input, options) => {
+    if (PAGE_ACTION_TOOL_SET.has(toolName)) {
+      return Promise.resolve({ behavior: "allow", updatedInput: input });
+    }
     const turn = this.#turn;
     if (!turn) return Promise.resolve({ behavior: "deny", message: "No one is attending this session." });
     const requestId = options.toolUseID;

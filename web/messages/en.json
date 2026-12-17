@@ -11572,6 +11572,8 @@
 	"semos_desktop_apps_search_placeholder": "Search apps…",
 	"semos_desktop_apps_more": "More options",
 	"semos_desktop_apps_refresh": "Refresh",
+	"semos_desktop_apps_pin": "Keep open",
+	"semos_desktop_apps_unpin": "Stop keeping open",
 	"semos_desktop_apps_category_all": "All",
 	"semos_desktop_apps_loading": "Loading applications…",
 	"semos_desktop_apps_empty": "No matching applications.",
@@ -11607,5 +11609,9 @@
 	"page_chat_continue_offer": "Continue your last conversation: {title}?",
 	"page_chat_continue": "Continue",
 	"page_chat_open": "Open the chat",
-	"page_chat_close": "Close the chat"
+	"page_chat_close": "Close the chat",
+	"page_chat_vibe_blocked_title": "Code Modification Not Allowed",
+	"page_chat_vibe_production_rejected": "This is a production system. Any attempt to modify code is automatically rejected ({loc}).",
+	"page_chat_vibe_unauthorized": "You are not authorized to modify code. Please contact an administrator ({loc}).",
+	"page_chat_vibe_ok": "OK"
 }

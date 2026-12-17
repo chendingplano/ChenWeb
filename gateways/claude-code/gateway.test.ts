@@ -629,7 +629,12 @@ describe("page actions", () => {
     await events(await call("POST", "/v1/turns", { message: "hi" }));
     const options = claude.calls[0]!;
     expect(Object.keys(options.mcpServers ?? {})).toEqual(["chenweb-page"]);
-    expect(options.allowedTools).toEqual(["mcp__chenweb-page__open_agent_doc", "mcp__chenweb-page__open_page", "mcp__chenweb-page__highlight", "mcp__chenweb-page__reload_page", "mcp__chenweb-page__run_app_action"]);
+    expect(options.allowedTools).toBeUndefined();
+    const canUseTool = options.canUseTool as CanUseTool;
+    for (const name of ["mcp__chenweb-page__open_agent_doc", "mcp__chenweb-page__open_page", "mcp__chenweb-page__highlight", "mcp__chenweb-page__reload_page", "mcp__chenweb-page__run_app_action"]) {
+      const decision = await canUseTool(name, { a: 1 }, { signal: new AbortController().signal, toolUseID: `t-${name}` });
+      expect(decision).toEqual({ behavior: "allow", updatedInput: { a: 1 } });
+    }
     expect(options.tools).toEqual({ type: "preset", preset: "claude_code" });
     expect(options.settingSources).toEqual(["user", "project", "local"]);
   });

@@ -38,6 +38,34 @@ export function agentForHarness(harness: string): string {
 	return Object.keys(HARNESS_BY_AGENT).find((agent) => HARNESS_BY_AGENT[agent] === harness) ?? '';
 }
 
+export type HarnessCapabilities = {
+	harnesses: string[];
+	isProduction: boolean;
+	isAdmin: boolean;
+	canVibeCode: boolean;
+};
+
+export async function getHarnessCapabilities(
+	fetchFn: typeof fetch = fetch
+): Promise<HarnessCapabilities> {
+	const res = await fetchFn(BASE, { credentials: 'same-origin', cache: 'no-store' });
+	if (!res.ok) {
+		throw new Error(`Harness capabilities unavailable (${res.status})`);
+	}
+	const body = (await res.json()) as {
+		harnesses?: string[];
+		is_production?: boolean;
+		is_admin?: boolean;
+		can_vibe_code?: boolean;
+	};
+	return {
+		harnesses: body.harnesses ?? [],
+		isProduction: Boolean(body.is_production),
+		isAdmin: Boolean(body.is_admin),
+		canVibeCode: Boolean(body.can_vibe_code)
+	};
+}
+
 export async function listHarnessModels(
 	harness: string,
 	fetchFn: typeof fetch = fetch
@@ -147,6 +175,8 @@ export type HarnessTurn = {
 	permission_mode?: HarnessPermissionMode;
 	/** The workspace the session works in (openspec chat-workspaces); none uses the gateway's default folder. */
 	workspace_id?: number;
+	/** True when an authorized developer is vibe-coding from SemOS Desktop in development. */
+	vibe_coding?: boolean;
 	/** One picture sent with the message (openspec send-page-and-page-actions); only for harnesses in HARNESS_TAKES_PICTURES. */
 	image?: { media_type: 'image/jpeg' | 'image/png'; data: string };
 };

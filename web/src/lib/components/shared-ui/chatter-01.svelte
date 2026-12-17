@@ -46,6 +46,7 @@
 	} from './harness-conversation';
 	import PageTab, { type PageChange, type PageTabApi } from '$lib/page-tabs/PageTab.svelte';
 	import { OPEN_PAGE_COMMAND, parseOpenPage, type OpenPageCommand } from '$lib/page-tabs/open-page-command';
+	import { clampSlashIndex, resolveSlashKeydown } from './slash-command-completion';
 	import { withPageContext } from '$lib/page-tabs/component-ids';
 	import { afterTurn } from '$lib/page-tabs/edit-tools';
 	import { loadPageTabs, savePageTabs, type SavedPageTab, loadChatState, saveChatState, type SavedChatState } from '$lib/page-tabs/page-tab-store';
@@ -281,6 +282,24 @@
 		}
 	}
 
+	function composerKeydown(event: KeyboardEvent) {
+		if (skillQuery !== null) {
+			skillKeydown(event);
+			return;
+		}
+		const slashAction = resolveSlashKeydown(event, visibleSlashMatches, activeSlashIndex);
+		if (slashAction) {
+			event.preventDefault();
+			if (slashAction.type === 'complete') {
+				insertSlashCommand(slashAction.command);
+			} else if (slashAction.type === 'select') {
+				slashIndex = slashAction.index;
+			} else if (slashAction.type === 'dismiss') {
+				slashDismissed = true;
+			}
+		}
+	}
+
 	let promptSearch = $state('');
 	let promptDialogOpen = $state(false);
 	let textEditorOpen = $state(false);
@@ -344,6 +363,8 @@
 	);
 
 	// Commands the Chat page handles itself come first.
+	let slashIndex = $state(0);
+	let slashDismissed = $state(false);
 	const slashMatches = $derived(
 		draft.startsWith('/')
 			? [OPEN_PAGE_COMMAND, ...settings.slashCommands.filter((c) => c !== OPEN_PAGE_COMMAND)].filter((command) =>
@@ -351,6 +372,14 @@
 				)
 			: []
 	);
+	const visibleSlashMatches = $derived(slashDismissed ? [] : slashMatches);
+	const activeSlashIndex = $derived(clampSlashIndex(slashIndex, visibleSlashMatches.length));
+
+	$effect(() => {
+		void draft;
+		slashIndex = 0;
+		slashDismissed = false;
+	});
 
 	const harnessColors = $derived({ cardBg, surface2, borderColor, accent, accentTint, textPrimary, textSecondary, textMuted });
 	let commandNotice = $state<string | null>(null);
@@ -1148,6 +1177,10 @@
 
 	function insertSlashCommand(command: string) {
 		draft = `${command} `;
+		requestAnimationFrame(() => {
+			composer?.focus();
+			composer?.setSelectionRange(draft.length, draft.length);
+		});
 	}
 
 	async function saveSettings() {
@@ -1490,7 +1523,7 @@
 				}}
 				oninput={updateSkillPicker}
 				onclick={updateSkillPicker}
-				onkeydown={skillKeydown}
+				onkeydown={composerKeydown}
 				rows={3}
 				placeholder={m.chatter_01_ask_anything_use_for_commands()}
 				class="w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
@@ -1522,15 +1555,20 @@
 					{/if}
 				</div>
 			{/if}
-			{#if slashMatches.length > 0}
+			{#if visibleSlashMatches.length > 0}
 				<div
-					class="absolute bottom-21.5 left-4 z-20 w-80 rounded-xl p-1"
+					role="listbox"
+					class="absolute bottom-21.5 left-4 z-50 max-h-64 w-80 overflow-y-auto rounded-xl p-1"
 					style="background:{cardBg}; border:1px solid {borderColor}; box-shadow:0 10px 24px rgba(0,0,0,0.2);"
 				>
-					{#each slashMatches as command}
+					{#each visibleSlashMatches as command, index (command)}
 						<button
+							type="button"
+							role="option"
+							aria-selected={index === activeSlashIndex}
 							class="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left text-xs"
-							style="color:{textSecondary};"
+							style="color:{index === activeSlashIndex ? textPrimary : textSecondary}; background:{index === activeSlashIndex ? 'rgba(99,102,241,0.15)' : 'transparent'};"
+							onmouseenter={() => (slashIndex = index)}
 							onclick={() => insertSlashCommand(command)}
 						>
 							{command}

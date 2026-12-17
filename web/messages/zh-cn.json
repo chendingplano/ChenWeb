@@ -11572,6 +11572,8 @@
 	"semos_desktop_apps_search_placeholder": "搜索应用…",
 	"semos_desktop_apps_more": "更多选项",
 	"semos_desktop_apps_refresh": "刷新",
+	"semos_desktop_apps_pin": "保持打开",
+	"semos_desktop_apps_unpin": "取消保持打开",
 	"semos_desktop_apps_category_all": "全部",
 	"semos_desktop_apps_loading": "正在加载应用程序…",
 	"semos_desktop_apps_empty": "未找到匹配的应用程序。",
@@ -11607,5 +11609,9 @@
 	"page_chat_continue_offer": "是否继续上一次对话：{title}？",
 	"page_chat_continue": "继续",
 	"page_chat_open": "打开聊天",
-	"page_chat_close": "关闭聊天"
+	"page_chat_close": "关闭聊天",
+	"page_chat_vibe_blocked_title": "不允许修改代码",
+	"page_chat_vibe_production_rejected": "当前为生产系统，所有修改代码的尝试都会被自动拒绝（{loc}）。",
+	"page_chat_vibe_unauthorized": "您没有修改代码的权限，请联系管理员（{loc}）。",
+	"page_chat_vibe_ok": "知道了"
 }

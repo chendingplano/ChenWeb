@@ -14,6 +14,7 @@
 		type HarnessPermissionMode,
 		providerOfModel,
 		decideHarnessPermission,
+		getHarnessCapabilities,
 		getHarnessMessages,
 		interruptHarnessTurn,
 		listHarnessModels,
@@ -52,6 +53,11 @@
 	import { capturePage, type PagePicture } from '$lib/page-chat/page-capture';
 	import { highlightComponent, runPageAction } from '$lib/page-chat/page-actions';
 	import { executeAppAction } from '$lib/page-chat/frontend-controller';
+	import {
+		evaluateCodeModifyAccess,
+		type VibeCodingPolicy
+	} from '$lib/page-chat/vibe-coding-policy';
+	import { movableDialog } from '$lib/components/shared-ui/movable-dialog';
 	import type { DesktopContext } from '$lib/page-tabs/component-ids';
 	import { agentDocWindows } from '$lib/page-chat/agent-doc-windows.svelte';
 	import AgentDocWindows from '$lib/page-chat/AgentDocWindows.svelte';
@@ -169,6 +175,52 @@
 	const following = new AbortController();
 	let commandNotice = $state<string | null>(null);
 	let composerRef = $state<DesktopChatComposer>();
+	let vibePolicy = $state<VibeCodingPolicy>({
+		isProduction: !import.meta.env.DEV,
+		isAdmin: false,
+		canVibeCode: false
+	});
+	let vibePolicyPopup = $state<{ title: string; message: string } | null>(null);
+	let vibePopupEl = $state<HTMLDialogElement>();
+
+	$effect(() => {
+		if (vibePolicyPopup) {
+			if (vibePopupEl && !vibePopupEl.open) vibePopupEl.show();
+		} else if (vibePopupEl?.open) {
+			vibePopupEl.close();
+		}
+	});
+
+	function showVibeBlockedPopup(reason: 'production' | 'unauthorized', detail?: string) {
+		vibePolicyPopup = {
+			title: m.page_chat_vibe_blocked_title(),
+			message:
+				detail ||
+				(reason === 'production'
+					? m.page_chat_vibe_production_rejected({ loc: 'MID-20261217-00' })
+					: m.page_chat_vibe_unauthorized({ loc: 'MID-20261217-01' }))
+		};
+	}
+
+	async function loadVibePolicy() {
+		const fallbackAdmin = Boolean(appAuthStore.getUser()?.isAdmin);
+		const fallbackProd = !import.meta.env.DEV;
+		vibePolicy = {
+			isProduction: fallbackProd,
+			isAdmin: fallbackAdmin,
+			canVibeCode: fallbackAdmin && !fallbackProd
+		};
+		try {
+			const caps = await getHarnessCapabilities();
+			vibePolicy = {
+				isProduction: caps.isProduction,
+				isAdmin: caps.isAdmin,
+				canVibeCode: caps.canVibeCode
+			};
+		} catch {
+			// Keep client fallback if capabilities endpoint is unavailable.
+		}
+	}
 
 	// Skill autocomplete state
 	let skillNames = $state<string[]>([]);
@@ -363,6 +415,10 @@
 		existing?: { sessionId?: string; title?: string; workspaceId?: number }
 	): string {
 		const id = `desktop-harness-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+		// On SemOS Desktop when vibe coding is enabled, default new tabs to the repo workspace (undefined)
+		// rather than a user's SemOSFiles workspace so the agent can inspect and edit ChenWeb code.
+		const defaultWorkspaceId =
+			getDesktopContext && vibePolicy.canVibeCode ? undefined : (selectedWorkspaceId ?? undefined);
 		sessions = [
 			...sessions,
 			{
@@ -372,7 +428,7 @@
 				harness,
 				harnessSessionId: existing?.sessionId,
 				items: [],
-				workspaceId: existing?.workspaceId ?? selectedWorkspaceId ?? undefined
+				workspaceId: existing && 'workspaceId' in existing ? existing.workspaceId : defaultWorkspaceId
 			}
 		];
 		activeSessionId = id;
@@ -631,13 +687,39 @@
 			return sendHarnessMessage(input, fresh, page);
 		}
 		const { id, harness } = tab;
+		const useVibeCoding = Boolean(getDesktopContext && vibePolicy.canVibeCode);
+		// A restored session from a server workspace (e.g. SemOSFiles) cannot be resumed in the repo
+		// workspace: start a fresh repo-workspace tab when vibe coding is active on SemOS Desktop.
+		if (useVibeCoding && tab.workspaceId !== undefined) {
+			if (tab.harnessSessionId) {
+				const fresh = newHarnessTab(harness, { workspaceId: undefined });
+				return sendHarnessMessage(input, fresh, page);
+			}
+			updateSession(id, (session) => ({ ...session, workspaceId: undefined }));
+		}
 		const sendPicture = Boolean(page?.picture && HARNESS_TAKES_PICTURES.has(harness));
 		const desktop = getDesktopContext?.() ?? undefined;
+		const vibeContext = getDesktopContext
+			? {
+					allowed: vibePolicy.canVibeCode,
+					reason: vibePolicy.isProduction
+						? ('production' as const)
+						: !vibePolicy.isAdmin
+							? ('unauthorized' as const)
+							: undefined
+				}
+			: undefined;
 		const formattedInput = toHarnessSkillSyntax(harness, input);
 		const message = page
 			? withPageContext(
 					formattedInput,
-					buildPageContext({ ...page, text: input, page: { ...page.page, picture: sendPicture }, desktop })
+					buildPageContext({
+						...page,
+						text: input,
+						page: { ...page.page, picture: sendPicture },
+						desktop,
+						vibeCoding: vibeContext
+					})
 				)
 			: desktop
 				? withPageContext(
@@ -648,7 +730,8 @@
 							child: null,
 							text: input,
 							occurrences: [],
-							desktop
+							desktop,
+							vibeCoding: vibeContext
 						})
 					)
 				: formattedInput;
@@ -681,7 +764,8 @@
 					message,
 					model,
 					permission_mode: modeChoices.length ? selectedMode : undefined,
-					workspace_id: tab.workspaceId,
+					workspace_id: useVibeCoding ? undefined : tab.workspaceId,
+					vibe_coding: useVibeCoding || undefined,
 					image: sendPicture ? { media_type: page!.picture!.mediaType, data: page!.picture!.data } : undefined
 				},
 				(event, eventId) => onTurnEvent(id, event, eventId),
@@ -690,6 +774,14 @@
 			offerReload(id, turnStart);
 		} catch (error) {
 			if (leaving || following.signal.aborted) return;
+			if (error instanceof HarnessRequestError && error.code === 'production_code_modify_rejected') {
+				showVibeBlockedPopup('production', error.message);
+				return;
+			}
+			if (error instanceof HarnessRequestError && error.code === 'code_modify_unauthorized') {
+				showVibeBlockedPopup('unauthorized', error.message);
+				return;
+			}
 			addNotice(
 				id,
 				error instanceof HarnessRequestError && error.code === 'assistant_not_available'
@@ -825,9 +917,25 @@
 				tab.workspaceId,
 				following.signal
 			);
-			if (followed) offerReload(tabId, turnStart);
+			if (followed) {
+				offerReload(tabId, turnStart);
+			} else if (!leaving && !following.signal.aborted) {
+				// The turn finished before we could reattach (e.g. after Vite HMR remount): pull latest messages.
+				const latest = await getHarnessMessages(tab.harness, tab.harnessSessionId, tab.workspaceId).catch(() => null);
+				if (latest) {
+					updateSession(tabId, (session) => ({ ...session, items: itemsFromHistory(latest) }));
+				}
+			}
 		} catch (error) {
 			if (leaving || following.signal.aborted) return;
+			if (error instanceof HarnessRequestError && error.code === 'production_code_modify_rejected') {
+				showVibeBlockedPopup('production', error.message);
+				return;
+			}
+			if (error instanceof HarnessRequestError && error.code === 'code_modify_unauthorized') {
+				showVibeBlockedPopup('unauthorized', error.message);
+				return;
+			}
 			addNotice(tabId, `${error instanceof Error ? error.message : String(error)} (MID-20261216-15)`);
 		} finally {
 			if (!leaving && !following.signal.aborted) {
@@ -945,6 +1053,32 @@
 			return;
 		}
 
+		// Enforce vibe-coding policy on SemOS Desktop before sending code-modification requests:
+		// production systems reject automatically; unauthorized users see an informative popup.
+		if (getDesktopContext) {
+			const decision = evaluateCodeModifyAccess(input, vibePolicy);
+			if (decision === 'reject_production') {
+				showVibeBlockedPopup('production');
+				return;
+			}
+			if (decision === 'reject_unauthorized') {
+				showVibeBlockedPopup('unauthorized');
+				return;
+			}
+		}
+
+		// On SemOS Desktop (where the composer is part of the desktop), /send-page is the
+		// default for harness messages: capture the page automatically unless one is already
+		// attached or the user is running another slash command.
+		if (getDesktopContext && HARNESS_BY_AGENT[selectedAgent] && !attachedPage && !input.startsWith('/')) {
+			draft = '';
+			const page = await capturePageForMessage();
+			setHistoryOpen(true);
+			ensureActiveTab();
+			await sendHarnessMessage(input, activeSession?.id, page);
+			return;
+		}
+
 		setHistoryOpen(true);
 		ensureActiveTab();
 
@@ -1059,6 +1193,7 @@
 
 		window.addEventListener('pagehide', leavePage);
 
+		await loadVibePolicy();
 		void loadWorkspaces();
 		await restoreChat();
 		await Promise.all([loadSettings(), loadPrompts(), loadSlashCommands(), loadSessions()]);
@@ -1084,6 +1219,46 @@
 
 <!-- Agent doc windows the agent opened on this page (part of the page, so they are in its picture). -->
 <AgentDocWindows />
+
+{#if vibePolicyPopup}
+	<dialog
+		bind:this={vibePopupEl}
+		use:movableDialog={{ handle: '[data-drag-handle]', open: true }}
+		onclose={() => (vibePolicyPopup = null)}
+		data-no-capture
+		aria-labelledby="vibe-policy-popup-title"
+		class="fixed z-[9999] m-0 w-105 max-w-[92vw] min-w-72 resize overflow-auto rounded-2xl border border-amber-300/80 bg-white p-0 text-slate-900 shadow-2xl"
+	>
+		<div
+			data-drag-handle
+			class="flex cursor-move items-center justify-between border-b border-amber-200 bg-amber-50 px-4 py-2.5 select-none"
+		>
+			<h3 id="vibe-policy-popup-title" class="text-sm font-semibold text-amber-950">
+				{vibePolicyPopup.title}
+			</h3>
+			<button
+				type="button"
+				class="cursor-pointer rounded px-1.5 py-0.5 text-xs text-amber-800 hover:bg-amber-100"
+				aria-label={m.chatter_01_close()}
+				onclick={() => (vibePolicyPopup = null)}
+			>
+				✕
+			</button>
+		</div>
+		<div class="p-4 text-sm text-slate-700">
+			<p class="leading-relaxed">{vibePolicyPopup.message}</p>
+			<div class="mt-4 flex justify-end">
+				<button
+					type="button"
+					class="cursor-pointer rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800"
+					onclick={() => (vibePolicyPopup = null)}
+				>
+					{m.page_chat_vibe_ok()}
+				</button>
+			</div>
+		</div>
+	</dialog>
+{/if}
 
 <div data-page-chat class={hidden ? 'hidden' : 'contents'}>
 <!-- Chat History Mini-Window (opened on the right of desktop, moveable, resizeable, closeable) -->

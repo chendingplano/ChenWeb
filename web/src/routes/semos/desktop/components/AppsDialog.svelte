@@ -19,6 +19,8 @@
 		Layers,
 		Network,
 		NotebookText,
+		Pin,
+		PinOff,
 		PenLine,
 		RefreshCw,
 		Search,
@@ -28,9 +30,11 @@
 
 	interface Props {
 		open: boolean;
+		pinned?: boolean;
 		anchor?: DOMRect;
 		initialRect?: DialogRect;
 		onRectChange?: (rect: DialogRect) => void;
+		onTogglePin?: () => void;
 		selectedCategorySlug?: string;
 		query?: string;
 		categories: DesktopAppCategory[];
@@ -44,9 +48,11 @@
 
 	let {
 		open,
+		pinned = false,
 		anchor,
 		initialRect,
 		onRectChange,
+		onTogglePin,
 		selectedCategorySlug = $bindable('all'),
 		query = $bindable(''),
 		categories,
@@ -121,13 +127,13 @@
 			app.widget_type === 'weather' || app.widget_type === 'calendar'
 				? app.widget_type
 				: 'shortcut';
-		onClose();
+		if (!pinned) onClose();
 		onLaunchWidget(targetType, rect);
 	}
 
 	function handleDesktopAppClick(app: DesktopApp, e: MouseEvent) {
 		const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-		onClose();
+		if (!pinned) onClose();
 		onLaunchDesktopApp(app, rect);
 	}
 </script>
@@ -210,7 +216,9 @@
 			href={app.href}
 			target="_blank"
 			rel="noopener noreferrer"
-			onclick={onClose}
+			onclick={() => {
+				if (!pinned) onClose();
+			}}
 			title={desc || label}
 			aria-label={label}
 			class="group flex w-full flex-col items-center gap-1.5 rounded-xl p-1.5 text-center transition-colors hover:bg-black/6 focus:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
@@ -241,6 +249,23 @@
 			</div>
 
 			<div class="flex items-center gap-1.5">
+				<button
+					type="button"
+					onclick={() => onTogglePin?.()}
+					aria-pressed={pinned}
+					title={pinned ? m.semos_desktop_apps_unpin() : m.semos_desktop_apps_pin()}
+					aria-label={pinned ? m.semos_desktop_apps_unpin() : m.semos_desktop_apps_pin()}
+					class="flex h-7 w-7 items-center justify-center rounded-full border transition-colors {pinned
+						? 'border-sky-500/60 bg-sky-500 text-white hover:bg-sky-600'
+						: 'border-black/12 bg-black/4 text-slate-700 hover:bg-black/10'}"
+				>
+					{#if pinned}
+						<PinOff class="h-3.5 w-3.5" />
+					{:else}
+						<Pin class="h-3.5 w-3.5" />
+					{/if}
+				</button>
+
 				<div class="relative">
 					<Search
 						class="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
