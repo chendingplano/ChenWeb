@@ -401,12 +401,16 @@ async function followStream(
 
 	// Reads one stream to its end; ended is set when the turn's last event arrived.
 	async function follow(stream: ReadableStream<Uint8Array>) {
-		const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+		const reader = stream.getReader();
+		const decoder = new TextDecoder();
 		let buffer = '';
 		while (true) {
 			const { done, value } = await reader.read();
-			if (done) break;
-			buffer += value;
+			if (done) {
+				buffer += decoder.decode();
+				break;
+			}
+			buffer += decoder.decode(value, { stream: true });
 			let boundary: number;
 			while ((boundary = buffer.indexOf('\n\n')) >= 0) {
 				const frame = buffer.slice(0, boundary);
