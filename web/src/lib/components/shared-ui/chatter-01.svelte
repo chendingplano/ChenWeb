@@ -4,8 +4,11 @@
 	import { appAuthStore } from '@chendingplano/shared';
 	import {
 		CHAT_HARNESSES,
+		DEFAULT_CHAT_AGENTS,
 		GEMINI_AGENT,
+		chatAgentForHarness,
 		chatterService,
+		mergeChatAgents,
 		type ChatterDialogItem,
 		type ChatterSettings
 	} from '$lib/services/chatterService';
@@ -14,7 +17,6 @@
 	import {
 		HARNESS_MODES,
 		type HarnessPermissionMode,
-		agentForHarness,
 		providerOfModel,
 		decideHarnessPermission,
 		getHarnessMessages,
@@ -29,6 +31,7 @@
 		type HarnessDecision,
 		type HarnessSession
 	} from '$lib/services/harnessFrontendService';
+	import ChatComposer, { type ModelChoice } from './ChatComposer.svelte';
 	import HarnessDialog from './harness-dialog.svelte';
 	import AccountsPanel from './assistant-accounts/accounts-panel.svelte';
 	import UsageMeter from './assistant-accounts/usage-meter.svelte';
@@ -38,7 +41,6 @@
 	import { appendDocLines, docLinePaths, docLines } from './file-explorer/doc-lines';
 	import { codeText, fileErrorText } from './file-explorer/explorer-messages';
 	import FolderOpenIcon from '@lucide/svelte/icons/folder-open';
-	import { modeText } from './harness-mode-text';
 	import {
 		applyEvent,
 		itemsFromHistory,
@@ -47,20 +49,13 @@
 	} from './harness-conversation';
 	import PageTab, { type PageChange, type PageTabApi } from '$lib/page-tabs/PageTab.svelte';
 	import { OPEN_PAGE_COMMAND, parseOpenPage, type OpenPageCommand } from '$lib/page-tabs/open-page-command';
-	import { clampSlashIndex, resolveSlashKeydown } from './slash-command-completion';
 	import { withPageContext } from '$lib/page-tabs/component-ids';
 	import { afterTurn } from '$lib/page-tabs/edit-tools';
 	import { loadPageTabs, savePageTabs, type SavedPageTab, loadChatState, saveChatState, type SavedChatState } from '$lib/page-tabs/page-tab-store';
 	import AppWindowIcon from '@lucide/svelte/icons/app-window';
 
-	import BotIcon from '@lucide/svelte/icons/bot';
-	import PlusIcon from '@lucide/svelte/icons/plus';
-	import MicIcon from '@lucide/svelte/icons/mic';
-	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
-	import SendHorizontalIcon from '@lucide/svelte/icons/send-horizontal';
 	import XIcon from '@lucide/svelte/icons/x';
-	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import HistoryIcon from '@lucide/svelte/icons/history';
 	import SettingsIcon from '@lucide/svelte/icons/settings';
 	import {
@@ -73,9 +68,6 @@
 		saveDisplayPrefs,
 		type ChatDisplayPrefs
 	} from './chat-display-prefs';
-	import SquareIcon from '@lucide/svelte/icons/square';
-
-	type ModelChoice = { value: string; label: string; description?: string; provider?: string };
 
 	type ChatSession = {
 		id: string;
@@ -106,7 +98,7 @@
 	};
 
 	const defaultSettings: ChatterSettings = {
-		agents: ['OpenClaw', 'Claude Code', 'Codex', 'DeepSeek Harness', 'Qwen Code', 'OpenCode', 'pi', GEMINI_AGENT],
+		agents: [...DEFAULT_CHAT_AGENTS],
 		models: ['ChatGPT 5.4', 'Claude Sonnet 4.6', 'GPT-4o', 'Gemini Pro 2.5', 'Qwen3-Coder'],
 		attachments: [
 			m.chatter_01_photos_and_files(),
@@ -242,7 +234,7 @@
 	]);
 	let activeSessionId = $state('local-1');
 	let draft = $state('');
-	let composer: HTMLTextAreaElement;
+	let composerRef = $state<ChatComposer>();
 	let skillNames = $state<string[]>([]);
 	let skillNamesHarness = '';
 	let skillStatus = $state<'idle' | 'loading' | 'ready' | 'error'>('idle');
@@ -252,10 +244,11 @@
 	let skillIndex = $state(0);
 	const skillMatches = $derived(skillQuery === null ? [] : skillNames.filter((name) => name.toLowerCase().includes(skillQuery!.toLowerCase())));
 
-	async function updateSkillPicker() {
-		if (!composer) { skillQuery = null; return; }
-		const end = composer.selectionStart;
-		const match = composer.value.slice(0, end).match(/(?:^|\s)\$([a-zA-Z0-9_-]*)$/);
+	async function updateSkillPicker(el?: HTMLTextAreaElement) {
+		const target = el ?? composerRef?.getTextarea();
+		if (!target) { skillQuery = null; return; }
+		const end = target.selectionStart;
+		const match = target.value.slice(0, end).match(/(?:^|\s)\$([a-zA-Z0-9_-]*)$/);
 		if (!match) { skillQuery = null; return; }
 		skillStart = end - match[1].length - 1;
 		skillEnd = end;
@@ -274,7 +267,7 @@
 		const inserted = `${skillPrefix(selectedHarness ?? 'codex')}${name} `;
 		draft = draft.slice(0, skillStart) + inserted + draft.slice(skillEnd);
 		skillQuery = null;
-		requestAnimationFrame(() => { composer.focus(); composer.setSelectionRange(skillStart + inserted.length, skillStart + inserted.length); });
+		composerRef?.focusAt(skillStart + inserted.length);
 	}
 
 	function skillKeydown(event: KeyboardEvent) {
@@ -288,28 +281,6 @@
 		}
 	}
 
-	function composerKeydown(event: KeyboardEvent) {
-		if (skillQuery !== null) {
-			skillKeydown(event);
-			return;
-		}
-		const slashAction = resolveSlashKeydown(event, visibleSlashMatches, activeSlashIndex);
-		if (slashAction) {
-			event.preventDefault();
-			if (slashAction.type === 'complete') {
-				insertSlashCommand(slashAction.command);
-			} else if (slashAction.type === 'select') {
-				slashIndex = slashAction.index;
-			} else if (slashAction.type === 'dismiss') {
-				slashDismissed = true;
-			}
-		}
-	}
-
-	let promptSearch = $state('');
-	let promptDialogOpen = $state(false);
-	let textEditorOpen = $state(false);
-	let textEditorValue = $state('');
 	let infoTab = $state<'dialog' | 'context' | 'settings' | 'explorer'>('dialog');
 	// The Explorer tab (openspec chat-file-explorer): its remembered place, and a counter that
 	// tells it to list its folder again when an assistant turn ends.
@@ -358,19 +329,7 @@
 	);
 	let harnessSessionList = $state<HarnessSession[]>([]);
 
-	const filteredPrompts = $derived(
-		[...prompts]
-			.sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime())
-			.filter(
-				(prompt) =>
-					prompt.title.toLowerCase().includes(promptSearch.toLowerCase()) ||
-					prompt.content.toLowerCase().includes(promptSearch.toLowerCase())
-			)
-	);
-
 	// Commands the Chat page handles itself come first.
-	let slashIndex = $state(0);
-	let slashDismissed = $state(false);
 	const slashMatches = $derived(
 		draft.startsWith('/')
 			? [OPEN_PAGE_COMMAND, ...settings.slashCommands.filter((c) => c !== OPEN_PAGE_COMMAND)].filter((command) =>
@@ -378,14 +337,8 @@
 				)
 			: []
 	);
-	const visibleSlashMatches = $derived(slashDismissed ? [] : slashMatches);
-	const activeSlashIndex = $derived(clampSlashIndex(slashIndex, visibleSlashMatches.length));
 
-	$effect(() => {
-		void draft;
-		slashIndex = 0;
-		slashDismissed = false;
-	});
+	const composerTheme = $derived({ cardBg, surface2, borderColor, textPrimary, textSecondary, accent, accentTint });
 
 	const harnessColors = $derived({ cardBg, surface2, borderColor, accent, accentTint, textPrimary, textSecondary, textMuted });
 	let commandNotice = $state<string | null>(null);
@@ -547,8 +500,7 @@
 				...res.settings
 			};
 			// Gateway-served harnesses stay in the menu even if a saved list predates them.
-			const missing = Object.keys(CHAT_HARNESSES).filter((a) => !settings.agents.includes(a));
-			if (missing.length) settings = { ...settings, agents: [...settings.agents, ...missing] };
+			settings = { ...settings, agents: mergeChatAgents(settings.agents) };
 			selectedResult = settings.resultOptions[0] ?? selectedResult;
 			selectedSkill = settings.skills[0] ?? selectedSkill;
 		} catch {
@@ -695,16 +647,14 @@
 
 	// Show IDs: a clicked badge's ID goes into the message box at the cursor.
 	function insertAtCursor(text: string) {
-		const start = composer?.selectionStart ?? draft.length;
-		const end = composer?.selectionEnd ?? start;
+		const el = composerRef?.getTextarea();
+		const start = el?.selectionStart ?? draft.length;
+		const end = el?.selectionEnd ?? start;
 		const before = draft.slice(0, start);
 		const inserted = `${before && !/\s$/.test(before) ? ' ' : ''}${text} `;
 		draft = before + inserted + draft.slice(end);
 		const caret = start + inserted.length;
-		requestAnimationFrame(() => {
-			composer?.focus();
-			composer?.setSelectionRange(caret, caret);
-		});
+		composerRef?.focusAt(caret);
 	}
 
 	// Keeps a tab of the selected agent active; a harness always has one.
@@ -1136,7 +1086,7 @@
 			const numbers = new Map(docLines(input).map((line) => [line.path, `doc${line.n}`]));
 			const lines = result.warnings.map((w) => numbers.get(w.path) ?? w.path).join(', ');
 			const reply = await chatAsk?.ask({
-				anchor: composer?.getBoundingClientRect(),
+				anchor: composerRef?.getTextarea()?.getBoundingClientRect(),
 				title: m.chatter_01_unreachable_title(),
 				message: m.chatter_01_unreachable_question({ lines, loc: result.warnings[0].loc }),
 				choices: [
@@ -1148,7 +1098,7 @@
 		}
 		if (!result.drafts.length) return true;
 		const answer = await chatAsk?.ask({
-			anchor: composer?.getBoundingClientRect(),
+			anchor: composerRef?.getTextarea()?.getBoundingClientRect(),
 			title: m.chatter_01_drafts_title(),
 			message: `${m.chatter_01_drafts_question({ files: result.drafts.map((d) => d.location.path).join(', ') })} (MID-20261130-09)`,
 			choices: [
@@ -1175,8 +1125,7 @@
 	function attachPaths(paths: string[]) {
 		draft = appendDocLines(draft, paths);
 		void tick().then(() => {
-			composer?.focus();
-			composer?.setSelectionRange(draft.length, draft.length);
+			composerRef?.focusAt(draft.length);
 		});
 	}
 
@@ -1185,17 +1134,9 @@
 		infoTab = 'explorer';
 	}
 
-	function applyPrompt(content: string) {
-		draft = content;
-		promptDialogOpen = false;
-	}
-
 	function insertSlashCommand(command: string) {
 		draft = `${command} `;
-		requestAnimationFrame(() => {
-			composer?.focus();
-			composer?.setSelectionRange(draft.length, draft.length);
-		});
+		composerRef?.focusAt(draft.length);
 	}
 
 	async function saveSettings() {
@@ -1215,7 +1156,7 @@
 					class="rounded-lg px-3 py-1.5 text-xs font-semibold"
 					style="background:{accentTint}; color:{accent};"
 				>
-					{m.chatter_01_session_harness({ harness: activeSession.harness === 'gemini' ? GEMINI_AGENT : agentForHarness(activeSession.harness) || activeSession.harness })}
+					{m.chatter_01_session_harness({ harness: chatAgentForHarness(activeSession.harness) || activeSession.harness })}
 				</span>
 				<UsageMeter harness={activeSession.harness} reload={explorerReload} color={accent} background={accentTint} />
 			{/if}
@@ -1510,238 +1451,62 @@
 		</div>
 
 		<div class="relative border-t px-4 py-3" style="border-color:{borderColor};">
-			{#if commandNotice}
-				<div class="mb-2 flex items-center gap-2 text-xs" style="color:{textSecondary};" role="status" data-command-notice>
-					<span class="min-w-0 flex-1">{commandNotice}</span>
-					<button
-						type="button"
-						class="cursor-pointer rounded p-0.5"
-						title={m.chatter_01_close()}
-						aria-label={m.chatter_01_close()}
-						onclick={() => (commandNotice = null)}
-					>
-						<XIcon class="h-3 w-3" />
-					</button>
-				</div>
-			{/if}
-			<textarea
-				bind:value={draft}
-				bind:this={composer}
-				ondragover={(event) => {
+			<ChatComposer
+				bind:this={composerRef}
+				bind:draft
+				agents={settings.agents}
+				{selectedAgent}
+				{modelChoices}
+				{selectedModel}
+				{modelsStatus}
+				{modeChoices}
+				{selectedMode}
+				attachments={settings.attachments}
+				resultOptions={settings.resultOptions}
+				{selectedResult}
+				{prompts}
+				{slashMatches}
+				{skillQuery}
+				{skillStatus}
+				{skillMatches}
+				{skillIndex}
+				running={Boolean(activeSession?.running)}
+				sendDisabled={geminiUnavailable}
+				{commandNotice}
+				theme={composerTheme}
+				onSelectAgent={selectAgent}
+				onSelectModel={(model) => {
+					selectedModel = model;
+					savedModels[selectedAgent] = selectedModel;
+					saveSelection();
+				}}
+				onSelectMode={(mode) => (chosenMode = mode)}
+				onSelectResult={(result) => (selectedResult = result)}
+				onSelectAttachment={(item) => {
+					if (item === m.chatter_01_photos_and_files()) openExplorer();
+				}}
+				onNewSession={newSession}
+				onSend={sendMessage}
+				onStop={stopHarnessTurn}
+				onDismissNotice={() => (commandNotice = null)}
+				onInsertSlashCommand={insertSlashCommand}
+				onUpdateSkillPicker={updateSkillPicker}
+				onSkillQueryChange={(query) => {
+					skillQuery = query;
+					skillIndex = 0;
+				}}
+				onSkillKeydown={skillKeydown}
+				onInsertSkill={insertSkill}
+				onTextareaDragOver={(event) => {
 					if (event.dataTransfer?.types.includes(EXPLORER_DRAG_TYPE)) event.preventDefault();
 				}}
-				ondrop={(event) => {
+				onTextareaDrop={(event) => {
 					const data = event.dataTransfer?.getData(EXPLORER_DRAG_TYPE);
 					if (!data) return;
 					event.preventDefault();
 					attachPaths(JSON.parse(data) as string[]);
 				}}
-				oninput={updateSkillPicker}
-				onclick={updateSkillPicker}
-				onkeydown={composerKeydown}
-				rows={3}
-				placeholder={m.chatter_01_ask_anything_use_for_commands()}
-				class="w-full resize-none rounded-xl px-3 py-2 text-sm outline-none"
-				style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-			></textarea>
-
-			{#if skillQuery !== null}
-				<div class="absolute bottom-21.5 left-4 z-20 max-h-64 w-80 overflow-y-auto rounded-xl p-1" style="background:{cardBg}; border:1px solid {borderColor}; box-shadow:0 10px 24px rgba(0,0,0,0.2);">
-					<input
-						type="search"
-						value={skillQuery}
-						placeholder={m.chatter_skill_search()}
-						aria-label={m.chatter_skill_search()}
-						class="mb-1 w-full rounded-md border px-2 py-1.5 text-xs outline-none"
-						style="color:{textPrimary}; background:{cardBg}; border-color:{borderColor};"
-						oninput={(event) => { skillQuery = event.currentTarget.value; skillIndex = 0; }}
-						onkeydown={skillKeydown}
-					/>
-					{#if skillStatus === 'loading'}
-						<div class="px-2 py-1.5 text-xs">{m.chatter_skill_loading()}</div>
-					{:else if skillStatus === 'error'}
-						<div class="px-2 py-1.5 text-xs">{m.chatter_skill_error()}</div>
-					{:else if skillMatches.length === 0}
-						<div class="px-2 py-1.5 text-xs">{m.chatter_skill_empty()}</div>
-					{:else}
-						{#each skillMatches as skill, index}
-							<button class="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left text-xs" style="color:{textPrimary}; background:{index === skillIndex ? 'rgba(99,102,241,0.15)' : 'transparent'};" onclick={() => insertSkill(skill)}>${skill}</button>
-						{/each}
-					{/if}
-				</div>
-			{/if}
-			{#if visibleSlashMatches.length > 0}
-				<div
-					role="listbox"
-					class="absolute bottom-21.5 left-4 z-50 max-h-64 w-80 overflow-y-auto rounded-xl p-1"
-					style="background:{cardBg}; border:1px solid {borderColor}; box-shadow:0 10px 24px rgba(0,0,0,0.2);"
-				>
-					{#each visibleSlashMatches as command, index (command)}
-						<button
-							type="button"
-							role="option"
-							aria-selected={index === activeSlashIndex}
-							class="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left text-xs"
-							style="color:{index === activeSlashIndex ? textPrimary : textSecondary}; background:{index === activeSlashIndex ? 'rgba(99,102,241,0.15)' : 'transparent'};"
-							onmouseenter={() => (slashIndex = index)}
-							onclick={() => insertSlashCommand(command)}
-						>
-							{command}
-						</button>
-					{/each}
-				</div>
-			{/if}
-
-			<div class="mt-2 flex flex-wrap items-center gap-2">
-				<DropdownMenu.Root>
-					<DropdownMenu.Trigger
-						class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-						style="background:{accentTint}; color:{accent}; border:1px solid {borderColor};"
-						title={m.chatter_01_select_ai_assistant()}
-					>
-						<BotIcon class="mr-1 inline h-3.5 w-3.5" />
-						{selectedAgent}
-						<ChevronDownIcon class="ml-1 inline h-3.5 w-3.5" />
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Content>
-						{#each settings.agents as agent}
-							<DropdownMenu.Item onclick={() => selectAgent(agent)}>{agent}</DropdownMenu.Item>
-						{/each}
-					</DropdownMenu.Content>
-				</DropdownMenu.Root>
-
-				<select
-					bind:value={selectedModel}
-					onchange={(event) => {
-						selectedModel = event.currentTarget.value;
-						savedModels[selectedAgent] = selectedModel;
-						saveSelection();
-					}}
-					class="rounded-lg px-3 py-1.5 text-xs"
-					style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-					title={m.chatter_01_select_model()}
-				>
-					{#if modelsStatus === 'loading'}
-						<option value={selectedModel} disabled>{m.chatter_01_models_loading()}</option>
-					{:else if modelsStatus === 'error' && selectedAgent !== GEMINI_AGENT}
-						<option value={selectedModel} disabled>{m.chatter_01_models_unavailable()}</option>
-					{:else if selectedAgent === GEMINI_AGENT && (modelsStatus === 'error' || !modelChoices.length)}
-						<option value="" disabled>{m.chatter_01_gemini_unavailable()}</option>
-					{:else}
-						{#each modelChoices as choice (choice.value)}
-							<option value={choice.value} title={choice.description}>{choice.provider ? `${choice.label} · ${choice.provider}` : choice.label}</option>
-						{/each}
-					{/if}
-				</select>
-
-				{#if modeChoices.length}
-					<select
-						value={selectedMode}
-						onchange={(event) => (chosenMode = event.currentTarget.value as HarnessPermissionMode)}
-						class="rounded-lg px-3 py-1.5 text-xs"
-						style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-						title={m.wpi_chat_mode()}
-						aria-label={m.wpi_chat_mode()}
-					>
-						{#each modeChoices as choice (choice)}
-							<option value={choice} title={modeText(choice).description}>{modeText(choice).label}</option>
-						{/each}
-					</select>
-				{/if}
-
-				<DropdownMenu.Root>
-					<DropdownMenu.Trigger
-						class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-						style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-						title={m.chatter_01_add_attatchments()}
-					>
-						<PlusIcon class="mr-1 inline h-3.5 w-3.5" />
-						{m.chatter_01_attach()}
-					</DropdownMenu.Trigger>
-					<DropdownMenu.Content>
-						{#each settings.attachments as item}
-							{#if item === '---'}
-								<DropdownMenu.Separator />
-							{:else}
-								<DropdownMenu.Item onclick={item === m.chatter_01_photos_and_files() ? openExplorer : undefined}>{item}</DropdownMenu.Item>
-							{/if}
-						{/each}
-					</DropdownMenu.Content>
-				</DropdownMenu.Root>
-
-				<select
-					bind:value={selectedResult}
-					class="rounded-lg px-3 py-1.5 text-xs"
-					style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-					title={m.chatter_01_output_format()}
-				>
-					{#each settings.resultOptions as resultOption}
-						<option value={resultOption}>{resultOption}</option>
-					{/each}
-				</select>
-
-				<button
-					class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-					style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-					onclick={() => (promptDialogOpen = true)}
-					title={m.chatter_01_select_prompts()}
-				>
-					{m.chatter_01_prompt()}
-				</button>
-
-				<button
-					class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-					style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-					title={m.chatter_01_voice()}
-				>
-					<MicIcon class="mr-1 inline h-3.5 w-3.5" />
-					{m.chatter_01_dictate()}
-				</button>
-
-				<button
-					class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-					style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-					onclick={() => {
-						textEditorValue = draft;
-						textEditorOpen = true;
-					}}
-					title={m.chatter_01_use_text_editor()}
-				>
-					<FileTextIcon class="mr-1 inline h-3.5 w-3.5" />
-					{m.chatter_01_text()}
-				</button>
-
-				<button
-					class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-					style="background:{accent}; color:white; border:1px solid {accent};"
-					onclick={newSession}
-				>
-					{m.chatter_01_new_session()}
-				</button>
-
-				<div class="ml-auto">
-					{#if activeSession?.running}
-						<button
-							class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-							style="background:{cardBg}; color:{textPrimary}; border:1px solid {borderColor};"
-							onclick={stopHarnessTurn}
-						>
-							<SquareIcon class="mr-1 inline h-3.5 w-3.5" />
-							{m.chatter_01_stop()}
-						</button>
-					{:else}
-						<button
-							class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-							style="background:{accent}; color:white; border:1px solid {accent};"
-							disabled={geminiUnavailable}
-							onclick={sendMessage}
-						>
-							<SendHorizontalIcon class="mr-1 inline h-3.5 w-3.5" />
-							{m.chatter_01_send()}
-						</button>
-					{/if}
-				</div>
-			</div>
+			/>
 		</div>
 	</div>
 
@@ -2036,89 +1801,4 @@
 	</div>
 	{/if}
 	<ExplorerAsk bind:this={chatAsk} {darkMode} />
-
-	{#if promptDialogOpen}
-		<div
-			class="absolute inset-0 z-40 flex items-center justify-center"
-			style="background:rgba(0,0,0,0.45);"
-		>
-			<div
-				class="w-160 max-w-[92vw] rounded-xl p-4"
-				style="background:{cardBg}; border:1px solid {borderColor};"
-			>
-				<div class="mb-2 text-sm font-semibold" style="color:{textPrimary};">
-					{m.chatter_01_prompt_selection()}
-				</div>
-				<input
-					type="text"
-					placeholder={m.chatter_01_search_prompts()}
-					bind:value={promptSearch}
-					class="mb-3 w-full rounded-lg px-3 py-2 text-sm outline-none"
-					style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
-				/>
-				<div class="max-h-80 space-y-2 overflow-y-auto pr-1">
-					{#each filteredPrompts as prompt (prompt.id)}
-						<button
-							class="w-full cursor-pointer rounded-lg px-3 py-2 text-left"
-							style="background:{surface2}; border:1px solid {borderColor};"
-							onclick={() => applyPrompt(prompt.content)}
-						>
-							<div class="text-sm font-semibold" style="color:{textPrimary};">{prompt.title}</div>
-							<div class="text-xs" style="color:{textSecondary};">{prompt.content}</div>
-						</button>
-					{/each}
-				</div>
-				<div class="mt-3 flex justify-end">
-					<button
-						class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-						style="background:{surface2}; color:{textSecondary}; border:1px solid {borderColor};"
-						onclick={() => (promptDialogOpen = false)}
-					>
-						{m.chatter_01_close()}
-					</button>
-				</div>
-			</div>
-		</div>
-	{/if}
-
-	{#if textEditorOpen}
-		<div
-			class="absolute inset-0 z-40 flex items-center justify-center"
-			style="background:rgba(0,0,0,0.45);"
-		>
-			<div
-				class="w-180 max-w-[95vw] rounded-xl p-4"
-				style="background:{cardBg}; border:1px solid {borderColor};"
-			>
-				<div class="mb-2 text-sm font-semibold" style="color:{textPrimary};">
-					{m.chatter_01_text_editor()}
-				</div>
-				<textarea
-					bind:value={textEditorValue}
-					rows={14}
-					class="w-full rounded-lg p-3 text-sm outline-none"
-					style="background:{surface2}; color:{textPrimary}; border:1px solid {borderColor};"
-				></textarea>
-				<div class="mt-3 flex justify-end gap-2">
-					<button
-						class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-						style="background:{surface2}; color:{textSecondary}; border:1px solid {borderColor};"
-						onclick={() => (textEditorOpen = false)}
-					>
-						{m.chatter_01_cancel()}
-					</button>
-					<button
-						class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
-						style="background:{accent}; color:white; border:1px solid {accent};"
-						onclick={() => {
-							draft = textEditorValue;
-							textEditorOpen = false;
-						}}
-					>
-						{m.chatter_01_apply()}
-					</button>
-				</div>
-			</div>
-		</div>
-	{/if}
 </div>

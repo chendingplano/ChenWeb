@@ -3,6 +3,29 @@ import { HARNESS_BY_AGENT } from './harnessFrontendService';
 export const GEMINI_AGENT = 'Google Gemini';
 export const CHAT_HARNESSES: Record<string, string> = { ...HARNESS_BY_AGENT, [GEMINI_AGENT]: 'gemini' };
 
+/** Default agent list shown in Chat and Desktop/Page Chat composers. */
+export const DEFAULT_CHAT_AGENTS: readonly string[] = [
+	'OpenClaw',
+	'Claude Code',
+	'Codex',
+	'DeepSeek Harness',
+	'Qwen Code',
+	'OpenCode',
+	'pi',
+	GEMINI_AGENT
+];
+
+/** Ensure every gateway-backed chat harness appears in a saved agent list. */
+export function mergeChatAgents(agents: readonly string[]): string[] {
+	const missing = Object.keys(CHAT_HARNESSES).filter((a) => !agents.includes(a));
+	return missing.length ? [...agents, ...missing] : [...agents];
+}
+
+/** The chat agent-menu name of a harness (including Google Gemini), or '' when unknown. */
+export function chatAgentForHarness(harness: string): string {
+	return Object.keys(CHAT_HARNESSES).find((agent) => CHAT_HARNESSES[agent] === harness) ?? '';
+}
+
 const BASE = '/api/v1/chatter';
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {

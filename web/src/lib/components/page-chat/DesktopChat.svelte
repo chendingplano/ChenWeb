@@ -4,12 +4,16 @@
 	import { m } from '$lib/paraglide/messages.js';
 	import { appAuthStore } from '@chendingplano/shared';
 	import {
+		CHAT_HARNESSES,
+		DEFAULT_CHAT_AGENTS,
+		GEMINI_AGENT,
+		chatAgentForHarness,
 		chatterService,
+		mergeChatAgents,
 		type ChatterDialogItem,
 		type ChatterSettings
 	} from '$lib/services/chatterService';
 	import {
-		HARNESS_BY_AGENT,
 		HARNESS_MODES,
 		type HarnessPermissionMode,
 		providerOfModel,
@@ -25,7 +29,6 @@
 		streamHarnessTurn,
 		HarnessRequestError,
 		HARNESS_TAKES_PICTURES,
-		agentForHarness,
 		answerHarnessPageAction,
 		followHarnessTurn,
 		type HarnessDecision,
@@ -39,7 +42,12 @@
 		withPageActionResult,
 		type HarnessItem
 	} from '$lib/components/shared-ui/harness-conversation';
-	import { buildPageContext, withPageContext, type Occurrence, type SentPage } from '$lib/page-tabs/component-ids';
+	import {
+		buildPageContext,
+		withPageContext,
+		type Occurrence,
+		type SentPage
+	} from '$lib/page-tabs/component-ids';
 	import {
 		collectOccurrences,
 		mainContentSource,
@@ -61,7 +69,13 @@
 	import type { DesktopContext } from '$lib/page-tabs/component-ids';
 	import { agentDocWindows } from '$lib/page-chat/agent-doc-windows.svelte';
 	import AgentDocWindows from '$lib/page-chat/AgentDocWindows.svelte';
-	import { loadChat, loadLast, saveChat, saveLast, type SavedTab } from '$lib/page-chat/page-chat-state';
+	import {
+		loadChat,
+		loadLast,
+		saveChat,
+		saveLast,
+		type SavedTab
+	} from '$lib/page-chat/page-chat-state';
 	import { filesApi } from '$lib/components/shared-ui/file-explorer/explorer-api';
 	import DesktopChatComposer, {
 		type ModelChoice,
@@ -106,7 +120,7 @@
 	const DRAFT_KEY = 'semos_desktop_chat_draft';
 
 	const defaultSettings: ChatterSettings = {
-		agents: ['OpenClaw', 'Claude Code', 'Codex', 'DeepSeek Harness', 'Qwen Code', 'OpenCode', 'pi'],
+		agents: [...DEFAULT_CHAT_AGENTS],
 		models: [],
 		attachments: [
 			m.chatter_01_photos_and_files(),
@@ -134,7 +148,7 @@
 	let modelsStatus = $state<'ready' | 'loading' | 'error'>('ready');
 	let modelsRequest = 0;
 
-	const selectedHarness = $derived(HARNESS_BY_AGENT[selectedAgent]);
+	const selectedHarness = $derived(CHAT_HARNESSES[selectedAgent]);
 	let chosenMode = $state<HarnessPermissionMode>('auto');
 	const modeChoices = $derived(HARNESS_MODES[selectedHarness] ?? []);
 	const selectedMode = $derived(modeChoices.includes(chosenMode) ? chosenMode : 'default');
@@ -142,6 +156,10 @@
 		selectedHarness
 			? (harnessModels[selectedHarness] ?? [])
 			: settings.models.map((model) => ({ value: model, label: model }))
+	);
+	const geminiUnavailable = $derived(
+		selectedAgent === GEMINI_AGENT &&
+			(modelsStatus !== 'ready' || !modelChoices.some((choice) => choice.value === selectedModel))
 	);
 
 	let sessions = $state<ChatSession[]>([
@@ -203,7 +221,7 @@
 	}
 
 	async function loadVibePolicy() {
-		const fallbackAdmin = Boolean(appAuthStore.getUser()?.isAdmin);
+		const fallbackAdmin = Boolean(appAuthStore.getUser()?.admin);
 		const fallbackProd = !import.meta.env.DEV;
 		vibePolicy = {
 			isProduction: fallbackProd,
@@ -238,12 +256,13 @@
 	);
 
 	const SEND_PAGE = '/send-page';
-	const slashCommands = $derived([SEND_PAGE, ...settings.slashCommands.filter((command) => command !== SEND_PAGE)]);
+	const slashCommands = $derived([
+		SEND_PAGE,
+		...settings.slashCommands.filter((command) => command !== SEND_PAGE)
+	]);
 	const slashMatches = $derived(
 		draft.startsWith('/')
-			? slashCommands.filter((command) =>
-					command.toLowerCase().includes(draft.toLowerCase())
-				)
+			? slashCommands.filter((command) => command.toLowerCase().includes(draft.toLowerCase()))
 			: []
 	);
 
@@ -375,7 +394,12 @@
 	function persist() {
 		if (!chatUser) return;
 		const tabs = sessions.filter((session) => session.harness).map(savedTab);
-		saveChat(chatUser, { tabs, activeSessionId, running: runningTurn, handled: [...handledActions] });
+		saveChat(chatUser, {
+			tabs,
+			activeSessionId,
+			running: runningTurn,
+			handled: [...handledActions]
+		});
 		const active = sessions.find((session) => session.id === activeSessionId);
 		if (active?.harness && active.harnessSessionId) saveLast(chatUser, savedTab(active));
 	}
@@ -428,7 +452,8 @@
 				harness,
 				harnessSessionId: existing?.sessionId,
 				items: [],
-				workspaceId: existing && 'workspaceId' in existing ? existing.workspaceId : defaultWorkspaceId
+				workspaceId:
+					existing && 'workspaceId' in existing ? existing.workspaceId : defaultWorkspaceId
 			}
 		];
 		activeSessionId = id;
@@ -436,7 +461,7 @@
 	}
 
 	function ensureActiveTab() {
-		const harness = HARNESS_BY_AGENT[selectedAgent];
+		const harness = CHAT_HARNESSES[selectedAgent];
 		const matching = sessions.filter((s) => (s.harness ?? '') === (harness ?? ''));
 		if (matching.length > 0) {
 			if (!matching.some((s) => s.id === activeSessionId)) {
@@ -465,12 +490,13 @@
 	}
 
 	async function loadModels() {
-		const harness = HARNESS_BY_AGENT[selectedAgent];
+		const harness = CHAT_HARNESSES[selectedAgent];
 		const request = ++modelsRequest;
-		if (harness && !harnessModels[harness]) {
+		if (harness === 'gemini' || (harness && !harnessModels[harness])) {
 			modelsStatus = 'loading';
 			try {
 				const models = await listHarnessModels(harness);
+				if (request !== modelsRequest) return;
 				harnessModels = {
 					...harnessModels,
 					[harness]: models.map((model) => ({
@@ -502,8 +528,7 @@
 				...defaultSettings,
 				...res.settings
 			};
-			const missing = Object.keys(HARNESS_BY_AGENT).filter((a) => !settings.agents.includes(a));
-			if (missing.length) settings = { ...settings, agents: [...settings.agents, ...missing] };
+			settings = { ...settings, agents: mergeChatAgents(settings.agents) };
 			selectedResult = settings.resultOptions[0] ?? selectedResult;
 		} catch {
 			settings = defaultSettings;
@@ -589,7 +614,10 @@
 		}
 	}
 
-	async function openHarnessSession(entry: HarnessSession, workspaceId = selectedWorkspaceId ?? undefined) {
+	async function openHarnessSession(
+		entry: HarnessSession,
+		workspaceId = selectedWorkspaceId ?? undefined
+	) {
 		const harness = selectedHarness;
 		if (!harness) return;
 		const open = sessions.find(
@@ -608,10 +636,7 @@
 			const messages = await getHarnessMessages(harness, entry.sessionId, workspaceId);
 			updateSession(id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
 		} catch (error) {
-			addNotice(
-				id,
-				`${error instanceof Error ? error.message : String(error)} (MID-20261216-87)`
-			);
+			addNotice(id, `${error instanceof Error ? error.message : String(error)} (MID-20261216-87)`);
 		}
 	}
 
@@ -674,9 +699,13 @@
 		return m.chatter_01_walled_not_available({ agent: selectedAgent, loc });
 	}
 
-	async function sendHarnessMessage(input: string, sessionId = activeSession?.id, page: CapturedPage | null = null) {
+	async function sendHarnessMessage(
+		input: string,
+		sessionId = activeSession?.id,
+		page: CapturedPage | null = null
+	) {
 		const tab = sessions.find((session) => session.id === sessionId);
-		if (!tab?.harness || tab.running) return;
+		if (!tab?.harness || tab.running || geminiUnavailable) return;
 		if (
 			tab.harnessSessionId &&
 			tab.provider !== undefined &&
@@ -739,17 +768,20 @@
 		updateSession(id, (session) => ({
 			...session,
 			running: true,
-			title:
-				session.harnessSessionId || session.items?.length ? session.title : input.slice(0, 40),
+			title: session.harnessSessionId || session.items?.length ? session.title : input.slice(0, 40),
 			items: [
 				...(session.items ?? []),
 				{
 					kind: 'user',
 					id: `user-${Date.now()}`,
 					text: message,
-					picture: sendPicture ? `data:${page!.picture!.mediaType};base64,${page!.picture!.data}` : undefined,
+					picture: sendPicture
+						? `data:${page!.picture!.mediaType};base64,${page!.picture!.data}`
+						: undefined,
 					pictureNote:
-						page?.picture && !sendPicture ? m.page_chat_picture_not_sent({ agent: selectedAgent }) : undefined
+						page?.picture && !sendPicture
+							? m.page_chat_picture_not_sent({ agent: selectedAgent })
+							: undefined
 				}
 			]
 		}));
@@ -766,7 +798,9 @@
 					permission_mode: modeChoices.length ? selectedMode : undefined,
 					workspace_id: useVibeCoding ? undefined : tab.workspaceId,
 					vibe_coding: useVibeCoding || undefined,
-					image: sendPicture ? { media_type: page!.picture!.mediaType, data: page!.picture!.data } : undefined
+					image: sendPicture
+						? { media_type: page!.picture!.mediaType, data: page!.picture!.data }
+						: undefined
 				},
 				(event, eventId) => onTurnEvent(id, event, eventId),
 				following.signal
@@ -774,7 +808,10 @@
 			offerReload(id, turnStart);
 		} catch (error) {
 			if (leaving || following.signal.aborted) return;
-			if (error instanceof HarnessRequestError && error.code === 'production_code_modify_rejected') {
+			if (
+				error instanceof HarnessRequestError &&
+				error.code === 'production_code_modify_rejected'
+			) {
 				showVibeBlockedPopup('production', error.message);
 				return;
 			}
@@ -806,7 +843,13 @@
 		updateSession(tabId, (session) => ({
 			...session,
 			harnessSessionId: event.type === 'session' ? event.sessionId : session.harnessSessionId,
-			provider: event.type === 'session' ? (event.provider ?? '') : session.provider,
+			provider:
+				event.type === 'session'
+					? (event.provider ??
+						(session.harness === 'pi' || session.harness === 'gemini'
+							? providerOfModel(event.model)
+							: ''))
+					: session.provider,
 			items: applyEvent(session.items ?? [], event)
 		}));
 		if (event.type === 'page_action') void handlePageAction(tabId, event);
@@ -815,7 +858,9 @@
 	/** After a turn that edited files, offers to reload the page (the agent's change may need it). */
 	function offerReload(tabId: string, turnStart: number) {
 		const items = sessions.find((session) => session.id === tabId)?.items ?? [];
-		const tools = items.slice(turnStart).flatMap((item) => (item.kind === 'tool' ? [item.name] : []));
+		const tools = items
+			.slice(turnStart)
+			.flatMap((item) => (item.kind === 'tool' ? [item.name] : []));
 		if (afterTurn(tools) !== 'reload') return;
 		updateSession(tabId, (session) => ({
 			...session,
@@ -833,7 +878,10 @@
 	 * Does what the agent asked in this page, then tells the agent how it went.
 	 * A replayed request (after a reload) that was already answered is skipped.
 	 */
-	async function handlePageAction(tabId: string, event: Extract<HarnessEvent, { type: 'page_action' }>) {
+	async function handlePageAction(
+		tabId: string,
+		event: Extract<HarnessEvent, { type: 'page_action' }>
+	) {
 		if (handledActions.has(event.requestId)) return;
 		handledActions.add(event.requestId);
 		persist();
@@ -852,9 +900,18 @@
 			items: withPageActionResult(session.items ?? [], event.requestId, result.ok, result.message)
 		}));
 		try {
-			await answerHarnessPageAction(tab.harness, tab.harnessSessionId, event.requestId, { ok: result.ok, message: result.message }, tab.workspaceId);
+			await answerHarnessPageAction(
+				tab.harness,
+				tab.harnessSessionId,
+				event.requestId,
+				{ ok: result.ok, message: result.message },
+				tab.workspaceId
+			);
 		} catch (error) {
-			addNotice(tabId, `${error instanceof Error ? error.message : String(error)} (MID-20261216-49)`);
+			addNotice(
+				tabId,
+				`${error instanceof Error ? error.message : String(error)} (MID-20261216-49)`
+			);
 			return;
 		}
 		if (result.after) {
@@ -898,7 +955,9 @@
 		attachedPage
 			? attachedPage.picture
 				? m.page_chat_page_attached({ title: attachedPage.page.title || attachedPage.address })
-				: m.page_chat_page_attached_text_only({ title: attachedPage.page.title || attachedPage.address })
+				: m.page_chat_page_attached_text_only({
+						title: attachedPage.page.title || attachedPage.address
+					})
 			: ''
 	);
 
@@ -921,14 +980,21 @@
 				offerReload(tabId, turnStart);
 			} else if (!leaving && !following.signal.aborted) {
 				// The turn finished before we could reattach (e.g. after Vite HMR remount): pull latest messages.
-				const latest = await getHarnessMessages(tab.harness, tab.harnessSessionId, tab.workspaceId).catch(() => null);
+				const latest = await getHarnessMessages(
+					tab.harness,
+					tab.harnessSessionId,
+					tab.workspaceId
+				).catch(() => null);
 				if (latest) {
 					updateSession(tabId, (session) => ({ ...session, items: itemsFromHistory(latest) }));
 				}
 			}
 		} catch (error) {
 			if (leaving || following.signal.aborted) return;
-			if (error instanceof HarnessRequestError && error.code === 'production_code_modify_rejected') {
+			if (
+				error instanceof HarnessRequestError &&
+				error.code === 'production_code_modify_rejected'
+			) {
 				showVibeBlockedPopup('production', error.message);
 				return;
 			}
@@ -936,7 +1002,10 @@
 				showVibeBlockedPopup('unauthorized', error.message);
 				return;
 			}
-			addNotice(tabId, `${error instanceof Error ? error.message : String(error)} (MID-20261216-15)`);
+			addNotice(
+				tabId,
+				`${error instanceof Error ? error.message : String(error)} (MID-20261216-15)`
+			);
 		} finally {
 			if (!leaving && !following.signal.aborted) {
 				runningTurn = null;
@@ -955,17 +1024,31 @@
 		for (const id of saved.handled) handledActions.add(id);
 		runningTurn = saved.running ?? null;
 		const restored = saved.tabs.filter((tab) => !sessions.some((session) => session.id === tab.id));
-		sessions = [...sessions, ...restored.map((tab) => ({ ...tab, dialogs: [], items: [] as HarnessItem[] }))];
-		if (sessions.some((session) => session.id === saved.activeSessionId)) activeSessionId = saved.activeSessionId;
+		sessions = [
+			...sessions,
+			...restored.map((tab) => ({ ...tab, dialogs: [], items: [] as HarnessItem[] }))
+		];
+		if (sessions.some((session) => session.id === saved.activeSessionId))
+			activeSessionId = saved.activeSessionId;
 		const active = sessions.find((session) => session.id === saved.activeSessionId);
 		if (active?.harness) {
-			savedAgent = agentForHarness(active.harness) || savedAgent;
+			savedAgent = chatAgentForHarness(active.harness) || savedAgent;
 			if (active.harnessSessionId) {
 				try {
-					const messages = await getHarnessMessages(active.harness, active.harnessSessionId, active.workspaceId);
-					updateSession(active.id, (session) => ({ ...session, items: itemsFromHistory(messages) }));
+					const messages = await getHarnessMessages(
+						active.harness,
+						active.harnessSessionId,
+						active.workspaceId
+					);
+					updateSession(active.id, (session) => ({
+						...session,
+						items: itemsFromHistory(messages)
+					}));
 				} catch (error) {
-					addNotice(active.id, `${error instanceof Error ? error.message : String(error)} (MID-20261216-44)`);
+					addNotice(
+						active.id,
+						`${error instanceof Error ? error.message : String(error)} (MID-20261216-44)`
+					);
 				}
 			}
 		}
@@ -978,9 +1061,12 @@
 		const last = continueOffer;
 		continueOffer = null;
 		if (!last?.harnessSessionId) return;
-		const agent = agentForHarness(last.harness);
+		const agent = chatAgentForHarness(last.harness);
 		if (agent && settings.agents.includes(agent)) selectAgent(agent);
-		await openHarnessSession({ sessionId: last.harnessSessionId, title: last.title } as HarnessSession, last.workspaceId);
+		await openHarnessSession(
+			{ sessionId: last.harnessSessionId, title: last.title } as HarnessSession,
+			last.workspaceId
+		);
 	}
 
 	async function stopHarnessTurn() {
@@ -1029,13 +1115,13 @@
 
 	async function sendMessage() {
 		const input = draft.trim();
-		if (!input) return;
+		if (!input || geminiUnavailable) return;
 		commandNotice = null;
 
 		// /send-page [text]: handled here, never sent to the agent.
 		const sendPage = /^\/send-page(?:\s+([\s\S]*))?$/.exec(input);
 		if (sendPage) {
-			if (!HARNESS_BY_AGENT[selectedAgent]) {
+			if (!CHAT_HARNESSES[selectedAgent]) {
 				commandNotice = m.page_chat_send_page_needs_agent();
 				return;
 			}
@@ -1070,7 +1156,12 @@
 		// On SemOS Desktop (where the composer is part of the desktop), /send-page is the
 		// default for harness messages: capture the page automatically unless one is already
 		// attached or the user is running another slash command.
-		if (getDesktopContext && HARNESS_BY_AGENT[selectedAgent] && !attachedPage && !input.startsWith('/')) {
+		if (
+			getDesktopContext &&
+			CHAT_HARNESSES[selectedAgent] &&
+			!attachedPage &&
+			!input.startsWith('/')
+		) {
 			draft = '';
 			const page = await capturePageForMessage();
 			setHistoryOpen(true);
@@ -1223,11 +1314,11 @@
 {#if vibePolicyPopup}
 	<dialog
 		bind:this={vibePopupEl}
-		use:movableDialog={{ handle: '[data-drag-handle]', open: true }}
+		use:movableDialog
 		onclose={() => (vibePolicyPopup = null)}
 		data-no-capture
 		aria-labelledby="vibe-policy-popup-title"
-		class="fixed z-[9999] m-0 w-105 max-w-[92vw] min-w-72 resize overflow-auto rounded-2xl border border-amber-300/80 bg-white p-0 text-slate-900 shadow-2xl"
+		class="fixed z-9999 m-0 w-105 max-w-[92vw] min-w-72 resize overflow-auto rounded-2xl border border-amber-300/80 bg-white p-0 text-slate-900 shadow-2xl"
 	>
 		<div
 			data-drag-handle
@@ -1261,90 +1352,91 @@
 {/if}
 
 <div data-page-chat class={hidden ? 'hidden' : 'contents'}>
-<!-- Chat History Mini-Window (opened on the right of desktop, moveable, resizeable, closeable) -->
-<DesktopChatHistoryWindow
-	open={historyOpen}
-	initialRect={initialChatState?.history_rect}
-	onRectChange={(r) => onPatchChatState?.({ history_rect: r })}
-	sessionTitle={activeSession?.title ?? m.semos_desktop_chat_history_title()}
-	agentLabel={selectedAgent}
-	isHarness={Boolean(activeSession?.harness)}
-	harnessItems={activeSession?.items ?? []}
-	dialogs={activeSession?.dialogs ?? []}
-	running={Boolean(activeSession?.running)}
-	sessions={visibleSessions.map((s) => ({ id: s.id, title: s.title }))}
-	activeSessionId={activeSession?.id ?? ''}
-	{harnessSessionList}
-	onSelectSession={selectSession}
-	onLoadHarnessSessions={loadHarnessSessions}
-	onOpenHarnessSession={openHarnessSession}
-	onNewSession={newSession}
-	onDecide={decideHarness}
-	onReloadPage={reloadPage}
-	onClose={() => setHistoryOpen(false)}
-/>
+	<!-- Chat History Mini-Window (opened on the right of desktop, moveable, resizeable, closeable) -->
+	<DesktopChatHistoryWindow
+		open={historyOpen}
+		initialRect={initialChatState?.history_rect}
+		onRectChange={(r) => onPatchChatState?.({ history_rect: r })}
+		sessionTitle={activeSession?.title ?? m.semos_desktop_chat_history_title()}
+		agentLabel={selectedAgent}
+		isHarness={Boolean(activeSession?.harness)}
+		harnessItems={activeSession?.items ?? []}
+		dialogs={activeSession?.dialogs ?? []}
+		running={Boolean(activeSession?.running)}
+		sessions={visibleSessions.map((s) => ({ id: s.id, title: s.title }))}
+		activeSessionId={activeSession?.id ?? ''}
+		{harnessSessionList}
+		onSelectSession={selectSession}
+		onLoadHarnessSessions={loadHarnessSessions}
+		onOpenHarnessSession={openHarnessSession}
+		onNewSession={newSession}
+		onDecide={decideHarness}
+		onReloadPage={reloadPage}
+		onClose={() => setHistoryOpen(false)}
+	/>
 
-<!-- Edge-resizable Chat Message Composer at the bottom of desktop -->
-<DesktopChatComposer
-	bind:this={composerRef}
-	{alwaysShowDock}
-	initialSize={initialChatState?.composer_size}
-	onSizeChange={(s) => onPatchChatState?.({ composer_size: s })}
-	bind:draft
-	agents={settings.agents}
-	{selectedAgent}
-	{modelChoices}
-	{selectedModel}
-	{modelsStatus}
-	{modeChoices}
-	{selectedMode}
-	attachments={settings.attachments}
-	resultOptions={settings.resultOptions}
-	{selectedResult}
-	{prompts}
-	{slashMatches}
-	{skillQuery}
-	{skillStatus}
-	{skillMatches}
-	{skillIndex}
-	running={Boolean(activeSession?.running)}
-	{historyOpen}
-	{commandNotice}
-	onSelectAgent={selectAgent}
-	onSelectModel={selectModel}
-	onSelectMode={(mode) => {
-		chosenMode = mode;
-		if (appliedRemoteChatState) onPatchChatState?.({ selected_mode: mode });
-	}}
-	onSelectResult={(result) => {
-		selectedResult = result;
-		if (appliedRemoteChatState) onPatchChatState?.({ selected_result: result });
-	}}
-	onNewSession={newSession}
-	onSend={sendMessage}
-	onStop={stopHarnessTurn}
-	onToggleHistory={() => setHistoryOpen(!historyOpen)}
-	onDismissNotice={() => (commandNotice = null)}
-	onInsertSlashCommand={(command) => {
-		draft = `${command} `;
-		composerRef?.focusAt(draft.length);
-	}}
-	onUpdateSkillPicker={updateSkillPicker}
-	onSkillQueryChange={(query) => {
-		skillQuery = query;
-		skillIndex = 0;
-	}}
-	onSkillKeydown={handleSkillKeydown}
-	onInsertSkill={insertSkill}
-	attachedPage={attachedPage ? { label: attachedLabel } : null}
-	onRemoveAttachedPage={() => (attachedPage = null)}
-	offer={continueOffer
-		? {
-				text: m.page_chat_continue_offer({ title: continueOffer.title || continueOffer.harness }),
-				accept: m.page_chat_continue(),
-				onAccept: () => void continueLastConversation(),
-				onDismiss: () => (continueOffer = null)
-			}
-		: null}
-/>
+	<!-- Edge-resizable Chat Message Composer at the bottom of desktop -->
+	<DesktopChatComposer
+		bind:this={composerRef}
+		{alwaysShowDock}
+		initialSize={initialChatState?.composer_size}
+		onSizeChange={(s) => onPatchChatState?.({ composer_size: s })}
+		bind:draft
+		agents={settings.agents}
+		{selectedAgent}
+		{modelChoices}
+		{selectedModel}
+		{modelsStatus}
+		{modeChoices}
+		{selectedMode}
+		attachments={settings.attachments}
+		resultOptions={settings.resultOptions}
+		{selectedResult}
+		{prompts}
+		{slashMatches}
+		{skillQuery}
+		{skillStatus}
+		{skillMatches}
+		{skillIndex}
+		running={Boolean(activeSession?.running)}
+		sendDisabled={geminiUnavailable}
+		{historyOpen}
+		{commandNotice}
+		onSelectAgent={selectAgent}
+		onSelectModel={selectModel}
+		onSelectMode={(mode) => {
+			chosenMode = mode;
+			if (appliedRemoteChatState) onPatchChatState?.({ selected_mode: mode });
+		}}
+		onSelectResult={(result) => {
+			selectedResult = result;
+			if (appliedRemoteChatState) onPatchChatState?.({ selected_result: result });
+		}}
+		onNewSession={newSession}
+		onSend={sendMessage}
+		onStop={stopHarnessTurn}
+		onToggleHistory={() => setHistoryOpen(!historyOpen)}
+		onDismissNotice={() => (commandNotice = null)}
+		onInsertSlashCommand={(command) => {
+			draft = `${command} `;
+			composerRef?.focusAt(draft.length);
+		}}
+		onUpdateSkillPicker={updateSkillPicker}
+		onSkillQueryChange={(query) => {
+			skillQuery = query;
+			skillIndex = 0;
+		}}
+		onSkillKeydown={handleSkillKeydown}
+		onInsertSkill={insertSkill}
+		attachedPage={attachedPage ? { label: attachedLabel } : null}
+		onRemoveAttachedPage={() => (attachedPage = null)}
+		offer={continueOffer
+			? {
+					text: m.page_chat_continue_offer({ title: continueOffer.title || continueOffer.harness }),
+					accept: m.page_chat_continue(),
+					onAccept: () => void continueLastConversation(),
+					onDismiss: () => (continueOffer = null)
+				}
+			: null}
+	/>
 </div>
