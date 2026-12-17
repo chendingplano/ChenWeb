@@ -25,6 +25,8 @@
  import Quote from '@lucide/svelte/icons/quote';
  import Briefcase from '@lucide/svelte/icons/briefcase';
  import Workflow from '@lucide/svelte/icons/workflow';
+ import PanelLeftCloseIcon from '@lucide/svelte/icons/panel-left-close';
+ import PanelLeftOpenIcon from '@lucide/svelte/icons/panel-left-open';
 
  import KbInputRecordBrowser from '$lib/components/home3/kb-input-record-browser.svelte';
  import DocumentMetadataPanel from '$lib/components/home3/document-metadata-panel.svelte';
@@ -39,7 +41,8 @@
  import MarkdownViewer from '$lib/components/shared-ui/markdown-viewer/markdown-viewer.svelte';
  import { artifactLabel, normalizeArtifacts, documentFileKind, lineHighlightRect, type Artifact } from '$lib/components/home3/doc-viewer-data';
  import type { PdfPageViewport } from '$lib/components/home3/shared-pdf-viewer.svelte';
- import { updateKbInput, type DocStructureLine, type KbInputRecord, type ListKbInputsParams } from '$lib/services/kbService';
+ import { updateKbInput, getKbInput, type DocStructureLine, type KbInputRecord, type ListKbInputsParams } from '$lib/services/kbService';
+ import { registerAppControls } from '$lib/page-chat/frontend-controller';
  import { buildDocStructureLineViews } from '$lib/components/home3/doc-structure-line-keys.js';
  import { DOC_STRUCTURE_FILTER_OPTIONS } from '$lib/components/home3/doc-structure-filters.js';
  import { listManagedUsers } from '$lib/services/userManagementService';
@@ -98,6 +101,7 @@
  let highlightVersion = $state(0);
  let markdown = $state('');
  let loading = $state(false);
+ let recordListFolded = $state(false);
  let recordWidth = $state(300);
  let paneWidths = $state([22, 55, 23]);
  let panelsEl = $state<HTMLDivElement>();
@@ -173,6 +177,134 @@
   loading = false;
  }
  onMount(() => { void loadUserOptions(); });
+
+ $effect(() => {
+  const unregister = registerAppControls(
+   'doc_viewer',
+   [
+    {
+     app: 'doc_viewer',
+     name: 'open_record',
+     description: 'Load and open a kb.inputs document record by its numeric record ID.',
+     inputSchema: {
+      type: 'object',
+      properties: {
+       record_id: { type: 'number', description: 'Numeric kb.inputs record ID' }
+      },
+      required: ['record_id']
+     },
+     safety: 'read_only',
+     execute: async (args) => {
+      const id = Number(args.record_id);
+      if (!Number.isInteger(id) || id <= 0) {
+       return { ok: false, message: 'record_id must be a positive integer (MID-20261217-97)' };
+      }
+      try {
+       const res = await getKbInput(id);
+       await selectDocument(res.record);
+       const label = res.record.title || res.record.file_name || res.record.name || `#${res.record.id}`;
+       return { ok: true, message: `Opened record #${res.record.id} (${label}) (MID-20261217-04)` };
+      } catch (err) {
+       const detail = err instanceof Error ? err.message : String(err);
+       return { ok: false, message: `Failed to open record #${id}: ${detail} (MID-20261217-07)` };
+      }
+     }
+    },
+    {
+     app: 'doc_viewer',
+     name: 'select_section',
+     description: 'Switch the active artifact section in Document Viewer.',
+     inputSchema: {
+      type: 'object',
+      properties: {
+       section: {
+        type: 'string',
+        enum: [
+         'metadata', 'structure', 'markdown', 'chunks', 'summaries',
+         'projections', 'topics', 'metrics', 'extracted-summaries',
+         'references', 'products', 'scenes', 'provisions', 'inventory',
+         'objects', 'formulas', 'tables', 'quotations', 'case-studies',
+         'workflow', 'product-parts'
+        ]
+       }
+      },
+      required: ['section']
+     },
+     safety: 'read_only',
+     execute: (args) => {
+      const section = typeof args.section === 'string' ? args.section.trim() : '';
+      const target = nodes.find((n) => n.id === section);
+      if (!target) {
+       return { ok: false, message: `Unknown Document Viewer section "${section}" (MID-20261217-37)` };
+      }
+      selectNode(target.id);
+      return { ok: true, message: `Switched Document Viewer section to ${target.id} (MID-20261217-40)` };
+     }
+    },
+    {
+     app: 'doc_viewer',
+     name: 'select_artifact',
+     description: 'Select an artifact item by zero-based index within the active section.',
+     inputSchema: {
+      type: 'object',
+      properties: {
+       index: { type: 'number', description: 'Zero-based artifact index' }
+      },
+      required: ['index']
+     },
+     safety: 'read_only',
+     execute: (args) => {
+      const index = Number(args.index);
+      if (!Number.isInteger(index) || index < 0 || index >= items.length) {
+       return {
+        ok: false,
+        message: `Artifact index ${args.index} is out of range (0..${Math.max(0, items.length - 1)}) (MID-20261217-58)`
+       };
+      }
+      if (active === 'structure' && structureLines[index]) {
+       selectLine(structureLines[index]);
+      } else {
+       selectedIndex = index;
+      }
+      return { ok: true, message: `Selected artifact #${index} in ${active} (MID-20261217-67)` };
+     }
+    },
+    {
+     app: 'doc_viewer',
+     name: 'set_non_empty_only',
+     description: 'Toggle showing only non-empty artifact sections or all sections.',
+     inputSchema: {
+      type: 'object',
+      properties: {
+       non_empty_only: { type: 'boolean' }
+      },
+      required: ['non_empty_only']
+     },
+     safety: 'read_only',
+     execute: (args) => {
+      if (typeof args.non_empty_only !== 'boolean') {
+       return { ok: false, message: 'non_empty_only must be a boolean (MID-20261217-82)' };
+      }
+      showNonEmpty = args.non_empty_only;
+      return {
+       ok: true,
+       message: `${showNonEmpty ? 'Showing only non-empty sections' : 'Showing all sections'} (MID-20261217-86)`
+      };
+     }
+    }
+   ],
+   () => ({
+    selectedRecordId: selected?.id ?? null,
+    selectedTitle: selected?.title ?? selected?.file_name ?? selected?.name ?? null,
+    activeSection: active,
+    selectedIndex,
+    itemCount: items.length,
+    showNonEmpty,
+    loading
+   })
+  );
+  return unregister;
+ });
  function selectNode(id: string) { active = id; selectedIndex = 0; }
  function selectLine(item: { line: DocStructureLine; uiKey?: string }) {
   const index = structureLines.findIndex((view) => view.uiKey === item.uiKey);
@@ -211,16 +343,28 @@
 <svelte:window onpointermove={moveResize} onpointerup={endResize} onpointercancel={endResize} />
 
 <div class="document-workspace select-text" class:embedded>
- <aside class="documents" style:width="{recordWidth}px"><KbInputRecordBrowser instanceKey="semos-doc-viewer" darkMode={theme.isDark} fitPanel renderMode="cards" {listParams} selectedRecordId={selected?.id ?? null} onSelect={selectDocument} mapRecord={mapDocument}>
- {#snippet cardSubtitle(record)}
-  {@const kind = documentFileKind(record)}
-  {@const Icon = fileIcons[kind]}
-  <span class="card-file-type" title={fileKindName(kind)}><span>{m.kb_input_record_browser_type()}:</span> <Icon size={18} aria-label={fileKindName(kind)} /> <span class="type-name">{fileKindName(kind)}</span></span>
- {/snippet}
- </KbInputRecordBrowser></aside>
- <!-- svelte-ignore a11y_no_noninteractive_tabindex (The separator is keyboard focusable for resizing.) -->
- <!-- svelte-ignore a11y_no_noninteractive_element_interactions (The separator handles pointer and keyboard resizing.) -->
- <div class="record-splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label={m.doc_viewer_resize_record_list()} onpointerdown={(event) => startResize(event, 'record')} onkeydown={(event) => resizeKey(event, 'record')}></div>
+ <aside class="documents" class:folded={recordListFolded} style:width={recordListFolded ? '42px' : `${recordWidth}px`}>
+  {#if recordListFolded}
+   <div class="browser-rail">
+    <button type="button" class="fold-toggle" onclick={() => (recordListFolded = false)} title={m.metric_mgmt_unfold_record_list()} aria-label={m.metric_mgmt_unfold_record_list()}><PanelLeftOpenIcon size={16} /></button>
+    <span class="rail-label">{m.metric_mgmt_record_2()}</span>
+   </div>
+  {:else}
+   <button type="button" class="fold-toggle" onclick={() => (recordListFolded = true)} title={m.metric_mgmt_fold_record_list()} aria-label={m.metric_mgmt_fold_record_list()}><PanelLeftCloseIcon size={16} /></button>
+  {/if}
+  <KbInputRecordBrowser instanceKey="semos-doc-viewer" darkMode={theme.isDark} fitPanel renderMode="cards" {listParams} selectedRecordId={selected?.id ?? null} onSelect={selectDocument} mapRecord={mapDocument}>
+  {#snippet cardSubtitle(record)}
+   {@const kind = documentFileKind(record)}
+   {@const Icon = fileIcons[kind]}
+   <span class="card-file-type" title={fileKindName(kind)}><span>{m.kb_input_record_browser_type()}:</span> <Icon size={18} aria-label={fileKindName(kind)} /> <span class="type-name">{fileKindName(kind)}</span></span>
+  {/snippet}
+  </KbInputRecordBrowser>
+ </aside>
+ {#if !recordListFolded}
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex (The separator is keyboard focusable for resizing.) -->
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions (The separator handles pointer and keyboard resizing.) -->
+  <div class="record-splitter" role="separator" tabindex="0" aria-orientation="vertical" aria-label={m.doc_viewer_resize_record_list()} onpointerdown={(event) => startResize(event, 'record')} onkeydown={(event) => resizeKey(event, 'record')}></div>
+ {/if}
  <main class="content">
   <section class="atlas" aria-label={m.doc_viewer_artifacts()}>
    <div class="atlas-nodes" class:filtered={showNonEmpty}>
@@ -304,5 +448,5 @@
  .document-workspace.embedded{height:100%;min-height:0;overflow:hidden}.document-workspace.embedded .documents{height:100%;position:relative}.document-workspace.embedded .content{height:100%;overflow:auto;padding:20px 24px}
  .panels.markdown-panels{grid-template-columns:minmax(470px,1fr) 6px minmax(200px,var(--details-width))}.panels.reference-panels{grid-template-columns:minmax(0,1fr)}.markdown-file-view{min-width:0;min-height:0;overflow:hidden;border:1px solid #343840;border-radius:8px}@media(max-width:1000px){.panels.markdown-panels{grid-template-columns:1fr}.markdown-file-view{height:600px}}
  .card-file-type{display:inline-flex;align-items:center;gap:5px;margin-top:4px;text-decoration:underline;text-underline-offset:3px}.type-name{font-size:.8em}.masthead .node-filter{width:auto;min-height:0;margin:16px auto 0;padding:8px 14px;border-color:#deddd5;border-radius:6px;background:transparent;color:#68717d;font-size:13px}.masthead .node-filter:hover{border-color:#80b9bd}.atlas-nodes.filtered{display:flex;flex-wrap:wrap;justify-content:center}.atlas-nodes.filtered .masthead{flex:0 0 100%;width:100%;box-sizing:border-box}.atlas-nodes.filtered>button{flex:0 0 190px}
- .document-workspace{display:flex;min-height:calc(100vh - 90px);background:#faf9f5;color:#242631}.documents{flex:none;border-right:1px solid #e2ded3;height:calc(100vh - 90px);position:sticky;top:0;z-index:1;overflow:auto}.record-splitter{width:8px;flex:none;padding:0;border:0;background:linear-gradient(90deg,transparent 3px,#d6d3ca 3px,#d6d3ca 4px,transparent 4px);cursor:col-resize;touch-action:none}.record-splitter:hover,.record-splitter:focus-visible,.pane-splitter:hover,.pane-splitter:focus-visible{background:#16859855;outline:none}.content{min-width:0;flex:1;padding:30px 36px}.masthead{text-align:center;margin-bottom:24px}.masthead p{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:#87909d}.masthead h1{font:42px Georgia,serif;margin:6px}.atlas{max-width:100%;margin:0 auto 32px;padding:3px 3px 10px;container-type:inline-size}.atlas-nodes{display:grid;grid-template-columns:repeat(7,190px);grid-auto-rows:minmax(82px,auto);gap:10px;justify-content:center}.atlas-nodes .masthead{grid-column:2 / 7;grid-row:2 / 4;align-self:center;margin:0;padding:30px 24px;overflow-wrap:anywhere}.atlas-nodes button{width:190px}@container (max-width: 1389px){.atlas-nodes{grid-template-columns:repeat(5,190px)}.atlas-nodes .masthead{grid-column:2 / 5;grid-row:2 / 4}}@container (max-width: 989px){.atlas-nodes{grid-template-columns:repeat(auto-fit,190px);justify-content:center}.atlas-nodes .masthead{grid-column:1 / -1;grid-row:auto;padding:8px 0 20px}}.atlas-nodes button{min-height:82px;text-align:left;border:1px solid #deddd5;border-radius:10px;background:white;padding:12px;color:#343a48;display:flex;align-items:center;gap:10px;cursor:pointer}.node-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:9px;background:#e7f3f3;color:#168598}.node-label{flex:1;min-width:0;line-height:1.25}.atlas-nodes button strong{align-self:flex-start;color:#168598;font-variant-numeric:tabular-nums}.atlas-nodes button:hover{border-color:#80b9bd}.atlas-nodes button:focus-visible{outline:2px solid #168598;outline-offset:2px}.atlas-nodes button.non-empty{background:#244b55;border-color:#287b89;color:#e1f5f6}.atlas-nodes button.non-empty .node-icon{background:#d9f0f2;color:#087b8b}.atlas-nodes button.non-empty strong{color:#63d4dc}.atlas-nodes button.selected{background:#244b9a;border-color:#6e9cff;color:#fff;box-shadow:0 0 0 2px #6e9cff55}.atlas-nodes button.selected .node-icon{background:#dce8ff;color:#2855a8}.atlas-nodes button.selected strong{color:#b9d0ff}.panels{display:grid;grid-template-columns:minmax(170px,var(--artifact-width)) 6px minmax(300px,var(--viewer-width)) 6px minmax(200px,var(--details-width));gap:6px;height:70vh;min-height:500px}.pane-splitter{width:6px;padding:0;border:0;background:linear-gradient(90deg,transparent 2px,#d6d3ca 2px,#d6d3ca 3px,transparent 3px);cursor:col-resize;touch-action:none}.panel{min-width:0;min-height:0;overflow:auto;background:white;border:1px solid #e1ded5;border-radius:8px;scrollbar-width:thin;scrollbar-color:#d6d3ca transparent}.panel::-webkit-scrollbar{width:10px}.panel::-webkit-scrollbar-thumb{background:#d6d3ca;border-radius:999px}.panel::-webkit-scrollbar-track{background:transparent}.panel.line-panel{display:flex;flex-direction:column;overflow:hidden}.panel h2{font-size:15px;font-weight:700;padding:15px;margin:0;border-bottom:1px solid #e1ded5}.panel p,.panel>a{display:block;padding:15px;color:#6b7280}.viewer{display:flex;flex-direction:column}.viewer h2{flex:none}.viewer :global(.pdf-view-window),.viewer :global(.viewer){flex:1;min-height:0}.markdown{overflow:auto;padding:20px}.details dl{padding:0 15px}.details dl div{padding:10px 0;border-bottom:1px solid #eee}.details dt{font-size:11px;color:#78818d;text-transform:uppercase}.details dd{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}:global(.dark) .document-workspace{background:#101216;color:#f3f4f6}:global(.dark) .documents{border-color:#30343b}:global(.dark) .atlas-nodes button,:global(.dark) .panel{background:#1a1d23;color:#e5e7eb;border-color:#343840}:global(.dark) .atlas-nodes button{color:#e5e7eb}:global(.dark) .atlas-nodes button.non-empty{background:#244b55;border-color:#287b89;color:#e1f5f6}:global(.dark) .atlas-nodes button.selected{background:#244b9a;border-color:#6e9cff;color:#fff}:global(.dark) .panel h2,:global(.dark) .details dl div{border-color:#343840}:global(.dark) .panel p,:global(.dark) .panel>a{color:#a1a8b3}:global(.dark) .panel{scrollbar-color:#343840 transparent}:global(.dark) .panel::-webkit-scrollbar-thumb{background:#343840}:global(.dark) .details dt{color:#a1a8b3}:global(.dark) .record-splitter,:global(.dark) .pane-splitter{filter:brightness(1.8)}@media(max-width:1000px){.document-workspace{display:block}.documents{position:relative;width:auto!important;height:350px}.record-splitter{display:none}.panels{grid-template-columns:1fr;height:auto}.pane-splitter{display:none}.panel{min-height:250px}.viewer{height:600px}}
+ .document-workspace{display:flex;min-height:calc(100vh - 90px);background:#faf9f5;color:#242631}.documents{flex:none;border-right:1px solid #e2ded3;height:calc(100vh - 90px);position:sticky;top:0;z-index:1;overflow:auto}.documents :global(.browser-shell > .panel){border-radius:0}.documents.folded{overflow:hidden}.documents.folded :global(.browser-shell){display:none}.fold-toggle{all:unset;position:absolute;top:10px;right:12px;z-index:6;display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border:1px solid #deddd5;border-radius:4px;background:#fff;color:#68717d;cursor:pointer}.fold-toggle:hover,.fold-toggle:focus-visible{border-color:#168598;color:#168598}.browser-rail{position:relative;display:flex;flex-direction:column;align-items:center;height:100%;padding-top:10px;background:#fff}.browser-rail .fold-toggle{position:static}.browser-rail .rail-label{position:absolute;top:52px;left:50%;transform:translateX(-50%) rotate(-90deg);transform-origin:center;color:#87909d;font-size:10px;font-weight:700;letter-spacing:.16em;text-transform:uppercase;white-space:nowrap}.record-splitter{width:8px;flex:none;padding:0;border:0;background:linear-gradient(90deg,transparent 3px,#d6d3ca 3px,#d6d3ca 4px,transparent 4px);cursor:col-resize;touch-action:none}.record-splitter:hover,.record-splitter:focus-visible,.pane-splitter:hover,.pane-splitter:focus-visible{background:#16859855;outline:none}.content{min-width:0;flex:1;padding:30px 36px}.masthead{text-align:center;margin-bottom:24px}.masthead p{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:#87909d}.masthead h1{font:42px Georgia,serif;margin:6px}.atlas{max-width:100%;margin:0 auto 32px;padding:3px 3px 10px;container-type:inline-size}.atlas-nodes{display:grid;grid-template-columns:repeat(7,190px);grid-auto-rows:minmax(82px,auto);gap:10px;justify-content:center}.atlas-nodes .masthead{grid-column:2 / 7;grid-row:2 / 4;align-self:center;margin:0;padding:30px 24px;overflow-wrap:anywhere}.atlas-nodes button{width:190px}@container (max-width: 1389px){.atlas-nodes{grid-template-columns:repeat(5,190px)}.atlas-nodes .masthead{grid-column:2 / 5;grid-row:2 / 4}}@container (max-width: 989px){.atlas-nodes{grid-template-columns:repeat(auto-fit,190px);justify-content:center}.atlas-nodes .masthead{grid-column:1 / -1;grid-row:auto;padding:8px 0 20px}}.atlas-nodes button{min-height:82px;text-align:left;border:1px solid #deddd5;border-radius:10px;background:white;padding:12px;color:#343a48;display:flex;align-items:center;gap:10px;cursor:pointer}.node-icon{display:grid;place-items:center;flex:none;width:36px;height:36px;border-radius:9px;background:#e7f3f3;color:#168598}.node-label{flex:1;min-width:0;line-height:1.25}.atlas-nodes button strong{align-self:flex-start;color:#168598;font-variant-numeric:tabular-nums}.atlas-nodes button:hover{border-color:#80b9bd}.atlas-nodes button:focus-visible{outline:2px solid #168598;outline-offset:2px}.atlas-nodes button.non-empty{background:#244b55;border-color:#287b89;color:#e1f5f6}.atlas-nodes button.non-empty .node-icon{background:#d9f0f2;color:#087b8b}.atlas-nodes button.non-empty strong{color:#63d4dc}.atlas-nodes button.selected{background:#244b9a;border-color:#6e9cff;color:#fff;box-shadow:0 0 0 2px #6e9cff55}.atlas-nodes button.selected .node-icon{background:#dce8ff;color:#2855a8}.atlas-nodes button.selected strong{color:#b9d0ff}.panels{display:grid;grid-template-columns:minmax(170px,var(--artifact-width)) 6px minmax(300px,var(--viewer-width)) 6px minmax(200px,var(--details-width));gap:6px;height:70vh;min-height:500px}.pane-splitter{width:6px;padding:0;border:0;background:linear-gradient(90deg,transparent 2px,#d6d3ca 2px,#d6d3ca 3px,transparent 3px);cursor:col-resize;touch-action:none}.panel{min-width:0;min-height:0;overflow:auto;background:white;border:1px solid #e1ded5;border-radius:8px;scrollbar-width:thin;scrollbar-color:#d6d3ca transparent}.panel::-webkit-scrollbar{width:10px}.panel::-webkit-scrollbar-thumb{background:#d6d3ca;border-radius:999px}.panel::-webkit-scrollbar-track{background:transparent}.panel.line-panel{display:flex;flex-direction:column;overflow:hidden}.panel h2{font-size:15px;font-weight:700;padding:15px;margin:0;border-bottom:1px solid #e1ded5}.panel p,.panel>a{display:block;padding:15px;color:#6b7280}.viewer{display:flex;flex-direction:column}.viewer h2{flex:none}.viewer :global(.pdf-view-window),.viewer :global(.viewer){flex:1;min-height:0}.markdown{overflow:auto;padding:20px}.details dl{padding:0 15px}.details dl div{padding:10px 0;border-bottom:1px solid #eee}.details dt{font-size:11px;color:#78818d;text-transform:uppercase}.details dd{margin:4px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}:global(.dark) .document-workspace{background:#101216;color:#f3f4f6}:global(.dark) .documents{border-color:#30343b}:global(.dark) .fold-toggle{border-color:#343840;background:#1a1d23;color:#a1a8b3}:global(.dark) .fold-toggle:hover,:global(.dark) .fold-toggle:focus-visible{border-color:#63d4dc;color:#63d4dc}:global(.dark) .browser-rail{background:#1a1d23}:global(.dark) .browser-rail .rail-label{color:#a1a8b3}:global(.dark) .atlas-nodes button,:global(.dark) .panel{background:#1a1d23;color:#e5e7eb;border-color:#343840}:global(.dark) .atlas-nodes button{color:#e5e7eb}:global(.dark) .atlas-nodes button.non-empty{background:#244b55;border-color:#287b89;color:#e1f5f6}:global(.dark) .atlas-nodes button.selected{background:#244b9a;border-color:#6e9cff;color:#fff}:global(.dark) .panel h2,:global(.dark) .details dl div{border-color:#343840}:global(.dark) .panel p,:global(.dark) .panel>a{color:#a1a8b3}:global(.dark) .panel{scrollbar-color:#343840 transparent}:global(.dark) .panel::-webkit-scrollbar-thumb{background:#343840}:global(.dark) .details dt{color:#a1a8b3}:global(.dark) .record-splitter,:global(.dark) .pane-splitter{filter:brightness(1.8)}@media(max-width:1000px){.document-workspace{display:block}.documents{position:relative;width:auto!important;height:350px}.documents.folded{height:44px}.browser-rail{flex-direction:row;padding:0 12px}.browser-rail .rail-label{position:static;transform:none;margin-left:10px}.record-splitter{display:none}.panels{grid-template-columns:1fr;height:auto}.pane-splitter{display:none}.panel{min-height:250px}.viewer{height:600px}}
 </style>
