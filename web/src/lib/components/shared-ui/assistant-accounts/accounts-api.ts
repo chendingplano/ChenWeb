@@ -16,7 +16,9 @@ export type Usage = { available: boolean; windows: UsageWindow[]; readAt?: strin
 export type CredentialKind = 'subscription' | 'api_key';
 
 /** A refusal from the server; the message already ends with its message ID. */
-export class AccountApiError extends Error {}
+export class AccountApiError extends Error {
+	constructor(message: string, readonly status?: number) { super(message); }
+}
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(path, {
@@ -26,7 +28,7 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 	});
 	if (res.status === 204) return undefined as T;
 	const body = await res.json().catch(() => ({}));
-	if (!res.ok) throw new AccountApiError(typeof body?.error === 'string' ? body.error : res.statusText);
+	if (!res.ok) throw new AccountApiError(typeof body?.error === 'string' ? body.error : res.statusText, res.status);
 	return body as T;
 }
 

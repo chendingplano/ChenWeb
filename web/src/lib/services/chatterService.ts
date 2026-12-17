@@ -1,3 +1,8 @@
+import { HARNESS_BY_AGENT } from './harnessFrontendService';
+
+export const GEMINI_AGENT = 'Google Gemini';
+export const CHAT_HARNESSES: Record<string, string> = { ...HARNESS_BY_AGENT, [GEMINI_AGENT]: 'gemini' };
+
 const BASE = '/api/v1/chatter';
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {

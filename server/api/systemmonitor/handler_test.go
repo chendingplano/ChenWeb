@@ -94,3 +94,27 @@ func TestClickHouseSourceConditionalAndHealthSummary(t *testing.T) {
 		t.Fatal("missing summary")
 	}
 }
+
+func TestGeminiMonitorHealth(t *testing.T) {
+	t.Setenv("GEMINI_GATEWAY_SECRET", "test")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" || r.Header.Get("Authorization") != "Bearer test" {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		fmt.Fprint(w, `{"status":"ok","harness":"gemini"}`)
+	}))
+	defer server.Close()
+	t.Setenv("GEMINI_GATEWAY_URL", server.URL)
+	if h := geminiGatewayHealth(context.Background()); !h.OK || h.Stopped {
+		t.Fatal(h)
+	}
+	t.Setenv("GEMINI_GATEWAY_SECRET", "wrong")
+	if h := geminiGatewayHealth(context.Background()); h.OK || h.Stopped {
+		t.Fatal(h)
+	}
+	server.Close()
+	if h := geminiGatewayHealth(context.Background()); h.OK || !h.Stopped {
+		t.Fatal(h)
+	}
+}

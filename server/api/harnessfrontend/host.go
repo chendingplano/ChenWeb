@@ -32,6 +32,7 @@ type Host struct {
 	client      *http.Client
 	adminClient *http.Client
 	walled      *walledFlag
+	account     *harnessaccounts.Account // request-scoped Gemini host only
 }
 
 func NewHost(name, rawURL, secret string, client *http.Client) *Host {

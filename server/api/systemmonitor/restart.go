@@ -48,6 +48,7 @@ var restartTargets = map[string]restartTarget{
 	"deepseek-watcher":         {"", "deepseek-watcher"},
 	"claude-code-gateway":      {"", "claude-code-gateway"},
 	"codex-gateway":            {"", "codex-gateway"},
+	"gemini-gateway":           {"", "gemini-gateway"},
 	"pi-harness-gateway":       {"", "pi-harness-gateway"},
 	"deepseek-harness-gateway": {"", "deepseek-harness-gateway"},
 	"mirage":                   {"", "mirage"}, // restarted over HTTP; see mirage.go
@@ -66,6 +67,7 @@ var restartLogNames = map[string]string{
 	"deepseek-watcher":         "deepseek-watcher",
 	"claude-code-gateway":      "Claude Code",
 	"codex-gateway":            "Codex",
+	"gemini-gateway":           "Google Gemini",
 	"pi-harness-gateway":       "Pi",
 	"deepseek-harness-gateway": "DeepSeek Harness",
 }
@@ -646,9 +648,18 @@ func Restart(c echo.Context) error {
 	if who == "" {
 		who = user.UserName
 	}
-	logger.Info("system monitor: restarting service", "service", id, "user", who)
 	ctx, cancel := context.WithTimeout(c.Request().Context(), restartTimeout)
 	defer cancel()
+	if id == "gemini-gateway" && c.QueryParam("start_only") == "true" {
+		logger.Info("Starting Google Gemini gateway (MID-20261217-54)", "loc", "MID-20261217-54", "user", who)
+		if _, err := launchLocalService(ctx, chenwebRoot(), id, false); err != nil {
+			logger.Error("Google Gemini gateway start failed (MID-20261217-56)", "loc", "MID-20261217-56", "error", err)
+			return c.JSON(http.StatusInternalServerError, map[string]any{"status": false, "error_msg": err.Error()})
+		}
+		_ = writeRestartMarker(id, false)
+		return c.JSON(http.StatusOK, map[string]any{"status": true})
+	}
+	logger.Info("system monitor: restarting service", "service", id, "user", who)
 	out, err := restartService(ctx, chenwebRoot(), target)
 	if err != nil {
 		logger.Error("system monitor: restart failed", "service", id, "user", who, "error", err, "output", string(out))

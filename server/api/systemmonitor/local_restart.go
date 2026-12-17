@@ -29,7 +29,7 @@ func localProcessMatches(id, command string) bool {
 		return false
 	}
 	switch id {
-	case "claude-code-gateway", "codex-gateway", "pi-harness-gateway", "deepseek-harness-gateway":
+	case "claude-code-gateway", "codex-gateway", "pi-harness-gateway", "gemini-gateway", "deepseek-harness-gateway":
 		if filepath.Base(f[0]) != "bun" {
 			return false
 		}
@@ -96,15 +96,20 @@ func localServicePIDs(ctx context.Context, id, dir string) ([]int, error) {
 
 // restartLocalService starts replacements detached from the request and captures their output.
 func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
+	return launchLocalService(ctx, root, id, true)
+}
+
+func launchLocalService(ctx context.Context, root, id string, replace bool) ([]byte, error) {
 	dir := root
 	args := []string{"exec", "--", "caddy", "run", "--config", "Caddyfile"}
 	port := "127.0.0.1:2019"
 	s := source{id: "caddy", env: "CADDY_LOG_FILE", fallback: "caddy.log"}
 	switch id {
-	case "claude-code-gateway", "codex-gateway", "pi-harness-gateway", "deepseek-harness-gateway":
+	case "claude-code-gateway", "codex-gateway", "pi-harness-gateway", "gemini-gateway", "deepseek-harness-gateway":
 		gateway := map[string]struct{ dir, portEnv, defaultPort, logEnv string }{
 			"claude-code-gateway":      {"claude-code", "CLAUDE_CODE_GATEWAY_PORT", "4318", "CLAUDE_CODE_GATEWAY_LOG_FILE"},
 			"codex-gateway":            {"codex", "CODEX_GATEWAY_PORT", "4319", "CODEX_GATEWAY_LOG_FILE"},
+			"gemini-gateway":           {"gemini", "GEMINI_GATEWAY_PORT", "4322", "GEMINI_GATEWAY_LOG_FILE"},
 			"pi-harness-gateway":       {"pi", "PI_HARNESS_GATEWAY_PORT", "4321", "PI_HARNESS_GATEWAY_LOG_FILE"},
 			"deepseek-harness-gateway": {"deepseek-harness", "DEEPSEEK_HARNESS_GATEWAY_PORT", "4320", "DEEPSEEK_HARNESS_GATEWAY_LOG_FILE"},
 		}[id]
@@ -144,6 +149,9 @@ func restartLocalService(ctx context.Context, root, id string) ([]byte, error) {
 	pids, err := localServicePIDs(ctx, id, dir)
 	if err != nil {
 		return nil, err
+	}
+	if !replace && len(pids) > 0 {
+		return nil, fmt.Errorf("%s is already running (MID-20261217-54)", id)
 	}
 	for _, pid := range pids {
 		if err := signalTerm(pid); err != nil && !errors.Is(err, syscall.ESRCH) {

@@ -432,3 +432,24 @@ func TestSyncIncludesGatewayErrorDetail(t *testing.T) {
 		t.Fatalf("err = %v, want detail included", err)
 	}
 }
+
+func TestAccountScopedGeminiIsExcludedFromSharedSessionSync(t *testing.T) {
+	registry := harnessfrontend.NewRegistry()
+	if err := registry.Add(harnessfrontend.NewHost("gemini", "http://localhost.invalid", "test", nil)); err != nil {
+		t.Fatal(err)
+	}
+	s := NewSyncer(nil, registry, 90)
+	ctx := context.Background()
+	if len(s.Status()) != 0 || len(s.SyncAll(ctx)) != 0 {
+		t.Fatal("private sessions must not be listed globally")
+	}
+	if err := s.SyncHarness(ctx, "gemini"); !errors.Is(err, ErrUnknownHarness) {
+		t.Fatal(err)
+	}
+	if err := s.SyncOne(ctx, "gemini", "test", "", Folder{}); !errors.Is(err, ErrUnknownHarness) {
+		t.Fatal(err)
+	}
+	if _, ok := registry.Get("gemini"); !ok {
+		t.Fatal("Chat must retain its gateway")
+	}
+}

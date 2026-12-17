@@ -25,6 +25,7 @@ const (
 )
 
 type mirageHealth struct {
+	Stopped     bool   `json:"stopped,omitempty"`
 	Version     string `json:"version,omitempty"`
 	Uptime      uint64 `json:"uptime,omitempty"`
 	URL         string `json:"url"`

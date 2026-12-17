@@ -2,14 +2,17 @@ package systemmonitor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
+	"github.com/chendingplano/deepdoc/server/api/harnessfrontend"
 	"github.com/chendingplano/deepdoc/server/clickhouseconn"
 	"github.com/chendingplano/shared/go/api/ApiTypes"
 	"github.com/chendingplano/shared/go/api/EchoFactory"
@@ -17,6 +20,22 @@ import (
 )
 
 const maxBytes = 256 * 1024
+
+// A gateway log can outlive its process. Only a refused connection indicates
+// that the local listener is stopped. Authentication failures need attention.
+func geminiGatewayHealth(ctx context.Context) *mirageHealth {
+	h := &mirageHealth{CheckedAt: time.Now().UTC().Format(time.RFC3339)}
+	client := &http.Client{Timeout: 500 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	host := harnessfrontend.NewHost("gemini", os.Getenv("GEMINI_GATEWAY_URL"), os.Getenv("GEMINI_GATEWAY_SECRET"), client)
+	reply, err := host.Health(ctx)
+	if err != nil {
+		h.Stopped = errors.Is(err, syscall.ECONNREFUSED)
+		return h
+	}
+	var body struct{ Status, Harness string }
+	h.OK = reply.Status == http.StatusOK && json.Unmarshal(reply.Body, &body) == nil && body.Status == "ok" && body.Harness == "gemini"
+	return h
+}
 
 type source struct {
 	id, env, fallback string
@@ -35,6 +54,7 @@ var sources = []source{
 	{"deepseek-watcher", "DEEPSEEK_WATCH_LOG", "deepseek-traffic.log", false},
 	{"claude-code-gateway", "CLAUDE_CODE_GATEWAY_LOG_FILE", "claude-code-gateway.log", false},
 	{"codex-gateway", "CODEX_GATEWAY_LOG_FILE", "codex-gateway.log", false},
+	{"gemini-gateway", "GEMINI_GATEWAY_LOG_FILE", "gemini-gateway.log", false},
 	{"pi-harness-gateway", "PI_HARNESS_GATEWAY_LOG_FILE", "pi-harness-gateway.log", false},
 	{"deepseek-harness-gateway", "DEEPSEEK_HARNESS_GATEWAY_LOG_FILE", "deepseek-harness-gateway.log", false},
 	{"mirage", "", "", false}, // read over HTTP from Mirage itself; see mirage.go
@@ -184,6 +204,9 @@ func List(c echo.Context) error {
 				rc.GetLogger().Error("system monitor log read failed", "source", s.id, "error", err)
 			}
 		}
+		if s.id == "gemini-gateway" {
+			health = geminiGatewayHealth(c.Request().Context())
+		}
 		restartable := restartAvailable(s.id, isDeploy())
 		row := map[string]any{"id": s.id, "content": content, "truncated": truncated, "state": state, "restartable": restartable}
 		if s.id != "clickhouse" {
@@ -250,6 +273,12 @@ func ListSummaries(ctx context.Context, logger ApiTypes.JimoLogger) []MonitorSum
 			if !st.health.OK {
 				summary.Healthy = false
 				summary.Detail = st.health.Error
+			}
+		case "gemini-gateway":
+			summary.Health = geminiGatewayHealth(ctx)
+			summary.Healthy = summary.Health.OK
+			if !summary.Healthy {
+				summary.State = "error"
 			}
 		default:
 			_, err := os.Stat(sourcePath(s))

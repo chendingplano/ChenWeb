@@ -127,6 +127,12 @@ When the harness asks to use a tool, the turn SHALL emit `permission_request` an
 ### Requirement: The harness lists its own models
 The gateway SHALL list the models the harness offers the signed-in account, as the harness's own model picker does (for Claude Code, `supportedModels()`: aliases such as `default`, `opus`, `sonnet`, plus pinned IDs), without sending a message. A turn MAY name a model from that list. A new session SHALL start on it, and a live session on another model SHALL switch to it as `/model` does. The chat page's model menu SHALL show this list when the selected agent is harness-backed, and keep the configured list for other agents.
 
+#### Scenario: Google Gemini in Development Chat
+- **WHEN** the user chooses Google Gemini in the agent selector
+- **THEN** Chat lists Gemini models for the selected account through its own Google Gemini gateway, using Gemini CLI for API keys and Antigravity CLI for Google sign-in
+- **AND** sending stays disabled until a Gemini model is available and selected, so a turn cannot fall back to Pi's default model
+- **AND** choosing pi again restores its full model list
+
 #### Scenario: Claude Code selected
 - **WHEN** the user selects Claude Code in the chat page's agent menu
 - **THEN** the model menu lists the Anthropic models Claude Code offers, labelled with its display names

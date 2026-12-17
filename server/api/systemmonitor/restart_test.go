@@ -18,7 +18,7 @@ import (
 )
 
 func TestGatewayRestartTargets(t *testing.T) {
-	for _, id := range []string{"claude-code-gateway", "codex-gateway", "pi-harness-gateway", "deepseek-harness-gateway"} {
+	for _, id := range []string{"claude-code-gateway", "codex-gateway", "pi-harness-gateway", "gemini-gateway", "deepseek-harness-gateway"} {
 		t.Run(id, func(t *testing.T) {
 			if !restartAvailable(id, false) || restartAvailable(id, true) {
 				t.Fatal("gateway restart must be available locally only")
@@ -714,5 +714,58 @@ func TestDeepseekWatcherRestartableAndRoleGated(t *testing.T) {
 	}
 	if !hasRole(&ApiTypes.UserInfo{Roles: []string{"semos_dev"}}, "semos_dev") {
 		t.Fatal("semos_dev role should satisfy hasRole")
+	}
+}
+
+func TestGeminiMonitorColdStart(t *testing.T) {
+	if _, err := exec.LookPath("bun"); err != nil {
+		t.Skip("requires bun")
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
+	listener.Close()
+	root := t.TempDir()
+	dir := filepath.Join(root, "gateways", "gemini")
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "server.ts"), []byte(`Bun.serve({hostname:"127.0.0.1",port:Number(process.env.GEMINI_GATEWAY_PORT),fetch:()=>Response.json({status:"ok",harness:"gemini"})});`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "mise"), []byte("#!/bin/sh\nshift 2\nexec \"$@\"\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", root+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("GEMINI_GATEWAY_PORT", port)
+	t.Setenv("GEMINI_GATEWAY_LOG_FILE", filepath.Join(root, "gemini.log"))
+	t.Setenv("GEMINI_GATEWAY_URL", "http://127.0.0.1:"+port)
+	t.Setenv("GEMINI_GATEWAY_SECRET", "fixture")
+	ctx := context.Background()
+	const id = "gemini-gateway"
+	actual, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		pids, _ := localServicePIDs(ctx, id, actual)
+		for _, pid := range pids {
+			_ = signalTerm(pid)
+		}
+	})
+	if _, err := launchLocalService(ctx, root, id, false); err != nil {
+		t.Fatal(err)
+	}
+	if !geminiGatewayHealth(ctx).OK {
+		t.Fatal("test gateway failed health check")
+	}
+	pids, err := localServicePIDs(ctx, id, actual)
+	if err != nil || len(pids) != 1 {
+		t.Fatalf("expected one service, got %v %v", pids, err)
+	}
+	if _, err := launchLocalService(ctx, root, id, false); err == nil || !pidAlive(pids[0]) {
+		t.Fatal("duplicate start must leave the running service alone")
 	}
 }

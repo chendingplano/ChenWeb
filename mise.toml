@@ -97,6 +97,15 @@ mkdir -p "$(dirname "$DEEPSEEK_HARNESS_GATEWAY_LOG_FILE")"
 cd gateways/deepseek-harness && bun install --frozen-lockfile && bun run gateway 2>&1 | tee -a "$DEEPSEEK_HARNESS_GATEWAY_LOG_FILE"
 '''
 
+[tasks.dev-gemini-gateway]
+description = "Run the private Google Gemini gateway for Gemini CLI and Antigravity CLI."
+run = '''
+set -o pipefail
+. ./scripts/system-monitor-env.sh
+mkdir -p "$(dirname "$GEMINI_GATEWAY_LOG_FILE")"
+cd gateways/gemini && bun install --frozen-lockfile && bun run gateway 2>&1 | tee -a "$GEMINI_GATEWAY_LOG_FILE"
+'''
+
 [tasks.dev-pi-harness-gateway]
 description = "Run the private gateway that lets ChenWeb front Pi (uses Pi's own login in ~/.pi/agent)."
 run = '''

@@ -20,6 +20,7 @@ func gatewayConfigs() []gatewayConfig {
 	configs := []gatewayConfig{
 		{id: "claude-code-gateway", harness: "claude-code", prefix: "CLAUDE_CODE"},
 		{id: "codex-gateway", harness: "codex", prefix: "CODEX"},
+		{id: "gemini-gateway", harness: "gemini", prefix: "GEMINI"},
 		{id: "pi-harness-gateway", harness: "pi", prefix: "PI_HARNESS"},
 		{id: "deepseek-harness-gateway", harness: "deepseek-harness", prefix: "DEEPSEEK_HARNESS"},
 	}

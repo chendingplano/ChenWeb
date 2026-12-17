@@ -3,6 +3,8 @@
 	import { onMount, tick, untrack } from 'svelte';
 	import { appAuthStore } from '@chendingplano/shared';
 	import {
+		CHAT_HARNESSES,
+		GEMINI_AGENT,
 		chatterService,
 		type ChatterDialogItem,
 		type ChatterSettings
@@ -10,7 +12,6 @@
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu/index.js';
 	import { chatOpen } from '$lib/stores/chat-open.svelte';
 	import {
-		HARNESS_BY_AGENT,
 		HARNESS_MODES,
 		type HarnessPermissionMode,
 		agentForHarness,
@@ -105,7 +106,7 @@
 	};
 
 	const defaultSettings: ChatterSettings = {
-		agents: ['OpenClaw', 'Claude Code', 'Codex', 'DeepSeek Harness', 'Qwen Code', 'OpenCode', 'pi'],
+		agents: ['OpenClaw', 'Claude Code', 'Codex', 'DeepSeek Harness', 'Qwen Code', 'OpenCode', 'pi', GEMINI_AGENT],
 		models: ['ChatGPT 5.4', 'Claude Sonnet 4.6', 'GPT-4o', 'Gemini Pro 2.5', 'Qwen3-Coder'],
 		attachments: [
 			m.chatter_01_photos_and_files(),
@@ -142,7 +143,7 @@
 	let harnessModels = $state<Record<string, ModelChoice[]>>({});
 	let modelsStatus = $state<'ready' | 'loading' | 'error'>('ready');
 	let modelsRequest = 0;
-	const selectedHarness = $derived(HARNESS_BY_AGENT[selectedAgent]);
+	const selectedHarness = $derived(CHAT_HARNESSES[selectedAgent]);
 	// Only harnesses whose gateway accepts permission modes offer the menu.
 	let chosenMode = $state<HarnessPermissionMode>('auto');
 	const modeChoices = $derived(HARNESS_MODES[selectedHarness] ?? []);
@@ -151,6 +152,11 @@
 		selectedHarness
 			? (harnessModels[selectedHarness] ?? [])
 			: settings.models.map((model) => ({ value: model, label: model }))
+	);
+
+	const geminiUnavailable = $derived(
+		selectedAgent === GEMINI_AGENT &&
+			(modelsStatus !== 'ready' || !modelChoices.some((choice) => choice.value === selectedModel))
 	);
 
 	let infoWidth = $state(410);
@@ -541,7 +547,7 @@
 				...res.settings
 			};
 			// Gateway-served harnesses stay in the menu even if a saved list predates them.
-			const missing = Object.keys(HARNESS_BY_AGENT).filter((a) => !settings.agents.includes(a));
+			const missing = Object.keys(CHAT_HARNESSES).filter((a) => !settings.agents.includes(a));
 			if (missing.length) settings = { ...settings, agents: [...settings.agents, ...missing] };
 			selectedResult = settings.resultOptions[0] ?? selectedResult;
 			selectedSkill = settings.skills[0] ?? selectedSkill;
@@ -746,7 +752,7 @@
 
 	async function sendHarnessMessage(input: string, sessionId = activeSession?.id) {
 		const tab = sessions.find((session) => session.id === sessionId);
-		if (!tab?.harness || tab.running) return;
+		if (!tab?.harness || tab.running || geminiUnavailable) return;
 		// A session keeps the provider it started with: a model of another
 		// provider goes to a new session.
 		if (!tab.page && tab.harnessSessionId && tab.provider !== undefined && tab.provider !== providerOfModel(selectedModel)) {
@@ -779,7 +785,9 @@
 					updateSession(id, (session) => ({
 						...session,
 						harnessSessionId: event.type === 'session' ? event.sessionId : session.harnessSessionId,
-						provider: event.type === 'session' ? (event.provider ?? '') : session.provider,
+						provider: event.type === 'session'
+							? (event.provider ?? (harness === 'pi' || harness === 'gemini' ? providerOfModel(event.model) : ''))
+							: session.provider,
 						items: applyEvent(session.items ?? [], event)
 					}));
 				}
@@ -827,14 +835,21 @@
 		}
 	}
 
+	function geminiAccountChanged() {
+		if (selectedAgent !== GEMINI_AGENT) return;
+		if (activeSession?.harnessSessionId || activeSession?.running) newHarnessTab('gemini');
+		void loadModels();
+	}
+
 	// Fills the model menu for the selected agent and keeps the selection valid.
 	async function loadModels() {
-		const harness = HARNESS_BY_AGENT[selectedAgent];
+		const harness = CHAT_HARNESSES[selectedAgent];
 		const request = ++modelsRequest;
-		if (harness && !harnessModels[harness]) {
+		if (harness === 'gemini' || (harness && !harnessModels[harness])) {
 			modelsStatus = 'loading';
 			try {
 				const models = await listHarnessModels(harness);
+				if (request !== modelsRequest) return;
 				harnessModels = {
 					...harnessModels,
 					[harness]: models.map((model) => ({
@@ -1053,7 +1068,7 @@
 			return;
 		}
 
-		if (!activeSession) return;
+		if (!activeSession || geminiUnavailable) return;
 		if (!(await checkAttachments(input, activeSession.harness ? activeSession.workspaceId : undefined))) return;
 		if (activeSession.harness) {
 			draft = '';
@@ -1200,7 +1215,7 @@
 					class="rounded-lg px-3 py-1.5 text-xs font-semibold"
 					style="background:{accentTint}; color:{accent};"
 				>
-					{m.chatter_01_session_harness({ harness: agentForHarness(activeSession.harness) || activeSession.harness })}
+					{m.chatter_01_session_harness({ harness: activeSession.harness === 'gemini' ? GEMINI_AGENT : agentForHarness(activeSession.harness) || activeSession.harness })}
 				</span>
 				<UsageMeter harness={activeSession.harness} reload={explorerReload} color={accent} background={accentTint} />
 			{/if}
@@ -1608,8 +1623,10 @@
 				>
 					{#if modelsStatus === 'loading'}
 						<option value={selectedModel} disabled>{m.chatter_01_models_loading()}</option>
-					{:else if modelsStatus === 'error'}
+					{:else if modelsStatus === 'error' && selectedAgent !== GEMINI_AGENT}
 						<option value={selectedModel} disabled>{m.chatter_01_models_unavailable()}</option>
+					{:else if selectedAgent === GEMINI_AGENT && (modelsStatus === 'error' || !modelChoices.length)}
+						<option value="" disabled>{m.chatter_01_gemini_unavailable()}</option>
 					{:else}
 						{#each modelChoices as choice (choice.value)}
 							<option value={choice.value} title={choice.description}>{choice.provider ? `${choice.label} · ${choice.provider}` : choice.label}</option>
@@ -1716,6 +1733,7 @@
 						<button
 							class="cursor-pointer rounded-lg px-3 py-1.5 text-xs font-semibold"
 							style="background:{accent}; color:white; border:1px solid {accent};"
+							disabled={geminiUnavailable}
 							onclick={sendMessage}
 						>
 							<SendHorizontalIcon class="mr-1 inline h-3.5 w-3.5" />
@@ -1905,7 +1923,7 @@
 						<p class="text-xs" style="color:{textMuted};">{m.chatter_01_no_workspaces()}</p>
 					{/if}
 				</div>
-				<AccountsPanel surface={surface2} card={cardBg} border={borderColor} muted={textMuted} text={textPrimary} {accent} reload={explorerReload} />
+				<AccountsPanel onGeminiChange={geminiAccountChanged} surface={surface2} card={cardBg} border={borderColor} muted={textMuted} text={textPrimary} {accent} reload={explorerReload} />
 				<div class="rounded-xl p-3" style="background:{surface2}; border:1px solid {borderColor};">
 					<div class="mb-2 text-xs font-semibold" style="color:{textMuted};">
 						{m.chatter_01_agent_selector_list()}

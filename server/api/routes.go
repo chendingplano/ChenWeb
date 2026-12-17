@@ -486,7 +486,7 @@ func RegisterRoutes(e *echo.Echo) error {
 		agentservicehandler.NewProfileAdminHandler(profileRegistry, profileVersionStore, promptDir, piGatewayURL, os.Getenv("PI_GATEWAY_SECRET")).
 			WithHarnesses(harnesses))
 	// ChenWeb as a front end to external agent harnesses (Claude Code, Codex,
-	// DeepSeek Harness, Pi).
+	// DeepSeek Harness, Pi, Google Gemini).
 	// A harness is available only when its private gateway is configured.
 	harnessFrontends := harnessfrontend.NewRegistry()
 	for _, gateway := range []struct{ name, label, prefix string }{
@@ -494,6 +494,7 @@ func RegisterRoutes(e *echo.Echo) error {
 		{"codex", "Codex", "CODEX"},
 		{"deepseek-harness", "DeepSeek Harness", "DEEPSEEK_HARNESS"},
 		{"pi", "Pi", "PI_HARNESS"},
+		{"gemini", "Google Gemini", "GEMINI"},
 	} {
 		url, secret := os.Getenv(gateway.prefix+"_GATEWAY_URL"), os.Getenv(gateway.prefix+"_GATEWAY_SECRET")
 		if url == "" || secret == "" {
@@ -505,7 +506,7 @@ func RegisterRoutes(e *echo.Echo) error {
 	}
 	// Whose account each assistant's sessions use (openspec assistant-accounts).
 	accountService := harnessaccounts.NewService(&harnessaccounts.PGStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
-		"ASSISTANT_CREDENTIALS_KEY", []string{"claude-code", "codex"})
+		"ASSISTANT_CREDENTIALS_KEY", []string{"claude-code", "codex", "gemini"})
 	harnessaccounts.RegisterRoutes(apiGroup.Group("/harness-accounts"), harnessaccounts.NewHandler(accountService))
 	// What each assistant turn costs, and the per-user limits (openspec assistant-spending-limits).
 	spendingLogger := loggerutil.CreateDefaultLogger("20261201-730")

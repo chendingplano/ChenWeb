@@ -177,3 +177,58 @@ func TestSignInReplacesATokenPastedBeforeSignInsExisted(t *testing.T) {
 		t.Fatalf("got %v, %v: a pasted token must not become the sign-in's folder name", account, err)
 	}
 }
+
+func TestGeminiAccountRoutes(t *testing.T) {
+	t.Setenv("TEST_ACCOUNT_KEY", base64.StdEncoding.EncodeToString([]byte(strings.Repeat("k", 32))))
+	accounts := harnessaccounts.NewService(&accountStore{modes: map[string]string{}, creds: map[string]harnessaccounts.Credential{}}, "TEST_ACCOUNT_KEY", []string{"gemini"})
+	e, calls := fakeGatewayHandler(t, func(h *Handler) {
+		h.WithAccounts(accounts)
+		host, _ := h.registry.Get("claude-code")
+		if err := h.registry.Add(NewHost("gemini", host.baseURL, host.secret, host.client)); err != nil {
+			t.Fatal(err)
+		}
+	})
+	withUser(t, &ApiTypes.UserInfo{UserId: "first", Admin: true})
+	const base = "/api/v1/harness-frontend/gemini/"
+	check := func(method, path, body, want string) string {
+		t.Helper()
+		before := len(*calls)
+		rec := request(e, method, base+path, body)
+		if rec.Code != 200 || len(*calls) != before+1 {
+			t.Fatalf("%s: %d %s", path, rec.Code, rec.Body.String())
+		}
+		call := (*calls)[before]
+		account, _ := call.body["account"].(map[string]any)
+		if account["kind"] != want || strings.Contains(call.path, "private-key") {
+			t.Fatal("wrong account or secret in URL")
+		}
+		return call.path
+	}
+	first := check("GET", "models", "", "api_key")
+	if !strings.Contains(first, "/system/") {
+		t.Fatal(first)
+	}
+	ctx := context.Background()
+	if err := accounts.SetMode(ctx, "first", "gemini", "own"); err != nil {
+		t.Fatal(err)
+	}
+	if rec := request(e, "GET", base+"models", ""); rec.Code != 409 {
+		t.Fatal(rec.Code)
+	}
+	if err := accounts.SetCredential(ctx, "first", "gemini", "api_key", "private-key"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(check("GET", "models", "", "api_key"), "/api_key:") {
+		t.Fatal("personal key ignored")
+	}
+	check("POST", "account/login", "", "subscription")
+	check("POST", "account/login/code", `{"code":"example"}`, "subscription")
+	if !strings.Contains(check("GET", "models", "", "subscription"), "/subscription:") {
+		t.Fatal("subscription ignored")
+	}
+	check("POST", "turns", `{"message":"test","model":"agy:example"}`, "subscription")
+	withUser(t, &ApiTypes.UserInfo{UserId: "second", Admin: true})
+	if check("GET", "models", "", "api_key") == first {
+		t.Fatal("shared Gemini namespace")
+	}
+}

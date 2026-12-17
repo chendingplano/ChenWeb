@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -36,6 +37,21 @@ var (
 type Hosts interface {
 	Names() []string
 	Get(name string) (*harnessfrontend.Host, bool)
+}
+
+// The shared index has no authenticated account. Gemini only exposes
+// sessions under a user and credential, accessible through Chat.
+type indexHosts struct{ Hosts }
+
+func (h indexHosts) Names() []string {
+	return slices.DeleteFunc(slices.Clone(h.Hosts.Names()), func(name string) bool { return name == "gemini" })
+}
+
+func (h indexHosts) Get(name string) (*harnessfrontend.Host, bool) {
+	if name == "gemini" {
+		return nil, false
+	}
+	return h.Hosts.Get(name)
 }
 
 // HarnessStatus is what the page shows about one harness's last syncs.
@@ -75,7 +91,7 @@ type Syncer struct {
 // NewSyncer builds a syncer. retentionDays 0 keeps every session.
 func NewSyncer(db *sql.DB, hosts Hosts, retentionDays int) *Syncer {
 	return &Syncer{
-		db: db, hosts: hosts, retentionDays: retentionDays,
+		db: db, hosts: indexHosts{hosts}, retentionDays: retentionDays,
 		logger: loggerutil.CreateDefaultLogger("20261126-731"),
 		now:    time.Now, status: make(map[string]*HarnessStatus),
 	}
@@ -258,6 +274,9 @@ func (s *Syncer) lastSuccess(name string) *time.Time {
 // turn ran in. It never blocks the caller and failures only reach the log: the next timed sync
 // repairs the session.
 func (s *Syncer) TurnEnded(harness, sessionID, model string, ws harnessfrontend.WorkspaceSession) {
+	if _, ok := s.hosts.Get(harness); !ok {
+		return
+	}
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()

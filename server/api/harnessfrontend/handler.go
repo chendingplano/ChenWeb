@@ -3,6 +3,7 @@ package harnessfrontend
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -286,6 +287,22 @@ func (h *Handler) host(c echo.Context, loc string) (ApiTypes.RequestContext, *Ho
 		rc.Close()
 		return nil, nil, false
 	}
+	// Partition Gemini routes, including
+	// session history and reconnects, by authenticated user and credential.
+	if host.Name() == "gemini" {
+		scoped := *host
+		scoped.baseURL += fmt.Sprintf("/%x", sha256.Sum256([]byte(user.UserId)))
+		if !strings.Contains(c.Path(), "/account/login") {
+			account, ok := h.turnAccount(c, rc, host.Name())
+			if !ok || account == nil {
+				rc.Close()
+				return nil, nil, false
+			}
+			scoped.baseURL += "/" + account.Fingerprint()
+			scoped.account = account
+		}
+		host = &scoped
+	}
 	return rc, host, true
 }
 
@@ -353,6 +370,10 @@ func (h *Handler) Models(c echo.Context) error {
 		return nil
 	}
 	defer rc.Close()
+	if host.account != nil {
+		response, err := host.AccountCall(c.Request().Context(), "/v1/models", host.account)
+		return h.passThrough(c, rc, host, "models", response, err)
+	}
 	response, err := host.Models(c.Request().Context())
 	return h.passThrough(c, rc, host, "models", response, err)
 }
@@ -377,7 +398,10 @@ func (h *Handler) Usage(c echo.Context) error {
 		return nil
 	}
 	defer rc.Close()
-	account, ok := h.turnAccount(c, rc, host.Name())
+	account := host.account
+	if account == nil {
+		account, ok = h.turnAccount(c, rc, host.Name())
+	}
 	if !ok {
 		return nil
 	}
@@ -614,7 +638,10 @@ func (h *Handler) Turn(c echo.Context) error {
 	if !ok {
 		return nil
 	}
-	account, ok := h.turnAccount(c, rc, host.Name())
+	account := host.account
+	if account == nil {
+		account, ok = h.turnAccount(c, rc, host.Name())
+	}
 	if !ok {
 		return nil
 	}
