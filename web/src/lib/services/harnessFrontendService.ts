@@ -43,6 +43,7 @@ export type HarnessCapabilities = {
 	isProduction: boolean;
 	isAdmin: boolean;
 	canVibeCode: boolean;
+	harnessTakesPictures: string[];
 };
 
 export async function getHarnessCapabilities(
@@ -57,12 +58,14 @@ export async function getHarnessCapabilities(
 		is_production?: boolean;
 		is_admin?: boolean;
 		can_vibe_code?: boolean;
+		harness_takes_pictures?: string[];
 	};
 	return {
 		harnesses: body.harnesses ?? [],
 		isProduction: Boolean(body.is_production),
 		isAdmin: Boolean(body.is_admin),
-		canVibeCode: Boolean(body.can_vibe_code)
+		canVibeCode: Boolean(body.can_vibe_code),
+		harnessTakesPictures: body.harness_takes_pictures ?? [...HARNESS_TAKES_PICTURES]
 	};
 }
 
@@ -181,7 +184,7 @@ export type HarnessTurn = {
 	image?: { media_type: 'image/jpeg' | 'image/png'; data: string };
 };
 
-/** Harnesses whose gateway accepts a picture with a message. The others refuse a turn that carries one. */
+/** Fallback harnesses whose gateway accepts a picture when [frontend].harness_takes_pictures has not loaded. */
 export const HARNESS_TAKES_PICTURES: ReadonlySet<string> = new Set(['claude-code']);
 
 /** Harnesses whose sessions have ChenWeb's page-action tools (openspec semos-browser-use). */

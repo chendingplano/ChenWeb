@@ -3,7 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { accountId, validateAccount } from "../common/accounts.ts";
 import { checkFolder } from "../common/folders.ts";
-import { GeminiHarness } from "./harness.ts";
+import { BadRequestError, GeminiHarness } from "./harness.ts";
 
 export interface Options {
   secret: string;
@@ -52,9 +52,12 @@ export function geminiGateway(options: Options) {
       if (login) return await cli.login(path!, body?.code);
       const cwd = realpathSync(checkFolder(body?.cwd || url.searchParams.get("cwd") || options.cwd));
       return await cli.route(cwd, url, body, key);
-    } catch {
-      return Response.json({ error: login ? "Google sign-in failed. Check Antigravity CLI and restart sign-in (MID-20261217-56)" :
-        "Gemini is unavailable. Check Settings → Accounts and the selected model (MID-20261217-57)" }, { status: 422 });
+    } catch (err) {
+      if (err instanceof BadRequestError) {
+        return Response.json({ error: `${err.message} (MID-20261217-57)` }, { status: 400 });
+      }
+      return Response.json({ error: login ? "Google sign-in failed. Check Antigravity CLI and restart sign-in (MID-20261217-59)" :
+        "Gemini is unavailable. Check Settings → Accounts and the selected model (MID-20261217-60)" }, { status: 422 });
     }
   };
 }

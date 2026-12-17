@@ -103,3 +103,40 @@ echo '{"type":"result","status":"success","stats":{"input_tokens":3,"output_toke
     expect((await events(own))[1].text).toBe("reply");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("Google subscription turns accept an image, clean up the temp file, and reject invalid images", async () => {
+  const root = mkdtempSync(join(tmpdir(), "google-image-test-"));
+  try {
+    const bin = join(root, "agy");
+    writeFileSync(bin, `#!/bin/sh
+set -eu
+if [ "$1" = login ]; then
+  if [ "$2" = --status ]; then echo signed; exit; fi
+  exit 1
+elif [ "$1" = models ]; then
+  echo '  gemini-test'
+else
+  read -r line
+  printf '%s' "$line" | grep -q 'Attached screenshot file:'
+  echo '{"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"saw it"}}'
+  echo '{"event":"result","result":{"status":"SUCCESS","conversation_id":"conv-img","response":"saw it"}}'
+fi
+`, { mode: 0o700 });
+    const handle = geminiGateway({ secret: "test", cwd: root, root, agy: bin });
+    const account: Account = { mode: "own", kind: "subscription", secret: "test" };
+    const invoke = (path: string, extra = {}) => handle(new Request("http://local/" + "a".repeat(64) +
+      "/" + accountId(account) + "/v1/" + path,
+      { method: "POST", headers: { authorization: "Bearer test" }, body: JSON.stringify({ account, ...extra }) }));
+    const models = (await (await invoke("models")).json() as any).models;
+    const events = (await (await invoke("turns", {
+      message: "check page", model: models[0].value, image: { mediaType: "image/jpeg", data: "QUJD" }
+    })).text()).trim().split("\n").map(s => JSON.parse(s));
+    expect(events[1].text).toBe("saw it");
+    expect(events[2].status).toBe("completed");
+    const bad = await invoke("turns", {
+      message: "check page", model: models[0].value, image: { mediaType: "image/gif", data: "QUJD" }
+    });
+    expect(bad.status).toBe(400);
+    expect((await bad.json() as any).error).toContain("invalid image");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

@@ -40,8 +40,9 @@ type Handler struct {
 	tracker    TurnTracker
 	accounts   *harnessaccounts.Service
 	spending   SpendGuard
-	walledOn   func() bool
-	prodOn     func() bool
+	walledOn         func() bool
+	prodOn           func() bool
+	pictureHarnesses func() []string
 }
 
 // WithProduction tells the handler whether this server is a production deployment.
@@ -53,6 +54,20 @@ func (h *Handler) WithProduction(fn func() bool) *Handler {
 
 func (h *Handler) productionMode() bool {
 	return h.prodOn != nil && h.prodOn()
+}
+
+// WithPictureHarnesses supplies the configured list of harnesses that accept
+// a picture attachment with a turn.
+func (h *Handler) WithPictureHarnesses(fn func() []string) *Handler {
+	h.pictureHarnesses = fn
+	return h
+}
+
+func (h *Handler) harnessesTakingPictures() []string {
+	if h.pictureHarnesses == nil {
+		return []string{"claude-code"}
+	}
+	return h.pictureHarnesses()
 }
 
 // WithAccounts makes every turn run on the account its user chose for the assistant, or refuses
@@ -318,10 +333,11 @@ func (h *Handler) ListHarnesses(c echo.Context) error {
 	prod := h.productionMode()
 	if isAdmin(user) {
 		return c.JSON(http.StatusOK, map[string]any{
-			"harnesses":     h.registry.Names(),
-			"is_production": prod,
-			"is_admin":      true,
-			"can_vibe_code": !prod,
+			"harnesses":              h.registry.Names(),
+			"is_production":          prod,
+			"is_admin":               true,
+			"can_vibe_code":          !prod,
+			"harness_takes_pictures": h.harnessesTakingPictures(),
 		})
 	}
 	if !h.walledSessions() {
@@ -334,10 +350,11 @@ func (h *Handler) ListHarnesses(c echo.Context) error {
 		}
 	}
 	return c.JSON(http.StatusOK, map[string]any{
-		"harnesses":     names,
-		"is_production": prod,
-		"is_admin":      false,
-		"can_vibe_code": false,
+		"harnesses":              names,
+		"is_production":          prod,
+		"is_admin":               false,
+		"can_vibe_code":          false,
+		"harness_takes_pictures": h.harnessesTakingPictures(),
 	})
 }
 

@@ -145,6 +145,10 @@ type FrontendConfigSection struct {
 	// ImageGenerationModels controls the model choices shown by image-generation
 	// forms. An unset or empty value uses the built-in Qwen/OpenAI choices.
 	ImageGenerationModels []string `mapstructure:"image_generation_models"`
+	// HarnessTakesPictures lists harness names (e.g. "claude-code") whose
+	// gateway accepts a picture attachment with a chat turn. Pointer so an
+	// unset key defaults to ["claude-code"] while an explicit [] disables all.
+	HarnessTakesPictures *[]string `mapstructure:"harness_takes_pictures"`
 	// DefaultKnowledgeStore is the name of the kb.knowledge_stores row that
 	// /home3/knowledge selects on entry. It must match exactly one row; when it
 	// is empty or matches none/several rows, no store is selected and the user
@@ -706,6 +710,21 @@ func GetImageGenerationModels() []string {
 		return []string{"Qwen", "OpenAI"}
 	}
 	return models
+}
+
+// GetHarnessTakesPictures returns [frontend].harness_takes_pictures, defaulting
+// to ["claude-code"] when unset.
+func GetHarnessTakesPictures() []string {
+	if AppConfig.Frontend.HarnessTakesPictures == nil {
+		return []string{"claude-code"}
+	}
+	harnesses := make([]string, 0, len(*AppConfig.Frontend.HarnessTakesPictures))
+	for _, h := range *AppConfig.Frontend.HarnessTakesPictures {
+		if h = strings.TrimSpace(h); h != "" {
+			harnesses = append(harnesses, h)
+		}
+	}
+	return harnesses
 }
 
 // GetEnableLoginWithGithub returns [frontend].enable_login_with_github,

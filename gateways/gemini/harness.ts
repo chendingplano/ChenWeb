@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { Readable } from "node:stream";
@@ -7,15 +7,33 @@ import { TurnRelay } from "../common/turnrelay.ts";
 import { apiModels } from "./models.ts";
 
 const isSessionId = (id: string) => /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id);
-type HistoryMessage = { uuid: string; role: "user" | "assistant"; parentToolUseId: null; blocks: { type: "text"; text: string }[] };
-type Turn = { sessionId?: string; message: string; model: string; instructions?: string; image?: unknown; permissionMode?: string };
+const MAX_IMAGE_BASE64 = 3 * 1024 * 1024;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+export class BadRequestError extends Error {}
+export interface TurnImage { mediaType: "image/jpeg" | "image/png"; data: string }
+type HistoryBlock = { type: "text"; text: string } | { type: "image" };
+type HistoryMessage = { uuid: string; role: "user" | "assistant"; parentToolUseId: null; blocks: HistoryBlock[] };
+type Turn = { sessionId?: string; message: string; model: string; instructions?: string; image?: TurnImage; permissionMode?: string };
+function validateImage(value: unknown): TurnImage | undefined {
+  if (value === undefined) return undefined;
+  const image = value as Partial<TurnImage>;
+  if (!image || typeof image !== "object" || (image.mediaType !== "image/jpeg" && image.mediaType !== "image/png")) {
+    throw new BadRequestError("invalid image: only image/jpeg and image/png");
+  }
+  if (typeof image.data !== "string" || !image.data || image.data.length > MAX_IMAGE_BASE64 || !BASE64.test(image.data)) {
+    throw new BadRequestError("invalid image: data must be base64, at most 3 MB");
+  }
+  return { mediaType: image.mediaType, data: image.data };
+}
 function validateTurnRequest(value: unknown): Turn {
   const t = value as Turn;
   if (!t || typeof t.message !== "string" || !t.message.trim() || t.message.length > 100000 ||
-      typeof t.model !== "string" || t.image !== undefined || (t.permissionMode && t.permissionMode !== "default") ||
+      typeof t.model !== "string" || (t.permissionMode && t.permissionMode !== "default") ||
       (t.sessionId !== undefined && (typeof t.sessionId !== "string" || !isSessionId(t.sessionId))) ||
-      (t.instructions !== undefined && (typeof t.instructions !== "string" || t.instructions.length > 64000))) throw new Error();
-  return t;
+      (t.instructions !== undefined && (typeof t.instructions !== "string" || t.instructions.length > 64000))) {
+    throw new BadRequestError("invalid turn request");
+  }
+  return { ...t, image: validateImage(t.image) };
 }
 
 const json = Response.json.bind(Response);
@@ -134,15 +152,29 @@ export class GeminiHarness {
     return this.relay.start(sid, async (emit, detached) => {
       const signal = AbortSignal.any([stop.signal, detached]);
       const started = Date.now();
-      const append = (role: HistoryMessage["role"], text: string) => {
-        session.messages.push({ uuid: crypto.randomUUID(), role, parentToolUseId: null, blocks: [{ type: "text", text }] });
+      let imagePath: string | undefined;
+      const append = (role: HistoryMessage["role"], text: string, hasImage = false) => {
+        const blocks: HistoryBlock[] = hasImage ? [{ type: "image" }, { type: "text", text }] : [{ type: "text", text }];
+        session.messages.push({ uuid: crypto.randomUUID(), role, parentToolUseId: null, blocks });
         session.lastModified = Date.now();
         writeFileSync(file(sid), JSON.stringify(session), { mode: 0o600 });
       };
       try {
-        append("user", turn.message);
+        if (turn.image) {
+          const imagesDir = join(this.home, "images");
+          mkdirSync(imagesDir, { recursive: true, mode: 0o700 });
+          const ext = turn.image.mediaType === "image/png" ? "png" : "jpg";
+          imagePath = join(imagesDir, `${sid}-${Date.now()}.${ext}`);
+          writeFileSync(imagePath, Buffer.from(turn.image.data, "base64"), { mode: 0o600 });
+        }
+        append("user", turn.message, Boolean(imagePath));
         emit({ type: "session", sessionId: sid, model: model.value, provider: this.subscription ? "agy" : "google", cwd, permissionMode: "default" });
-        const content = [turn.instructions, turn.message].filter(Boolean).join("\n\n");
+        const imageNote = imagePath
+          ? (this.subscription
+            ? `Attached screenshot file: ${imagePath}\nInspect this image file with your file-viewing tool to see the page.`
+            : `@${imagePath}`)
+          : undefined;
+        const content = [turn.instructions, turn.message, imageNote].filter(Boolean).join("\n\n");
         const args = this.subscription
           ? ["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
               "--model", model.displayName, ...(session.conversation ? ["--conversation", session.conversation] : [])]
@@ -192,6 +224,7 @@ export class GeminiHarness {
         else if (!this.subscription) emit({ type: "error", message: "Gemini CLI failed. Check the API key, model access and quota (MID-20261217-92)" });
         else emit({ type: "error", message: "Gemini could not finish. Check Google sign-in and quota. No API key was used (MID-20261217-93)" });
       } finally {
+        if (imagePath) rmSync(imagePath, { force: true });
         this.running.delete(sid);
       }
     });

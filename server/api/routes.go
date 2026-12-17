@@ -539,6 +539,7 @@ func RegisterRoutes(e *echo.Echo) error {
 		WithProduction(func() bool {
 			return strings.TrimSpace(appconfig.AppConfig.Deployment.Role) == deployment.RoleDeploy
 		}).
+		WithPictureHarnesses(appconfig.GetHarnessTakesPictures).
 		WithWorkspaces(cloudfiles.SessionResolver{Service: filesService, ValidRoles: func() []string { return appconfig.GetAccessRoles(nil) }}).
 		WithAccounts(accountService).
 		WithSpending(spendingService)

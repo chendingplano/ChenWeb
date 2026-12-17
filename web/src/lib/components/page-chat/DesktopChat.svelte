@@ -198,6 +198,7 @@
 		isAdmin: false,
 		canVibeCode: false
 	});
+	let harnessTakesPictures = $state<Set<string>>(new Set(HARNESS_TAKES_PICTURES));
 	let vibePolicyPopup = $state<{ title: string; message: string } | null>(null);
 	let vibePopupEl = $state<HTMLDialogElement>();
 
@@ -235,6 +236,7 @@
 				isAdmin: caps.isAdmin,
 				canVibeCode: caps.canVibeCode
 			};
+			harnessTakesPictures = new Set(caps.harnessTakesPictures);
 		} catch {
 			// Keep client fallback if capabilities endpoint is unavailable.
 		}
@@ -726,7 +728,7 @@
 			}
 			updateSession(id, (session) => ({ ...session, workspaceId: undefined }));
 		}
-		const sendPicture = Boolean(page?.picture && HARNESS_TAKES_PICTURES.has(harness));
+		const sendPicture = Boolean(page?.picture && harnessTakesPictures.has(harness));
 		const desktop = getDesktopContext?.() ?? undefined;
 		const vibeContext = getDesktopContext
 			? {
