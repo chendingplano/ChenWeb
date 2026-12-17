@@ -453,7 +453,7 @@
 	$effect(() => {
 		if (!chatReady || !chatOpen.request) return;
 		const request = chatOpen.take();
-		const agent = request ? agentForHarness(request.harness) : '';
+		const agent = request ? chatAgentForHarness(request.harness) : '';
 		if (!request || !agent) return;
 		selectedAgent = agent;
 		saveSelection();
