@@ -133,7 +133,7 @@
 	});
 
 	onMount(() => {
-		fetchAlarms()
+		fetchAlarms({ limit: 5 })
 			.then((a) => (alarms = a))
 			.catch(() => {
 				// Keep the empty-state rendering on failure.
