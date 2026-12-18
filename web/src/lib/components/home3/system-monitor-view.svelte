@@ -11,7 +11,7 @@
  let windows = $state<WindowState[]>(names.filter(([id]) => !sourceId || id === sourceId).map(([id,name])=>({id,name:id === 'doc-processor' ? m.nav_doc_processor_dashboard : id === 'gemini-gateway' ? m.sm_gemini_gateway : () => name,visible:id !== 'deepseek-watcher' && id !== 'clickhouse',paused:false,processingPaused:null,processingBusy:false,text:'',state:'',truncated:false,restartable:false,health:null,tabs:[],activeTab:'active',tabLoading:false,busy:false,notice:'',search:'',match:0,from:'',to:'',width:sourceId ? 1600 : 520,height:sourceId ? 450 : 320,x:0,y:0,z:0})));
  let error=$state(false), popup=$state<string|null>(null), popupLeft=$state(0), popupTop=$state(0);
  let drag:{x:number;y:number;left:number;top:number}|null=null, loading=false;
- let bodies:Record<string,HTMLElement>={};
+ let bodies = $state<Record<string, HTMLElement>>({});
  let monitorRoot: HTMLDivElement;
  let windowsMenu = $state<HTMLDetailsElement>();
  let topZ=0;
