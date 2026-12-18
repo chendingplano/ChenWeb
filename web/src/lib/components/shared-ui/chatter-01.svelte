@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { m } from '$lib/paraglide/messages.js';
-	import { onMount, tick, untrack } from 'svelte';
+	import { onDestroy, onMount, tick, untrack } from 'svelte';
 	import { appAuthStore } from '@chendingplano/shared';
 	import {
 		CHAT_HARNESSES,
@@ -27,8 +27,10 @@
 		toHarnessSkillSyntax,
 		listHarnessSessions,
 		streamHarnessTurn,
+		followHarnessTurn,
 		HarnessRequestError,
 		type HarnessDecision,
+		type HarnessEvent,
 		type HarnessSession
 	} from '$lib/services/harnessFrontendService';
 	import ChatComposer, { type ModelChoice } from './ChatComposer.svelte';
@@ -350,6 +352,12 @@
 	let scrollPositions = $state<Record<string, number>>({});
 	let conversationPane: HTMLDivElement;
 	let restoringScroll = false;
+	// The last event number of each running turn, by tab, saved with the view: when
+	// the page is remounted mid-turn (a reload, or Vite reloading this file after the
+	// agent edited it), the new page follows the turn again instead of losing the rest.
+	let runningTurns = $state<Record<string, number>>({});
+	// Stops this page's streams when it goes away; the turns keep running on the harness.
+	const following = new AbortController();
 
 	// Keeps page tabs across a browser reload (after the saved ones are restored).
 	$effect(() => {
@@ -384,7 +392,8 @@
 			})),
 			activeSessionId, agent: selectedAgent, model: selectedModel, draft,
 			result: selectedResult, skill: selectedSkill, infoOpen, infoTab, infoWidth, infoFloat, scrollPositions, sessionView, cardSizes,
-			explorer: explorerState ?? undefined, workspaceId: selectedWorkspaceId ?? undefined
+			explorer: explorerState ?? undefined, workspaceId: selectedWorkspaceId ?? undefined,
+			running: Object.keys(runningTurns).length ? { ...runningTurns } : undefined
 		});
 	});
 
@@ -643,6 +652,7 @@
 				}
 			} else if (!tab.harness && !tab.id.startsWith('local-')) await loadDialogs(tab.id);
 		}));
+		for (const [tabId, after] of Object.entries(saved.running ?? {})) void resumeTurn(tabId, after);
 	}
 
 	// Show IDs: a clicked badge's ID goes into the message box at the cursor.
@@ -726,23 +736,16 @@
 			? selectedModel
 			: undefined;
 		const toolNames: string[] = [];
+		runningTurns = { ...runningTurns, [id]: -1 };
 		try {
 			await streamHarnessTurn(
 				harness,
 				{ session_id: tab.harnessSessionId, message, model, permission_mode: modeChoices.length ? selectedMode : undefined, workspace_id: tab.workspaceId },
-				(event) => {
-					if (event.type === 'tool_use') toolNames.push(event.name);
-					updateSession(id, (session) => ({
-						...session,
-						harnessSessionId: event.type === 'session' ? event.sessionId : session.harnessSessionId,
-						provider: event.type === 'session'
-							? (event.provider ?? (harness === 'pi' || harness === 'gemini' ? providerOfModel(event.model) : ''))
-							: session.provider,
-						items: applyEvent(session.items ?? [], event)
-					}));
-				}
+				(event, eventId) => onTurnEvent(id, harness, event, eventId, toolNames),
+				following.signal
 			);
 		} catch (error) {
+			if (following.signal.aborted) return;
 			addNotice(id, error instanceof HarnessRequestError && error.code === 'assistant_not_available'
 				? notAvailableText(error)
 				: m.chatter_01_harness_unavailable({
@@ -751,15 +754,74 @@
 					loc: 'MID-20261128-64'
 				}));
 		} finally {
-			updateSession(id, (session) => ({ ...session, running: false }));
-			explorerReload += 1;
-			if (tab.page) {
-				const next = afterTurn(toolNames);
-				if (next === 'reload') pageTabs.get(id)?.reload();
-				else if (next === 'highlight') updatePage(id, { reloadHint: true });
-			}
+			if (!following.signal.aborted) endTurn(id, toolNames);
 		}
 	}
+
+	/** One streamed event of a turn in tab id; eventId is its number, for following the turn again after a remount. */
+	function onTurnEvent(id: string, harness: string, event: HarnessEvent, eventId: number, toolNames: string[]) {
+		if (event.type === 'tool_use') toolNames.push(event.name);
+		runningTurns = { ...runningTurns, [id]: eventId };
+		updateSession(id, (session) => ({
+			...session,
+			harnessSessionId: event.type === 'session' ? event.sessionId : session.harnessSessionId,
+			provider: event.type === 'session'
+				? (event.provider ?? (harness === 'pi' || harness === 'gemini' ? providerOfModel(event.model) : ''))
+				: session.provider,
+			items: applyEvent(session.items ?? [], event)
+		}));
+	}
+
+	function forgetTurn(id: string) {
+		runningTurns = Object.fromEntries(Object.entries(runningTurns).filter(([tabId]) => tabId !== id));
+	}
+
+	function endTurn(id: string, toolNames: string[]) {
+		forgetTurn(id);
+		updateSession(id, (session) => ({ ...session, running: false }));
+		explorerReload += 1;
+		if (sessions.find((session) => session.id === id)?.page) {
+			const next = afterTurn(toolNames);
+			if (next === 'reload') pageTabs.get(id)?.reload();
+			else if (next === 'highlight') updatePage(id, { reloadHint: true });
+		}
+	}
+
+	/** Follows a turn that was still running when the page was remounted, from event number after. */
+	async function resumeTurn(tabId: string, after: number) {
+		const tab = sessions.find((session) => session.id === tabId);
+		if (!tab?.harness || !tab.harnessSessionId) return forgetTurn(tabId);
+		const { harness, harnessSessionId, workspaceId } = tab;
+		const toolNames: string[] = [];
+		runningTurns = { ...runningTurns, [tabId]: after };
+		updateSession(tabId, (session) => ({ ...session, running: true }));
+		try {
+			const followed = await followHarnessTurn(
+				harness,
+				harnessSessionId,
+				after,
+				(event, eventId) => onTurnEvent(tabId, harness, event, eventId, toolNames),
+				workspaceId,
+				following.signal
+			);
+			if (!followed) {
+				// The turn ended before this page could follow it: show what it stored.
+				const messages = await getHarnessMessages(harness, harnessSessionId, workspaceId);
+				updateSession(tabId, (session) => ({ ...session, items: itemsFromHistory(messages) }));
+			}
+		} catch (error) {
+			if (following.signal.aborted) return;
+			addNotice(tabId, m.chatter_01_resume_failed({
+				detail: error instanceof Error ? error.message : String(error),
+				loc: 'MID-20261217-55'
+			}));
+		} finally {
+			if (!following.signal.aborted) endTurn(tabId, toolNames);
+		}
+	}
+
+	onDestroy(() => following.abort());
+
 
 	async function stopHarnessTurn() {
 		const tab = activeSession;
@@ -1615,6 +1677,11 @@
 								</div>
 								{#if item.kind !== 'tool'}
 									<div class="line-clamp-3" style="color:{textSecondary};">{item.text}</div>
+								{/if}
+								{#if item.kind === 'user' && item.picture}
+									<img src={item.picture} alt={m.harness_dialog_picture_alt()} class="mt-1 max-h-20 rounded border" style="border-color:{borderColor};" data-dialog-picture />
+								{:else if item.kind === 'user' && item.pictureSent}
+									<div class="mt-1 text-[11px]" style="color:{textMuted};" data-dialog-picture-sent>{m.harness_dialog_picture_sent()}</div>
 								{/if}
 							</div>
 						{:else}

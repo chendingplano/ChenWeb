@@ -7,8 +7,9 @@ import type { HarnessEvent, HarnessHistoryMessage } from '$lib/services/harnessF
 export type NoticeCode = 'retrying' | 'interrupted' | 'max_turns' | 'error';
 
 export type HarnessItem =
-	// picture: a data URL shown as a thumbnail; pictureNote: why a picture was not sent (openspec send-page-and-page-actions).
-	| { kind: 'user'; id: string; text: string; picture?: string; pictureNote?: string }
+	// picture: a data URL shown as a thumbnail; pictureNote: why a picture was not sent (openspec send-page-and-page-actions);
+	// pictureSent: a stored message carried a picture that the history does not keep.
+	| { kind: 'user'; id: string; text: string; picture?: string; pictureNote?: string; pictureSent?: boolean }
 	| { kind: 'assistant'; id: string; text: string }
 	| { kind: 'tool'; id: string; name: string; input: unknown; result?: { text: string; isError: boolean } }
 	| {
@@ -57,6 +58,7 @@ export function itemsFromHistory(messages: HarnessHistoryMessage[]): HarnessItem
 	let items: HarnessItem[] = [];
 	for (const message of messages) {
 		if (message.parentToolUseId !== null) continue;
+		const firstItem = items.length;
 		for (const block of message.blocks) {
 			if (block.type === 'text' && block.text.trim()) {
 				items = [...items, { kind: message.role, id: nextId(message.role), text: block.text }];
@@ -65,6 +67,12 @@ export function itemsFromHistory(messages: HarnessHistoryMessage[]): HarnessItem
 			} else if (block.type === 'tool_result') {
 				items = withToolResult(items, block.toolUseId, block.text, block.isError);
 			}
+		}
+		if (message.role === 'user' && message.blocks.some((block) => block.type === 'image')) {
+			const own = items.findIndex((item, i) => i >= firstItem && item.kind === 'user');
+			items = own >= 0
+				? items.map((item, i) => (i === own ? { ...item, pictureSent: true } : item))
+				: [...items, { kind: 'user', id: nextId('user'), text: '', pictureSent: true }];
 		}
 	}
 	return items;

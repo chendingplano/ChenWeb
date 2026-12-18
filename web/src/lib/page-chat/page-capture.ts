@@ -19,14 +19,107 @@ export type CaptureOptions = {
 	style?: Partial<CSSStyleDeclaration>;
 };
 
+/** A transparent 1×1 GIF: what an image that cannot be drawn becomes in a picture. */
+export const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+type ImageLike = { tagName?: string; src?: string };
+
+function failedImage(error: unknown): ImageLike | null {
+	const target = (error as { type?: unknown; target?: ImageLike } | null)?.target;
+	return (error as { type?: unknown } | null)?.type === 'error' && target?.tagName === 'IMG' ? target : null;
+}
+
+function shortSource(src: string): string {
+	return `${src.slice(0, 120)}… (${src.length} characters)`;
+}
+
+/** What went wrong in a capture, readable in the console (html-to-image rejects with a bare image Event). */
+export function describeCaptureError(error: unknown): string {
+	const image = failedImage(error);
+	if (image) return `an image failed to load: ${shortSource(String(image.src ?? ''))}`;
+	return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * html-to-image gives up on the whole picture when one image on the page
+ * cannot be drawn. That image is blanked instead, and named in the console.
+ */
+export function skipBrokenImage(event: Event | string): string {
+	const image = failedImage(event);
+	const src = String(image?.src ?? '');
+	console.warn(`page picture: an image could not be drawn and is left blank: ${shortSource(src)} (MID-20261217-50)`);
+	if (image) image.src = BLANK_IMAGE;
+	return src;
+}
+
+// Characters XML does not allow, such as the escape that starts a terminal colour
+// code. html-to-image draws the page as an SVG image, and one of these anywhere in
+// the copy (even in a collapsed tool result) makes the browser refuse the image.
+// eslint-disable-next-line no-control-regex -- matching these characters is the point
+const NOT_XML = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/g;
+
+/** Text with the characters XML does not allow taken out. */
+export function withoutControlCharacters(text: string): string {
+	return text.replace(NOT_XML, '');
+}
+
+/** Takes those characters out of the text under node until the returned function puts them back. */
+function holdControlCharacters(node: Node): () => void {
+	const doc = node.ownerDocument ?? (node as Document);
+	const walker = doc.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+	const undo: (() => void)[] = [];
+	for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+		const before = text.data;
+		NOT_XML.lastIndex = 0;
+		if (!NOT_XML.test(before)) continue;
+		const node = text;
+		node.data = withoutControlCharacters(before);
+		undo.push(() => (node.data = before));
+	}
+	return () => undo.forEach((step) => step());
+}
+
 /** Draws a node and what it contains onto a canvas. */
 export async function captureNode(node: HTMLElement, options: CaptureOptions = {}): Promise<HTMLCanvasElement> {
-	return toCanvas(node, { cacheBust: true, pixelRatio: 1, ...options });
+	const release = holdControlCharacters(node);
+	try {
+		return await toCanvas(node, { cacheBust: true, pixelRatio: 1, onImageErrorHandler: skipBrokenImage, ...options });
+	} finally {
+		release();
+	}
 }
 
 /** Keeps the chat and anything marked data-no-capture out of a page picture. */
 export function keepPageNode(node: Node): boolean {
 	return !(node instanceof Element) || !node.matches(NOT_PAGE);
+}
+
+type Box = { top: number; left: number; bottom: number; right: number };
+
+/** Is a box at least partly inside a window of the given size? */
+export function inView(box: Box, width: number, height: number): boolean {
+	return box.bottom > 0 && box.right > 0 && box.top < height && box.left < width;
+}
+
+/**
+ * What a picture of the visible part of a document copies. html-to-image copies
+ * every element with its full style, and a page with long scrolled lists made a
+ * picture of 150 MB that the browser would not load. So this leaves out:
+ * - iframes: html-to-image copies their whole page, and they are drawn on their
+ *   own afterwards (compositeSameOriginIframes);
+ * - what a scrolled panel holds out of view: items outside the window inside a
+ *   parent that clips its content cannot be seen.
+ */
+function keepVisibleNode(win: Window, keepFrames: boolean) {
+	return (node: Node): boolean => {
+		if (!keepPageNode(node)) return false;
+		if (!(node instanceof win.Element)) return true;
+		if (!keepFrames && node instanceof win.HTMLIFrameElement) return false;
+		const parent = node.parentElement;
+		if (!parent || inView(node.getBoundingClientRect(), win.innerWidth, win.innerHeight)) return true;
+		const style = win.getComputedStyle(parent);
+		return style.overflowX === 'visible' && style.overflowY === 'visible';
+	};
 }
 
 /**
@@ -120,7 +213,7 @@ async function compositeSameOriginIframes(doc: Document, target: HTMLCanvasEleme
 			const width = Math.max(1, Math.round(rect.width));
 			const height = Math.max(1, Math.round(rect.height));
 			const frameCanvas = await captureNode(iframeDoc.body, {
-				filter: keepPageNode,
+				filter: keepVisibleNode(iframeWin, true),
 				backgroundColor: resolvedBackground(iframeDoc, iframeWin),
 				width,
 				height,
@@ -148,7 +241,7 @@ export async function capturePage(doc: Document = document): Promise<PagePicture
 	let canvas: HTMLCanvasElement;
 	try {
 		canvas = await captureNode(doc.body, {
-			filter: keepPageNode,
+			filter: keepVisibleNode(win, false),
 			backgroundColor: resolvedBackground(doc, win),
 			width: win.innerWidth,
 			height: win.innerHeight,

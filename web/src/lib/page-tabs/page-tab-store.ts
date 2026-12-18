@@ -102,6 +102,11 @@ export type SavedChatState = {
 		entry?: { root: number; path: string; name: string } | null;
 		previewHeight?: number;
 	};
+	/**
+	 * Turns still running when the state was saved: the last event number seen,
+	 * by tab ID, so a remounted Chat page follows each turn again from there.
+	 */
+	running?: Record<string, number>;
 };
 
 // sessionStorage survives reloads and server restarts while keeping browser tabs independent.
@@ -132,6 +137,8 @@ export function loadChatState(userId: string, storage = sessionStore()): SavedCh
 		if (typeof state.infoOpen !== 'boolean' || !['dialog', 'context', 'settings', 'explorer'].includes(state.infoTab)) return null;
 		if (state.explorer !== undefined && !validExplorerState(state.explorer)) state.explorer = undefined;
 		if (state.workspaceId !== undefined && !Number.isInteger(state.workspaceId)) state.workspaceId = undefined;
+		if (state.running !== undefined && (!state.running || typeof state.running !== 'object' || Array.isArray(state.running)
+			|| !Object.values(state.running).every((v) => Number.isInteger(v) && (v as number) >= -1))) state.running = undefined;
 		if (!Number.isFinite(state.infoWidth) || state.infoWidth < 280 || state.infoWidth > 560) return null;
 		if (state.infoFloat != null && !['x', 'y', 'w', 'h'].every((k) => Number.isFinite(state.infoFloat[k]))) state.infoFloat = null;
 		if (!state.scrollPositions || typeof state.scrollPositions !== 'object' || Array.isArray(state.scrollPositions)

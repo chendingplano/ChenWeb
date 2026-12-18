@@ -4,6 +4,7 @@
 	import ShieldQuestionIcon from '@lucide/svelte/icons/shield-question';
 	import MousePointerClickIcon from '@lucide/svelte/icons/mouse-pointer-click';
 	import RotateCwIcon from '@lucide/svelte/icons/rotate-cw';
+	import ImageIcon from '@lucide/svelte/icons/image';
 	import type { HarnessDecision } from '$lib/services/harnessFrontendService';
 	import { splitPageContext } from '$lib/page-tabs/component-ids';
 	import {
@@ -103,6 +104,11 @@
 					{/if}
 					{#if item.pictureNote}
 						<div class="mt-1 text-xs opacity-85" data-picture-note>{item.pictureNote}</div>
+					{/if}
+					{#if !item.picture && item.pictureSent}
+						<div class="mt-1 flex items-center gap-1 text-xs opacity-85" data-picture-sent>
+							<ImageIcon class="h-3.5 w-3.5" />{m.harness_dialog_picture_sent()}
+						</div>
 					{/if}
 					{#if parts.context}
 						<details class="mt-1 text-xs opacity-85" data-page-context>

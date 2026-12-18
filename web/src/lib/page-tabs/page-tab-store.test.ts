@@ -95,6 +95,17 @@ describe('chat view state', () => {
 		expect(loadChatState('user-a', storage)).toEqual(next);
 	});
 
+	test('running turns come back so the Chat page can follow them again, and damaged ones are dropped alone', () => {
+		const storage = memory();
+		const withRunning: SavedChatState = { ...state, running: { 'chat-1': 41, empty: -1 } };
+		saveChatState('user-a', withRunning, storage);
+		expect(loadChatState('user-a', storage)).toEqual(withRunning);
+		saveChatState('user-a', { ...state, running: { 'chat-1': 'x' } } as unknown as SavedChatState, storage);
+		const loaded = loadChatState('user-a', storage);
+		expect(loaded?.activeSessionId).toBe('chat-1');
+		expect(loaded?.running).toBeUndefined();
+	});
+
 	test('the Explorer tab keeps its place, and a damaged Explorer state is dropped alone', () => {
 		const storage = memory();
 		const withExplorer: SavedChatState = {

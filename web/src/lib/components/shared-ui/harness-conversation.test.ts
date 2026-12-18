@@ -49,6 +49,20 @@ describe('harness conversation', () => {
 		expect(items).toMatchObject([{ kind: 'user', text: 'fix it' }, { kind: 'tool', result: { isError: true } }]);
 	});
 
+	test('a stored message that carried a picture is marked, since the history keeps no picture', () => {
+		const items = itemsFromHistory([
+			{ uuid: 'u', role: 'user', parentToolUseId: null, blocks: [{ type: 'image' }, { type: 'text', text: 'look' }] },
+			{ uuid: 'v', role: 'user', parentToolUseId: null, blocks: [{ type: 'text', text: 'plain' }] },
+			{ uuid: 'w', role: 'user', parentToolUseId: null, blocks: [{ type: 'image' }] }
+		]);
+		expect(items).toMatchObject([
+			{ kind: 'user', text: 'look', pictureSent: true },
+			{ kind: 'user', text: 'plain' },
+			{ kind: 'user', text: '', pictureSent: true }
+		]);
+		expect(items[1]).not.toHaveProperty('pictureSent');
+	});
+
 	test('tool summaries and question answers', () => {
 		expect(toolSummary('Bash', { command: 'go   test ./...' })).toBe('go test ./...');
 		const input = { questions: [{ question: 'Which DB?', options: [{ label: 'Postgres' }, { label: 'SQLite' }] }] };
