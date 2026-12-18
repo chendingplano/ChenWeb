@@ -151,12 +151,12 @@ def run(browser, locale, theme):
 
     # Elements covered by the restart dialog lose their badges; the dialog has its own.
     frame.locator('[data-cid="p-22"]').click()
-    expect(frame.locator('[data-cid="p-24"]')).to_be_visible()
-    expect(tab.locator('[data-badge="p-1-24"]')).to_be_visible()
+    expect(frame.locator('[data-cid="p-31"]')).to_be_visible()
+    expect(tab.locator('[data-badge="p-1-31"]')).to_be_visible()
     covered = frame.locator('body').evaluate('''() => {
-        const box = document.querySelector('[data-cid="p-24"]').getBoundingClientRect();
+        const box = document.querySelector('[data-cid="p-31"]').getBoundingClientRect();
         return [...document.querySelectorAll('[data-cid]')].filter((el) => {
-            if (el.closest('[data-cid="p-24"]')) return false;
+            if (el.closest('[data-cid="p-31"]')) return false;
             const r = el.getBoundingClientRect();
             const x = r.left + r.width / 2, y = r.top + r.height / 2;
             return r.width > 0 && r.left >= box.left && r.right <= box.right && r.top >= box.top && r.bottom <= box.bottom;
@@ -166,7 +166,7 @@ def run(browser, locale, theme):
         n = cid.split('-')[1]
         expect(tab.locator(f'[data-badge^="{cid[0]}-1-{n}"]')).to_have_count(0)
     frame.locator('[data-cid="p-25"]').click()
-    expect(frame.locator('[data-cid="p-24"]')).to_have_count(0)
+    expect(frame.locator('[data-cid="p-31"]')).to_have_count(0)
 
     # Click to insert: the ID goes in at the cursor with a trailing space.
     composer.fill('make')
@@ -205,17 +205,17 @@ def run(browser, locale, theme):
     # A question-only turn keeps the page (and an open dialog) as it is.
     expect(frame.locator('[data-cid="p-22"]')).to_be_visible(timeout=30000)
     frame.locator('[data-cid="p-22"]').click()
-    expect(frame.locator('[data-cid="p-24"]')).to_be_visible()
+    expect(frame.locator('[data-cid="p-31"]')).to_be_visible()
     frame.locator('body').evaluate('() => { window.__notReloaded = true; }')
     script.append(sse({'type': 'text', 'text': 'It restarts the process.'},
                       {'type': 'result', 'status': 'completed', 'sessionId': SESSION, 'durationMs': 5, 'numTurns': 1, 'costUsd': 0}))
-    composer.fill('what does p-1-24 do?')
+    composer.fill('what does p-1-31 do?')
     send.click()
     expect(strip).to_contain_text('It restarts the process.')
     assert turns[-1]['session_id'] == SESSION, turns[-1]
     page.wait_for_timeout(500)
     assert frame.locator('body').evaluate('() => window.__notReloaded === true')
-    expect(frame.locator('[data-cid="p-24"]')).to_be_visible()
+    expect(frame.locator('[data-cid="p-31"]')).to_be_visible()
     expect(tab.locator('[data-reload-hint]')).to_have_count(0)
 
     # A shell-only turn highlights Reload instead of reloading.

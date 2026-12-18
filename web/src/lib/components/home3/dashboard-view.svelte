@@ -157,7 +157,7 @@
 
 <div class="space-y-5 p-6">
 	<!-- 1. Stats row: 4 KPI cards -->
-	<div class="grid grid-cols-4 gap-4">
+	<div data-cid="p-1" class="grid grid-cols-4 gap-4">
 		{#each kpiCards as card}
 			<div
 				class="flex items-center gap-3 rounded-xl p-4"
@@ -189,6 +189,7 @@
 	<div class="flex gap-4">
 		<!-- Activity feed (60%) -->
 		<div
+			data-cid="p-2"
 			class="flex-1 rounded-xl p-4"
 			style="background:{cardBg}; border:1px solid {borderColor}; border-radius:{radiusCard}; box-shadow:{shadow}; flex:0 0 60%;"
 		>
@@ -234,6 +235,7 @@
 
 		<!-- Quick Launch (40%) -->
 		<div
+			data-cid="p-3"
 			class="rounded-xl p-4"
 			style="background:{cardBg}; border:1px solid {borderColor}; border-radius:{radiusCard}; box-shadow:{shadow}; flex:0 0 calc(40% - 1rem);"
 		>
@@ -245,6 +247,7 @@
 			<div class="grid grid-cols-2 gap-2">
 				{#each quickLaunch as action}
 					<button
+						data-cid="p-4"
 						class="flex cursor-pointer items-center gap-2 rounded-lg px-3 py-2.5 text-left transition-colors duration-150"
 						style="background:{surface2}; border:1px solid {borderColor}; border-radius:{radiusButton}; color:{textSecondary};"
 						onmouseenter={(e) => {
@@ -267,6 +270,7 @@
 			</div>
 			<!-- "New" button -->
 			<button
+				data-cid="p-5"
 				class="mt-3 flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg py-2 transition-colors duration-150"
 				style="background:{accent}; color:white; border-radius:{radiusButton}; font-size:13px; font-weight:600; border:none;"
 				onmouseenter={(e) => {
@@ -284,6 +288,7 @@
 
 	<!-- 3. Agent status mini-list -->
 	<div
+		data-cid="p-6"
 		class="rounded-xl p-4"
 		style="background:{cardBg}; border:1px solid {borderColor}; border-radius:{radiusCard}; box-shadow:{shadow};"
 	>
@@ -294,7 +299,7 @@
 			<span style="font-size:11px; color:{accent}; cursor:pointer;">{m.dashboard_view_all()}</span>
 		</div>
 		<div class="overflow-x-auto">
-			<table class="w-full" style="border-collapse:collapse;">
+			<table data-cid="p-7" class="w-full" style="border-collapse:collapse;">
 				<thead>
 					<tr style="border-bottom:1px solid {borderColor};">
 						<th
