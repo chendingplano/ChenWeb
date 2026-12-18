@@ -30,7 +30,7 @@ func call(e *echo.Echo, method, path, body string) *httptest.ResponseRecorder {
 	return rec
 }
 
-func routes(t *testing.T) (*echo.Echo, *memStore) {
+func routes(_ *testing.T) (*echo.Echo, *memStore) {
 	s, store, _ := fixture()
 	h := &Handler{Service: s, Users: func(ApiTypes.JimoLogger) ([]*ApiTypes.UserInfo, error) {
 		return []*ApiTypes.UserInfo{{UserId: "u1", FirstName: "Ada", LastName: "Lovelace", Email: "ada@x.test"}}, nil

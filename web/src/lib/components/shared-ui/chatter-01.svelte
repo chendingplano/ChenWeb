@@ -433,6 +433,7 @@
 		restoringScroll = true;
 		void tick().then(() => {
 			conversationPane.scrollTop = top;
+			conversationPane.dispatchEvent(new Event(POSITION_RESTORED));
 			requestAnimationFrame(() => { restoringScroll = false; });
 		});
 	});
@@ -1028,23 +1029,58 @@
 	let sessionGrid = $state<HTMLDivElement>();
 
 	// Shows the end of a conversation and keeps following it as it grows, until
-	// the user scrolls up. A send dispatches FOLLOW_OUTPUT to ask for the end.
+	// the user scrolls up. Only the user's own scrolling (wheel, touch, scrollbar
+	// drag, keys) stops the following: our own scrolls to the end fire scroll
+	// events after the content has grown again, so their position says nothing.
+	// A send dispatches FOLLOW_OUTPUT to ask for the end.
 	const FOLLOW_OUTPUT = 'chat-follow-output';
+	const POSITION_RESTORED = 'chat-position-restored';
 	function stickToBottom(node: HTMLElement) {
 		let stuck = true;
+		let userUntil = 0; // wheel and key scrolls take effect for a short while
+		let dragging = false; // a scrollbar or touch drag holds until released
+		const atEnd = () => node.scrollHeight - node.scrollTop - node.clientHeight < 40;
 		const toEnd = () => { node.scrollTop = node.scrollHeight; };
-		const onScroll = () => { stuck = node.scrollHeight - node.scrollTop - node.clientHeight < 40; };
+		const userScrolled = () => { userUntil = performance.now() + 400; };
+		const onScroll = () => {
+			if (atEnd()) stuck = true;
+			else if (dragging || performance.now() < userUntil) stuck = false;
+		};
+		const onDown = () => { dragging = true; userScrolled(); };
+		const onUp = () => { dragging = false; };
 		const onFollow = () => { stuck = true; toEnd(); };
+		const onLoad = () => { if (stuck) toEnd(); };
+		// A restored position follows the output only if it was at the end.
+		const onRestored = () => { stuck = atEnd(); };
 		const observer = new MutationObserver(() => { if (stuck) toEnd(); });
 		observer.observe(node, { childList: true, subtree: true, characterData: true });
 		node.addEventListener('scroll', onScroll);
+		node.addEventListener('wheel', userScrolled, { passive: true });
+		node.addEventListener('keydown', userScrolled);
+		node.addEventListener('pointerdown', onDown);
+		node.addEventListener('touchstart', onDown, { passive: true });
+		window.addEventListener('pointerup', onUp);
+		window.addEventListener('touchend', onUp);
+		window.addEventListener('pointercancel', onUp);
+		// Pictures and other media change the height when they load, without a DOM change.
+		node.addEventListener('load', onLoad, true);
 		node.addEventListener(FOLLOW_OUTPUT, onFollow);
+		node.addEventListener(POSITION_RESTORED, onRestored);
 		requestAnimationFrame(toEnd);
 		return {
 			destroy() {
 				observer.disconnect();
 				node.removeEventListener('scroll', onScroll);
+				node.removeEventListener('wheel', userScrolled);
+				node.removeEventListener('keydown', userScrolled);
+				node.removeEventListener('pointerdown', onDown);
+				node.removeEventListener('touchstart', onDown);
+				window.removeEventListener('pointerup', onUp);
+				window.removeEventListener('touchend', onUp);
+				window.removeEventListener('pointercancel', onUp);
+				node.removeEventListener('load', onLoad, true);
 				node.removeEventListener(FOLLOW_OUTPUT, onFollow);
+				node.removeEventListener(POSITION_RESTORED, onRestored);
 			}
 		};
 	}
