@@ -213,7 +213,15 @@
 				{/if}
 				{#each (account.assistant === 'gemini' && signIns.gemini?.start ? [] : meta.signIn ? ['api_key'] : meta.subscription ? ['subscription', 'api_key'] : ['api_key']) as kind (kind)}
 					{@const stored = kind === 'subscription' ? account.subscription : account.api_key}
-					<div class="mt-2">
+					<form
+						class="mt-2"
+						onsubmit={(e) => {
+							e.preventDefault();
+							if (!busy && canStore && (typed[key(account.assistant, kind as CredentialKind)] ?? '').trim()) {
+								void save(account.assistant, kind as CredentialKind);
+							}
+						}}
+					>
 						<label class="block text-xs" style="color:{muted};" for="acct-{account.assistant}-{kind}">
 							{kind === 'subscription' ? m.acct_subscription() : account.assistant === 'gemini' ? m.acct_google_optional_key() : m.acct_api_key()}
 							<span class="ml-1">{stored ? m.acct_saved({ last: stored.last_four }) : m.acct_not_set()}</span>
@@ -229,9 +237,8 @@
 								style="background:{surface}; color:{text}; border:1px solid {border};"
 							/>
 							<button
-								type="button"
+								type="submit"
 								disabled={busy || !canStore || !(typed[key(account.assistant, kind as CredentialKind)] ?? '').trim()}
-								onclick={() => save(account.assistant, kind as CredentialKind)}
 								class="cursor-pointer rounded-lg px-2 py-1 text-xs font-semibold disabled:opacity-40"
 								style="background:{accent}; color:#fff;">{m.acct_save()}</button
 							>
@@ -245,7 +252,7 @@
 								>
 							{/if}
 						</div>
-					</div>
+					</form>
 				{/each}
 				<p class="mt-2 text-xs" style="color:{muted};">{account.assistant === 'gemini' ? m.acct_google_hint() : account.assistant === 'claude-code' ? m.acct_own_hint_claude_code() : meta.signIn ? m.acct_own_hint_codex() : ''}</p>
 			{/if}
