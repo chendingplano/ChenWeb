@@ -423,10 +423,11 @@
 		saveDisplayPrefs(stateUserId, displayPrefs);
 	});
 
+	// Only the ID: the session object is replaced on every new item, and the
+	// position must not be reset then (stickToBottom follows the output).
+	const activeId = $derived(activeSession?.id);
 	$effect(() => {
-		const id = activeSession?.id;
-		const itemCount = activeSession?.items?.length;
-		const dialogCount = activeSession?.dialogs.length;
+		const id = activeId;
 		if (!chatReady || !id || !conversationPane) return;
 		const top = untrack(() => scrollPositions[id] ?? 0);
 		restoringScroll = true;
@@ -739,6 +740,7 @@
 		// A page tab adds the page and the source lines of the IDs mentioned.
 		const pageTab = tab.page ? pageTabs.get(id) : undefined;
 		const sendPicture = Boolean(page?.picture && harnessTakesPictures.has(harness));
+		followOutput();
 		let message = pageTab ? withPageContext(input, pageTab.pageContext(input)) : input;
 		if (page) {
 			message = withPageContext(
@@ -1024,22 +1026,32 @@
 	const MIN_CARD_HEIGHT = 160;
 	let sessionGrid = $state<HTMLDivElement>();
 
-	// Shows the end of a card's conversation, and keeps following it as it grows
-	// until the user scrolls up.
+	// Shows the end of a conversation and keeps following it as it grows, until
+	// the user scrolls up. A send dispatches FOLLOW_OUTPUT to ask for the end.
+	const FOLLOW_OUTPUT = 'chat-follow-output';
 	function stickToBottom(node: HTMLElement) {
 		let stuck = true;
 		const toEnd = () => { node.scrollTop = node.scrollHeight; };
 		const onScroll = () => { stuck = node.scrollHeight - node.scrollTop - node.clientHeight < 40; };
+		const onFollow = () => { stuck = true; toEnd(); };
 		const observer = new MutationObserver(() => { if (stuck) toEnd(); });
 		observer.observe(node, { childList: true, subtree: true, characterData: true });
 		node.addEventListener('scroll', onScroll);
+		node.addEventListener(FOLLOW_OUTPUT, onFollow);
 		requestAnimationFrame(toEnd);
 		return {
 			destroy() {
 				observer.disconnect();
 				node.removeEventListener('scroll', onScroll);
+				node.removeEventListener(FOLLOW_OUTPUT, onFollow);
 			}
 		};
+	}
+	// Asks the conversation and the Dialog tab to show the end before new content is added.
+	let dialogPane: HTMLDivElement | undefined;
+	function followOutput() {
+		conversationPane?.dispatchEvent(new Event(FOLLOW_OUTPUT));
+		dialogPane?.dispatchEvent(new Event(FOLLOW_OUTPUT));
 	}
 	let cardSizes = $state<Record<string, { w?: number; h?: number }>>({});
 	const cardSizeOf = (session: ChatSession) =>
@@ -1144,6 +1156,7 @@
 			return;
 		}
 
+		followOutput();
 		addDialogItem({
 			id: `user-${Date.now()}`,
 			role: 'user',
@@ -1262,7 +1275,7 @@
 	}
 </script>
 
-<div class="relative flex h-full min-h-0 select-text" style="background:{chatBg}; color:{textPrimary};">
+<div class="relative flex h-full min-h-0 select-text" style="background:{chatBg}; color:{textPrimary};" data-no-capture>
 	<div class="flex min-w-0 flex-1 flex-col overflow-hidden">
 		<div
 			class="flex flex-wrap items-center gap-2 border-b px-4 py-3"
@@ -1533,7 +1546,7 @@
 		{/each}
 
 		<div class="flex-1 overflow-y-auto px-4 py-4" style="scrollbar-width:thin;" hidden={!!activeSession?.page || sessionView === 'grid'}
-			bind:this={conversationPane} data-chat-conversation
+			bind:this={conversationPane} data-chat-conversation use:stickToBottom
 			onscroll={() => {
 				if (chatReady && activeSession && !restoringScroll) scrollPositions[activeSession.id] = conversationPane.scrollTop;
 			}}
@@ -1743,7 +1756,7 @@
 		</div>
 
 		{#if infoTab === 'dialog'}
-			<div class="flex-1 overflow-y-auto p-3" style="scrollbar-width:thin;">
+			<div class="flex-1 overflow-y-auto p-3" style="scrollbar-width:thin;" bind:this={dialogPane} use:stickToBottom>
 				{#if activeSession?.harness}
 					<div class="space-y-2">
 						{#each (activeSession.items ?? []).filter((item) => item.kind === 'user' || item.kind === 'assistant' || item.kind === 'tool') as item (item.id)}
