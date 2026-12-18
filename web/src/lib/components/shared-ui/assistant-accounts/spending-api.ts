@@ -6,7 +6,8 @@ const ADMIN = '/api/v1/system-admin/assistant-spending';
 export type Limit = { five_hour_usd: number | null; weekly_usd: number | null };
 export type WindowView = { used_usd: number; limit_usd: number | null; resume_at?: string };
 export type ScopeSpending = { five_hour: WindowView; weekly: WindowView; editable: boolean };
-export type Spending = { shared: ScopeSpending; own: ScopeSpending; unpriced_turns: number };
+export type AssistantSpending = { assistant: string; five_hour: WindowView; weekly: WindowView; editable: boolean };
+export type Spending = { shared: ScopeSpending; own_accounts: AssistantSpending[]; unpriced_turns: number };
 export type AdminUser = {
 	user_id: string;
 	name?: string;
@@ -18,7 +19,7 @@ export type AdminUser = {
 	unpriced_turns: number;
 	shared_override: Limit | null;
 	shared_effective: Limit;
-	own_limit: Limit | null;
+	own_limits?: Record<string, Limit>;
 };
 export type AdminView = { default: Limit | null; users: AdminUser[] };
 
@@ -38,7 +39,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const getSpending = () => call<Spending>(MINE);
-export const setOwnLimits = (limit: Limit) => call<Spending>(`${MINE}/own-limits`, { method: 'PUT', body: JSON.stringify(limit) });
+export const setOwnLimits = (assistant: string, limit: Limit) =>
+	call<Spending>(`${MINE}/own-limits`, { method: 'PUT', body: JSON.stringify({ assistant, ...limit }) });
 export const getAdminView = () => call<AdminView>(ADMIN);
 export const setDefaultLimits = (limit: Limit) => call<AdminView>(`${ADMIN}/default`, { method: 'PUT', body: JSON.stringify(limit) });
 export const setOverride = (userId: string, limit: Limit) =>

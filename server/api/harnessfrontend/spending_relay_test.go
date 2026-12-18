@@ -26,10 +26,10 @@ type guard struct {
 	checked  []string
 }
 
-func (g *guard) Check(_ context.Context, user, mode string) (*SpendStop, error) {
+func (g *guard) Check(_ context.Context, user, mode, kind, assistant string) (*SpendStop, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.checked = append(g.checked, user+"|"+mode)
+	g.checked = append(g.checked, user+"|"+mode+"|"+kind+"|"+assistant)
 	return g.stop, g.checkErr
 }
 func (g *guard) Record(_ context.Context, r SpendRecord) {
@@ -106,7 +106,7 @@ func TestTurnIsRecordedWithItsCostAndAccount(t *testing.T) {
 	if own := g.records[1]; own.AccountMode != "own" || own.CredentialKind != "subscription" {
 		t.Fatalf("own record: %+v", own)
 	}
-	if strings.Join(g.checked, ",") != "new-user|system,own-user|own" {
+	if strings.Join(g.checked, ",") != "new-user|system||claude-code,own-user|own|subscription|claude-code" {
 		t.Fatalf("checked: %v", g.checked)
 	}
 }

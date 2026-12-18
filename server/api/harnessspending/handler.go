@@ -34,6 +34,21 @@ func fail(c echo.Context, status int, message string) error {
 	return c.JSON(status, map[string]string{"error": message})
 }
 
+// readOwnLimit reads {"assistant": "...", "five_hour_usd": number|null, "weekly_usd": number|null}.
+func readOwnLimit(c echo.Context) (string, Limit, error) {
+	var req struct {
+		Assistant   string   `json:"assistant"`
+		FiveHourUSD *float64 `json:"five_hour_usd"`
+		WeeklyUSD   *float64 `json:"weekly_usd"`
+	}
+	dec := json.NewDecoder(io.LimitReader(c.Request().Body, 4096))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		return "", Limit{}, errors.New("send {\"assistant\": string, \"five_hour_usd\": number or null, \"weekly_usd\": number or null} (MID-20261217-47)")
+	}
+	return strings.TrimSpace(req.Assistant), Limit{FiveHourUSD: req.FiveHourUSD, WeeklyUSD: req.WeeklyUSD}, nil
+}
+
 // readLimit reads {"five_hour_usd": number|null, "weekly_usd": number|null}.
 func readLimit(c echo.Context) (Limit, error) {
 	var l Limit
@@ -68,18 +83,21 @@ func (h *Handler) setOwn(c echo.Context) error {
 	if user == nil {
 		return fail(c, http.StatusUnauthorized, "authentication required (MID-20261201-69)")
 	}
-	limit, err := readLimit(c)
+	assistant, limit, err := readOwnLimit(c)
 	if err != nil {
 		return fail(c, http.StatusBadRequest, err.Error())
 	}
-	if err := h.Service.SetOwnLimit(c.Request().Context(), user.UserId, limit); err != nil {
+	if err := h.Service.SetOwnLimit(c.Request().Context(), user.UserId, assistant, limit); err != nil {
+		if errors.Is(err, ErrUnknownAssistant) {
+			return fail(c, http.StatusBadRequest, err.Error()+" (MID-20261217-92)")
+		}
 		if errors.Is(err, ErrBadLimit) {
 			return fail(c, http.StatusBadRequest, err.Error()+" (MID-20261201-77)")
 		}
-		rc.GetLogger().Error("own spending limit not saved", "loc", "MID-20261201-79", "user", user.UserId, "error", err.Error())
+		rc.GetLogger().Error("own spending limit not saved", "loc", "MID-20261201-79", "user", user.UserId, "assistant", assistant, "error", err.Error())
 		return fail(c, http.StatusInternalServerError, "your limits could not be saved (MID-20261201-80)")
 	}
-	rc.GetLogger().Info("own spending limit set", "user", user.UserId, "five_hour", limit.FiveHourUSD, "weekly", limit.WeeklyUSD)
+	rc.GetLogger().Info("own spending limit set", "user", user.UserId, "assistant", assistant, "five_hour", limit.FiveHourUSD, "weekly", limit.WeeklyUSD)
 	return h.mine(c)
 }
 

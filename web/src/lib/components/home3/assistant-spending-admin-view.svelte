@@ -66,6 +66,11 @@
 
 	const who = (u: AdminUser) => (u.name ? `${u.name}${u.email ? ` · ${u.email}` : ''}` : u.email || u.user_id);
 	const limitCell = (l: Limit | null | undefined) => `${l?.five_hour_usd == null ? '—' : formatUsd(l.five_hour_usd)} / ${l?.weekly_usd == null ? '—' : formatUsd(l.weekly_usd)}`;
+	const ownLimitsCell = (limits: Record<string, Limit> | undefined) => {
+		const entries = Object.entries(limits ?? {});
+		if (entries.length === 0) return '— / —';
+		return entries.map(([assistant, l]) => `${assistant}: ${limitCell(l)}`).join(' · ');
+	};
 </script>
 
 <div class="page">
@@ -107,7 +112,7 @@
 						<td>{limitCell(u.shared_effective)}{#if u.shared_override}<span class="muted"> · {m.aspa_override()}</span>{/if}</td>
 					{/if}
 					<td>{formatUsd(u.own_five_hour_usd)} / {formatUsd(u.own_weekly_usd)}</td>
-					<td>{limitCell(u.own_limit)}</td>
+					<td>{ownLimitsCell(u.own_limits)}</td>
 					<td>{u.unpriced_turns || ''}</td>
 					<td class="actions">
 						{#if editing?.id === u.user_id}

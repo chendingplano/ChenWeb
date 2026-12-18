@@ -26,28 +26,36 @@ func (m *memStore) RecordTurn(_ context.Context, t Turn) error {
 	m.turns = append(m.turns, t)
 	return nil
 }
-func (m *memStore) Rows(_ context.Context, user, mode string, since time.Time) ([]SpendRow, error) {
+func (m *memStore) Rows(_ context.Context, user, mode, assistant string, since time.Time) ([]SpendRow, error) {
 	var out []SpendRow
 	for _, t := range m.turns {
 		if t.User == user && t.AccountMode == mode && !t.EndedAt.Before(since) {
+			if mode == ModeOwn && t.CredentialKind == KindSubscription {
+				continue
+			}
+			if assistant != "" && t.Assistant != assistant {
+				continue
+			}
 			out = append(out, SpendRow{At: t.EndedAt, CostUSD: t.CostUSD, Unpriced: t.CostSource == SourceUnpriced})
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].At.Before(out[j].At) })
 	return out, nil
 }
-func (m *memStore) Limit(_ context.Context, user, scope string) (*Limit, error) {
-	if l, ok := m.limits[user+"|"+scope]; ok {
+func limitKey(user, scope, assistant string) string { return user + "|" + scope + "|" + assistant }
+func (m *memStore) Limit(_ context.Context, user, scope, assistant string) (*Limit, error) {
+	if l, ok := m.limits[limitKey(user, scope, assistant)]; ok {
 		return &l, nil
 	}
 	return nil, nil
 }
-func (m *memStore) SetLimit(_ context.Context, user, scope string, l Limit, by string) error {
-	m.limits[user+"|"+scope], m.limitsBy[user+"|"+scope] = l, by
+func (m *memStore) SetLimit(_ context.Context, user, scope, assistant string, l Limit, by string) error {
+	k := limitKey(user, scope, assistant)
+	m.limits[k], m.limitsBy[k] = l, by
 	return nil
 }
-func (m *memStore) DeleteLimit(_ context.Context, user, scope string) error {
-	delete(m.limits, user+"|"+scope)
+func (m *memStore) DeleteLimit(_ context.Context, user, scope, assistant string) error {
+	delete(m.limits, limitKey(user, scope, assistant))
 	return nil
 }
 func (m *memStore) Default(context.Context) (*Limit, error) { return m.def, nil }
@@ -59,6 +67,9 @@ func (m *memStore) Totals(_ context.Context, five, week time.Time) ([]UserTotal,
 	agg := map[string]*UserTotal{}
 	for _, t := range m.turns {
 		if t.EndedAt.Before(week) {
+			continue
+		}
+		if t.AccountMode == ModeOwn && t.CredentialKind == KindSubscription {
 			continue
 		}
 		k := t.User + "|" + t.AccountMode
@@ -84,8 +95,8 @@ func (m *memStore) Totals(_ context.Context, five, week time.Time) ([]UserTotal,
 func (m *memStore) Limits(context.Context) ([]UserLimit, error) {
 	var out []UserLimit
 	for k, l := range m.limits {
-		parts := strings.SplitN(k, "|", 2)
-		out = append(out, UserLimit{User: parts[0], Scope: parts[1], Limit: l, UpdatedBy: m.limitsBy[k]})
+		parts := strings.SplitN(k, "|", 3)
+		out = append(out, UserLimit{User: parts[0], Scope: parts[1], Assistant: parts[2], Limit: l, UpdatedBy: m.limitsBy[k]})
 	}
 	return out, nil
 }
@@ -94,7 +105,8 @@ var epoch = time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
 
 func fixture(prices ...Price) (*Service, *memStore, *time.Time) {
 	store, now := newMem(), epoch
-	s := NewService(store, NewPriceTable(prices), loggerutil.CreateDefaultLogger("20261201-910"))
+	s := NewService(store, NewPriceTable(prices), loggerutil.CreateDefaultLogger("20261201-910")).
+		WithAssistants([]string{"claude-code", "codex", "gemini"})
 	s.Now = func() time.Time { return now }
 	return s, store, &now
 }
@@ -102,7 +114,7 @@ func fixture(prices ...Price) (*Service, *memStore, *time.Time) {
 func f(v float64) *float64 { return &v }
 
 func spend(store *memStore, user, mode string, cost float64, ago time.Duration) {
-	store.turns = append(store.turns, Turn{User: user, AccountMode: mode, CostUSD: cost, CostSource: SourceReported, EndedAt: epoch.Add(-ago)})
+	store.turns = append(store.turns, Turn{User: user, Assistant: "claude-code", AccountMode: mode, CredentialKind: KindAPIKey, CostUSD: cost, CostSource: SourceReported, EndedAt: epoch.Add(-ago)})
 }
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
@@ -188,12 +200,41 @@ func TestLivePriceTableFollowsEditsAndSurvivesFailures(t *testing.T) {
 func TestRecordStoresPricedAndUnpricedTurns(t *testing.T) {
 	s, store, _ := fixture(Price{Assistant: "codex", Model: "m1", InputPerMillion: 2, OutputPerMillion: 8})
 	s.Record(context.Background(), harnessfrontend.SpendRecord{User: "u", Assistant: "codex", Model: "m1", AccountMode: "system", Input: 1_000_000, Output: 100_000})
-	s.Record(context.Background(), harnessfrontend.SpendRecord{User: "u", Assistant: "codex", Model: "nope", AccountMode: "own", CredentialKind: "subscription", Input: 10})
+	s.Record(context.Background(), harnessfrontend.SpendRecord{User: "u", Assistant: "codex", Model: "nope", AccountMode: "own", CredentialKind: "api_key", Input: 10})
 	if len(store.turns) != 2 || !near(store.turns[0].CostUSD, 2.80) || store.turns[0].CostSource != SourcePriced {
 		t.Fatalf("turns: %+v", store.turns)
 	}
-	if store.turns[1].CostSource != SourceUnpriced || store.turns[1].CredentialKind != "subscription" || !store.turns[1].EndedAt.Equal(epoch) {
+	if store.turns[1].CostSource != SourceUnpriced || store.turns[1].CredentialKind != "api_key" || !store.turns[1].EndedAt.Equal(epoch) {
 		t.Fatalf("unpriced turn: %+v", store.turns[1])
+	}
+}
+
+func TestOwnSubscriptionsHaveNoPerTurnCostAndIgnoreLimits(t *testing.T) {
+	s, store, _ := fixture(
+		Price{Assistant: "gemini", Model: "agy:test", InputPerMillion: 10},
+		Price{Assistant: "claude-code", Model: "c1", InputPerMillion: 10},
+		Price{Assistant: "codex", Model: "x1", InputPerMillion: 10},
+	)
+	ctx := context.Background()
+	for _, assistant := range []string{"gemini", "claude-code", "codex"} {
+		s.Record(ctx, harnessfrontend.SpendRecord{User: "u", Assistant: assistant, Model: "m", AccountMode: "own", CredentialKind: "subscription", Input: 1000000, ReportedCostUSD: 5})
+	}
+	s.Record(ctx, harnessfrontend.SpendRecord{User: "u", Assistant: "gemini", Model: "agy:test", AccountMode: "own", CredentialKind: "api_key", Input: 1000000})
+	if len(store.turns) != 4 {
+		t.Fatalf("turns: %+v", store.turns)
+	}
+	for i := 0; i < 3; i++ {
+		if store.turns[i].CostSource != SourceSubscription || store.turns[i].CostUSD != 0 {
+			t.Fatalf("subscription turn %d should be 0/subscription: %+v", i, store.turns[i])
+		}
+	}
+	if store.turns[3].CostSource != SourcePriced || store.turns[3].CostUSD != 10 {
+		t.Fatalf("api_key turn: %+v", store.turns[3])
+	}
+	// Even with a $0 limit on claude-code, an own subscription turn is never blocked.
+	_ = s.SetOwnLimit(ctx, "u", "claude-code", Limit{FiveHourUSD: f(0)})
+	if stop, err := s.Check(ctx, "u", ModeOwn, KindSubscription, "claude-code"); err != nil || stop != nil {
+		t.Fatalf("own subscription should not be stopped: %v %v", stop, err)
 	}
 }
 
@@ -202,13 +243,13 @@ func TestWindowEdgesAndSpending(t *testing.T) {
 	spend(store, "u", "system", 1, 6*time.Hour)
 	spend(store, "u", "system", 2, 4*time.Hour)
 	spend(store, "u", "system", 3, 1*time.Hour)
-	spend(store, "u", "own", 40, time.Hour) // another scope
+	spend(store, "u", "own", 40, time.Hour) // claude-code own api_key
 	got, err := s.SpendingOf(context.Background(), "u")
-	if err != nil || !near(got.Shared.FiveHour.UsedUSD, 5) || !near(got.Shared.Weekly.UsedUSD, 6) || !near(got.Own.FiveHour.UsedUSD, 40) {
+	if err != nil || !near(got.Shared.FiveHour.UsedUSD, 5) || !near(got.Shared.Weekly.UsedUSD, 6) {
 		t.Fatalf("spending: %+v %v", got, err)
 	}
-	if got.Shared.Editable || !got.Own.Editable {
-		t.Fatalf("only own limits are editable: %+v", got)
+	if got.Shared.Editable || len(got.OwnAccounts) != 3 || !got.OwnAccounts[0].Editable || !near(got.OwnAccounts[0].FiveHour.UsedUSD, 40) || got.OwnAccounts[1].FiveHour.UsedUSD != 0 {
+		t.Fatalf("own accounts: %+v", got.OwnAccounts)
 	}
 }
 
@@ -217,12 +258,12 @@ func TestCheckSharedLimitStopsWithTimeToResume(t *testing.T) {
 	store.def = &Limit{FiveHourUSD: f(5), WeeklyUSD: f(20)}
 	spend(store, "u", "system", 2.40, 4*time.Hour) // ages out at 12:00 - 4h + 5h = 13:00
 	spend(store, "u", "system", 2.40, time.Hour)
-	stop, err := s.Check(context.Background(), "u", "system")
+	stop, err := s.Check(context.Background(), "u", "system", "", "claude-code")
 	if err != nil || stop != nil {
 		t.Fatalf("4.80 of 5.00 is under the limit: %v %v", stop, err)
 	}
 	spend(store, "u", "system", 0.30, 30*time.Minute) // now 5.10
-	stop, err = s.Check(context.Background(), "u", "system")
+	stop, err = s.Check(context.Background(), "u", "system", "", "claude-code")
 	if err != nil || stop == nil || stop.Code != CodeSharedFiveHour {
 		t.Fatalf("expected a shared 5-hour stop: %v %v", stop, err)
 	}
@@ -238,33 +279,36 @@ func TestCheckOverrideDefaultNoLimitAndScopes(t *testing.T) {
 	ctx := context.Background()
 	spend(store, "u", "system", 30, time.Hour)
 	// no default, no override: nothing is stopped
-	if stop, _ := s.Check(ctx, "u", "system"); stop != nil {
+	if stop, _ := s.Check(ctx, "u", "system", "", "claude-code"); stop != nil {
 		t.Fatalf("no limit set: %v", stop)
 	}
 	store.def = &Limit{WeeklyUSD: f(20)}
-	if stop, _ := s.Check(ctx, "u", "system"); stop == nil || stop.Code != CodeSharedWeekly {
+	if stop, _ := s.Check(ctx, "u", "system", "", "claude-code"); stop == nil || stop.Code != CodeSharedWeekly {
 		t.Fatalf("default weekly $20 with $30 spent: %v", stop)
 	}
 	// an override beats the default, and a different user keeps the default
 	_ = s.SetSharedOverride(ctx, "u", Limit{WeeklyUSD: f(50)}, "admin1")
-	if stop, _ := s.Check(ctx, "u", "system"); stop != nil {
+	if stop, _ := s.Check(ctx, "u", "system", "", "claude-code"); stop != nil {
 		t.Fatalf("override $50: %v", stop)
 	}
 	spend(store, "v", "system", 30, time.Hour)
-	if stop, _ := s.Check(ctx, "v", "system"); stop == nil {
+	if stop, _ := s.Check(ctx, "v", "system", "", "claude-code"); stop == nil {
 		t.Fatal("another user keeps the default")
 	}
 	// own-account spending does not count against the shared key
 	spend(store, "w", "own", 99, time.Hour)
-	if stop, _ := s.Check(ctx, "w", "system"); stop != nil {
+	if stop, _ := s.Check(ctx, "w", "system", "", "claude-code"); stop != nil {
 		t.Fatalf("own spending on the shared key: %v", stop)
 	}
-	// own limits count own turns only, and the system account is not checked against them
-	_ = s.SetOwnLimit(ctx, "w", Limit{FiveHourUSD: f(2)})
-	if stop, _ := s.Check(ctx, "w", "own"); stop == nil || stop.Code != CodeOwnFiveHour || !strings.Contains(stop.Message, "own-account 5-hour") {
+	// own limits are per-assistant, count own api_key turns only, and ignore the system account
+	_ = s.SetOwnLimit(ctx, "w", "claude-code", Limit{FiveHourUSD: f(2)})
+	if stop, _ := s.Check(ctx, "w", "own", KindAPIKey, "claude-code"); stop == nil || stop.Code != CodeOwnFiveHour || !strings.Contains(stop.Message, "own-account (claude-code) 5-hour") {
 		t.Fatalf("own limit: %v", stop)
 	}
-	if stop, _ := s.Check(ctx, "w", "system"); stop != nil {
+	if stop, _ := s.Check(ctx, "w", "own", KindAPIKey, "codex"); stop != nil {
+		t.Fatalf("codex should not be blocked by claude-code limit: %v", stop)
+	}
+	if stop, _ := s.Check(ctx, "w", "system", "", "claude-code"); stop != nil {
 		t.Fatalf("system turn must ignore own limits: %v", stop)
 	}
 }
@@ -272,27 +316,30 @@ func TestCheckOverrideDefaultNoLimitAndScopes(t *testing.T) {
 func TestLimitValidationAndClearing(t *testing.T) {
 	s, store, _ := fixture()
 	ctx := context.Background()
+	if err := s.SetOwnLimit(ctx, "u", "unknown", Limit{FiveHourUSD: f(1)}); err != ErrUnknownAssistant {
+		t.Fatalf("unknown assistant accepted: %v", err)
+	}
 	for _, bad := range []float64{-1, math.NaN(), math.Inf(1), 2e7} {
-		if err := s.SetOwnLimit(ctx, "u", Limit{FiveHourUSD: f(bad)}); err != ErrBadLimit {
+		if err := s.SetOwnLimit(ctx, "u", "claude-code", Limit{FiveHourUSD: f(bad)}); err != ErrBadLimit {
 			t.Fatalf("limit %v accepted: %v", bad, err)
 		}
 	}
-	if err := s.SetOwnLimit(ctx, "u", Limit{FiveHourUSD: f(1.234), WeeklyUSD: f(0)}); err != nil {
+	if err := s.SetOwnLimit(ctx, "u", "claude-code", Limit{FiveHourUSD: f(1.234), WeeklyUSD: f(0)}); err != nil {
 		t.Fatal(err)
 	}
-	if l := store.limits["u|own"]; !near(*l.FiveHourUSD, 1.23) || *l.WeeklyUSD != 0 {
+	if l := store.limits[limitKey("u", ScopeOwn, "claude-code")]; !near(*l.FiveHourUSD, 1.23) || *l.WeeklyUSD != 0 {
 		t.Fatalf("stored %v %v", *l.FiveHourUSD, *l.WeeklyUSD)
 	}
-	if store.limitsBy["u|own"] != "u" {
+	if store.limitsBy[limitKey("u", ScopeOwn, "claude-code")] != "u" {
 		t.Fatal("an own limit is set by the user")
 	}
-	// a limit of 0 blocks every turn; clearing both removes the row
+	// a limit of 0 blocks every api_key turn; clearing both removes the row
 	spend(store, "u", "own", 0, time.Minute)
-	if stop, _ := s.Check(ctx, "u", "own"); stop == nil {
+	if stop, _ := s.Check(ctx, "u", "own", KindAPIKey, "claude-code"); stop == nil {
 		t.Fatal("a $0 limit blocks")
 	}
-	_ = s.SetOwnLimit(ctx, "u", Limit{})
-	if _, there := store.limits["u|own"]; there {
+	_ = s.SetOwnLimit(ctx, "u", "claude-code", Limit{})
+	if _, there := store.limits[limitKey("u", ScopeOwn, "claude-code")]; there {
 		t.Fatal("clearing should remove the limit")
 	}
 }
@@ -305,13 +352,13 @@ func TestAdminViewListsSpendingLimitsAndUnpriced(t *testing.T) {
 	spend(store, "u1", "own", 1, 10*time.Hour)
 	store.turns = append(store.turns, Turn{User: "u2", AccountMode: "system", CostSource: SourceUnpriced, EndedAt: epoch.Add(-time.Hour)})
 	_ = s.SetSharedOverride(ctx, "u2", Limit{WeeklyUSD: f(50)}, "admin1")
-	_ = s.SetOwnLimit(ctx, "u1", Limit{FiveHourUSD: f(2)})
+	_ = s.SetOwnLimit(ctx, "u1", "claude-code", Limit{FiveHourUSD: f(2)})
 	view, err := s.Admin(ctx, func(id string) (string, string) { return "Name " + id, id + "@x.test" })
 	if err != nil || len(view.Users) != 2 || view.Default == nil {
 		t.Fatalf("view: %+v %v", view, err)
 	}
 	u1, u2 := view.Users[0], view.Users[1] // highest weekly shared spending first
-	if u1.UserID != "u1" || !near(u1.SharedWeeklyUSD, 3) || !near(u1.OwnWeeklyUSD, 1) || u1.OwnLimit == nil || u1.Name != "Name u1" {
+	if u1.UserID != "u1" || !near(u1.SharedWeeklyUSD, 3) || !near(u1.OwnWeeklyUSD, 1) || len(u1.OwnLimits) != 1 || u1.Name != "Name u1" {
 		t.Fatalf("u1: %+v", u1)
 	}
 	if u2.UnpricedTurns != 1 || u2.SharedOverride == nil || !near(*u2.SharedEffective.WeeklyUSD, 50) || !near(*u2.SharedEffective.FiveHourUSD, 5) {

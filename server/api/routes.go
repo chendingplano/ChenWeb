@@ -525,7 +525,7 @@ func RegisterRoutes(e *echo.Echo) error {
 		return prices, err
 	}, time.Minute, spendingLogger)
 	spendingService := harnessspending.NewService(&harnessspending.PGStore{DB: func() *sql.DB { return ApiTypes.ProjectDBHandle }},
-		assistantPrices, spendingLogger)
+		assistantPrices, spendingLogger).WithAssistants(accountService.Assistants)
 	harnessspending.RegisterRoutes(apiGroup.Group("/harness-accounts/spending"), apiGroup.Group("/system-admin/assistant-spending"),
 		&harnessspending.Handler{Service: spendingService, Users: auth.KratosListAllIdentities})
 	// Walled-off sessions (openspec walled-off-sessions): Linux only; the setting is ignored elsewhere.

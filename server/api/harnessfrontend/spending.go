@@ -31,8 +31,8 @@ type SpendStop struct {
 
 // SpendGuard checks a turn before it starts and records it when it ends.
 type SpendGuard interface {
-	// Check returns a stop when a limit that applies to the account mode is reached.
-	Check(ctx context.Context, user, accountMode string) (*SpendStop, error)
+	// Check returns a stop when a limit that applies to the account is reached.
+	Check(ctx context.Context, user, accountMode, credentialKind, assistant string) (*SpendStop, error)
 	// Record stores a finished turn.
 	Record(ctx context.Context, record SpendRecord)
 }
@@ -51,11 +51,15 @@ type spendTurn struct {
 
 // checkSpending refuses a turn whose spending limit is reached, with 429. A failing check never
 // blocks a turn: it is logged and the turn goes on. It reports whether the turn may start.
-func (h *Handler) checkSpending(c echo.Context, logger ApiTypes.JimoLogger, user, mode string) bool {
-	if h.spending == nil || mode == "" {
+func (h *Handler) checkSpending(c echo.Context, logger ApiTypes.JimoLogger, user, assistant string, a *harnessaccounts.Account) bool {
+	if h.spending == nil || a == nil || a.Mode == "" {
 		return true
 	}
-	stop, err := h.spending.Check(c.Request().Context(), user, mode)
+	kind := ""
+	if a.Mode != harnessaccounts.ModeSystem {
+		kind = a.Kind
+	}
+	stop, err := h.spending.Check(c.Request().Context(), user, a.Mode, kind, assistant)
 	if err != nil {
 		logger.Error("spending check failed; the turn goes on", "loc", "MID-20261201-60", "error", err.Error())
 		return true
@@ -69,14 +73,6 @@ func (h *Handler) checkSpending(c echo.Context, logger ApiTypes.JimoLogger, user
 
 // turnReadLimit is the longest ChenWeb keeps reading one turn's stream after its browser has left.
 const turnReadLimit = 4 * time.Hour
-
-// accountMode is the mode of the account a turn runs on; "" when the assistant has no account choice.
-func accountMode(a *harnessaccounts.Account) string {
-	if a == nil {
-		return ""
-	}
-	return a.Mode
-}
 
 // spendTurnOf says what to record when a turn ends; nil when nothing is recorded.
 func (h *Handler) spendTurnOf(user, assistant string, a *harnessaccounts.Account) *spendTurn {

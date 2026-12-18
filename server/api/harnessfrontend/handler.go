@@ -662,7 +662,7 @@ func (h *Handler) Turn(c echo.Context) error {
 	if !ok {
 		return nil
 	}
-	if !h.checkSpending(c, logger, rc.IsAuthenticated().UserId, accountMode(account)) {
+	if !h.checkSpending(c, logger, rc.IsAuthenticated().UserId, host.Name(), account) {
 		return nil
 	}
 	// The gateway's stream outlives a browser that leaves: ChenWeb keeps reading it to the end so that

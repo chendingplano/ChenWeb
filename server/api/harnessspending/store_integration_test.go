@@ -64,12 +64,12 @@ func TestPGStoreAgainstPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := store.Rows(ctx, user, "system", now.Add(-Week))
+	rows, err := store.Rows(ctx, user, "system", "", now.Add(-Week))
 	if err != nil || len(rows) != 2 || rows[0].CostUSD != 1.5 || rows[1].CostUSD != 2.25 || rows[0].At.After(rows[1].At) {
 		t.Fatalf("rows: %+v %v", rows, err)
 	}
-	if own, _ := store.Rows(ctx, user, "own", now.Add(-Week)); len(own) != 2 || !own[0].Unpriced && !own[1].Unpriced {
-		t.Fatalf("own rows should include the unpriced turn: %+v", own)
+	if own, _ := store.Rows(ctx, user, "own", "claude-code", now.Add(-Week)); len(own) != 1 || !own[0].Unpriced {
+		t.Fatalf("own rows should exclude subscription and include api_key unpriced turn: %+v", own)
 	}
 	totals, err := store.Totals(ctx, now.Add(-FiveHours), now.Add(-Week))
 	if err != nil {
@@ -82,27 +82,27 @@ func TestPGStoreAgainstPostgres(t *testing.T) {
 	if s := found[user+"|system"]; s.FiveHourUSD != 2.25 || s.WeeklyUSD != 3.75 {
 		t.Fatalf("system totals: %+v", s)
 	}
-	if o := found[user+"|own"]; o.UnpricedWeek != 1 || o.WeeklyUSD != 9 {
+	if o := found[user+"|own"]; o.UnpricedWeek != 1 || o.WeeklyUSD != 0 {
 		t.Fatalf("own totals: %+v", o)
 	}
 
 	// limits: set, read back, replace, delete; the default; NULL windows stay NULL
 	five := 4.5
-	if err := store.SetLimit(ctx, user, ScopeOwn, Limit{FiveHourUSD: &five}, user); err != nil {
+	if err := store.SetLimit(ctx, user, ScopeOwn, "claude-code", Limit{FiveHourUSD: &five}, user); err != nil {
 		t.Fatal(err)
 	}
-	l, err := store.Limit(ctx, user, ScopeOwn)
+	l, err := store.Limit(ctx, user, ScopeOwn, "claude-code")
 	if err != nil || l == nil || *l.FiveHourUSD != 4.5 || l.WeeklyUSD != nil {
 		t.Fatalf("limit: %+v %v", l, err)
 	}
-	if none, _ := store.Limit(ctx, user, ScopeShared); none != nil {
+	if none, _ := store.Limit(ctx, user, ScopeShared, ""); none != nil {
 		t.Fatalf("no shared override was set: %+v", none)
 	}
 	week := 20.0
-	if err := store.SetLimit(ctx, user, ScopeOwn, Limit{WeeklyUSD: &week}, user); err != nil {
+	if err := store.SetLimit(ctx, user, ScopeOwn, "claude-code", Limit{WeeklyUSD: &week}, user); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ = store.Limit(ctx, user, ScopeOwn); l.FiveHourUSD != nil || *l.WeeklyUSD != 20 {
+	if l, _ = store.Limit(ctx, user, ScopeOwn, "claude-code"); l.FiveHourUSD != nil || *l.WeeklyUSD != 20 {
 		t.Fatalf("replaced: %+v", l)
 	}
 	if err := store.SetDefault(ctx, Limit{FiveHourUSD: &five, WeeklyUSD: &week}, "it-admin"); err != nil {
@@ -117,20 +117,20 @@ func TestPGStoreAgainstPostgres(t *testing.T) {
 	}
 	var seen bool
 	for _, ul := range all {
-		seen = seen || ul.User == user && ul.Scope == ScopeOwn && ul.UpdatedBy == user
+		seen = seen || ul.User == user && ul.Scope == ScopeOwn && ul.Assistant == "claude-code" && ul.UpdatedBy == user
 	}
 	if !seen {
 		t.Fatal("Limits should list the stored limit with who set it")
 	}
-	if err := store.DeleteLimit(ctx, user, ScopeOwn); err != nil {
+	if err := store.DeleteLimit(ctx, user, ScopeOwn, "claude-code"); err != nil {
 		t.Fatal(err)
 	}
-	if gone, _ := store.Limit(ctx, user, ScopeOwn); gone != nil {
+	if gone, _ := store.Limit(ctx, user, ScopeOwn, "claude-code"); gone != nil {
 		t.Fatal("limit should be deleted")
 	}
 	// the table's own checks refuse a bad scope or a negative limit
 	neg := -1.0
-	if err := store.SetLimit(ctx, user, ScopeOwn, Limit{FiveHourUSD: &neg}, user); err == nil {
+	if err := store.SetLimit(ctx, user, ScopeOwn, "claude-code", Limit{FiveHourUSD: &neg}, user); err == nil {
 		t.Fatal("a negative limit must be refused by the table")
 	}
 }

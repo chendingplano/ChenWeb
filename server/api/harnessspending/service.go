@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -29,17 +30,27 @@ const (
 // ErrBadLimit is a limit that is negative, not a number, or absurdly large.
 var ErrBadLimit = errors.New("a limit must be a dollar amount from 0 to 10,000,000")
 
+// ErrUnknownAssistant is an assistant name not configured for own-account limits.
+var ErrUnknownAssistant = errors.New("unknown assistant")
+
 // Service records turns and checks limits.
 type Service struct {
-	Store  Store
-	Prices *PriceTable
-	Logger ApiTypes.JimoLogger
-	Now    func() time.Time
+	Store      Store
+	Prices     *PriceTable
+	Logger     ApiTypes.JimoLogger
+	Now        func() time.Time
+	Assistants []string
 }
 
 // NewService makes a service; now may be nil for the clock.
 func NewService(store Store, prices *PriceTable, logger ApiTypes.JimoLogger) *Service {
 	return &Service{Store: store, Prices: prices, Logger: logger, Now: time.Now}
+}
+
+// WithAssistants sets the ordered list of assistants that have per-account own limits.
+func (s *Service) WithAssistants(assistants []string) *Service {
+	s.Assistants = append([]string(nil), assistants...)
+	return s
 }
 
 var _ harnessfrontend.SpendGuard = (*Service)(nil)
@@ -48,10 +59,13 @@ var _ harnessfrontend.SpendGuard = (*Service)(nil)
 // turn has already happened.
 func (s *Service) Record(ctx context.Context, r harnessfrontend.SpendRecord) {
 	usage := Usage{Input: r.Input, Output: r.Output, CacheRead: r.CacheRead, CacheWrite: r.CacheWrite}
-	cost, source := s.Prices.Cost(r.Assistant, r.Model, usage, r.ReportedCostUSD)
+	cost, source := 0.0, SourceSubscription
+	if r.AccountMode != ModeOwn || r.CredentialKind != KindSubscription {
+		cost, source = s.Prices.Cost(r.Assistant, r.Model, usage, r.ReportedCostUSD)
+	}
 	if source == SourceUnpriced && s.Prices.firstWarning(r.Assistant, r.Model) {
-		s.Logger.Warn("assistant turn has no configured price; recorded as unpriced with cost 0: add it to [[assistant_prices]]",
-			"loc", "MID-20261201-54", "assistant", r.Assistant, "model", r.Model)
+		s.Logger.Warn("assistant turn has no configured price; recorded as unpriced with cost 0: add it in Price Management (MID-20261217-56)",
+			"loc", "MID-20261217-56", "assistant", r.Assistant, "model", r.Model)
 	}
 	err := s.Store.RecordTurn(ctx, Turn{User: r.User, Assistant: r.Assistant, Model: r.Model, SessionID: r.SessionID, Status: r.Status,
 		AccountMode: r.AccountMode, CredentialKind: r.CredentialKind, Usage: usage, CostUSD: cost, CostSource: source, EndedAt: s.Now()})
@@ -69,9 +83,9 @@ func scopeOf(mode string) string {
 }
 
 // Effective is the limits that apply to a user in a scope: the shared key's override, else its
-// default; or the user's own.
-func (s *Service) Effective(ctx context.Context, user, scope string) (Limit, error) {
-	stored, err := s.Store.Limit(ctx, user, scope)
+// default; or the user's own limit for an assistant.
+func (s *Service) Effective(ctx context.Context, user, scope, assistant string) (Limit, error) {
+	stored, err := s.Store.Limit(ctx, user, scope, assistant)
 	if err != nil {
 		return Limit{}, err
 	}
@@ -142,11 +156,18 @@ func window(rows []SpendRow, now time.Time, span time.Duration, limit *float64) 
 	return w
 }
 
-// Check stops a turn whose account has a reached limit. It looks at the shared key's limits for the
-// system account and at the user's own limits for an own account.
-func (s *Service) Check(ctx context.Context, user, mode string) (*harnessfrontend.SpendStop, error) {
+// Check stops a turn whose account has a reached limit. Own-account subscriptions use the
+// provider's own limits and are never stopped here; own-account API keys are checked per assistant.
+func (s *Service) Check(ctx context.Context, user, mode, kind, assistant string) (*harnessfrontend.SpendStop, error) {
+	if mode == ModeOwn && kind == KindSubscription {
+		return nil, nil
+	}
 	scope := scopeOf(mode)
-	limit, err := s.Effective(ctx, user, scope)
+	limitAssistant := ""
+	if scope == ScopeOwn {
+		limitAssistant = assistant
+	}
+	limit, err := s.Effective(ctx, user, scope, limitAssistant)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +175,7 @@ func (s *Service) Check(ctx context.Context, user, mode string) (*harnessfronten
 		return nil, nil
 	}
 	now := s.Now()
-	rows, err := s.Store.Rows(ctx, user, scopeMode(scope), now.Add(-Week))
+	rows, err := s.Store.Rows(ctx, user, scopeMode(scope), limitAssistant, now.Add(-Week))
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +194,11 @@ func (s *Service) Check(ctx context.Context, user, mode string) (*harnessfronten
 		}
 		who := "shared-key"
 		if scope == ScopeOwn {
-			who = "own-account"
+			if assistant != "" {
+				who = fmt.Sprintf("own-account (%s)", assistant)
+			} else {
+				who = "own-account"
+			}
 		}
 		span := "5 hours"
 		if c.span == Week {
@@ -205,11 +230,19 @@ func scopeMode(scope string) string {
 	return ModeOwn
 }
 
-// Spending is what a user sees: the two scopes, each with its windows.
+// Spending is what a user sees: the shared key's windows and each own account's windows.
 type Spending struct {
-	Shared   ScopeSpending `json:"shared"`
-	Own      ScopeSpending `json:"own"`
-	Unpriced int           `json:"unpriced_turns"`
+	Shared      ScopeSpending       `json:"shared"`
+	OwnAccounts []AssistantSpending `json:"own_accounts"`
+	Unpriced    int                 `json:"unpriced_turns"`
+}
+
+// AssistantSpending is spending against the limits of one own assistant account.
+type AssistantSpending struct {
+	Assistant string     `json:"assistant"`
+	FiveHour  WindowView `json:"five_hour"`
+	Weekly    WindowView `json:"weekly"`
+	Editable  bool       `json:"editable"`
 }
 
 // ScopeSpending is spending against the limits of one scope.
@@ -233,27 +266,43 @@ func view(w Window) WindowView {
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
-// SpendingOf is a user's spending in both scopes against the limits that apply to them.
+// SpendingOf is a user's spending on the shared key and on each own assistant account.
 func (s *Service) SpendingOf(ctx context.Context, user string) (Spending, error) {
 	now := s.Now()
 	var out Spending
-	for _, scope := range []string{ScopeShared, ScopeOwn} {
-		limit, err := s.Effective(ctx, user, scope)
+	sharedLimit, err := s.Effective(ctx, user, ScopeShared, "")
+	if err != nil {
+		return out, err
+	}
+	sharedRows, err := s.Store.Rows(ctx, user, ModeSystem, "", now.Add(-Week))
+	if err != nil {
+		return out, err
+	}
+	_, sharedUnpriced := sumSince(sharedRows, now.Add(-Week))
+	out.Unpriced += sharedUnpriced
+	out.Shared = ScopeSpending{
+		FiveHour: view(window(sharedRows, now, FiveHours, sharedLimit.FiveHourUSD)),
+		Weekly:   view(window(sharedRows, now, Week, sharedLimit.WeeklyUSD)),
+		Editable: false,
+	}
+	out.OwnAccounts = make([]AssistantSpending, 0, len(s.Assistants))
+	for _, assistant := range s.Assistants {
+		limit, err := s.Effective(ctx, user, ScopeOwn, assistant)
 		if err != nil {
 			return out, err
 		}
-		rows, err := s.Store.Rows(ctx, user, scopeMode(scope), now.Add(-Week))
+		rows, err := s.Store.Rows(ctx, user, ModeOwn, assistant, now.Add(-Week))
 		if err != nil {
 			return out, err
 		}
 		_, unpriced := sumSince(rows, now.Add(-Week))
 		out.Unpriced += unpriced
-		spend := ScopeSpending{FiveHour: view(window(rows, now, FiveHours, limit.FiveHourUSD)), Weekly: view(window(rows, now, Week, limit.WeeklyUSD)), Editable: scope == ScopeOwn}
-		if scope == ScopeShared {
-			out.Shared = spend
-		} else {
-			out.Own = spend
-		}
+		out.OwnAccounts = append(out.OwnAccounts, AssistantSpending{
+			Assistant: assistant,
+			FiveHour:  view(window(rows, now, FiveHours, limit.FiveHourUSD)),
+			Weekly:    view(window(rows, now, Week, limit.WeeklyUSD)),
+			Editable:  true,
+		})
 	}
 	return out, nil
 }
@@ -281,15 +330,18 @@ func rounded(l Limit) Limit {
 	return l
 }
 
-// SetOwnLimit sets a user's own limits; both nil clears them.
-func (s *Service) SetOwnLimit(ctx context.Context, user string, l Limit) error {
+// SetOwnLimit sets a user's own limits for one assistant; both nil clears them.
+func (s *Service) SetOwnLimit(ctx context.Context, user, assistant string, l Limit) error {
+	if assistant == "" || (len(s.Assistants) > 0 && !slices.Contains(s.Assistants, assistant)) {
+		return ErrUnknownAssistant
+	}
 	if err := errors.Join(validLimit(l.FiveHourUSD), validLimit(l.WeeklyUSD)); err != nil {
 		return ErrBadLimit
 	}
 	if l.FiveHourUSD == nil && l.WeeklyUSD == nil {
-		return s.Store.DeleteLimit(ctx, user, ScopeOwn)
+		return s.Store.DeleteLimit(ctx, user, ScopeOwn, assistant)
 	}
-	return s.Store.SetLimit(ctx, user, ScopeOwn, rounded(l), user)
+	return s.Store.SetLimit(ctx, user, ScopeOwn, assistant, rounded(l), user)
 }
 
 // SetSharedOverride sets an administrator's override of the shared key's limits for a user; both nil
@@ -299,9 +351,9 @@ func (s *Service) SetSharedOverride(ctx context.Context, user string, l Limit, b
 		return ErrBadLimit
 	}
 	if l.FiveHourUSD == nil && l.WeeklyUSD == nil {
-		return s.Store.DeleteLimit(ctx, user, ScopeShared)
+		return s.Store.DeleteLimit(ctx, user, ScopeShared, "")
 	}
-	return s.Store.SetLimit(ctx, user, ScopeShared, rounded(l), by)
+	return s.Store.SetLimit(ctx, user, ScopeShared, "", rounded(l), by)
 }
 
 // SetDefault sets the shared key's default limits.
@@ -324,10 +376,10 @@ type AdminUser struct {
 	OwnWeeklyUSD      float64 `json:"own_weekly_usd"`
 	UnpricedTurns     int     `json:"unpriced_turns"`
 	// SharedOverride is the administrator's override, SharedEffective what applies (override, else
-	// default); OwnLimit is the user's own limit, shown and never changed here.
-	SharedOverride  *Limit `json:"shared_override"`
-	SharedEffective Limit  `json:"shared_effective"`
-	OwnLimit        *Limit `json:"own_limit"`
+	// default); OwnLimits are the user's per-assistant own limits, shown and never changed here.
+	SharedOverride  *Limit           `json:"shared_override"`
+	SharedEffective Limit            `json:"shared_effective"`
+	OwnLimits       map[string]Limit `json:"own_limits,omitempty"`
 }
 
 // AdminView is the administrator page: the default and every user with spending or a limit.
@@ -378,8 +430,11 @@ func (s *Service) Admin(ctx context.Context, names func(id string) (name, email 
 		lim := l.Limit
 		if l.Scope == ScopeShared {
 			u.SharedOverride = &lim
-		} else {
-			u.OwnLimit = &lim
+		} else if l.Assistant != "" {
+			if u.OwnLimits == nil {
+				u.OwnLimits = map[string]Limit{}
+			}
+			u.OwnLimits[l.Assistant] = lim
 		}
 	}
 	out := AdminView{Default: def}

@@ -56,23 +56,29 @@ func TestUserReadsAndSetsOnlyTheirOwnLimits(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &got) != nil || got.Shared.FiveHour.UsedUSD != 1.25 || *got.Shared.FiveHour.LimitUSD != 5 || got.Shared.Editable {
 		t.Fatalf("read: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := call(e, http.MethodPut, mine+"/own-limits", `{"five_hour_usd": 3, "weekly_usd": null}`); rec.Code != http.StatusOK {
+	if rec := call(e, http.MethodPut, mine+"/own-limits", `{"assistant": "claude-code", "five_hour_usd": 3, "weekly_usd": null}`); rec.Code != http.StatusOK {
 		t.Fatalf("set own: %d %s", rec.Code, rec.Body.String())
 	}
-	if l := store.limits["u1|own"]; *l.FiveHourUSD != 3 || l.WeeklyUSD != nil {
+	if l := store.limits[limitKey("u1", ScopeOwn, "claude-code")]; *l.FiveHourUSD != 3 || l.WeeklyUSD != nil {
 		t.Fatalf("stored: %+v", l)
 	}
-	if _, shared := store.limits["u1|shared"]; shared {
+	if _, shared := store.limits[limitKey("u1", ScopeShared, "")]; shared {
 		t.Fatal("a user must not be able to write a shared-key limit")
 	}
-	for _, bad := range []string{`{"five_hour_usd": -1}`, `{"five_hour_usd": "lots"}`, `{"shared": 1}`, `nonsense`} {
+	for _, bad := range []string{
+		`{"assistant": "claude-code", "five_hour_usd": -1}`,
+		`{"assistant": "claude-code", "five_hour_usd": "lots"}`,
+		`{"assistant": "unknown", "five_hour_usd": 1}`,
+		`{"shared": 1}`,
+		`nonsense`,
+	} {
 		if rec := call(e, http.MethodPut, mine+"/own-limits", bad); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "(MID-") {
 			t.Fatalf("%s: %d %s", bad, rec.Code, rec.Body.String())
 		}
 	}
 	// clearing both removes the limit
-	call(e, http.MethodPut, mine+"/own-limits", `{"five_hour_usd": null, "weekly_usd": null}`)
-	if _, there := store.limits["u1|own"]; there {
+	call(e, http.MethodPut, mine+"/own-limits", `{"assistant": "claude-code", "five_hour_usd": null, "weekly_usd": null}`)
+	if _, there := store.limits[limitKey("u1", ScopeOwn, "claude-code")]; there {
 		t.Fatal("clearing should remove the limit")
 	}
 }
@@ -108,8 +114,8 @@ func TestOnlyAnAdministratorManagesSharedKeyLimits(t *testing.T) {
 	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &view) != nil {
 		t.Fatalf("override: %d %s", rec.Code, rec.Body.String())
 	}
-	if store.limitsBy["u1|shared"] != "admin1" || *store.limits["u1|shared"].WeeklyUSD != 50 {
-		t.Fatalf("override not stored with the administrator: %+v by %q", store.limits["u1|shared"], store.limitsBy["u1|shared"])
+	if store.limitsBy[limitKey("u1", ScopeShared, "")] != "admin1" || *store.limits[limitKey("u1", ScopeShared, "")].WeeklyUSD != 50 {
+		t.Fatalf("override not stored with the administrator: %+v by %q", store.limits[limitKey("u1", ScopeShared, "")], store.limitsBy[limitKey("u1", ScopeShared, "")])
 	}
 	if len(view.Users) != 1 || view.Users[0].Name != "Ada Lovelace" || *view.Users[0].SharedEffective.WeeklyUSD != 50 || *view.Users[0].SharedEffective.FiveHourUSD != 5 {
 		t.Fatalf("view: %+v", view)
@@ -118,7 +124,7 @@ func TestOnlyAnAdministratorManagesSharedKeyLimits(t *testing.T) {
 	if rec := call(e, http.MethodPut, admin+"/users/u1", `{"weekly_usd": -5}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad limit: %d", rec.Code)
 	}
-	if _, own := store.limits["u1|own"]; own {
+	if _, own := store.limits[limitKey("u1", ScopeOwn, "claude-code")]; own {
 		t.Fatal("an administrator must not write an own limit")
 	}
 }

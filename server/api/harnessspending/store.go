@@ -13,10 +13,12 @@ const (
 	ScopeOwn    = "own"
 )
 
-// Modes of an account, as the account service names them.
+// Modes and credential kinds of an account, as the account service names them.
 const (
-	ModeSystem = "system"
-	ModeOwn    = "own"
+	ModeSystem       = "system"
+	ModeOwn          = "own"
+	KindSubscription = "subscription"
+	KindAPIKey       = "api_key"
 )
 
 // Turn is one finished assistant turn.
@@ -53,8 +55,9 @@ type UserTotal struct {
 
 // UserLimit is a stored limit with who set it.
 type UserLimit struct {
-	User  string
-	Scope string
+	User      string
+	Scope     string
+	Assistant string
 	Limit
 	UpdatedBy string
 	UpdatedAt time.Time
@@ -63,13 +66,13 @@ type UserLimit struct {
 // Store keeps turns and limits.
 type Store interface {
 	RecordTurn(ctx context.Context, t Turn) error
-	// Rows lists a user's turns on an account mode that ended at or after since, oldest first.
-	Rows(ctx context.Context, user, mode string, since time.Time) ([]SpendRow, error)
-	// Limit is a user's stored limit for a scope, or nil.
-	Limit(ctx context.Context, user, scope string) (*Limit, error)
-	SetLimit(ctx context.Context, user, scope string, l Limit, by string) error
-	// DeleteLimit removes a user's stored limit for a scope.
-	DeleteLimit(ctx context.Context, user, scope string) error
+	// Rows lists a user's turns on an account mode (and optional assistant) that ended at or after since, oldest first.
+	Rows(ctx context.Context, user, mode, assistant string, since time.Time) ([]SpendRow, error)
+	// Limit is a user's stored limit for a scope (and assistant when scope is own), or nil.
+	Limit(ctx context.Context, user, scope, assistant string) (*Limit, error)
+	SetLimit(ctx context.Context, user, scope, assistant string, l Limit, by string) error
+	// DeleteLimit removes a user's stored limit for a scope (and assistant when scope is own).
+	DeleteLimit(ctx context.Context, user, scope, assistant string) error
 	// Default is the shared key's default limit, or nil.
 	Default(ctx context.Context) (*Limit, error)
 	SetDefault(ctx context.Context, l Limit, by string) error
@@ -105,13 +108,23 @@ func (s *PGStore) RecordTurn(ctx context.Context, t Turn) error {
 	return err
 }
 
-func (s *PGStore) Rows(ctx context.Context, user, mode string, since time.Time) ([]SpendRow, error) {
+func (s *PGStore) Rows(ctx context.Context, user, mode, assistant string, since time.Time) ([]SpendRow, error) {
 	db, err := s.db()
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT ended_at, cost_usd::float8, cost_source = 'unpriced' FROM kb.assistant_turns
- WHERE user_id=$1 AND account_mode=$2 AND ended_at >= $3 ORDER BY ended_at`, user, mode, since)
+	query := `SELECT ended_at, cost_usd::float8, cost_source = 'unpriced' FROM kb.assistant_turns
+ WHERE user_id=$1 AND account_mode=$2 AND ended_at >= $3`
+	args := []any{user, mode, since}
+	if mode == ModeOwn {
+		query += ` AND credential_kind IS DISTINCT FROM 'subscription'`
+	}
+	if assistant != "" {
+		query += ` AND assistant=$4`
+		args = append(args, assistant)
+	}
+	query += ` ORDER BY ended_at`
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,31 +158,31 @@ func scanLimit(row *sql.Row) (*Limit, error) {
 	return l, nil
 }
 
-func (s *PGStore) Limit(ctx context.Context, user, scope string) (*Limit, error) {
+func (s *PGStore) Limit(ctx context.Context, user, scope, assistant string) (*Limit, error) {
 	db, err := s.db()
 	if err != nil {
 		return nil, err
 	}
-	return scanLimit(db.QueryRowContext(ctx, `SELECT five_hour_usd::float8, weekly_usd::float8 FROM kb.assistant_limits WHERE user_id=$1 AND scope=$2`, user, scope))
+	return scanLimit(db.QueryRowContext(ctx, `SELECT five_hour_usd::float8, weekly_usd::float8 FROM kb.assistant_limits WHERE user_id=$1 AND scope=$2 AND assistant=$3`, user, scope, assistant))
 }
 
-func (s *PGStore) SetLimit(ctx context.Context, user, scope string, l Limit, by string) error {
+func (s *PGStore) SetLimit(ctx context.Context, user, scope, assistant string, l Limit, by string) error {
 	db, err := s.db()
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `INSERT INTO kb.assistant_limits (user_id, scope, five_hour_usd, weekly_usd, updated_by) VALUES ($1,$2,$3,$4,$5)
- ON CONFLICT (user_id, scope) DO UPDATE SET five_hour_usd=EXCLUDED.five_hour_usd, weekly_usd=EXCLUDED.weekly_usd, updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
-		user, scope, l.FiveHourUSD, l.WeeklyUSD, by)
+	_, err = db.ExecContext(ctx, `INSERT INTO kb.assistant_limits (user_id, scope, assistant, five_hour_usd, weekly_usd, updated_by) VALUES ($1,$2,$3,$4,$5,$6)
+ ON CONFLICT (user_id, scope, assistant) DO UPDATE SET five_hour_usd=EXCLUDED.five_hour_usd, weekly_usd=EXCLUDED.weekly_usd, updated_by=EXCLUDED.updated_by, updated_at=NOW()`,
+		user, scope, assistant, l.FiveHourUSD, l.WeeklyUSD, by)
 	return err
 }
 
-func (s *PGStore) DeleteLimit(ctx context.Context, user, scope string) error {
+func (s *PGStore) DeleteLimit(ctx context.Context, user, scope, assistant string) error {
 	db, err := s.db()
 	if err != nil {
 		return err
 	}
-	_, err = db.ExecContext(ctx, `DELETE FROM kb.assistant_limits WHERE user_id=$1 AND scope=$2`, user, scope)
+	_, err = db.ExecContext(ctx, `DELETE FROM kb.assistant_limits WHERE user_id=$1 AND scope=$2 AND assistant=$3`, user, scope, assistant)
 	return err
 }
 
@@ -201,7 +214,9 @@ func (s *PGStore) Totals(ctx context.Context, fiveHourSince, weeklySince time.Ti
   COALESCE(SUM(cost_usd) FILTER (WHERE ended_at >= $1), 0)::float8,
   COALESCE(SUM(cost_usd), 0)::float8,
   COUNT(*) FILTER (WHERE cost_source = 'unpriced')
- FROM kb.assistant_turns WHERE ended_at >= $2 GROUP BY user_id, account_mode`, fiveHourSince, weeklySince)
+ FROM kb.assistant_turns
+ WHERE ended_at >= $2 AND (account_mode != 'own' OR credential_kind IS DISTINCT FROM 'subscription')
+ GROUP BY user_id, account_mode`, fiveHourSince, weeklySince)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +237,7 @@ func (s *PGStore) Limits(ctx context.Context) ([]UserLimit, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT user_id, scope, five_hour_usd::float8, weekly_usd::float8, updated_by, updated_at FROM kb.assistant_limits`)
+	rows, err := db.QueryContext(ctx, `SELECT user_id, scope, assistant, five_hour_usd::float8, weekly_usd::float8, updated_by, updated_at FROM kb.assistant_limits`)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +246,7 @@ func (s *PGStore) Limits(ctx context.Context) ([]UserLimit, error) {
 	for rows.Next() {
 		var l UserLimit
 		var five, week sql.NullFloat64
-		if err := rows.Scan(&l.User, &l.Scope, &five, &week, &l.UpdatedBy, &l.UpdatedAt); err != nil {
+		if err := rows.Scan(&l.User, &l.Scope, &l.Assistant, &five, &week, &l.UpdatedBy, &l.UpdatedAt); err != nil {
 			return nil, err
 		}
 		if five.Valid {
