@@ -42,24 +42,9 @@
 		withPageActionResult,
 		type HarnessItem
 	} from '$lib/components/shared-ui/harness-conversation';
-	import {
-		buildPageContext,
-		withPageContext,
-		type Occurrence,
-		type SentPage
-	} from '$lib/page-tabs/component-ids';
-	import {
-		collectOccurrences,
-		frameAddress,
-		mainContentSource,
-		pageOutline,
-		pageSelection,
-		undrawnRegions,
-		viewChildOf,
-		NOT_PAGE
-	} from '$lib/page-tabs/page-dom';
+	import { buildPageContext, withPageContext } from '$lib/page-tabs/component-ids';
 	import { afterTurn } from '$lib/page-tabs/edit-tools';
-	import { capturePage, type PagePicture } from '$lib/page-chat/page-capture';
+	import { capturePageForMessage, type CapturedPage } from '$lib/page-chat/capture-page-message';
 	import { highlightComponent, runPageAction } from '$lib/page-chat/page-actions';
 	import { executeAppAction } from '$lib/page-chat/frontend-controller';
 	import {
@@ -198,14 +183,6 @@
 	let historyOpen = $state(true);
 
 	// /send-page (openspec send-page-and-page-actions): the page captured for the next message.
-	type CapturedPage = {
-		address: string;
-		view: string | null;
-		child: string | null;
-		occurrences: Occurrence[];
-		page: Omit<SentPage, 'picture'>;
-		picture: PagePicture | null;
-	};
 	let attachedPage = $state<CapturedPage | null>(null);
 	let continueOffer = $state<SavedTab | null>(null);
 
@@ -955,51 +932,6 @@
 		}
 	}
 
-	/** Captures the page for /send-page: a picture (when it can be made) and a description. */
-	async function capturePageForMessage(): Promise<CapturedPage> {
-		let picture: PagePicture | null = null;
-		try {
-			picture = await capturePage(document);
-		} catch (error) {
-			console.warn('page picture failed (MID-20261216-66)', error);
-		}
-		const activeFrame = getActivePageFrame
-			? getActivePageFrame()
-			: openedPageWindows.topIframe();
-		let targetDoc: Document = document;
-		let address = location.pathname + location.search + location.hash;
-		if (activeFrame) {
-			try {
-				const frameDoc = activeFrame.contentDocument;
-				const addr = frameAddress(activeFrame);
-				if (frameDoc?.body && addr) {
-					targetDoc = frameDoc;
-					address = addr;
-				}
-			} catch {
-				// Cross-origin frame: fall back to parent document metadata.
-			}
-		}
-		const { view, child } = viewChildOf(address);
-		const occurrences = collectOccurrences(targetDoc)
-			.filter((occurrence) => !occurrence.element.closest(NOT_PAGE))
-			.map(({ cid, tag, text, source }) => ({ cid, tag, text, source }));
-		return {
-			address,
-			view,
-			child,
-			occurrences,
-			page: {
-				title: targetDoc.title,
-				mainSource: mainContentSource(targetDoc),
-				selection: pageSelection(targetDoc),
-				outline: pageOutline(targetDoc),
-				undrawn: undrawnRegions(targetDoc)
-			},
-			picture
-		};
-	}
-
 	const attachedLabel = $derived(
 		attachedPage
 			? attachedPage.picture
@@ -1198,7 +1130,7 @@
 				return;
 			}
 			draft = '';
-			const page = await capturePageForMessage();
+			const page = await capturePageForMessage(getActivePageFrame);
 			const text = sendPage[1]?.trim();
 			if (!text) {
 				attachedPage = page;
@@ -1263,7 +1195,7 @@
 			!input.startsWith('/')
 		) {
 			draft = '';
-			const page = await capturePageForMessage();
+			const page = await capturePageForMessage(getActivePageFrame);
 			setHistoryOpen(true);
 			ensureActiveTab();
 			await sendHarnessMessage(input, activeSession?.id, page);

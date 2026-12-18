@@ -29,10 +29,14 @@
 		streamHarnessTurn,
 		followHarnessTurn,
 		HarnessRequestError,
+		HARNESS_TAKES_PICTURES,
+		getHarnessCapabilities,
 		type HarnessDecision,
 		type HarnessEvent,
 		type HarnessSession
 	} from '$lib/services/harnessFrontendService';
+	import { capturePageForMessage, type CapturedPage } from '$lib/page-chat/capture-page-message';
+	import { buildPageContext } from '$lib/page-tabs/component-ids';
 	import ChatComposer, { type ModelChoice } from './ChatComposer.svelte';
 	import HarnessDialog from './harness-dialog.svelte';
 	import AccountsPanel from './assistant-accounts/accounts-panel.svelte';
@@ -332,9 +336,10 @@
 	let harnessSessionList = $state<HarnessSession[]>([]);
 
 	// Commands the Chat page handles itself come first.
+	const SEND_PAGE = '/send-page';
 	const slashMatches = $derived(
 		draft.startsWith('/')
-			? [OPEN_PAGE_COMMAND, ...settings.slashCommands.filter((c) => c !== OPEN_PAGE_COMMAND)].filter((command) =>
+			? [SEND_PAGE, OPEN_PAGE_COMMAND, ...settings.slashCommands.filter((c) => c !== OPEN_PAGE_COMMAND && c !== SEND_PAGE)].filter((command) =>
 					command.toLowerCase().includes(draft.toLowerCase())
 				)
 			: []
@@ -344,6 +349,10 @@
 
 	const harnessColors = $derived({ cardBg, surface2, borderColor, accent, accentTint, textPrimary, textSecondary, textMuted });
 	let commandNotice = $state<string | null>(null);
+	// /send-page (openspec send-page-and-page-actions): the page captured for the next message.
+	let attachedPage = $state<CapturedPage | null>(null);
+	// Harnesses whose gateway accepts the picture: the server's list, else the client fallback.
+	let harnessTakesPictures = $state<Set<string>>(new Set(HARNESS_TAKES_PICTURES));
 	// The mounted page tabs' functions, by session ID.
 	const pageTabs = new Map<string, PageTabApi>();
 	let pageTabsRestored = false;
@@ -429,6 +438,11 @@
 
 	onMount(async () => {
 		void loadWorkspaces();
+		getHarnessCapabilities()
+			.then((caps) => (harnessTakesPictures = new Set(caps.harnessTakesPictures)))
+			.catch(() => {
+				// Keep the client fallback when the capabilities endpoint is unavailable.
+			});
 		const userId = appAuthStore.getUser()?.id;
 		stateUserId = String(userId ?? 'anonymous');
 		const savedView = loadChatState(stateUserId);
@@ -710,7 +724,7 @@
 		}
 	}
 
-	async function sendHarnessMessage(input: string, sessionId = activeSession?.id) {
+	async function sendHarnessMessage(input: string, sessionId = activeSession?.id, page: CapturedPage | null = null) {
 		const tab = sessions.find((session) => session.id === sessionId);
 		if (!tab?.harness || tab.running || geminiUnavailable) return;
 		// A session keeps the provider it started with: a model of another
@@ -718,18 +732,34 @@
 		if (!tab.page && tab.harnessSessionId && tab.provider !== undefined && tab.provider !== providerOfModel(selectedModel)) {
 			const fresh = newHarnessTab(tab.harness, { workspaceId: tab.workspaceId });
 			addNotice(fresh, m.chatter_01_new_session_for_provider());
-			return sendHarnessMessage(input, fresh);
+			return sendHarnessMessage(input, fresh, page);
 		}
 		const { id, harness } = tab;
 		input = toHarnessSkillSyntax(harness, input);
 		// A page tab adds the page and the source lines of the IDs mentioned.
 		const pageTab = tab.page ? pageTabs.get(id) : undefined;
-		const message = pageTab ? withPageContext(input, pageTab.pageContext(input)) : input;
+		const sendPicture = Boolean(page?.picture && harnessTakesPictures.has(harness));
+		let message = pageTab ? withPageContext(input, pageTab.pageContext(input)) : input;
+		if (page) {
+			message = withPageContext(
+				input,
+				buildPageContext({ ...page, text: input, page: { ...page.page, picture: sendPicture } })
+			);
+		}
 		updateSession(id, (session) => ({
 			...session,
 			running: true,
 			title: session.page || session.harnessSessionId || session.items?.length ? session.title : input.slice(0, 40),
-			items: [...(session.items ?? []), { kind: 'user', id: `user-${Date.now()}`, text: message }]
+			items: [
+				...(session.items ?? []),
+				{
+					kind: 'user',
+					id: `user-${Date.now()}`,
+					text: message,
+					picture: sendPicture ? `data:${page!.picture!.mediaType};base64,${page!.picture!.data}` : undefined,
+					pictureNote: page?.picture && !sendPicture ? m.page_chat_picture_not_sent({ agent: selectedAgent }) : undefined
+				}
+			]
 		}));
 		// Send a model only when it comes from this harness's own list.
 		const model = modelChoices.some((choice) => choice.value === selectedModel)
@@ -740,7 +770,14 @@
 		try {
 			await streamHarnessTurn(
 				harness,
-				{ session_id: tab.harnessSessionId, message, model, permission_mode: modeChoices.length ? selectedMode : undefined, workspace_id: tab.workspaceId },
+				{
+					session_id: tab.harnessSessionId,
+					message,
+					model,
+					permission_mode: modeChoices.length ? selectedMode : undefined,
+					workspace_id: tab.workspaceId,
+					image: sendPicture ? { media_type: page!.picture!.mediaType, data: page!.picture!.data } : undefined
+				},
 				(event, eventId) => onTurnEvent(id, harness, event, eventId, toolNames),
 				following.signal
 			);
@@ -821,7 +858,6 @@
 	}
 
 	onDestroy(() => following.abort());
-
 
 	async function stopHarnessTurn() {
 		const tab = activeSession;
@@ -1080,11 +1116,31 @@
 			return;
 		}
 
+		// /send-page [text]: handled here, never sent to the harness. Alone, it attaches the page to the next message.
+		const sendPage = /^\/send-page(?:\s+([\s\S]*))?$/.exec(input);
+		if (sendPage) {
+			if (!activeSession?.harness) {
+				commandNotice = m.page_chat_send_page_needs_agent();
+				return;
+			}
+			draft = '';
+			const page = await capturePageForMessage();
+			const text = sendPage[1]?.trim();
+			if (!text) {
+				attachedPage = page;
+				return;
+			}
+			await sendHarnessMessage(text, activeSession.id, page);
+			return;
+		}
+
 		if (!activeSession || geminiUnavailable) return;
 		if (!(await checkAttachments(input, activeSession.harness ? activeSession.workspaceId : undefined))) return;
 		if (activeSession.harness) {
 			draft = '';
-			await sendHarnessMessage(input);
+			const page = attachedPage;
+			attachedPage = null;
+			await sendHarnessMessage(input, activeSession.id, page);
 			return;
 		}
 
@@ -1568,7 +1624,30 @@
 					event.preventDefault();
 					attachPaths(JSON.parse(data) as string[]);
 				}}
-			/>
+			>
+				{#snippet beforeTextarea()}
+					{#if attachedPage}
+						<div class="mb-1.5 flex shrink-0" data-attached-page>
+							<span class="inline-flex max-w-full items-center gap-1.5 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-xs text-indigo-900">
+								<span class="min-w-0 truncate">
+									{attachedPage.picture
+										? m.page_chat_page_attached({ title: attachedPage.page.title || attachedPage.address })
+										: m.page_chat_page_attached_text_only({ title: attachedPage.page.title || attachedPage.address })}
+								</span>
+								<button
+									type="button"
+									class="cursor-pointer rounded-full p-0.5 text-indigo-700 hover:bg-indigo-100"
+									title={m.page_chat_remove_page()}
+									aria-label={m.page_chat_remove_page()}
+									onclick={() => (attachedPage = null)}
+								>
+									<XIcon class="h-3 w-3" />
+								</button>
+							</span>
+						</div>
+					{/if}
+				{/snippet}
+			</ChatComposer>
 		</div>
 	</div>
 
