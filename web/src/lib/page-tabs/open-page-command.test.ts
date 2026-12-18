@@ -41,6 +41,40 @@ describe('parseOpenPage', () => {
 		});
 	});
 
+	test('ChenWeb/ prefix, optional open verb, and quoted paths', () => {
+		expect(parseOpenPage('/open-page ChenWeb/development', origin)).toEqual({
+			kind: 'open',
+			address: '/development',
+			title: 'ChenWeb/development'
+		});
+		expect(parseOpenPage('/open-page /ChenWeb/development?view=chat Chat copy', origin)).toEqual({
+			kind: 'open',
+			address: '/development?view=chat',
+			title: 'Chat copy'
+		});
+		expect(parseOpenPage('/open-page chenweb', origin)).toEqual({
+			kind: 'open',
+			address: '/',
+			title: 'chenweb'
+		});
+		expect(parseOpenPage('/open-page open ChenWeb/development', origin)).toEqual({
+			kind: 'open',
+			address: '/development',
+			title: 'ChenWeb/development'
+		});
+		expect(parseOpenPage('/open-page open development Deploy page', origin)).toEqual({
+			kind: 'open',
+			address: '/development',
+			title: 'Deploy page'
+		});
+		expect(parseOpenPage('/open-page "ChenWeb/development" Dev tab', origin)).toEqual({
+			kind: 'open',
+			address: '/development',
+			title: 'Dev tab'
+		});
+		expect(parseOpenPage('/open-page open', origin)).toEqual({ kind: 'error', error: 'usage' });
+	});
+
 	test('other sites are refused', () => {
 		for (const path of ['https://example.com/x', '//example.com/x', 'http://localhost:9090/x', '/\\example.com/x']) {
 			expect(parseOpenPage(`/open-page ${path}`, origin)).toEqual({ kind: 'error', error: 'other-site' });

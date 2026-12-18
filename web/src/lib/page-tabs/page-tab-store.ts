@@ -49,6 +49,13 @@ export function loadPageTabs(storage: StorageLike | undefined = sessionStore()):
 	}
 }
 
+function normalizeSavedAddress(address: string): string {
+	const match = /^\/chenweb(?:([/?#][\s\S]*)|$)/i.exec(address);
+	if (!match) return address;
+	const suffix = match[1] ?? '';
+	return !suffix ? '/' : suffix.startsWith('/') ? suffix : `/${suffix}`;
+}
+
 function toTab(value: unknown): SavedPageTab[] {
 	if (!value || typeof value !== 'object') return [];
 	const v = value as Record<string, unknown>;
@@ -60,7 +67,7 @@ function toTab(value: unknown): SavedPageTab[] {
 			title: String(v.title),
 			harness: String(v.harness),
 			harnessSessionId: typeof v.harnessSessionId === 'string' && v.harnessSessionId ? v.harnessSessionId : undefined,
-			address: String(v.address),
+			address: normalizeSavedAddress(String(v.address)),
 			showIds: v.showIds === true
 		}
 	];
@@ -150,6 +157,9 @@ export function loadChatState(userId: string, storage = sessionStore()): SavedCh
 			&& (s.workspaceId === undefined || Number.isInteger(s.workspaceId))
 			&& (!s.page || (s.harness && typeof s.page.address === 'string' && s.page.address.startsWith('/')
 				&& !s.page.address.startsWith('//') && typeof s.page.showIds === 'boolean')))) return null;
+		for (const s of state.sessions as SavedChatSession[]) {
+			if (s.page) s.page.address = normalizeSavedAddress(s.page.address);
+		}
 		return state as SavedChatState;
 	} catch {
 		return null;

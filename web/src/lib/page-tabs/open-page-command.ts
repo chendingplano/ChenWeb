@@ -10,18 +10,34 @@ export type OpenPageCommand =
 /**
  * Parses the command, or returns null when the input is not `/open-page`.
  * `origin` is the site's own origin (`location.origin`): only its pages open.
- * The path is a bare name (`development`), a site-relative address or a full
- * address on the same site; everything after it is the tab name.
+ * Accepts an optional leading `open` verb, an optional `ChenWeb/` prefix, a
+ * bare name (`development`), a site-relative address or a full address on the
+ * same site; everything after it is the tab name.
  */
 export function parseOpenPage(input: string, origin: string): OpenPageCommand | null {
-	const match = /^\/open-page(?:\s+(\S+)(?:\s+(.*))?)?\s*$/s.exec(input.trim());
+	const match = /^\/open-page(?:\s+([\s\S]*))?$/.exec(input.trim());
 	if (!match) return null;
-	const path = match[1];
+	let rest = (match[1] ?? '').trim();
+	if (/^open(?:\s+|$)/i.test(rest)) {
+		rest = rest.replace(/^open\s*/i, '').trim();
+	}
+	if (!rest) return { kind: 'error', error: 'usage' };
+
+	const tokenMatch = /^(?:"([^"]+)"|'([^']+)'|(\S+))(?:\s+([\s\S]*))?$/.exec(rest);
+	if (!tokenMatch) return { kind: 'error', error: 'usage' };
+	const path = (tokenMatch[1] ?? tokenMatch[2] ?? tokenMatch[3] ?? '').trim();
 	if (!path) return { kind: 'error', error: 'usage' };
-	const title = match[2]?.trim() || path;
+	const title = tokenMatch[4]?.trim() || path;
 
 	if (path.startsWith('//')) return { kind: 'error', error: 'other-site' };
-	const relative = /^[a-z][a-z0-9+.-]*:/i.test(path) || path.startsWith('/') ? path : `/${path}`;
+	let normalized = path;
+	const chenwebPrefix = /^\/?chenweb(?:([/?#][\s\S]*)|$)/i.exec(normalized);
+	if (chenwebPrefix) {
+		const suffix = chenwebPrefix[1] ?? '';
+		normalized = !suffix ? '/' : suffix.startsWith('/') ? suffix : `/${suffix}`;
+	}
+	const relative =
+		/^[a-z][a-z0-9+.-]*:/i.test(normalized) || normalized.startsWith('/') ? normalized : `/${normalized}`;
 	let url: URL;
 	try {
 		url = new URL(relative, origin);

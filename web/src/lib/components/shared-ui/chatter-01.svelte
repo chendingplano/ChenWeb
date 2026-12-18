@@ -607,6 +607,7 @@
 			commandNotice = m.chatter_01_open_page_needs_harness();
 			return false;
 		}
+		sessionView = 'tabs';
 		activeSessionId = newPageTab(selectedHarness, command.title, command.address);
 		return true;
 	}
@@ -1602,7 +1603,7 @@
 				{skillMatches}
 				{skillIndex}
 				running={Boolean(activeSession?.running)}
-				sendDisabled={geminiUnavailable}
+				sendDisabled={geminiUnavailable && !draft.trim().startsWith(OPEN_PAGE_COMMAND)}
 				{commandNotice}
 				theme={composerTheme}
 				onSelectAgent={selectAgent}
