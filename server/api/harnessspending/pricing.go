@@ -13,9 +13,10 @@ import (
 
 // How a turn's cost was worked out.
 const (
-	SourcePriced   = "priced"   // tokens × the price defined for the assistant and model on the Price Management page
-	SourceReported = "reported" // no price is defined; the assistant said what the turn cost
-	SourceUnpriced = "unpriced" // neither: recorded as 0
+	SourcePriced       = "priced"       // tokens × the price defined for the assistant and model on the Price Management page
+	SourceReported     = "reported"     // no price is defined; the assistant said what the turn cost
+	SourceSubscription = "subscription" // usage covered by a subscription, with no per-turn charge
+	SourceUnpriced     = "unpriced"     // neither: recorded as 0
 )
 
 // Usage is a turn's token counts.

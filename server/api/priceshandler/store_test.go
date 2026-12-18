@@ -71,6 +71,15 @@ func TestAssistantPriceIsValidatedAndNormalized(t *testing.T) {
 	}
 }
 
+func TestGeminiAssistantPrice(t *testing.T) {
+	p := assistantDef()
+	p.Assistant = "gemini"
+	p.Model = "agy:example"
+	if err := validate(&p); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAssistantPriceRejects(t *testing.T) {
 	cases := map[string]func(*PriceDef){
 		"unknown assistant":       func(p *PriceDef) { p.Assistant = "other" },

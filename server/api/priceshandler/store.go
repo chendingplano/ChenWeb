@@ -16,7 +16,7 @@ var decimalPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 
 // AssistantNames are the Chat assistants whose model prices can be defined here, so that the cost of a
 // turn can be worked out from its tokens (openspec assistant-spending-limits).
-var AssistantNames = []string{"claude-code", "codex"}
+var AssistantNames = []string{"claude-code", "codex", "gemini"}
 
 var (
 	ErrInvalid  = errors.New("invalid price definition")

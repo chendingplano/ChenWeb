@@ -15,8 +15,8 @@ export type PriceItem = {
 };
 
 // The Chat assistants whose model prices can be defined (spending limits use them).
-export type PriceAssistant = '' | 'claude-code' | 'codex';
-export const ASSISTANT_NAMES: Record<Exclude<PriceAssistant, ''>, string> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+export type PriceAssistant = '' | 'claude-code' | 'codex' | 'gemini';
+export const ASSISTANT_NAMES: Record<Exclude<PriceAssistant, ''>, string> = { 'claude-code': 'Claude Code', codex: 'Codex', gemini: 'Gemini' };
 
 export type PriceDefInput = {
 	price_def_name: string;
